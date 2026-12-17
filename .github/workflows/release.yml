@@ -1,0 +1,151 @@
+name: Release
+
+# Publish a GitHub Release from the Anivio-apk / Anivio-ipa artifacts
+# produced by a successful "Build" workflow run.
+#
+# Usage: Actions -> Release -> Run workflow, then enter the release tag
+# and the ID of the build run whose artifacts should be attached.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v0.1.0)"
+        required: true
+        type: string
+      run_id:
+        description: "Build run ID containing the Anivio-apk and Anivio-ipa artifacts"
+        required: true
+        type: string
+      target:
+        description: "Commit the tag should point to (defaults to the head of main)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      RUN_ID: ${{ inputs.run_id }}
+      TARGET: ${{ inputs.target }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Anivio-apk
+          path: artifacts/apk
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Anivio-ipa
+          path: artifacts/ipa
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag must look like v0.1.0, got: $TAG"
+            exit 1
+          fi
+          case "$RUN_ID" in
+            ''|*[!0-9]*)
+              echo "::error::Run ID must be numeric, got: $RUN_ID"
+              exit 1
+              ;;
+          esac
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to overwrite it."
+            exit 1
+          fi
+
+          mkdir -p dist
+          apk="$(find artifacts/apk -type f -name '*.apk' -print -quit)"
+          ipa="$(find artifacts/ipa -type f -name '*.ipa' -print -quit)"
+          if [ -z "$apk" ] || [ -z "$ipa" ]; then
+            echo "::error::Expected one .apk and one .ipa in the artifacts of run $RUN_ID."
+            find artifacts -type f -print
+            exit 1
+          fi
+          cp "$apk" dist/Anivio.apk
+          cp "$ipa" dist/Anivio.ipa
+          ls -lh dist
+
+          cat > release-notes.md <<'NOTES'
+          ## 🎉 Anivio __TAG__
+
+          بيتك العربي للأنمي والمانجا والمانهوا — تطبيق حر ومفتوح المصدر، بلا جدران مدفوعة ولا ميزات مقفلة خلف اشتراك.
+
+          ### ✨ أبرز المميزات
+
+          - كتالوج واسع للأنمي والمانجا والمانهوا من AniList، يضم أكثر من 17,000 عمل
+          - بحث فوري وتصفح حسب التصنيفات والمواسم والأنواع
+          - مشاهدة وقراءة بترجمات عربية من مصادر متعددة
+          - مكتبة شخصية ومفضلة وسجل للمشاهدة والقراءة
+          - تتبع تقدم الحلقات والفصول
+          - تنزيل الحلقات والفصول للمشاهدة والقراءة دون اتصال
+          - واجهة عربية كاملة باتجاه من اليمين إلى اليسار (RTL) وتصميم داكن
+
+          ### 📥 التنزيل والتثبيت
+
+          - **Android:** نزّل ملف `Anivio.apk` وثبّته على جهازك. قد يطلب النظام السماح بالتثبيت من مصادر غير معروفة.
+          - **iOS:** نزّل ملف `Anivio.ipa`. هذا الملف غير موقّع، لذا يحتاج إلى توقيع وتثبيت جانبي بأدوات مثل AltStore أو SideStore أو TrollStore، بحسب إصدار نظامك.
+
+          ### 📦 ملفات هذا الإصدار
+
+          - `Anivio.apk` — نسخة Android
+          - `Anivio.ipa` — نسخة iOS (غير موقّعة)
+          NOTES
+          sed -i "s/__TAG__/$TAG/g" release-notes.md
+
+          {
+            echo
+            echo '### 🔐 بصمات SHA-256'
+            echo
+            echo '```text'
+            (cd dist && sha256sum Anivio.apk Anivio.ipa)
+            echo '```'
+            echo
+            echo '---'
+            echo
+            printf '> مصدر البناء: [run %s](%s/%s/actions/runs/%s)' \
+              "$RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$RUN_ID"
+            if [ -n "$TARGET" ]; then
+              printf ' · الالتزام [`%s`](%s/%s/commit/%s)' \
+                "${TARGET:0:7}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$TARGET"
+            fi
+            echo
+          } >> release-notes.md
+
+          args=(--repo "$GITHUB_REPOSITORY" --title "Anivio $TAG" --notes-file release-notes.md --latest)
+          if [ -n "$TARGET" ]; then
+            args+=(--target "$TARGET")
+          fi
+          gh release create "$TAG" dist/Anivio.apk dist/Anivio.ipa "${args[@]}"
+
+          url="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
+          echo "Published: $url"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | "\(.name)  \(.size) bytes"'
+          {
+            echo "## Release published"
+            echo
+            echo "- Tag: \`$TAG\`"
+            echo "- URL: $url"
+            echo "- Assets: \`Anivio.apk\`, \`Anivio.ipa\`"
+          } >> "$GITHUB_STEP_SUMMARY"
