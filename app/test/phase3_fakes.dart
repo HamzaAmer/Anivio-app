@@ -187,12 +187,10 @@ class FakeArabicSource implements ArabicSource {
     String title, {
     String? altTitle,
     List<String> altTitles = const [],
+    bool forceRefresh = false,
   }) async {
-    final eps = await episodes(title,
-        altTitle: altTitle, altTitles: altTitles);
-    return eps == null
-        ? null
-        : EpisodeListing(eps, arabic: episodesArabic);
+    final eps = await episodes(title, altTitle: altTitle, altTitles: altTitles);
+    return eps == null ? null : EpisodeListing(eps, arabic: episodesArabic);
   }
 
   @override
@@ -208,7 +206,10 @@ class FakeArabicSource implements ArabicSource {
   }
 
   @override
-  Future<List<Chapter>> chapters(String title) async {
+  Future<List<Chapter>> chapters(
+    String title, {
+    bool forceRefresh = false,
+  }) async {
     calls.add('chapters:$title');
     final e = chaptersError;
     if (e != null) throw e;

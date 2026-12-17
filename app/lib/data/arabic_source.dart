@@ -30,6 +30,7 @@ abstract interface class ArabicSource {
     String title, {
     String? altTitle,
     List<String> altTitles = const [],
+    bool forceRefresh = false,
   });
 
   /// Episode numbers available with Arabic subtitles, ascending.
@@ -43,8 +44,11 @@ abstract interface class ArabicSource {
   });
 
   /// Arabic chapters for a manga/manhwa title, ascending. Empty when
-  /// no Arabic chapters exist. Throws on failure.
-  Future<List<Chapter>> chapters(String title);
+  /// no Arabic chapters exist. Throws on failure. [forceRefresh]
+  /// (sakura pull-to-refresh) skips the in-app cache and sends
+  /// force_refresh=true so the backend re-asks every source past
+  /// its own caches — a chapter that just landed shows at once.
+  Future<List<Chapter>> chapters(String title, {bool forceRefresh = false});
 
   /// Whether an Arabic source exists for the title: true/false when
   /// the backend answered, null when it could not be asked (offline,
@@ -89,6 +93,8 @@ class BackendArabicSource implements ArabicSource {
   final Map<String, Future<List<TitleHit>>> _resolveInFlight = {};
   final Map<String, (DateTime, EpisodeListing?)> _listingCache = {};
   final Map<String, Future<EpisodeListing?>> _listingInFlight = {};
+  final Map<String, (DateTime, List<Chapter>)> _chaptersCache = {};
+  final Map<String, Future<List<Chapter>>> _chaptersInFlight = {};
 
   /// Candidate titles for one work: display title first, then every
   /// alternate name AniList gives it (romaji, native, synonyms).
@@ -125,15 +131,19 @@ class BackendArabicSource implements ArabicSource {
     String? altTitle,
     List<String> altTitles, {
     bool includeRaw = false,
+    bool forceRefresh = false,
   }) {
     final key =
         '${includeRaw ? 'raw' : 'ar'}|${_candidates(title, altTitle, altTitles).map(normTitle).join('|')}';
-    final cached = _resolveCache[key];
-    if (cached != null && DateTime.now().difference(cached.$1) < _listingTtl) {
-      return Future.value(cached.$2);
+    if (!forceRefresh) {
+      final cached = _resolveCache[key];
+      if (cached != null &&
+          DateTime.now().difference(cached.$1) < _listingTtl) {
+        return Future.value(cached.$2);
+      }
+      final inFlight = _resolveInFlight[key];
+      if (inFlight != null) return inFlight;
     }
-    final inFlight = _resolveInFlight[key];
-    if (inFlight != null) return inFlight;
     final future =
         _resolveAnimeFresh(
           title,
@@ -219,23 +229,28 @@ class BackendArabicSource implements ArabicSource {
     String title, {
     String? altTitle,
     List<String> altTitles = const [],
+    bool forceRefresh = false,
   }) {
     final key = _candidates(
       title,
       altTitle,
       altTitles,
     ).map(normTitle).join('|');
-    final cached = _listingCache[key];
-    if (cached != null && DateTime.now().difference(cached.$1) < _listingTtl) {
-      return Future.value(cached.$2);
+    if (!forceRefresh) {
+      final cached = _listingCache[key];
+      if (cached != null &&
+          DateTime.now().difference(cached.$1) < _listingTtl) {
+        return Future.value(cached.$2);
+      }
+      final inFlight = _listingInFlight[key];
+      if (inFlight != null) return inFlight;
     }
-    final inFlight = _listingInFlight[key];
-    if (inFlight != null) return inFlight;
     final future =
         _episodeListingFresh(
           title,
           altTitle: altTitle,
           altTitles: altTitles,
+          forceRefresh: forceRefresh,
         ).then((listing) {
           if (listing != null && listing.numbers.isNotEmpty) {
             _listingCache[key] = (DateTime.now(), listing);
@@ -258,12 +273,14 @@ class BackendArabicSource implements ArabicSource {
     String title, {
     String? altTitle,
     List<String> altTitles = const [],
+    bool forceRefresh = false,
   }) async {
     final hits = await _resolveAnime(
       title,
       altTitle,
       altTitles,
       includeRaw: true,
+      forceRefresh: forceRefresh,
     );
     if (hits.isEmpty) return null;
     // Arabic sources race first; raw-video sources only when no
@@ -278,16 +295,20 @@ class BackendArabicSource implements ArabicSource {
       for (final h in hits)
         if (!h.arabic && h.raw) h,
     ];
-    final arabicListing = await _firstListing(arabic);
+    final arabicListing =
+        await _firstListing(arabic, forceRefresh: forceRefresh);
     if (arabicListing != null) return arabicListing;
-    return _firstListing(raw);
+    return _firstListing(raw, forceRefresh: forceRefresh);
   }
 
   /// First non-empty listing among [hits], all fetched in parallel.
   /// Null when every hit answered empty/404; throws only when no hit
   /// answered at all, so the screen offers retry instead of claiming
   /// unavailability.
-  Future<EpisodeListing?> _firstListing(List<TitleHit> hits) async {
+  Future<EpisodeListing?> _firstListing(
+    List<TitleHit> hits, {
+    bool forceRefresh = false,
+  }) async {
     if (hits.isEmpty) return null;
     final done = Completer<EpisodeListing?>();
     var remaining = hits.length;
@@ -301,6 +322,7 @@ class BackendArabicSource implements ArabicSource {
             hit.id,
             animeTitle: hit.title,
             allowRaw: hit.raw,
+            forceRefresh: forceRefresh,
           );
           answered++;
           final list = j['episodes'];
@@ -455,10 +477,36 @@ class BackendArabicSource implements ArabicSource {
   }
 
   @override
-  Future<List<Chapter>> chapters(String title) async {
+  Future<List<Chapter>> chapters(String title, {bool forceRefresh = false}) {
+    // Same cache/coalesce as episode listings: details prefetch and
+    // the chapters tab ask together; reopening must be instant.
+    // Pull-to-refresh passes forceRefresh to ask again past the cache.
+    final key = title.trim().toLowerCase();
+    if (!forceRefresh) {
+      final cached = _chaptersCache[key];
+      if (cached != null &&
+          DateTime.now().difference(cached.$1) < _listingTtl) {
+        return Future.value(cached.$2);
+      }
+    }
+    Future<List<Chapter>> fetch() async {
+      try {
+        final out = await _chaptersFresh(title, forceRefresh: forceRefresh);
+        if (out.isNotEmpty) _chaptersCache[key] = (DateTime.now(), out);
+        return out;
+      } finally {
+        if (!forceRefresh) _chaptersInFlight.remove(key);
+      }
+    }
+
+    if (forceRefresh) return fetch();
+    return _chaptersInFlight.putIfAbsent(key, fetch);
+  }
+
+  Future<List<Chapter>> _chaptersFresh(String title, {bool forceRefresh = false}) async {
     final List<Chapter> all;
     try {
-      all = await _manga.chaptersFor(title);
+      all = await _manga.chaptersFor(title, forceRefresh: forceRefresh);
     } on ApiException catch (e) {
       // The backend's 404 is its "no chapters for this title" answer:
       // unavailable, not a failure to retry.

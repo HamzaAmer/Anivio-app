@@ -8,7 +8,9 @@ import 'mangadex_source.dart';
 /// is used instead (see app_state.dart).
 abstract class ChapterSource {
   Future<MangaWork?> findWork(String title);
-  Future<List<Chapter>> chapters(String workId);
+  /// [forceRefresh] (sakura pull-to-refresh) asks past every cache;
+  /// sources without a cache layer ignore it.
+  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false});
 
   /// Pages of one chapter. [title] + [chapterNumber] identify the same
   /// chapter across providers so a backend source can fail over at page
@@ -40,7 +42,8 @@ class MangaDexChapterSource implements ChapterSource {
   }
 
   @override
-  Future<List<Chapter>> chapters(String workId) => _dex.chapters(workId);
+  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false}) =>
+      _dex.chapters(workId);
 
   @override
   Future<List<ChapterPage>> pages(String chapterId, {String? title, String? chapterNumber}) async {
@@ -61,7 +64,7 @@ class MockChapterSource implements ChapterSource {
   Future<MangaWork?> findWork(String title) async => MangaWork(id: 'mock', title: title);
 
   @override
-  Future<List<Chapter>> chapters(String workId) async =>
+  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false}) async =>
       [for (var i = 1; i <= chapterCount; i++) Chapter('mock-ch-$i', '$i', 'Chapter $i', pagesPerChapter)];
 
   @override

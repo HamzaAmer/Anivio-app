@@ -307,6 +307,25 @@ void main() {
       expect(seen.single, 'https://backend.example.com/anime/search?q=Naruto');
     });
 
+    test('sakura force refresh sends force_refresh=true, plain calls omit it', () async {
+      final seen = <Uri>[];
+      final b = BackendClient(
+          ApiClient(
+              client: MockClient((r) async {
+            seen.add(r.url);
+            return _json(r.url.path.endsWith('/episodes') ? _animeEpisodes : _mangaChapters);
+          })),
+          baseUrlOverride: 'https://backend.example.com');
+      await b.animeEpisodes('p', 'a1', animeTitle: 'Naruto');
+      await b.animeEpisodes('p', 'a1', animeTitle: 'Naruto', forceRefresh: true);
+      await b.mangaChapters('p', 'm1', mangaTitle: 'Solo Leveling');
+      await b.mangaChapters('p', 'm1', mangaTitle: 'Solo Leveling', forceRefresh: true);
+      expect(seen[0].queryParameters.containsKey('force_refresh'), isFalse);
+      expect(seen[1].queryParameters['force_refresh'], 'true');
+      expect(seen[2].queryParameters.containsKey('force_refresh'), isFalse);
+      expect(seen[3].queryParameters['force_refresh'], 'true');
+    });
+
     test('throws when no backend URL is configured', () async {
       final b = BackendClient(ApiClient(client: MockClient((_) async => _json({}))), baseUrlOverride: '');
       expect(b.isConfigured, isFalse);

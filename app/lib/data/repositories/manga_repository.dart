@@ -31,12 +31,12 @@ class MangaRepository {
   /// language (keys 'ar' / 'en'). Empty before the first load.
   Map<String, int> lastChapterLangCounts = const {};
 
-  Future<List<Chapter>> chaptersFor(String title) async {
+  Future<List<Chapter>> chaptersFor(String title, {bool forceRefresh = false}) async {
     Object? primaryError;
     try {
       final w = await _source.findWork(title);
       if (w != null) {
-        final ch = await _source.chapters(w.id);
+        final ch = await _source.chapters(w.id, forceRefresh: forceRefresh);
         lastChaptersLang = _source.lastServedLang;
         lastChapterLangCounts = _countLangs(ch);
         return ch;
@@ -49,7 +49,7 @@ class MangaRepository {
       try {
         final fw = await fb.findWork(title);
         if (fw != null) {
-          final ch = await fb.chapters(fw.id);
+          final ch = await fb.chapters(fw.id, forceRefresh: forceRefresh);
           lastChaptersLang = fb.lastServedLang;
           lastChapterLangCounts = _countLangs(ch);
           return ch;

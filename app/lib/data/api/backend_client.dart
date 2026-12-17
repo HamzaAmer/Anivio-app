@@ -190,11 +190,15 @@ class BackendClient {
     String animeId, {
     String? animeTitle,
     bool allowRaw = false,
+    bool forceRefresh = false,
   }) async {
     final params = <String>[
       if (animeTitle != null)
         'anime_title=${Uri.encodeQueryComponent(animeTitle)}',
       if (allowRaw) 'allow_raw=true',
+      // Sakura pull-to-refresh: the backend bypasses its episode-list
+      // caches and re-asks every source, so a just-landed episode shows.
+      if (forceRefresh) 'force_refresh=true',
     ];
     final query = params.isEmpty ? '' : '?${params.join('&')}';
     return (await _get(
@@ -289,9 +293,13 @@ class BackendClient {
     String mangaId, {
     String lang = 'ar',
     String? mangaTitle,
+    bool forceRefresh = false,
   }) async {
     final params = <String, String>{'lang': lang};
     if (mangaTitle != null) params['manga_title'] = mangaTitle;
+    // Sakura pull-to-refresh: bypass the backend's chapter-list caches
+    // and re-ask every source, so a just-landed chapter shows.
+    if (forceRefresh) params['force_refresh'] = 'true';
     final query = Uri(queryParameters: params).query;
     return (await _get(
       _url(

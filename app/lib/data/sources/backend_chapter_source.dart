@@ -62,45 +62,19 @@ class BackendChapterSource implements ChapterSource {
   }
 
   @override
-  Future<List<Chapter>> chapters(String workId) async {
-    // Arabic AND English, merged — never one language's partial list
-    // presented as the whole series. MangaDex Arabic coverage is patchy
-    // per title: One Piece has 148 Arabic chapters, but only 682–1145
-    // (nothing before 682), while English has chapters 1–4 and 1148–1201.
-    // The old code returned Arabic alone whenever any Arabic existed, so
-    // the list started at chapter 682 with no way to see the rest and no
-    // hint that it was partial. Both lists are fetched (a 404 for a
-    // language means "no chapters in that language", not a failure), then
-    // merged, de-duplicated per language (the backend repeats a chapter
-    // number when several groups uploaded it) and sorted by chapter
-    // number, Arabic first when both languages have the same number, so
-    // a continuation lookup for that number opens the Arabic chapter.
-    // Both languages in parallel: fetched sequentially they added a full
-    // backend round-trip (~seconds on a cold/free-tier backend) to every
-    // chapter-list open before the first page could even be requested.
-    // Same merge and same surfaced error as the sequential version: when
-    // neither language yields chapters, the English failure wins, else
-    // the Arabic one (the old code overwrote _lastError ar-then-en).
-    final results = await Future.wait([
-      _chaptersIn(workId, 'ar'),
-      _chaptersIn(workId, 'en'),
-    ]);
-    final (ar, arError) = results[0];
-    final (en, enError) = results[1];
-    if (ar == null && en == null) {
-      // Neither language has chapters: surface the English 404, the same
-      // failure the old ar→en fallback surfaced.
-      throw enError ?? arError ?? ApiException("no chapters for this title", status: 404);
+  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false}) async {
+    // Arabic only (user rule): the backend forces lang=ar under its
+    // arabic-only toggle, so the old parallel ar+en fetch ran the
+    // same full source fan-out twice and merged duplicates — half
+    // the chapter-list wait for nothing. One request; the backend
+    // unions every Arabic source's range by chapter number.
+    final (ar, arError) = await _chaptersIn(workId, 'ar', forceRefresh: forceRefresh);
+    if (ar == null) {
+      throw arError ??
+          ApiException("no chapters for this title", status: 404);
     }
-    final merged = <Chapter>[...(ar ?? const <Chapter>[]), ...(en ?? const <Chapter>[])];
-    // One global order, not Arabic-then-English: chapter numbers ascend
-    // across languages (One Piece: en 1–4, ar 682–1145, en 1148–1201), so
-    // prev/next and the continuation lookup walk the series in order.
-    merged.sort(_byNumberThenArabic);
-    _servedLang = (ar != null && ar.isNotEmpty) && (en != null && en.isNotEmpty)
-        ? 'mixed'
-        : (ar != null && ar.isNotEmpty ? 'ar' : 'en');
-    return merged;
+    _servedLang = 'ar';
+    return ar;
   }
 
   /// Chapters in one language, or null when the backend has none (404).
@@ -108,11 +82,12 @@ class BackendChapterSource implements ChapterSource {
   /// so the parallel ar/en fetches cannot overwrite each other's error)
   /// and is surfaced only when the other language also yielded nothing;
   /// otherwise the available language is still shown.
-  Future<(List<Chapter>?, ApiException?)> _chaptersIn(String workId, String lang) async {
+  Future<(List<Chapter>?, ApiException?)> _chaptersIn(String workId, String lang,
+      {bool forceRefresh = false}) async {
     Map<String, dynamic> j;
     try {
       j = await _backend.mangaChapters(_providerOf(workId), _idOf(workId),
-          lang: lang, mangaTitle: _titles[workId]);
+          lang: lang, mangaTitle: _titles[workId], forceRefresh: forceRefresh);
     } on ApiException catch (e) {
       if (e.status == 404) return (null, null);
       return (null, e);
@@ -127,7 +102,8 @@ class BackendChapterSource implements ChapterSource {
       final number = '${m['chapter_number']}';
       // Same chapter uploaded twice (two groups): keep the first.
       if (!seen.add(number)) continue;
-      final encoded = _encode(usedProvider, '${m['id']}');
+      // union lists mix sources: each chapter names its own provider
+      final encoded = _encode('${m['provider'] ?? usedProvider}', '${m['id']}');
       final title = _titles[workId];
       if (title != null) _chapterKeys[encoded] = (title, number);
       out.add(Chapter(

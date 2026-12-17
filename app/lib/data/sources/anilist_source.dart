@@ -155,7 +155,7 @@ class AniListSource implements SourceMediaLookup, SeasonSource, BrowseSource {
 query ($sort: [MediaSort], $type: MediaType, $per: Int, $page: Int, $country: CountryCode) {
   Page(page: $page, perPage: $per) {
     media(sort: $sort, type: $type, countryOfOrigin: $country, isAdult: false) {
-      id title { romaji english } averageScore seasonYear episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+      id title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
     }
   }
 }''';
@@ -168,7 +168,7 @@ query ($sort: [MediaSort], $type: MediaType, $per: Int, $page: Int, $country: Co
 query ($q: String, $page: Int, $per: Int, $type: MediaType) {
   Page(page: $page, perPage: $per) {
     media(search: $q, type: $type, sort: [SEARCH_MATCH], isAdult: false) {
-      id idMal type synonyms title { romaji english } averageScore seasonYear episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+      id idMal type synonyms title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
     }
   }
 }''';
@@ -177,7 +177,8 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
   /// year, format, episode count, MAL id).
   static const _importFields =
       'id idMal type synonyms title { romaji english } averageScore '
-      'seasonYear episodes genres format countryOfOrigin bannerImage '
+      'seasonYear startDate { year } episodes genres format '
+      'countryOfOrigin bannerImage '
       'coverImage { large medium }';
 
   /// Anime-only title searches for import matching, batched into ONE
@@ -321,7 +322,8 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
       manga: manga,
       banner: m['bannerImage'] as String?,
       coverMedium: cover?['medium'] as String?,
-      year: m['seasonYear'] as int?,
+      year: m['seasonYear'] as int? ??
+          (m['startDate'] as Map?)?['year'] as int?,
       episodes: m['episodes'] as int?,
       chapters: m['chapters'] as int?,
       country: m['countryOfOrigin'] as String?,
@@ -346,7 +348,7 @@ query ($now: Int, $page: Int, $per: Int) {
   Page(page: $page, perPage: $per) {
     airingSchedules(airingAt_lesser: $now, sort: TIME_DESC) {
       airingAt episode
-      media { id idMal isAdult countryOfOrigin title { romaji english native } synonyms averageScore seasonYear episodes genres format bannerImage coverImage { large medium } }
+      media { id idMal isAdult countryOfOrigin title { romaji english native } synonyms averageScore seasonYear startDate { year } episodes genres format bannerImage coverImage { large medium } }
     }
   }
 }''';
@@ -415,7 +417,7 @@ query ($id: Int) {
 query ($sort: [MediaSort], $type: MediaType, $per: Int, $page: Int, $country: CountryCode, $genre: String, $format: MediaFormat) {
   Page(page: $page, perPage: $per) {
     media(sort: $sort, type: $type, countryOfOrigin: $country, genre: $genre, format: $format, isAdult: false) {
-      id title { romaji english } averageScore seasonYear episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+      id title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
     }
   }
 }''';
@@ -658,7 +660,7 @@ query ($id: Int) {
     }
     recommendations(sort: [RATING_DESC], perPage: 8) {
       nodes { mediaRecommendation {
-        id type title { romaji english } averageScore seasonYear episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+        id type title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
       } }
     }
     stats {

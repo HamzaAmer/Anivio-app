@@ -44,7 +44,7 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
-import '../design/anivio_logo.dart';
+import '../design/mia_character.dart';
 import '../design/mia_login.dart';
 
 /// The states of the account flow, in the reference's own order.
@@ -72,7 +72,8 @@ Color get _checkFill => anivioTone(0xFF0C0C0F); // checkbox at rest
 Color get _controlLine => anivioTone(0xFF3A3A44); // checkbox / radio border
 Color get _barTrack => anivioTone(0xFF26262E); // meter and step track
 Color get _lime => anivioTone(0xFFA3E635); // third strength bar
-Color get _rule => anivioTone(0x477F7F8C); // rgba(127,127,140,.28) divider rules
+Color get _rule =>
+    anivioTone(0x477F7F8C); // rgba(127,127,140,.28) divider rules
 Color get _focusLine => anivioTone(0xBFFB7185); // rgba(251,113,133,.75)
 Color get _errLine => anivioTone(0xB3E11D48); // rgba(225,29,72,.7)
 Color get _okLine => anivioTone(0x8C34D399); // rgba(52,211,153,.55)
@@ -427,31 +428,31 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           if (_miaLoginVisible) ...[
             _miaHeader(),
           ] else ...[
-          Center(child: _appIcon()),
-          const SizedBox(height: 20),
-          Text(
-            'أهلًا بيك في Anivio',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 27,
-              fontWeight: FontWeight.w900,
-              height: 1.3,
-              color: AnivioColour.ink,
+            Center(child: _appIcon()),
+            const SizedBox(height: 20),
+            Text(
+              'أهلًا بيك في Anivio',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 27,
+                fontWeight: FontWeight.w900,
+                height: 1.3,
+                color: AnivioColour.ink,
+              ),
             ),
-          ),
-          const SizedBox(height: 7),
-          Text(
-            'أنمي ومانجا بترجمة عربية،\nوتقدمك محفوظ وين ما كنت.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 14.5,
-              height: 1.8,
-              color: AnivioColour.muted,
+            const SizedBox(height: 7),
+            Text(
+              'أنمي ومانجا بترجمة عربية،\nوتقدمك محفوظ وين ما كنت.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 14.5,
+                height: 1.8,
+                color: AnivioColour.muted,
+              ),
             ),
-          ),
-          const SizedBox(height: 22),
+            const SizedBox(height: 22),
           ],
           AnimatedBuilder(
             animation: _enter,
@@ -472,8 +473,9 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     );
   }
 
-  /// Raw transparent Anivio logo (user-supplied), no JPG crop.
-  Widget _appIcon() => const AnivioLogo(size: 96);
+  /// Signup header: Mia's approved new identity, not the app icon
+  /// (he rejected the app icon here as unprofessional).
+  Widget _appIcon() => const MiaCharacter(size: 132);
 
   bool get _miaLoginVisible =>
       (_state == AccountScreenState.login && !_signupTab) ||
@@ -588,7 +590,10 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
   void _miaFollowCaret() {
     final text = _loginEmail.text;
     final sel = _loginEmail.selection.baseOffset;
-    final upto = text.substring(0, sel < 0 ? text.length : sel.clamp(0, text.length));
+    final upto = text.substring(
+      0,
+      sel < 0 ? text.length : sel.clamp(0, text.length),
+    );
     final painter = TextPainter(
       text: TextSpan(
         text: upto,
@@ -649,9 +654,8 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
   }
 
   Widget _miaLoginForm() {
-    final error = (_loginEmail.text.isNotEmpty
-            ? _errs['loginEmail']
-            : null) ??
+    final error =
+        (_loginEmail.text.isNotEmpty ? _errs['loginEmail'] : null) ??
         _errs['loginPw'] ??
         _errs['loginEmail'];
     return Listener(
@@ -687,9 +691,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
             eyeOn: _showLoginPw,
             onEye: () {
               setState(() => _showLoginPw = !_showLoginPw);
-              _miaSet(
-                _showLoginPw ? MiaLoginState.peek : MiaLoginState.cover,
-              );
+              _miaSet(_showLoginPw ? MiaLoginState.peek : MiaLoginState.cover);
               // Never force focus from the eye: it reopened the
               // keyboard for a frame when tapped unfocused (video
               // 2026-12-15). Focus stays exactly as it was.
@@ -764,10 +766,12 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Flexible(child: _miaLink('نسيت كلمة السر؟', () {
-                setState(() => _method = _RecoveryMethod.link);
-                _go(AccountScreenState.recoveryEmail);
-              })),
+              Flexible(
+                child: _miaLink('نسيت كلمة السر؟', () {
+                  setState(() => _method = _RecoveryMethod.link);
+                  _go(AccountScreenState.recoveryEmail);
+                }),
+              ),
               Flexible(child: _miaLink('إنشاء حساب', () => _switchTab(true))),
             ],
           ),
@@ -962,37 +966,37 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     return AnivioPressable(
       onTap: onTap,
       child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnivioIcon(
-              icon,
-              size: iconSize,
-              color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
-            ),
-            const SizedBox(width: gap),
-            // Vertical: the Arabic face's ink sits above its line box's centre, so
-            // the word read 1.75px high against the icon (measured under the
-            // previous face; re-check this offset on device with Thmanyah Sans).
-            // Measured on the renders:
-            // the reference has the word 1.7px above the icon's ink centre and
-            // ours had it 1.75px, so they matched the reference and still read
-            // high to him. He asked for the word to share the icon's centre
-            // line, so it is nudged down by that measured 1.75px: level with
-            // the icon, 1.75px below where the reference puts it.
-            Transform.translate(
-              offset: const Offset(0, 1.75),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w900,
-                  color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
-                ),
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          AnivioIcon(
+            icon,
+            size: iconSize,
+            color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
+          ),
+          const SizedBox(width: gap),
+          // Vertical: the Arabic face's ink sits above its line box's centre, so
+          // the word read 1.75px high against the icon (measured under the
+          // previous face; re-check this offset on device with Thmanyah Sans).
+          // Measured on the renders:
+          // the reference has the word 1.7px above the icon's ink centre and
+          // ours had it 1.75px, so they matched the reference and still read
+          // high to him. He asked for the word to share the icon's centre
+          // line, so it is nudged down by that measured 1.75px: level with
+          // the icon, 1.75px below where the reference puts it.
+          Transform.translate(
+            offset: const Offset(0, 1.75),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w900,
+                color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1192,7 +1196,6 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     );
   }
 
-
   Widget _termsCheck() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(2, 4, 2, 14),
@@ -1210,9 +1213,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
               decoration: BoxDecoration(
                 color: _terms ? _accent : _checkFill,
                 borderRadius: BorderRadius.circular(7),
-                border: Border.all(
-                  color: _terms ? _accent : _controlLine,
-                ),
+                border: Border.all(color: _terms ? _accent : _controlLine),
               ),
               child: _terms
                   ? const Center(

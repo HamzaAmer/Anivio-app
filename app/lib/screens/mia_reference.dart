@@ -18,7 +18,6 @@
 // on-device first) with an undo button. Opening/search need no
 // confirmation (decision §22.12).
 import 'dart:async';
-import 'dart:convert' show base64Decode;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart'
@@ -41,7 +40,7 @@ import '../data/mia_repository.dart';
 import '../data/models.dart' show Media;
 import '../data/my_list.dart';
 import '../design/anivio_icons.dart';
-import '../design/mia_artwork.dart' show miaArtworkBase64;
+import '../design/mia_character.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
@@ -116,9 +115,6 @@ Color get _panel2 => AnivioColour.panel2; // #17171C
 Color get _line => AnivioColour.line; // #232329
 const Color _warn = Color(0xFFF59E0B); // --warn
 const Color _dangerInk = Color(0xFFFDA4AF);
-
-/// Mia portrait bytes (icon 02), decoded once.
-final _miaPortraitBytes = base64Decode(miaArtworkBase64);
 
 TextStyle _ar(double size, FontWeight weight, Color color, {double? height}) =>
     TextStyle(
@@ -198,8 +194,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   MiaSettings _settings = const MiaSettings();
   late final Future<void> _settingsReady;
   final List<_PastConversation> _past = [];
-  late final MiaConversationStore _store =
-      MiaConversationStore(supabase);
+  late final MiaConversationStore _store = MiaConversationStore(supabase);
   String? _localConversationId;
 
   /// Preview empty-state context card: selected medium and the real
@@ -518,7 +513,11 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       messages: [
         for (final m in _messages)
           MiaStoredMessage(
-              text: m.text, mine: m.mine, error: m.error, reply: m.reply),
+            text: m.text,
+            mine: m.mine,
+            error: m.error,
+            reply: m.reply,
+          ),
       ],
       updatedAt: DateTime.now(),
       context: _context,
@@ -544,8 +543,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               _PastConversation(
                 messages: [
                   for (final m in c.messages)
-                    _Msg(m.text,
-                        mine: m.mine, error: m.error, reply: m.reply),
+                    _Msg(m.text, mine: m.mine, error: m.error, reply: m.reply),
                 ],
                 conversationId: c.id,
                 context: c.context,
@@ -977,53 +975,14 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     );
   }
 
-  /// Mia icon 02 «المربعة الناعمة» (user choice 2026-12-16),
-  /// overriding the old preview sparkle avatar everywhere Mia
-  /// appears on this screen: header 44, greeting 58, message 30.
-  /// Geometry from the icon-options component .v-square: radius
-  /// 29%, crop img width 140% at left -20% / top -14%, bg #1a0b10,
-  /// 1px rgba(245,243,244,.12) ring, shadow 0 10px 26px rgba(0,0,0,.5).
-  /// The floating FAB is separate: new_shell.dart MiaAssistantIcon
-  /// (design/mia_assistant_icon.dart, still a circular medallion).
+  /// Mia's approved new identity (anivio-mia-new-identity-preview):
+  /// soft black body, crimson edges, cream face, sakura antenna —
+  /// the same character in the header, greeting and every message.
+  /// While a reply streams she thinks; idle otherwise.
   Widget _miaCore(double size, {bool shadow = false}) {
-    final radius = BorderRadius.circular(size * 0.29);
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A0B10),
-        borderRadius: radius,
-        border: Border.all(
-          color: const Color(0xFFF5F3F4).withValues(alpha: 0.12),
-        ),
-        boxShadow: shadow
-            ? [
-                BoxShadow(
-                  color: const Color(0xFF000000).withValues(alpha: 0.5),
-                  blurRadius: 26,
-                  offset: const Offset(0, 10),
-                ),
-              ]
-            : null,
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: Stack(
-          clipBehavior: Clip.hardEdge,
-          children: [
-            Positioned(
-              left: -size * 0.20,
-              top: -size * 0.14,
-              width: size * 1.40,
-              child: Image.memory(
-                _miaPortraitBytes,
-                fit: BoxFit.fitWidth,
-                filterQuality: FilterQuality.medium,
-              ),
-            ),
-          ],
-        ),
-      ),
+    return MiaCharacter(
+      state: _busy ? MiaCharacterState.thinking : MiaCharacterState.idle,
+      size: size,
     );
   }
 

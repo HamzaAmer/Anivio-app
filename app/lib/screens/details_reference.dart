@@ -30,6 +30,7 @@ import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
+import '../design/sakura_refresh.dart';
 import 'continue_manga_card.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
@@ -116,10 +117,16 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   bool _notFound = false;
 
   _Units _unitsState = _Units.loading;
+  Future<List<Chapter>>? _chaptersPrefetch;
+  Future<EpisodeListing?>? _listingPrefetch;
   String? _synopsisAr;
   List<int> _episodes = const [];
   bool _episodesArabic = true;
   List<Chapter> _chapters = const [];
+
+  /// Unit number that appeared on the last sakura pull-to-refresh;
+  /// its row wears the «جديد» badge from the approved preview.
+  String? _freshUnit;
 
   _Sheet _sheet = _Sheet.none;
   String _commentUnit = '1';
@@ -231,12 +238,29 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       // loads — serial detail->synopsis was the ~1min wait.
       final title0 = widget.args?.title.trim() ?? '';
       if (title0.isNotEmpty) {
-        unawaited(_loadSynopsisAr(RichDetail(
-          title: title0,
-          cover: widget.args?.cover,
-          synonyms: widget.args?.altTitles ?? const [],
-          titleVariants: [title0, ...?widget.args?.altTitles],
-        )));
+        unawaited(
+          _loadSynopsisAr(
+            RichDetail(
+              title: title0,
+              cover: widget.args?.cover,
+              synonyms: widget.args?.altTitles ?? const [],
+              titleVariants: [title0, ...?widget.args?.altTitles],
+            ),
+          ),
+        );
+        // Prefetch chapters/episodes in parallel with the detail
+        // load too: waiting for richDetail first made the units tab
+        // spin seconds after the page already showed (strong
+        // internet, device 2026-12-17). Results land in the
+        // ArabicSource caches _loadUnits reads.
+        if (_manga) {
+          _chaptersPrefetch = _arabic.chapters(title0);
+        } else {
+          _listingPrefetch = _arabic.episodeListing(
+            title0,
+            altTitles: widget.args?.altTitles ?? const [],
+          );
+        }
       }
       final detail = await _source.richDetail(id);
       if (!mounted) return;
@@ -284,18 +308,21 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     setState(() => _unitsState = _Units.loading);
     try {
       if (_manga) {
-        final chapters = await _arabic.chapters(detail.title);
+        final chapters =
+            await (_chaptersPrefetch ?? _arabic.chapters(detail.title));
         if (!mounted) return;
         setState(() {
           _chapters = chapters;
           _unitsState = chapters.isEmpty ? _Units.unavailable : _Units.ready;
         });
       } else {
-        final listing = await _arabic.episodeListing(
-          detail.title,
-          altTitle: detail.altTitle,
-          altTitles: detail.titleVariants,
-        );
+        final listing =
+            await (_listingPrefetch ??
+                _arabic.episodeListing(
+                  detail.title,
+                  altTitle: detail.altTitle,
+                  altTitles: detail.titleVariants,
+                ));
         if (!mounted) return;
         // No source listing at all: aired episodes still show and
         // play through the raw+addon path; only a work with no aired
@@ -307,12 +334,73 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         setState(() {
           _episodes = numbers;
           _episodesArabic = listing?.arabic ?? false;
-          _unitsState =
-              numbers.isEmpty ? _Units.unavailable : _Units.ready;
+          _unitsState = numbers.isEmpty ? _Units.unavailable : _Units.ready;
         });
       }
     } catch (_) {
       if (mounted) setState(() => _unitsState = _Units.error);
+    }
+  }
+
+  /// Sakura pull-to-refresh on the chapters/episodes tab: ask again
+  /// past the in-app cache so a chapter/episode that just landed
+  /// shows without reopening the work. The old list stays on
+  /// failure; returns whether fresh data landed (drives the toast).
+  Future<bool> _refreshUnits() async {
+    final detail = _detail;
+    if (detail == null) return false;
+    try {
+      if (_manga) {
+        final before = _chapters.isEmpty
+            ? null
+            : _chapters
+                  .map((c) => num.tryParse(c.number) ?? 0)
+                  .reduce((a, b) => a > b ? a : b);
+        final chapters = await _arabic.chapters(
+          detail.title,
+          forceRefresh: true,
+        );
+        if (!mounted) return false;
+        if (chapters.isEmpty) return _chapters.isEmpty;
+        final newest = chapters.reduce(
+          (a, b) =>
+              (num.tryParse(a.number) ?? 0) >= (num.tryParse(b.number) ?? 0)
+              ? a
+              : b,
+        );
+        setState(() {
+          _chapters = chapters;
+          _unitsState = _Units.ready;
+          _freshUnit =
+              (before != null && (num.tryParse(newest.number) ?? 0) > before)
+              ? newest.number
+              : null;
+        });
+        return true;
+      }
+      final before = _episodes.isEmpty
+          ? null
+          : _episodes.reduce((a, b) => a > b ? a : b);
+      final listing = await _arabic.episodeListing(
+        detail.title,
+        altTitle: detail.altTitle,
+        altTitles: detail.titleVariants,
+        forceRefresh: true,
+      );
+      if (!mounted) return false;
+      if (listing == null || listing.numbers.isEmpty) {
+        return _episodes.isEmpty;
+      }
+      final newest = listing.numbers.reduce((a, b) => a > b ? a : b);
+      setState(() {
+        _episodes = listing.numbers;
+        _episodesArabic = listing.arabic;
+        _unitsState = _Units.ready;
+        _freshUnit = (before != null && newest > before) ? '$newest' : null;
+      });
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -406,69 +494,78 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 108),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _hero(),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (_loading) ...[
-                            const SizedBox(height: 16),
-                            const SkeletonBox(height: 144, radius: 22),
-                            const SizedBox(height: 13),
-                            const SkeletonBox(height: 76, radius: 22),
-                            const SizedBox(height: 13),
-                            const SkeletonBox(height: 54, radius: 17),
-                          ] else if (_notFound) ...[
-                            const SizedBox(height: 16),
-                            const StatePanel(
-                              icon: 'search-x',
-                              title: 'ما لقينا هذا العمل',
-                              body: 'المصدر ما عنده عمل بهذا الاسم بالضبط، فما بنعرض بيانات عمل ثاني مكانه.',
-                            ),
-                          ] else if (_failed) ...[
-                            const SizedBox(height: 16),
-                            StatePanel.error(onRetry: _load, offline: _offline),
-                          ] else ...[
-                            _card(),
-                            _ratingCard(),
-                            _actions(),
-                            // Finished anime: continue the story in the
-                            // source manga/manhwa. The card hides itself
-                            // when there is no source to continue from,
-                            // and never invents a chapter (verified
-                            // Mangainfo chapter, labelled estimate, or
-                            // the user's pick from real Arabic chapters).
-                            if (!_manga &&
-                                _entry?.status == 'completed' &&
-                                _mediaId != null) ...[
-                              const SizedBox(height: 14),
-                              ContinueMangaCard(
-                                anime: Media(
-                                  _title,
-                                  _detail?.cover ?? widget.args?.cover ?? '',
-                                  id: _mediaId,
-                                  episodes: _detail?.episodes,
-                                ),
-                                onOpenReader: widget.onOpenReader,
-                                onOpenDetails: widget.onOpenDetails,
+              child: SakuraRefresh(
+                // Approved on the chapters/episodes list only; other
+                // tabs keep their plain scroll.
+                enabled: _tab == 1 && !_loading && _detail != null,
+                onRefresh: _refreshUnits,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: 108),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _hero(),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_loading) ...[
+                              const SizedBox(height: 16),
+                              const SkeletonBox(height: 144, radius: 22),
+                              const SizedBox(height: 13),
+                              const SkeletonBox(height: 76, radius: 22),
+                              const SizedBox(height: 13),
+                              const SkeletonBox(height: 54, radius: 17),
+                            ] else if (_notFound) ...[
+                              const SizedBox(height: 16),
+                              const StatePanel(
+                                icon: 'search-x',
+                                title: 'ما لقينا هذا العمل',
+                                body: 'المصدر ما عنده عمل بهذا الاسم بالضبط، فما بنعرض بيانات عمل ثاني مكانه.',
                               ),
+                            ] else if (_failed) ...[
+                              const SizedBox(height: 16),
+                              StatePanel.error(
+                                onRetry: _load,
+                                offline: _offline,
+                              ),
+                            ] else ...[
+                              _card(),
+                              _ratingCard(),
+                              _actions(),
+                              // Finished anime: continue the story in the
+                              // source manga/manhwa. The card hides itself
+                              // when there is no source to continue from,
+                              // and never invents a chapter (verified
+                              // Mangainfo chapter, labelled estimate, or
+                              // the user's pick from real Arabic chapters).
+                              if (!_manga &&
+                                  _entry?.status == 'completed' &&
+                                  _mediaId != null) ...[
+                                const SizedBox(height: 14),
+                                ContinueMangaCard(
+                                  anime: Media(
+                                    _title,
+                                    _detail?.cover ?? widget.args?.cover ?? '',
+                                    id: _mediaId,
+                                    episodes: _detail?.episodes,
+                                  ),
+                                  onOpenReader: widget.onOpenReader,
+                                  onOpenDetails: widget.onOpenDetails,
+                                ),
+                              ],
+                              _tabsBar(),
+                              if (_tab == 0) _infoPanel(),
+                              if (_tab == 1) _epsPanel(),
+                              if (_tab == 2) _statsPanel(),
+                              if (_tab == 3) _charsPanel(),
                             ],
-                            _tabsBar(),
-                            if (_tab == 0) _infoPanel(),
-                            if (_tab == 1) _epsPanel(),
-                            if (_tab == 2) _statsPanel(),
-                            if (_tab == 3) _charsPanel(),
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1499,6 +1596,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     required String title,
     required String line,
     required bool seen,
+    bool isFresh = false,
     required VoidCallback? onTap,
     required VoidCallback onComment,
     VoidCallback? onToggleSeen,
@@ -1542,16 +1640,44 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s15,
-                        fontWeight: FontWeight.w900,
-                        color: AnivioColour.ink,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s15,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
+                            ),
+                          ),
+                        ),
+                        if (isFresh) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AnivioColour.accent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Text(
+                              'جديد',
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFFFFFFF),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -1590,6 +1716,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final last = d.episodes != null && n == d.episodes;
     return _unitRow(
       tile: '$n',
+      isFresh: _freshUnit == '$n',
       title: last ? 'الحلقة $n والأخيرة' : 'الحلقة $n',
       line: [
         if (d.duration != null) '${d.duration} دقيقة',
@@ -1628,6 +1755,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final seen = _readChapterNumbers().contains(n);
     return _unitRow(
       tile: c.number,
+      isFresh: _freshUnit == c.number,
       title: c.title.trim().isEmpty
           ? 'الفصل ${c.number}'
           : 'الفصل ${c.number} · ${c.title.trim()}',
