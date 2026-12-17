@@ -996,7 +996,8 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     );
   }
 
-  /// .social: Google on the white provider button, Apple on the panel one.
+  /// .social: Google on the white provider button; Apple stays visible
+  /// but disabled, labelled «قريباً», until its provider exists.
   Widget _social() {
     return Row(
       children: [
@@ -1052,8 +1053,8 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: AnivioPressable(
-            onTap: () => _socialSignIn('Apple'),
+          child: Opacity(
+            opacity: 0.45,
             child: Container(
               constraints: const BoxConstraints(minHeight: 52),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
@@ -1068,7 +1069,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                   AnivioIcon('apple', size: 19, color: AnivioColour.ink),
                   const SizedBox(width: 9),
                   Text(
-                    'Apple',
+                    'قريباً',
                     style: TextStyle(
                       fontFamily: AnivioType.arabicFace,
                       fontSize: 15,
@@ -2584,9 +2585,6 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
 
   Future<void> _socialSignIn(String provider) async {
     _socialProvider = provider;
-    // Apple uses the same Supabase OAuth route as Google; it works once
-    // the Apple provider is configured in Supabase (needs an Apple
-    // Developer account: Services ID + secret key).
     if (!_auth.configured) {
       _showToast(authErrorMessageAr(AuthErrorKind.notConfigured));
       return;
