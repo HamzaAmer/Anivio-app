@@ -132,6 +132,31 @@ class BackendClient {
     }
   }
 
+  /// Privacy aggregate analytics ping (once per install per day,
+  /// enforced by AnalyticsPing): platform + version only, no ids.
+  /// Returns true only when the backend confirms it was stored.
+  Future<bool> analyticsPing({
+    required String platform,
+    required String appVersion,
+    required bool firstSeen,
+  }) async {
+    if (!isConfigured) return false;
+    try {
+      final res = await _api.postJson(
+        _url('/analytics/ping'),
+        {
+          'platform': platform,
+          'app_version': appVersion,
+          'first_seen': firstSeen,
+        },
+        timeout: _backendTimeout,
+      );
+      return res is Map && res['stored'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Backend providers whose streams carry burned-in Arabic subtitles.
   /// Search results from them sort first, so title resolution (and the
   /// import matcher) meets the Arabic source before any English-subbed

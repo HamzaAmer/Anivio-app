@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:media_kit/media_kit.dart' show MediaKit;
 
+import 'data/analytics_ping.dart';
 import 'data/app_state.dart';
 import 'data/downloads/real_download_engine.dart';
 import 'data/mia_legacy_cleanup.dart';
@@ -44,6 +45,8 @@ Future<void> main() async {
   // Fire-and-forget and silent by design: [BackendClient.warmUp] never
   // throws and is never awaited here, so it cannot delay startup.
   unawaited(backendClient.warmUp());
+  // Aggregate-only user count (platform + version, once a day).
+  unawaited(AnalyticsPing.maybeSend(backendClient));
   unawaited(loadGenres());
   _restoreSession();
 }
