@@ -1,0 +1,441 @@
+// Profile, rebuilt from the design reference.
+//
+// Reference: docs/design/reference.html (main), <section data-screen="profile">,
+// rendered at 402x874. Tokens: app/lib/design/anivio_tokens.dart. Icons:
+// app/lib/design/anivio_icons.dart.
+//
+// The reference's phone carries `glass-off`, so the account card and the three
+// menus are the flat fallback: #141418 with a #26262e border at radius 22. The
+// three standing rules hold here: no colour gradients, no dark shadow behind a
+// surface (the reference's avatar ring glow and its outer shadows are gone), and
+// no crimson glow behind a button. The avatar keeps its crimson ring, which is a
+// border, not a shadow.
+//
+// The card opens the profile page and every menu row opens its screen: the
+// caller routes by name through [ReferenceProfileScreen.onOpenRoute]. There
+// are no toggles here: skip-intro, autoplay-next and data-saver live only in
+// Playback & Quality, and new-episode notifications only in Notification
+// Settings — duplicates on this screen were removed.
+//
+// Scope: the profile section only. It has no header in the reference, and the AI
+// button and the bottom navigation are shell chrome, so neither is built here;
+// the section keeps its own bottom padding.
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show Material, ThemeMode;
+
+import '../data/app_state.dart'
+    show authGateway, refreshAfterSignOut, themeModeN, userTick;
+import '../data/auth_gateway.dart';
+import '../data/downloads/real_download_engine.dart';
+import '../data/history_store.dart';
+import '../data/import/import_models.dart';
+import '../data/import/import_service.dart';
+import '../design/anivio_icons.dart';
+import '../design/anivio_palette.dart';
+import '../design/anivio_tokens.dart';
+import '../design/anivio_motion.dart';
+import 'real_data_widgets.dart';
+
+/// One row of a menu; values are filled from real state where shown.
+class _Row {
+  const _Row(this.label, {this.icon, this.value, this.route});
+  final String label;
+  final String? icon;
+  final String? value;
+
+  /// The shell route this row opens, for navigation rows.
+  final String? route;
+}
+
+/// Settings entries, same menu design. Delete account lives inside
+/// account settings (its own row there opens the delete flow), so it is
+/// not duplicated here.
+const List<_Row> _settingsRows = [
+  _Row('إعدادات الحساب', icon: 'user', route: 'accountsettings'),
+  _Row('الإشعارات', icon: 'bell', route: 'notifications'),
+  _Row('إعدادات الإشعارات', icon: 'bell-off', route: 'notificationsettings'),
+  _Row('اللغة', icon: 'captions', route: 'languagesettings'),
+  _Row('التشغيل والجودة', icon: 'monitor-play', route: 'playbackquality'),
+  _Row('إعدادات التنزيلات', icon: 'download', route: 'downloadssettings'),
+  _Row('التخزين', icon: 'layers', route: 'storagesettings'),
+  _Row('الإبلاغ عن خطأ', icon: 'triangle-alert', route: 'bugreport'),
+  _Row('حول أنيفيو', icon: 'info', route: 'about'),
+];
+
+Color get _surface => anivioTone(0xFF141418);
+Color get _surfaceBorder => anivioTone(0xFF26262E);
+Color get _rowRule => anivioTone(0x14FFFFFF);
+Color get _rowInk => anivioTone(0xFFE8E5EA);
+
+class ReferenceProfileScreen extends StatefulWidget {
+  const ReferenceProfileScreen({
+    super.key,
+    this.onOpenProfile,
+    this.onOpenSync,
+    this.onOpenLogin,
+    this.onOpenRoute,
+    this.auth,
+    this.importer,
+  });
+
+  /// The الحسابات والمزامنة row opens the sync screen.
+  final VoidCallback? onOpenSync;
+
+  /// Opens a shell route by name ('downloads', 'appearance',
+  /// 'accountsettings', …). Every navigation row reports through here;
+  /// the sync row prefers [onOpenSync] when the caller set it.
+  final ValueChanged<String>? onOpenRoute;
+
+  /// The reference's card opens the profile page; this screen reports the tap
+  /// and leaves the navigation to whoever mounts it. Signed out, the card
+  /// and the last row open sign-in instead ([onOpenLogin]).
+  final VoidCallback? onOpenProfile;
+
+  /// Opens the sign-in screen when signed out.
+  final VoidCallback? onOpenLogin;
+
+  /// The auth operations; null uses the app's real gateway. Tests inject a
+  /// fake so no network is touched.
+  final AuthGateway? auth;
+
+  /// Connected-account count for the sync row. Null uses the real
+  /// import service; tests inject a fake.
+  final SyncImporter? importer;
+
+  @override
+  State<ReferenceProfileScreen> createState() => _ReferenceProfileScreenState();
+}
+
+class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
+  void _openRow(_Row row) {
+    final route = row.route;
+    if (route == null) return;
+    if (route == 'sync' && widget.onOpenSync != null) {
+      widget.onOpenSync!();
+    } else {
+      widget.onOpenRoute?.call(route);
+    }
+  }
+
+  AuthGateway get _auth => widget.auth ?? authGateway;
+  bool get _signedIn => _auth.signedIn;
+
+  /// The account's display name once the server has told us; until then the
+  /// email's local part, never the reference's placeholder person.
+  String? _displayName;
+
+  /// How many import accounts are actually connected; null while the
+  /// secure store has not answered (the row then shows no value rather
+  /// than a guessed one).
+  int? _connectedAccounts;
+
+  late final SyncImporter _importer = widget.importer ?? ImportService();
+
+  List<_Row> get _accountRows => [
+    _Row(
+      'الحسابات والمزامنة',
+      icon: 'refresh-cw',
+      value: switch (_connectedAccounts) {
+        null => null,
+        0 => 'لا حسابات مرتبطة',
+        1 => 'حساب واحد مرتبط',
+        2 => 'حسابان مرتبطان',
+        final n => '$n حسابات مرتبطة',
+      },
+      route: 'sync',
+    ),
+    _Row(
+      'التنزيلات',
+      icon: 'download',
+      route: 'downloads',
+      value: switch (downloadEngine.completed.length) {
+        0 => 'لا تنزيلات',
+        1 => 'عنصر واحد',
+        2 => 'عنصران',
+        final n => '$n عناصر',
+      },
+    ),
+    _Row(
+      'المظهر',
+      icon: 'palette',
+      value: switch (themeModeN.value) {
+        ThemeMode.dark => 'مظلم',
+        ThemeMode.light => 'فاتح',
+        ThemeMode.system => 'تلقائي',
+      },
+      route: 'appearance',
+    ),
+  ];
+
+  Future<void> _loadConnected() async {
+    try {
+      var count = 0;
+      for (final provider in ImportProvider.values) {
+        if ((await _importer.connection(provider)).connected) count++;
+      }
+      if (mounted) setState(() => _connectedAccounts = count);
+    } catch (_) {
+      // Secure store unavailable: leave the value off instead of lying.
+    }
+  }
+
+  void _rebuild() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    historyStore.addListener(_rebuild);
+    downloadEngine.start();
+    downloadEngine.addListener(_rebuild);
+    themeModeN.addListener(_rebuild);
+    userTick.addListener(_loadName);
+    _loadName();
+    _loadConnected();
+  }
+
+  @override
+  void dispose() {
+    historyStore.removeListener(_rebuild);
+    downloadEngine.removeListener(_rebuild);
+    themeModeN.removeListener(_rebuild);
+    userTick.removeListener(_loadName);
+    super.dispose();
+  }
+
+  Future<void> _loadName() async {
+    if (!_signedIn) {
+      if (mounted && _displayName != null) {
+        setState(() => _displayName = null);
+      }
+      return;
+    }
+    // Cached name first (persisted with the session): correct on the
+    // first frame after a restart, no waiting on the network.
+    final cached = _auth.cachedDisplayName;
+    if (cached != null && cached != _displayName && mounted) {
+      setState(() => _displayName = cached);
+    }
+    try {
+      final user = await _auth.currentUser();
+      if (!mounted) return;
+      if (user?.displayName != null) {
+        setState(() => _displayName = user!.displayName);
+        return;
+      }
+    } catch (_) {}
+    // Username is only a fallback; its failure/slowness must never
+    // block or erase the display name above.
+    try {
+      final username = await _auth.username();
+      if (mounted && _displayName == null) {
+        setState(() => _displayName = username);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _logout() async {
+    await _auth.signOut();
+    refreshAfterSignOut();
+    if (mounted) setState(() => _displayName = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Rebuild when the session changes elsewhere (sign-in, restore, OAuth
+    // return) so the card and the logout row never lie about it.
+    return ValueListenableBuilder<int>(
+      valueListenable: userTick,
+      builder: (context, _, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Material(
+        color: AnivioColour.bg,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _accountCard(),
+              _menu(_accountRows, index: 0),
+              _menu(_settingsRows, index: 1),
+              _menu([
+                _Row(
+                  _signedIn ? 'تسجيل الخروج' : 'تسجيل الدخول',
+                  icon: 'log-out',
+                ),
+              ], index: 2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// .profile-card.acct-card: the avatar, the name, the meta line and the hint.
+  Widget _accountCard() {
+    return AnivioPressable(
+      onTap: _signedIn ? widget.onOpenProfile : widget.onOpenLogin,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.fromLTRB(18, 24, 18, 20),
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(AnivioShape.r_card),
+          border: Border.all(color: _surfaceBorder),
+        ),
+        child: Column(
+          children: [
+            Container(
+              width: 86,
+              height: 86,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: AnivioColour.accent, width: 2),
+              ),
+              child: ClipOval(
+                child: AvatarImage(
+                  index: historyStore.avatarIndex,
+                  url: historyStore.avatarUrl,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 14, bottom: 3),
+              child: Text(
+                _signedIn
+                    ? (_displayName ??
+                          (_auth.email?.split('@').first ?? 'حسابك'))
+                    : 'سجّل دخولك',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                  height: 1.2,
+                  color: AnivioColour.ink,
+                ),
+              ),
+            ),
+            Text(
+              _signedIn
+                  ? (_auth.email ?? 'مسجّل الدخول')
+                  : 'تقدمك ومكتبتك يتحفظوا في حسابك',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                height: 1.26,
+                color: AnivioColour.muted,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 11),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'الملف الشخصي',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.2,
+                      color: AnivioColour.accent2,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  AnivioIcon(
+                    'chevron-left',
+                    size: 15,
+                    color: AnivioColour.accent2,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// .menu: a rounded list of rows with a hairline between them.
+  Widget _menu(List<_Row> rows, {required int index}) {
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(AnivioShape.r_card),
+        border: Border.all(color: _surfaceBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (var i = 0; i < rows.length; i++)
+            AnivioPressable(
+              onTap: rows[i].route != null
+                  ? () => _openRow(rows[i])
+                  : index == 2
+                  ? (_signedIn ? _logout : widget.onOpenLogin)
+                  : null,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 58),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  border: i == rows.length - 1
+                      ? null
+                      : Border(bottom: BorderSide(color: _rowRule)),
+                ),
+                child: Row(
+                  children: [
+                    if (rows[i].icon != null) ...[
+                      AnivioIcon(
+                        rows[i].icon!,
+                        size: 21,
+                        color: AnivioColour.accent2,
+                      ),
+                      const SizedBox(width: 13),
+                    ],
+                    Expanded(
+                      child: Text(
+                        rows[i].label,
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: _rowInk,
+                        ),
+                      ),
+                    ),
+                    if (rows[i].value == null && rows[i].route != null)
+                      AnivioIcon(
+                        'chevron-left',
+                        size: 17,
+                        color: AnivioColour.faint,
+                      )
+                    else if (rows[i].value != null)
+                      Text(
+                        rows[i].value!,
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AnivioColour.muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

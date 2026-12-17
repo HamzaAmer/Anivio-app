@@ -1,0 +1,395 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+import 'package:media_kit/media_kit.dart' as mk;
+import 'package:media_kit_video/media_kit_video.dart';
+
+import 'stream_source.dart';
+import '../design/anivio_design_system.dart';
+
+/// What the app's player screen needs from a video engine. Lets tests swap in a fake.
+/// The real engine is media_kit (libmpv): HLS, audio and subtitle tracks, speed, gestures.
+class PlayerChrome {
+  const PlayerChrome(
+      {required this.title,
+      required this.onBack,
+      required this.onSettings,
+      this.subtitle = '',
+      this.minimal = false,
+      this.onFullscreen,
+      this.onRotate,
+      this.onNext,
+      this.nextLabel = '',
+      this.onEpisodes,
+      this.onLock,
+      this.onSpeed,
+      this.onSubtitles,
+      this.onQuality,
+      this.qualityLabel = '',
+      this.speedLabel = '',
+      this.subtitlesOn = false,
+      this.subtitlesLabel = '',
+      this.episodesLabel = '',
+      this.onSleep,
+      this.sleepActive = false,
+      this.sleepLabel = '',
+      this.onComments,
+      this.commentsLabel = ''});
+  final String title, subtitle, nextLabel;
+  final VoidCallback onBack, onSettings;
+  final VoidCallback? onNext, onFullscreen, onRotate;
+  final VoidCallback? onEpisodes, onLock, onSpeed, onSubtitles, onQuality, onSleep, onComments;
+  final String qualityLabel, speedLabel, subtitlesLabel, episodesLabel, sleepLabel, commentsLabel;
+  final bool subtitlesOn, sleepActive;
+
+  /// Portrait: the design keeps the small video almost bare — play, seek and
+  /// the episode info under it, no control bars.
+  final bool minimal;
+}
+
+abstract class PlayerBackend extends ChangeNotifier {
+  Future<void> open(PlayableStream s);
+  bool get ready;
+  bool get playing;
+  bool get buffering;
+  String? get error;
+  double get rate;
+  Duration get position;
+  Duration get duration;
+  bool get completed;
+  Future<void> play();
+  Future<void> pause();
+  Future<void> seekTo(Duration d);
+  Future<void> setRate(double r);
+  Future<void> setSubtitle(SubtitleTrack? t);
+
+  /// Subtitle control sheet values (preview): font size, background
+  /// opacity, position 0 bottom / 1 middle / 2 top. Default no-op.
+  void setSubtitleStyle({double size = 15, double bg = 0.62, int pos = 0}) {}
+
+  /// Playback volume 0..1 (vertical-drag gesture, right side).
+  /// Concrete with a no-op default so existing test doubles that
+  /// implement the older surface keep compiling.
+  double get volume => 1;
+  Future<void> setVolume(double v) async {}
+
+  /// How far the engine has buffered, for the scrub bar's buffered
+  /// track. Zero when the engine does not report it.
+  Duration get buffered => Duration.zero;
+  /// The video with the library's touch controls (gestures, seek bar) and our top/bottom bars.
+  Widget view(PlayerChrome chrome);
+
+  /// The bare video surface, no library controls: the new shell's player
+  /// draws the approved reference chrome itself over this. Subtitles
+  /// still render (they are part of the surface, not the controls).
+  Widget videoSurface({BoxFit fit = BoxFit.contain}) =>
+      const ColoredBox(color: AnivioColors.background);
+}
+
+/// Crimson buffering spinner in the Anivio identity. Widgets-only (no
+/// Material import): a rotating arc drawn with [CustomPaint].
+class CrimsonSpinner extends StatefulWidget {
+  const CrimsonSpinner({super.key, this.size = 44});
+  final double size;
+  @override
+  State<CrimsonSpinner> createState() => _CrimsonSpinnerState();
+}
+
+class _CrimsonSpinnerState extends State<CrimsonSpinner> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(duration: const Duration(milliseconds: 900), vsync: this)
+    ..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) => CustomPaint(
+          painter: _SpinnerPainter(_c.value * math.pi * 2),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpinnerPainter extends CustomPainter {
+  _SpinnerPainter(this.angle);
+  final double angle;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.shortestSide / 2;
+    final paint = Paint()
+      ..color = const Color(0x33FFFFFF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(Offset(r, r), r - 2, paint);
+    paint.color = AnivioColors.accent;
+    canvas.drawArc(Rect.fromCircle(center: Offset(r, r), radius: r - 2), angle, math.pi * 1.4, false, paint);
+  }
+
+  @override
+  bool shouldRepaint(_SpinnerPainter old) => old.angle != angle;
+}
+
+class MediaKitBackend extends PlayerBackend {
+  MediaKitBackend() {
+    _player = mk.Player();
+    _video = VideoController(_player);
+    _subs = [
+      _player.stream.playing.listen((v) {
+        _playing = v;
+        notifyListeners();
+      }),
+      _player.stream.buffering.listen((v) {
+        _buffering = v;
+        // A buffering spell that never ends is a stall, ready or not:
+        // without this the spinner could sit forever after playback
+        // had started. The error lets the screen fall back / retry.
+        if (v) {
+          _armStallTimer();
+        } else {
+          _stallTimer?.cancel();
+        }
+        notifyListeners();
+      }),
+      _player.stream.buffer.listen((b) {
+        if ((b - _buffered).abs() >= const Duration(seconds: 1)) {
+          _buffered = b;
+          notifyListeners();
+        }
+      }),
+      _player.stream.volume.listen((v) {
+        final next = (v / 100).clamp(0.0, 1.0);
+        if ((next - _volume).abs() > 0.001) {
+          _volume = next;
+          notifyListeners();
+        }
+      }),
+      _player.stream.error.listen((e) {
+        _error = e;
+        _stallTimer?.cancel();
+        notifyListeners();
+      }),
+      _player.stream.duration.listen((d) {
+        _duration = d;
+        _ready = d > Duration.zero;
+        if (_ready && !_buffering) _stallTimer?.cancel();
+        notifyListeners();
+      }),
+      _player.stream.position.listen((p) {
+        // 200ms steps: whole-second throttling made the scrub bar and
+        // time label visibly steppy; notifying per engine tick would
+        // rebuild the screen constantly.
+        if ((p - _position).abs() >= const Duration(milliseconds: 200) ||
+            p == Duration.zero) {
+          _position = p;
+          notifyListeners();
+        }
+      }),
+      _player.stream.completed.listen((c) {
+        if (c != _completed) {
+          _completed = c;
+          notifyListeners();
+        }
+      }),
+      _player.stream.rate.listen((r) {
+        _rate = r;
+        notifyListeners();
+      }),
+    ];
+  }
+  late final mk.Player _player;
+  late final VideoController _video;
+  late final List<dynamic> _subs;
+  bool _playing = false, _buffering = false, _ready = false, _completed = false;
+  Duration _position = Duration.zero, _duration = Duration.zero;
+  Duration _buffered = Duration.zero;
+  String? _error;
+  double _rate = 1;
+  double _volume = 1;
+
+  /// Stall watchdog: some failures never surface as an engine error —
+  /// e.g. a host that answers with an HTML page instead of video leaves
+  /// mpv buffering forever with no duration and no error. If nothing is
+  /// ready 25s after [open], report a stall so the screen can fall back
+  /// to the next variant instead of spinning forever.
+  Timer? _stallTimer;
+  static const _stallAfter = Duration(seconds: 25);
+
+  void _armStallTimer() {
+    _stallTimer?.cancel();
+    _stallTimer = Timer(_stallAfter, () {
+      if (_error == null && (!_ready || _buffering)) {
+        _error =
+            'playback stalled: no video within ${_stallAfter.inSeconds}s';
+        _buffering = false;
+        notifyListeners();
+      }
+    });
+  }
+
+  /// MediaFire answers direct download links with a 302 to a repair /
+  /// challenge page for non-browser clients. The backend returns no
+  /// headers for these links, so send a plain browser User-Agent here
+  /// (only for MediaFire hosts, and only when the stream carries no
+  /// User-Agent of its own) to give the direct link its best chance.
+  /// This cannot beat a host-side IP/challenge block — when the host
+  /// refuses, the screen's variant fallback tries the next stream.
+  static const _browserUa =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
+  /// Headers [open] sends for [s]: the source's own (MediaFire session
+  /// cookies are load-bearing — without them the player gets an HTML
+  /// page), plus a browser User-Agent for MediaFire hosts that carry
+  /// none. Static and public so tests can assert the forwarding.
+  static Map<String, String>? headersForStream(PlayableStream s) {
+    final headers = Map<String, String>.from(s.headers);
+    final host = Uri.tryParse(s.url)?.host ?? '';
+    if (host.contains('mediafire.com') &&
+        !headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+      headers['User-Agent'] = _browserUa;
+    }
+    return headers.isEmpty ? null : headers;
+  }
+
+  @override
+  void dispose() {
+    _stallTimer?.cancel();
+    for (final sub in _subs) {
+      try {
+        sub.cancel();
+      } catch (_) {}
+    }
+    try {
+      _player.dispose();
+    } catch (_) {}
+    super.dispose();
+  }
+
+  @override
+  Future<void> open(PlayableStream s) async {
+    _error = null;
+    _ready = false;
+    _completed = false;
+    _position = Duration.zero;
+    _duration = Duration.zero;
+    _buffering = true;
+    _buffered = Duration.zero;
+    _armStallTimer();
+    notifyListeners();
+    try {
+      // headers (Referer/Origin) are mandatory for gogo/zoro CDN links — omit them and the CDN 403s.
+      // Bounded: an open() that never returns must still resolve to
+      // the error state (with retry), never an endless spinner.
+      await _player
+          .open(mk.Media(s.url, httpHeaders: headersForStream(s)))
+          .timeout(_stallAfter);
+    } catch (e) {
+      _error = '$e';
+      _buffering = false;
+      _stallTimer?.cancel();
+      notifyListeners();
+    }
+  }
+
+  @override
+  bool get ready => _ready;
+  @override
+  bool get playing => _playing;
+  @override
+  bool get buffering => _buffering;
+  @override
+  String? get error => _error;
+  @override
+  double get rate => _rate;
+  @override
+  Duration get position => _position;
+  @override
+  Duration get duration => _duration;
+  @override
+  bool get completed => _completed;
+  @override
+  double get volume => _volume;
+  @override
+  Duration get buffered => _buffered;
+
+  @override
+  Future<void> play() => _player.play();
+  @override
+  Future<void> pause() => _player.pause();
+  @override
+  Future<void> seekTo(Duration d) => _player.seek(d);
+  @override
+  Future<void> setRate(double r) => _player.setRate(r);
+  @override
+  Future<void> setVolume(double v) async {
+    _volume = v.clamp(0.0, 1.0);
+    await _player.setVolume(_volume * 100);
+  }
+
+  @override
+  Future<void> setSubtitle(SubtitleTrack? t) async {
+    if (t == null) {
+      await _player.setSubtitleTrack(mk.SubtitleTrack.no());
+    } else {
+      await _player.setSubtitleTrack(mk.SubtitleTrack.data(await t.loadSrt(), title: t.label, language: t.lang));
+    }
+  }
+
+  @override
+  double _subSize = 15;
+  double _subBg = 0.62;
+  int _subPos = 0;
+
+  @override
+  void setSubtitleStyle({double size = 15, double bg = 0.62, int pos = 0}) {
+    _subSize = size;
+    _subBg = bg;
+    _subPos = pos;
+    notifyListeners();
+  }
+
+  Widget videoSurface({BoxFit fit = BoxFit.contain}) {
+    return Video(
+      controller: _video,
+      controls: NoVideoControls,
+      fit: fit,
+      fill: AnivioColors.background,
+      subtitleViewConfiguration: SubtitleViewConfiguration(
+        style: TextStyle(
+          height: 1.6,
+          fontSize: _subSize,
+          color: const Color(0xffffffff),
+          fontWeight: FontWeight.w800,
+          backgroundColor: Color.fromRGBO(0, 0, 0, _subBg),
+        ),
+        textAlign: TextAlign.center,
+        padding: EdgeInsets.fromLTRB(
+          14.0,
+          _subPos == 2 ? 60.0 : 0.0,
+          14.0,
+          _subPos == 0 ? 90.0 : (_subPos == 1 ? 220.0 : 14.0),
+        ),
+      ),
+    );
+  }
+
+  /// Dead-code removal: this used to build media_kit's
+  /// MaterialVideoControls with a second, unapproved control layout.
+  /// Nothing calls it — the screen draws the approved chrome over
+  /// [videoSurface] — so it now returns that same bare surface
+  /// instead of a competing set of controls.
+  @override
+  Widget view(PlayerChrome c) => videoSurface();
+
+}

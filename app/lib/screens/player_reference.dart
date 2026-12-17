@@ -1,0 +1,4987 @@
+// Player, real: the approved reference chrome over the real engine.
+//
+// Design: docs/anivio-full-redesign-preview.html player section — top row
+// (watch-with-friends, lock, back), centre transport (-10, play/pause,
+// +10), title block, floating skip-intro pill during the intro window,
+// scrub bar, and the bottom pill (time, Episodes, gear). The body card
+// under the video carries the episode heading and its real comments.
+//
+// Behaviour is the old player's, which already implemented the approved
+// rules: quality tiers exactly as served (one adaptive HLS = one
+// 'auto', never fake tiers, no provider/source names anywhere, silent
+// source switching), quality switch saves position and re-opens, an
+// engine failure silently tries the next variant, MP4/HLS before MKV
+// as the default, stall watchdog in the backend, resume positions,
+// watched marking, up-next countdown. Streams resolve through the
+// Arabic-only backend source (exact title/romaji match, honest
+// unavailable on its 404, headers forwarded to media_kit — MediaFire
+// session cookies are load-bearing). Soft Arabic VTT tracks attach to
+// the engine with an on/off chip; hardsub sources show no fake track.
+//
+// Prefs honoured: skip-intro (auto-skip when on, floating button when
+// off — both driven by the episode's real AniSkip OP interval via
+// its MAL id, never a guessed window: the button shows only while
+// the position is inside the opening and seeks to its real end, and
+// with no known interval there is no button and no auto-skip),
+// autoplay-next (countdown only when on), data-saver
+// (default tier capped at 480p).
+//
+// Gestures: single tap toggles chrome immediately (no double-tap
+// arena delay; a second tap on the same side within 300ms reverts
+// the toggle and seeks ±10 with a subtle hint), long-press 2x,
+// vertical drag left = brightness / right = volume, horizontal drag
+// = seek preview with bubble committed on release, pinch toggles
+// contain/cover. Error/unavailable states keep the top row, the
+// Episodes/gear pill and retry — never a bare black box.
+//
+// Approved player flow (2026-12-14): before playback the player area
+// shows «مشاهدة» / «تحميل». Download runs in place (progress, pause,
+// cancel) through the real download engine, then «تم التحميل» /
+// «مشاهدة الآن» plays the local file. Portrait playing is simple only
+// (rotate, seek bar, pause, ±10); landscape is the full pinned chrome
+// above. Rotation keeps the same backend/state, so position and pause
+// survive it. Error/unavailable keep the full chrome in both
+// orientations — it is the way out, never a bare black box.
+//
+// Watch-with-friends: the rooms tables do not exist yet (no 0007
+// migration), so the button opens an honest unavailable sheet — never
+// fake presence.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart'
+    show
+        InputDecoration,
+        LinearProgressIndicator,
+        Material,
+        CircularProgressIndicator,
+        Slider,
+        SliderTheme,
+        SliderThemeData,
+        RoundSliderThumbShape,
+        TextField,
+        TextInputAction;
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:screen_brightness/screen_brightness.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../data/app_state.dart';
+import '../data/downloads/download_engine.dart';
+import '../data/downloads/real_download_engine.dart';
+import '../data/history_store.dart';
+import '../data/progress_marking.dart';
+import '../data/prefs.dart';
+import '../data/skip_intro.dart';
+import '../data/repositories/comments_repository.dart';
+import '../data/repositories/rooms_repository.dart';
+import '../data/sources/arabic_first_stream_source.dart';
+import '../data/subtitle_addons/subtitle_addons.dart';
+import '../data/typed_models.dart';
+import '../design/anivio_design_system.dart';
+import '../design/anivio_icons.dart';
+import '../design/anivio_material.dart';
+import '../design/anivio_sheet.dart';
+import '../design/anivio_tokens.dart';
+import '../player/player_backend.dart';
+import '../player/player_chrome_widgets.dart';
+import '../player/stream_source.dart';
+import 'continue_manga_card.dart';
+import 'nav_args.dart';
+
+/// The variant playback starts on. Variants arrive Arabic-first,
+/// container-first, quality-descending from the source; the default is
+/// the first, except data-saver caps it at 480p (or the lowest tier
+/// served when nothing is at or under the cap). An MKV is never the
+/// default while a playable container exists.
+PlayableStream playerDefaultVariant(
+  List<PlayableStream> variants, {
+  required bool dataSaver,
+}) {
+  int tier(PlayableStream v) =>
+      int.tryParse(v.quality.replaceAll('p', '')) ?? 9999;
+  final playable = variants.where((v) => !v.isMkv).toList();
+  final pool = playable.isEmpty ? variants : playable;
+  if (!dataSaver) {
+    // Fast start: 720p/adaptive first. A 1080p MediaFire MP4 can
+    // take a minute to first frame on a phone connection (Frieren
+    // ep1 measured 32s for 64KB server-side) — 1080p stays one tap
+    // away in the quality sheet, it is not the opening variant.
+    for (final want in ['720p', 'auto', '480p']) {
+      for (final v in pool) {
+        if (v.qualityKey == want) return v;
+      }
+    }
+    return pool.first;
+  }
+  final capped = pool.where((v) => tier(v) <= 480).toList();
+  if (capped.isNotEmpty) return capped.first;
+  return pool.reduce((a, b) => tier(a) <= tier(b) ? a : b);
+}
+
+/// The variant a download uses: MP4 first (at/under the download
+/// quality setting when possible), then HLS — an HLS-only episode
+/// downloads its segments, it is not "unavailable" — then any other
+/// file, MKV last. Null only when there are no variants at all,
+/// which the caller distinguishes from "still preparing".
+PlayableStream? playerDownloadVariant(
+  List<PlayableStream> variants, {
+  required String wantQuality,
+}) {
+  int tier(PlayableStream v) =>
+      int.tryParse(v.quality.replaceAll('p', '')) ?? 9999;
+  final wantTier = int.tryParse(wantQuality.replaceAll('p', '')) ?? 720;
+  bool isHls(PlayableStream v) =>
+      v.isM3u8 ||
+      (Uri.tryParse(v.url)?.path ?? v.url).toLowerCase().endsWith('.m3u8');
+  final mp4 = variants.where((v) => v.isMp4).toList();
+  for (final v in mp4) {
+    if (v.qualityKey == wantQuality) return v;
+  }
+  final capped = mp4.where((v) => tier(v) <= wantTier).firstOrNull;
+  if (capped != null) return capped;
+  if (mp4.isNotEmpty) return mp4.first;
+  final hls = variants.where(isHls).toList();
+  for (final v in hls) {
+    if (v.qualityKey == wantQuality) return v;
+  }
+  final hlsCapped = hls.where((v) => tier(v) <= wantTier).firstOrNull;
+  if (hlsCapped != null) return hlsCapped;
+  if (hls.isNotEmpty) return hls.first;
+  final files = variants.where((v) => !v.isMkv).toList();
+  if (files.isNotEmpty) return files.first;
+  return variants.firstOrNull;
+}
+
+/// A softsub variant whose Arabic track could not be attached. Playing
+/// on without it would be raw video, which the Arabic-only rule
+/// forbids, so callers fail over to the next variant (or show the
+/// honest error with retry) instead of swallowing this.
+class _SubtitleLoadException implements Exception {
+  const _SubtitleLoadException();
+}
+
+enum _Sheet { gear, quality, speed, episodes, together, captions, tracking }
+
+enum _GestureKind { none, brightness, volume, seek }
+
+class ReferencePlayerScreen extends StatefulWidget {
+  const ReferencePlayerScreen({
+    super.key,
+    this.args,
+    this.onBack,
+    this.source,
+    this.backend,
+    this.comments,
+    this.roomsSource,
+    this.downloads,
+    this.onOpenReader,
+    this.onOpenDetails,
+    this.altTitle,
+    this.altTitles,
+    this.subtitleEngine,
+    this.skipIntroSource,
+  });
+
+  /// The episode being played. Null opens nothing real (no title to
+  /// resolve): the screen shows its unavailable state rather than a
+  /// sample episode.
+  final PlayerArgs? args;
+  final VoidCallback? onBack;
+
+  /// Test seams. Null uses the live backend source / media_kit engine /
+  /// Supabase comments / shared download engine.
+  final StreamSource? source;
+  final PlayerBackend? backend;
+  final CommentsSource? comments;
+  final RoomsSource? roomsSource;
+  final DownloadEngine? downloads;
+
+  /// Continue-in-manga navigation (new shell routes).
+  final OpenReader? onOpenReader;
+  final OpenDetails? onOpenDetails;
+
+  /// Romaji alt title for backend matching. Null reads the value the
+  /// details screen left in [playerAltTitle].
+  final String? altTitle;
+
+  /// Every AniList title variant for backend matching, merged with
+  /// [PlayerArgs.altTitles]. Null reads [playerAltTitles].
+  final List<String>? altTitles;
+
+  /// Test seam for the subtitle-addon fallback. Null uses the shared
+  /// engine (Settings → Player → إضافات الترجمة).
+  final SubtitleAddonEngine? subtitleEngine;
+
+  /// Test seam for AniSkip OP timestamps. Null uses the shared live
+  /// source (AniList MAL mapping + AniSkip, see skip_intro.dart).
+  final SkipIntroSource? skipIntroSource;
+
+  @override
+  State<ReferencePlayerScreen> createState() => _ReferencePlayerScreenState();
+}
+
+class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
+  late final PlayerBackend _b = widget.backend ?? _makeBackend();
+
+  static PlayerBackend _makeBackend() {
+    try {
+      return MediaKitBackend();
+    } catch (_) {
+      // Engine unavailable (e.g. media_kit not initialised in a test
+      // host): the screen shows its error state instead of crashing.
+      return _UnavailableBackend();
+    }
+  }
+
+  late final StreamSource _source =
+      widget.source ??
+      ArabicFirstStreamSource(
+        title: widget.args?.title ?? '',
+        altTitle: widget.altTitle ?? playerAltTitle.value,
+        altTitles: [
+          ...?widget.args?.altTitles,
+          ...?widget.altTitles,
+          if (widget.altTitles == null) ...playerAltTitles.value,
+        ],
+        backend: backendClient,
+      );
+  CommentsSource get _comments => widget.comments ?? commentsRepo;
+  RoomsSource get _rooms => widget.roomsSource ?? roomsRepo;
+  DownloadEngine get _downloads => widget.downloads ?? downloadEngine;
+
+  List<Episode> _eps = const [];
+  List<PlayableStream> _variants = const [];
+  int _i = 0;
+  String? _quality;
+  String? _provider;
+  bool _loading = true;
+
+  /// Approved pre-play flow: false until «مشاهدة» (or an episode switch
+  /// while already watching). Download phase is derived from the real
+  /// download engine, never faked locally.
+  bool _started = false;
+  bool _starting = false;
+  bool _failed = false;
+  bool _unavailable = false;
+  bool _switching = false;
+  bool _chrome = true;
+  bool _locked = false;
+  _Sheet? _sheet;
+  bool _subsOn = true;
+
+  /// Addon Arabic track resolved for the current episode, reused
+  /// across variant switches/CC toggles so addons are asked once.
+  SubtitleTrack? _addonTrack;
+  int? _addonTrackEpisode;
+  bool _addonTried = false;
+  // Subtitle control sheet (approved preview): size / background /
+  // position, applied live to the soft-sub track rendering.
+  double _subSize = 15;
+  double _subBg = 0.62;
+  int _subPos = 0; // 0 bottom, 1 middle, 2 top
+  int? _resumeBannerSecs;
+  bool _resumeBannerDismissed = false;
+  bool _finished = false;
+  String? _toast;
+  Timer? _toastTimer;
+  Timer? _chromeTimer;
+  Timer? _upNextTimer;
+  int _upNextFor = -1;
+  int _upNextIn = 0;
+  bool _upNextDismissed = false;
+
+  final Set<String> _triedUrls = {};
+  String? _openingUrl;
+  String? _errorHandledFor;
+  bool _autoFallbackBusy = false;
+
+  final Map<int, int> _resumeSecs = {};
+
+  /// Episodes already marked completed in this player session, so
+  /// the threshold check in [_changed] fires once per episode, not
+  /// on every position tick past 90%.
+  final Set<int> _markedCompleted = {};
+  Duration? _pendingResume;
+  int _lastSavedSecond = -1;
+  SharedPreferences? _prefs;
+  bool _introHandled = false;
+
+  /// The current episode's real OP interval (AniSkip), null while
+  /// unknown/unfetched — and null forever when AniSkip has none, in
+  /// which case no skip button shows and auto-skip never fires.
+  SkipInterval? _intro;
+  int? _introForEpisode;
+  bool _introFetchBusy = false;
+
+  double? _rateBeforeHold;
+
+  // Gestures / fit / hint.
+  bool _fitCover = false;
+  String? _gestureHint;
+  Timer? _hintTimer;
+  DateTime? _lastTapAt;
+  Offset? _lastTapPos;
+  bool _chromeBeforeTap = true;
+  _GestureKind _gestureKind = _GestureKind.none;
+  Offset _gestureStart = Offset.zero;
+  Size _gestureSize = Size.zero;
+  double _gestureStartValue = 0;
+  Duration _gestureStartPos = Duration.zero;
+  Duration? _swipeTarget;
+  double? _brightness;
+  bool _brightnessChanged = false;
+  double? _volumeLevel;
+
+  // Comments (episode-pinned, in the body card).
+  List<EpisodeComment>? _commentList;
+  bool _commentsFailed = false;
+  bool _posting = false;
+  final TextEditingController _commentDraft = TextEditingController();
+
+  /// Watch party (0007): the room this player is in, if any. The
+  /// host broadcasts play/pause/seek; members poll and follow.
+  Room? _partyRoom;
+  bool _partyBusy = false;
+  bool _partyNotReady = false;
+  Timer? _partyPoll;
+  bool _partySwitchingEpisode = false;
+  List<RoomMessage> _partyMessages = const [];
+  final TextEditingController _partyCode = TextEditingController();
+  final TextEditingController _partyDraft = TextEditingController();
+  bool get _partyHost =>
+      _partyRoom != null &&
+      _partyRoom!.hostId == _rooms.me &&
+      _partyRoom!.hostId.isNotEmpty;
+  int get _currentEpisode =>
+      _eps.isNotEmpty && _i < _eps.length ? _eps[_i].number : _startEpisode;
+
+  static const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  static const _kWatchedKey = 'player_watched_v1';
+  static const _kResumeKey = 'player_resume_v1';
+
+  String get _title => widget.args?.title ?? '';
+  int get _startEpisode => widget.args?.episode ?? 1;
+  int? get _mediaId => widget.args?.mediaId;
+  String get _animeKey => _mediaId != null ? '$_mediaId' : _title;
+  Episode? get _ep => _eps.isEmpty ? null : _eps[_i];
+  bool get _isLocal =>
+      widget.args?.localFile != null && _ep?.number == _startEpisode;
+
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    _b.addListener(_changed);
+    _downloads.addListener(_rebuild);
+    unawaited(_initBrightness());
+    _init();
+  }
+
+  Future<void> _initBrightness() async {
+    try {
+      _brightness = await ScreenBrightness.instance.application;
+    } catch (_) {
+      // No plugin (tests/web): the gesture still shows its hint and
+      // the set call below fails soft the same way.
+      _brightness ??= 0.5;
+    }
+  }
+
+  @override
+  void dispose() {
+    _saveResume();
+    _toastTimer?.cancel();
+    _chromeTimer?.cancel();
+    _upNextTimer?.cancel();
+    _hintTimer?.cancel();
+    if (_brightnessChanged) {
+      // Application brightness is ours alone; hand it back.
+      unawaited(
+        ScreenBrightness.instance.resetApplicationScreenBrightness().catchError(
+          (Object _) async {},
+        ),
+      );
+    }
+    _commentDraft.dispose();
+    _partyPoll?.cancel();
+    _partyCode.dispose();
+    _partyDraft.dispose();
+    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _b.removeListener(_changed);
+    _downloads.removeListener(_rebuild);
+    _b.dispose();
+    super.dispose();
+  }
+
+  void _rebuild() {
+    if (mounted) setState(() {});
+  }
+
+  // ------------------------------------------------------------ lifecycle
+
+  Future<void> _init() async {
+    setState(() {
+      _loading = true;
+      _failed = false;
+      _unavailable = false;
+      _finished = false;
+    });
+    if (_title.isEmpty) {
+      setState(() {
+        _loading = false;
+        _unavailable = true;
+      });
+      return;
+    }
+    try {
+      await _loadPersisted();
+      if (widget.args?.localFile != null) {
+        // Downloaded episode: play from disk first, fill the episode
+        // list from the backend in the background when it answers.
+        _eps = [Episode(id: 'local:$_startEpisode', number: _startEpisode)];
+        _i = 0;
+        await _loadEpisode(play: false);
+        unawaited(_fillEpisodesFromBackend());
+      } else {
+        _eps = await _source
+            .episodes('${_mediaId ?? ''}')
+            .timeout(const Duration(seconds: 60));
+        if (_eps.isEmpty) throw const NoArabicSourceException();
+        _i = _indexOfEpisode(_startEpisode);
+        await _loadEpisode(play: false);
+      }
+      _loadComments();
+    } on NoArabicSourceException {
+      if (mounted) {
+        setState(() {
+          _unavailable = true;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _loading = false;
+        });
+      }
+    } finally {
+      if (mounted && _loading) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _fillEpisodesFromBackend() async {
+    try {
+      final eps = await _source
+          .episodes('${_mediaId ?? ''}')
+          .timeout(const Duration(seconds: 60));
+      if (!mounted || eps.isEmpty) return;
+      setState(() {
+        _eps = eps;
+        _i = _indexOfEpisode(_startEpisode);
+      });
+    } catch (_) {
+      // Offline with a downloaded episode: the single-episode list is
+      // the honest state.
+    }
+  }
+
+  int _indexOfEpisode(int number) {
+    final at = _eps.indexWhere((e) => e.number == number);
+    if (at >= 0) return at;
+    return (number - 1).clamp(0, _eps.length - 1).toInt();
+  }
+
+  Future<void> _loadPersisted() async {
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      final raw = _prefs!.getString(_kResumeKey);
+      if (raw != null) {
+        final all = jsonDecode(raw) as Map<String, dynamic>;
+        final mine = all[_animeKey] as Map<String, dynamic>?;
+        if (mine != null) {
+          for (final e in mine.entries) {
+            final secs = (e.value as num?)?.toInt() ?? 0;
+            final epNum = int.tryParse(e.key) ?? 0;
+            if (secs > 5 && epNum > 0) _resumeSecs[epNum] = secs;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _saveResume() {
+    final p = _prefs;
+    if (p == null || _eps.isEmpty) return;
+    try {
+      final mine = Map<int, int>.from(_resumeSecs);
+      if (_b.position > Duration.zero &&
+          _b.duration > Duration.zero &&
+          _b.duration - _b.position > const Duration(seconds: 10) &&
+          !_markedCompleted.contains(_eps[_i].number)) {
+        mine[_eps[_i].number] = _b.position.inSeconds;
+      }
+      final all = <String, dynamic>{};
+      try {
+        final raw = p.getString(_kResumeKey);
+        if (raw != null) all.addAll(jsonDecode(raw) as Map<String, dynamic>);
+      } catch (_) {}
+      all[_animeKey] = {for (final e in mine.entries) '${e.key}': e.value};
+      p.setString(_kResumeKey, jsonEncode(all));
+    } catch (_) {}
+  }
+
+  // ------------------------------------------------------------- playback
+
+  PlayableStream? get _current {
+    if (_variants.isEmpty) return null;
+    if (_quality != null) {
+      final tier = _variants.where((v) => v.qualityKey == _quality).toList();
+      if (tier.isNotEmpty) {
+        for (final v in tier) {
+          if (_provider != null && v.provider == _provider) return v;
+        }
+        return tier.first;
+      }
+    }
+    return playerDefaultVariant(_variants, dataSaver: Prefs.dataSaver);
+  }
+
+  List<String> get _qualityKeys {
+    const order = ['auto', '1080p', '720p', '480p', '360p'];
+    int rank(String k) {
+      final i = order.indexOf(k);
+      return i < 0 ? order.length : i;
+    }
+
+    final keys = <String>[];
+    for (final v in _variants) {
+      if (!keys.contains(v.qualityKey)) keys.add(v.qualityKey);
+    }
+    keys.sort((a, b) => rank(a).compareTo(rank(b)));
+    return keys;
+  }
+
+  Future<void> _loadEpisode({bool play = true}) async {
+    _addonTried = false;
+    _addonTrack = null;
+    _addonTrackEpisode = null;
+    _triedUrls.clear();
+    _errorHandledFor = null;
+    _openingUrl = null;
+    _introHandled = false;
+    _intro = null;
+    _introForEpisode = null;
+    // Warm the AniList->MAL mapping while streams resolve; the
+    // AniSkip call itself waits for the real duration (cut match).
+    unawaited(
+      (widget.skipIntroSource ?? skipIntroSource).prefetch(_mediaId),
+    );
+    _upNextDismissed = false;
+    _resetUpNext();
+    if (_isLocal) {
+      _variants = [
+        PlayableStream(
+          url: widget.args!.localFile!,
+          audio: AudioKind.sub,
+          quality: widget.args!.localQuality ?? '',
+          hardsub: true,
+        ),
+      ];
+    } else {
+      _variants = await _source
+          .streams(_eps[_i])
+          .timeout(const Duration(seconds: 60));
+      if (_variants.isEmpty) throw const NoArabicSourceException();
+    }
+    final start = playerDefaultVariant(_variants, dataSaver: Prefs.dataSaver);
+    _quality = start.qualityKey;
+    _provider = start.provider.isEmpty ? null : start.provider;
+    if (!play) return; // Pre-play choice: resolved, not opened.
+    _started = true;
+    _recordOpen();
+    await _playWithSubtitleFallback(start);
+  }
+
+  void _recordOpen() {
+    final ep = _ep;
+    if (ep == null) return;
+    try {
+      // Started only: moves the resume pointer/library status.
+      // Opening (or half-watching) an episode never marks it — or
+      // any following episode — as watched. Marking happens in
+      // _markCompleted at the completion threshold.
+      recordProgress(
+        Media(_title, widget.args?.cover ?? '', id: _mediaId),
+        manga: false,
+        position: '${ep.number}',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _play(PlayableStream s) async {
+    // Raw video never opens before Arabic addon subtitles are in
+    // hand: no Arabic track resolved = honest failure, no raw frames.
+    if (_subsOn &&
+        !s.hardsub &&
+        !s.subtitles.any((t) => t.lang == 'ar')) {
+      final addon = await _addonArabicTrack();
+      if (addon == null) throw const _SubtitleLoadException();
+    }
+    _triedUrls.add(s.url);
+    _openingUrl = s.url;
+    _errorHandledFor = null;
+    await _b.open(s);
+    await _applySub(s);
+    final resume = _resumeSecs.remove(_eps[_i].number);
+    if (resume != null && resume > 30 && !_resumeBannerDismissed) {
+      _resumeBannerSecs = resume;
+    }
+    if (resume != null && resume > 5) {
+      _pendingResume = Duration(seconds: resume);
+      if (_b.ready && _b.duration > Duration.zero) {
+        final target = _pendingResume!;
+        _pendingResume = null;
+        try {
+          await _b.seekTo(target);
+        } catch (_) {}
+      }
+    }
+    _armChromeTimer();
+  }
+
+  /// Attach [s]'s Arabic subtitles. Hardsub needs nothing; a softsub
+  /// variant must end up with its Arabic track loaded or this throws
+  /// [_SubtitleLoadException] — the old catch-all here is what let a
+  /// softsub episode play with no subtitles at all. The one exception
+  /// is the user toggling captions off themselves. A non-Arabic track
+  /// is never attached as a substitute.
+  Future<void> _applySub(PlayableStream s) async {
+    if (s.hardsub || !_subsOn) {
+      try {
+        await _b.setSubtitle(null);
+      } catch (_) {}
+      return;
+    }
+    SubtitleTrack? track;
+    for (final t in s.subtitles) {
+      if (t.lang == 'ar') track = t;
+    }
+    if (track != null) {
+      try {
+        await _b.setSubtitle(track);
+        return;
+      } catch (_) {
+        // The variant's own Arabic track failed to load; the user's
+        // subtitle addons get their chance before this variant is
+        // given up on. The CC button and its sheet are unchanged —
+        // only where the Arabic track comes from differs.
+      }
+    }
+    final addon = await _addonArabicTrack();
+    if (addon != null) {
+      try {
+        await _b.setSubtitle(addon);
+        return;
+      } catch (_) {}
+    }
+    throw const _SubtitleLoadException();
+  }
+
+  /// Arabic subtitles from the user's installed addons for the
+  /// current episode, or null when no addon can provide them
+  /// (none installed/enabled, no id form they accept, no Arabic
+  /// file, auto-translate off or unavailable). English files are
+  /// only ever auto-translate input, never attached as-is; a null
+  /// here keeps the honest failure instead of raw video.
+  Future<SubtitleTrack?> _addonArabicTrack() async {
+    final episode = _currentEpisode;
+    if (_addonTried && _addonTrackEpisode == episode) return _addonTrack;
+    _addonTried = true;
+    _addonTrackEpisode = episode;
+    _addonTrack = null;
+    final engine = widget.subtitleEngine ?? subtitleAddonEngine;
+    try {
+      final installed = await engine.installed();
+      if (!installed.any((a) => a.enabled)) return null;
+      String? imdbId;
+      int? kitsuId;
+      int? malId;
+      final mediaId = _mediaId;
+      if (mediaId != null && backendClient.isConfigured) {
+        try {
+          final ids = await backendClient
+              .subtitleIds(mediaId)
+              .timeout(const Duration(seconds: 15));
+          imdbId = ids['imdb_id'] as String?;
+          kitsuId = (ids['kitsu_id'] as num?)?.toInt();
+          malId = (ids['mal_id'] as num?)?.toInt();
+        } catch (_) {
+          // Mapping unavailable: addons that accept an AniList id
+          // can still answer; the rest are skipped honestly.
+        }
+      }
+      final autoTranslate = await engine.store.autoTranslateEnabled();
+      _addonTrack = await engine
+          .arabicTrackFor(
+            SubtitleQuery.episode(
+              episode: episode,
+              imdbId: imdbId,
+              kitsuId: kitsuId,
+              malId: malId,
+              anilistId: mediaId,
+            ),
+            autoTranslate: autoTranslate,
+          )
+          .timeout(const Duration(seconds: 45), onTimeout: () => null);
+    } catch (_) {
+      _addonTrack = null;
+    }
+    return _addonTrack;
+  }
+
+  /// Play [start], failing over silently to the next Arabic variant
+  /// when a softsub track cannot be loaded. Only when no variant can
+  /// show Arabic subtitles does this throw, and the screen shows its
+  /// honest error with retry rather than raw video.
+  Future<void> _playWithSubtitleFallback(PlayableStream start) async {
+    final order = [
+      start,
+      for (final v in _variants)
+        if (v.url != start.url) v,
+    ];
+    for (final v in order) {
+      _quality = v.qualityKey;
+      _provider = v.provider.isEmpty ? null : v.provider;
+      try {
+        await _play(v);
+        return;
+      } on _SubtitleLoadException {
+        try {
+          await _b.pause();
+        } catch (_) {}
+        continue;
+      }
+    }
+    throw const _SubtitleLoadException();
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    if (_pendingResume != null && _b.ready && _b.duration > Duration.zero) {
+      final target = _pendingResume!;
+      _pendingResume = null;
+      _b.seekTo(target);
+    }
+    // Real OP timestamps: fetch once the duration is known, then
+    // auto-skip (toggle on, default off) only from inside the
+    // actual opening — a cold open before it plays untouched.
+    _maybeFetchIntro();
+    _maybeAutoSkipIntro();
+    if (_b.playing &&
+        _b.position > Duration.zero &&
+        _b.position.inSeconds - _lastSavedSecond >= 15) {
+      _lastSavedSecond = _b.position.inSeconds;
+      _saveResume();
+    }
+    // Engine failure on a fresh variant: silently try the next one.
+    if (_b.error != null &&
+        !_switching &&
+        !_autoFallbackBusy &&
+        _variants.isNotEmpty &&
+        _errorHandledFor != _openingUrl) {
+      _errorHandledFor = _openingUrl;
+      _tryNextVariant();
+    }
+    // Completion threshold: reaching 90% (credits) marks exactly
+    // this episode watched, even if the user exits before the
+    // engine's own completed event. Below it — half an episode —
+    // nothing is marked.
+    if (_eps.isNotEmpty &&
+        episodeReachedCompletion(position: _b.position, duration: _b.duration)) {
+      _markCompleted(_i);
+    }
+    if (_b.completed) {
+      _onCompleted();
+    } else if (_upNextTimer != null) {
+      _resetUpNext();
+    }
+    setState(() {});
+  }
+
+  void _maybeFetchIntro() {
+    if (_introFetchBusy || _introForEpisode == _currentEpisode) return;
+    if (!_started || !_b.ready || _b.duration <= Duration.zero) return;
+    final episode = _currentEpisode;
+    _introFetchBusy = true;
+    (widget.skipIntroSource ?? skipIntroSource)
+        .introFor(
+          anilistId: _mediaId,
+          episode: episode,
+          episodeLength: _b.duration,
+        )
+        .then((interval) {
+          _introFetchBusy = false;
+          if (!mounted || episode != _currentEpisode) return;
+          setState(() {
+            _intro = interval;
+            _introForEpisode = episode;
+          });
+          _maybeAutoSkipIntro();
+        })
+        .catchError((Object _) {
+          // The source already fails honest-null; this only guards a
+          // throwing seam so _changed cannot loop network calls.
+          _introFetchBusy = false;
+          _introForEpisode = episode;
+        });
+  }
+
+  void _maybeAutoSkipIntro() {
+    final intro = _intro;
+    if (intro == null ||
+        _introHandled ||
+        !Prefs.skipIntro ||
+        _pendingResume != null ||
+        !intro.contains(_b.position)) {
+      return;
+    }
+    _introHandled = true;
+    _b.seekTo(intro.end);
+    _partyBroadcastSoon();
+  }
+
+  void _onCompleted() {
+    if (_eps.isEmpty) return;
+    _markCompleted(_i);
+    if (_i < _eps.length - 1) {
+      if (!_upNextDismissed && _upNextFor != _i) {
+        _upNextFor = _i;
+        if (Prefs.autoplayNext) {
+          _upNextIn = 5;
+          _upNextTimer?.cancel();
+          _upNextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+            if (!mounted) return;
+            if (_upNextIn <= 1) {
+              _go(_i + 1);
+            } else {
+              setState(() => _upNextIn--);
+            }
+          });
+        }
+      }
+    } else if (!_finished) {
+      _finished = true;
+    }
+    // Auto-delete a downloaded episode after watching it to the end.
+    if (_downloads.settings.autoDelete) {
+      _downloads.deleteCompletedFor(
+        DownloadKind.episode,
+        _title,
+        _eps[_i].number,
+      );
+    }
+  }
+
+  /// Marks exactly the episode at [index] watched. Called only at
+  /// the completion threshold (90%) or on engine completion — never
+  /// on open. The resume pointer then advances to the next episode
+  /// as a *started* pointer only, so Continue offers it without
+  /// marking it (or anything after it) watched. The old code
+  /// recorded the next episode as progress, which marked it watched
+  /// too.
+  void _markCompleted(int index) {
+    if (index < 0 || index >= _eps.length) return;
+    final episode = _eps[index].number;
+    if (!_markedCompleted.add(episode)) return;
+    _resumeSecs.remove(episode);
+    final media = Media(_title, widget.args?.cover ?? '', id: _mediaId);
+    try {
+      if (index == _eps.length - 1) {
+        markAnimeCompleted(media, lastEpisodeNumber: episode);
+      } else {
+        recordProgress(
+          media,
+          manga: false,
+          position: '$episode',
+          completed: true,
+        );
+        // Resume pointer only — not a watched mark for the next ep.
+        recordProgress(
+          media,
+          manga: false,
+          position: '${_eps[index + 1].number}',
+        );
+      }
+    } catch (_) {}
+    // Player-owned watched set (shared with the old player).
+    try {
+      final p = _prefs;
+      if (p != null) {
+        final all = <String, dynamic>{};
+        final raw = p.getString(_kWatchedKey);
+        if (raw != null) all.addAll(jsonDecode(raw) as Map<String, dynamic>);
+        final mine = <int>{
+          for (final n in (all[_animeKey] as List? ?? const []))
+            (n as num).toInt(),
+          _eps[index].number,
+        };
+        all[_animeKey] = mine.toList()..sort();
+        p.setString(_kWatchedKey, jsonEncode(all));
+      }
+    } catch (_) {}
+  }
+
+  bool _isWatched(int episodeNumber) {
+    final id = _mediaId;
+    // An explicit eye-unmark in Details wins over both sets.
+    if (id != null && historyStore.isUnwatched(id, episodeNumber)) {
+      return false;
+    }
+    if (id != null && historyStore.isWatched(id, episodeNumber)) return true;
+    try {
+      final raw = _prefs?.getString(_kWatchedKey);
+      if (raw == null) return false;
+      final all = jsonDecode(raw) as Map<String, dynamic>;
+      return (all[_animeKey] as List? ?? const []).contains(episodeNumber);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _go(int i) async {
+    if (i < 0 || i >= _eps.length || i == _i) return;
+    _saveResume();
+    _pendingResume = null;
+    setState(() {
+      _i = i;
+      _finished = false;
+      _sheet = null;
+      _loading = true;
+      _failed = false;
+      _unavailable = false;
+      _commentList = null;
+    });
+    try {
+      await _loadEpisode();
+      _loadComments();
+    } on NoArabicSourceException {
+      if (mounted) setState(() => _unavailable = true);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+      _partyBroadcastSoon();
+    }
+  }
+
+  Future<void> _switchQuality(String qualityKey) async {
+    if (_switching) return;
+    PlayableStream? target;
+    for (final v in _variants) {
+      if (v.qualityKey == qualityKey && !v.isMkv) {
+        target = v;
+        break;
+      }
+    }
+    target ??= _variants.where((v) => v.qualityKey == qualityKey).firstOrNull;
+    if (target == null || target == _current) {
+      setState(() => _quality = qualityKey);
+      return;
+    }
+    final next = target;
+    final previous = _current;
+    final wasPlaying = _b.playing;
+    final pos = _b.position;
+    setState(() {
+      _switching = true;
+      _quality = next.qualityKey;
+      _provider = next.provider.isEmpty ? null : next.provider;
+    });
+    _triedUrls.add(next.url);
+    _openingUrl = next.url;
+    _errorHandledFor = null;
+    try {
+      await _b.open(next);
+      await _applySub(next);
+      if (pos > Duration.zero) await _b.seekTo(pos);
+      if (wasPlaying) await _b.play();
+      if (mounted) setState(() => _failed = false);
+    } catch (_) {
+      if (previous != null) {
+        if (mounted) {
+          setState(() {
+            _quality = previous.qualityKey;
+            _provider = previous.provider.isEmpty ? null : previous.provider;
+          });
+        }
+        _triedUrls.add(previous.url);
+        _openingUrl = previous.url;
+        _errorHandledFor = null;
+        try {
+          await _b.open(previous);
+          await _applySub(previous);
+          if (pos > Duration.zero) await _b.seekTo(pos);
+          if (wasPlaying) await _b.play();
+        } catch (_) {}
+      }
+      _showToast('تعذّر تبديل الجودة');
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
+  }
+
+  Future<bool> _tryNextVariant() async {
+    if (_autoFallbackBusy) return false;
+    _autoFallbackBusy = true;
+    try {
+      while (true) {
+        PlayableStream? next;
+        for (final v in _variants) {
+          if (!_triedUrls.contains(v.url)) {
+            next = v;
+            break;
+          }
+        }
+        if (next == null) {
+          if (mounted) setState(() => _failed = true);
+          return false;
+        }
+        final candidate = next;
+        final pos = _b.position;
+        try {
+          setState(() {
+            _quality = candidate.qualityKey;
+            _provider = candidate.provider.isEmpty ? null : candidate.provider;
+          });
+          _triedUrls.add(candidate.url);
+          _openingUrl = candidate.url;
+          _errorHandledFor = null;
+          await _b.open(candidate);
+          await _applySub(candidate);
+          if (pos > const Duration(seconds: 5)) {
+            _pendingResume = pos;
+          }
+          if (mounted) setState(() => _failed = false);
+          return true;
+        } on _SubtitleLoadException {
+          // Raw playback is not an option: pause and try the next
+          // Arabic variant instead of giving up or playing bare.
+          try {
+            await _b.pause();
+          } catch (_) {}
+          continue;
+        } catch (_) {
+          if (mounted) setState(() => _failed = true);
+          return false;
+        }
+      }
+    } finally {
+      _autoFallbackBusy = false;
+    }
+  }
+
+  Future<void> _retry() async {
+    setState(() {
+      _failed = false;
+      _unavailable = false;
+      _loading = true;
+      _chrome = true;
+    });
+    try {
+      if (_variants.isNotEmpty &&
+          _variants.any((v) => !_triedUrls.contains(v.url))) {
+        if (await _tryNextVariant()) return;
+      }
+      if (_variants.isEmpty) {
+        await _init();
+        return;
+      }
+      _triedUrls.clear();
+      final s = _current!;
+      _started = true;
+      await _play(s);
+    } on NoArabicSourceException {
+      if (mounted) setState(() => _unavailable = true);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  PlayableStream? get _lowerQuality {
+    final cur = _current;
+    if (cur == null || cur.isAdaptive) return null;
+    const order = ['1080p', '720p', '480p', '360p'];
+    final i = order.indexOf(cur.qualityKey);
+    if (i < 0) return null;
+    for (var k = i + 1; k < order.length; k++) {
+      for (final v in _variants) {
+        if (v.qualityKey == order[k]) return v;
+      }
+    }
+    return null;
+  }
+
+  void _resetUpNext() {
+    _upNextTimer?.cancel();
+    _upNextTimer = null;
+    _upNextFor = -1;
+    _upNextIn = 0;
+  }
+
+  void _dismissUpNext() {
+    _upNextTimer?.cancel();
+    _upNextTimer = null;
+    _upNextDismissed = true;
+    setState(() {});
+  }
+
+  // -------------------------------------------------------------- comments
+
+  Future<void> _loadComments() async {
+    final id = _mediaId;
+    final ep = _ep;
+    if (id == null || ep == null) return;
+    final forEpisode = ep.number;
+    try {
+      final list = await _comments.list(id, 'episode', '$forEpisode');
+      if (mounted && _ep?.number == forEpisode) {
+        setState(() {
+          _commentList = list;
+          _commentsFailed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && _ep?.number == forEpisode) {
+        setState(() => _commentsFailed = true);
+      }
+    }
+  }
+
+  Future<void> _postComment() async {
+    final id = _mediaId;
+    final ep = _ep;
+    final body = _commentDraft.text.trim();
+    if (id == null || ep == null || body.isEmpty || _posting) return;
+    setState(() => _posting = true);
+    try {
+      await _comments.post(id, 'episode', '${ep.number}', body);
+      _commentDraft.clear();
+      await _loadComments();
+    } catch (_) {
+      _showToast('تعذّر نشر التعليق');
+    } finally {
+      if (mounted) setState(() => _posting = false);
+    }
+  }
+
+  // ------------------------------------------------- pre-play / download
+
+  /// The in-flight download for this episode, from the real engine.
+  DownloadItem? get _dlItem {
+    final ep = _ep;
+    if (ep == null) return null;
+    for (final item in [..._downloads.active, ..._downloads.queued]) {
+      if (item.kind == DownloadKind.episode &&
+          item.title == _title &&
+          item.unit == ep.number) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  DownloadItem? get _dlDone {
+    final ep = _ep;
+    if (ep == null) return null;
+    return _downloads.completedFor(DownloadKind.episode, _title, ep.number);
+  }
+
+  bool get _downloaded => _isLocal || _dlDone != null;
+
+  /// «مشاهدة» / «مشاهدة الآن»: a completed download plays from disk;
+  /// otherwise the resolved Arabic variant opens (headers forwarded by
+  /// the backend, tiers only, no provider names).
+  Future<void> _watch() async {
+    if (_starting || _variants.isEmpty) return;
+    _starting = true;
+    setState(() {
+      _started = true;
+      _chrome = true;
+      _failed = false;
+    });
+    _recordOpen();
+    try {
+      final done = _dlDone;
+      if (!_isLocal && done?.filePath != null) {
+        await _play(
+          PlayableStream(
+            url: done!.filePath!,
+            audio: AudioKind.sub,
+            quality: done.quality ?? '',
+            hardsub: true,
+          ),
+        );
+      } else {
+        // Same Arabic-evidence failover as episode load: a softsub
+        // track that cannot load falls to the next Arabic variant,
+        // never raw video.
+        await _playWithSubtitleFallback(_current!);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      _starting = false;
+    }
+  }
+
+  /// Rotate toggle. Locking the target orientation is what actually
+  /// rotates the device; the same State/backend keep playing, so
+  /// position, pause state, quality and sheets survive rotation.
+  void _rotate({required bool toLandscape}) {
+    SystemChrome.setPreferredOrientations(
+      toLandscape
+          ? const [
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ]
+          : const [DeviceOrientation.portraitUp],
+    );
+    setState(() => _chrome = true);
+    _armChromeTimer();
+  }
+
+  void _toggleDownloadPause() {
+    final item = _dlItem;
+    if (item == null) return;
+    if (item.paused || item.failed) {
+      _downloads.resume(item.id);
+    } else {
+      _downloads.pause(item.id);
+    }
+  }
+
+  void _cancelDownload() {
+    final item = _dlItem;
+    if (item == null) return;
+    if (_downloads.queued.any((q) => q.id == item.id)) {
+      _downloads.removeFromQueue(item.id);
+    } else {
+      _downloads.cancel(item.id);
+    }
+    _showToast('أُلغي التحميل');
+  }
+
+  Future<void> _downloadCurrent() async {
+    final ep = _ep;
+    if (ep == null) return;
+    if (_dlDone != null) return; // «تم التحميل» is already on screen.
+    // Already on its way: the in-place progress is the state; resume a
+    // paused/failed one instead of enqueueing a duplicate.
+    final existing = _dlItem;
+    if (existing != null) {
+      if (existing.failed || existing.paused) _downloads.resume(existing.id);
+      return;
+    }
+    // Root cause of the episode-10 toast: this used to reject every
+    // HLS variant ("a playlist is not a file"), so an HLS-only
+    // episode read "download unavailable" while the player was
+    // still preparing it. HLS now downloads its segments; and while
+    // variants are still resolving the honest line is "preparing",
+    // not "unavailable".
+    if (_variants.isEmpty) {
+      _showToast(
+        _failed || _unavailable
+            ? 'لا مصدر متاح لتنزيل هذه الحلقة بعد — جرّب إعادة التشغيل أولًا'
+            : 'لسه نجهّز الحلقة — حاول التنزيل بعد لحظات',
+      );
+      return;
+    }
+    final pick = playerDownloadVariant(
+      _variants,
+      wantQuality: _downloads.settings.quality,
+    );
+    if (pick == null) {
+      _showToast('لا مصدر متاح لتنزيل هذه الحلقة بعد');
+      return;
+    }
+    try {
+      await _downloads.enqueueEpisode(
+        mediaId: _mediaId,
+        title: _title,
+        poster: widget.args?.cover ?? '',
+        episode: ep.number,
+        url: pick.url,
+        // Headers forwarded as-is: session cookies are load-bearing
+        // for the file, the playlist and every segment.
+        headers: pick.headers,
+        quality: pick.qualityKey == 'auto' ? null : pick.qualityKey,
+      );
+      // No toast: progress now runs in place in the player area.
+    } on DownloadFailureException catch (e) {
+      _showToast(e.reason);
+    } catch (_) {
+      _showToast('تعذّر بدء التنزيل — حاول مجددًا');
+    }
+  }
+
+  // ----------------------------------------------------------------- misc
+
+  void _showToast(String text) {
+    _toastTimer?.cancel();
+    if (mounted) setState(() => _toast = text);
+    _toastTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
+  void _armChromeTimer() {
+    _chromeTimer?.cancel();
+    if (!_started) return;
+    _chromeTimer = Timer(const Duration(milliseconds: 3500), () {
+      // Preview: chrome hides after 3.5s while playing only; paused,
+      // a sheet, the lock, or an error/unavailable state keeps it up.
+      if (mounted &&
+          _b.playing &&
+          _sheet == null &&
+          !_locked &&
+          !_failed &&
+          !_unavailable &&
+          _b.error == null) {
+        setState(() => _chrome = false);
+      }
+    });
+  }
+
+  void _toggleChrome() {
+    setState(() => _chrome = !_chrome);
+    if (_chrome) _armChromeTimer();
+  }
+
+  void _showHint(String label, {bool sticky = false}) {
+    _hintTimer?.cancel();
+    if (mounted) setState(() => _gestureHint = label);
+    if (!sticky) {
+      _hintTimer = Timer(const Duration(milliseconds: 700), () {
+        if (mounted) setState(() => _gestureHint = null);
+      });
+    }
+  }
+
+  /// Single tap toggles chrome immediately — no waiting out a
+  /// double-tap arena. A second tap on the same side within 300ms
+  /// is the double-tap: revert the toggle and seek ±10 instead.
+  void _onSurfaceTap(TapUpDetails details, Size size) {
+    if (_locked || !_started) return;
+    final now = DateTime.now();
+    final lastAt = _lastTapAt;
+    final lastPos = _lastTapPos;
+    final isDouble =
+        lastAt != null &&
+        lastPos != null &&
+        now.difference(lastAt) < const Duration(milliseconds: 300) &&
+        (details.localPosition.dx < size.width / 2) ==
+            (lastPos.dx < size.width / 2);
+    if (isDouble) {
+      _lastTapAt = null;
+      _lastTapPos = null;
+      final forward = details.localPosition.dx >= size.width / 2;
+      setState(() => _chrome = _chromeBeforeTap);
+      if (_chrome) _armChromeTimer();
+      _seekBy(forward ? 10 : -10);
+      _showHint(forward ? '+10' : '-10');
+      return;
+    }
+    _chromeBeforeTap = _chrome;
+    _lastTapAt = now;
+    _lastTapPos = details.localPosition;
+    // Preview: centre tap = play/pause, side tap = chrome toggle.
+    final dx = details.localPosition.dx / size.width;
+    if (dx > 0.36 && dx < 0.64) {
+      if (_b.playing) {
+        _b.pause();
+      } else {
+        _b.play();
+      }
+      _partyBroadcastSoon();
+      setState(() => _chrome = true);
+      _armChromeTimer();
+      return;
+    }
+    _toggleChrome();
+  }
+
+  void _onScaleStart(ScaleStartDetails details, Size size) {
+    if (_locked || !_started) return;
+    _gestureKind = _GestureKind.none;
+    _gestureStart = details.localFocalPoint;
+    _gestureSize = size;
+    _gestureStartPos = _b.position;
+    _swipeTarget = null;
+    _volumeLevel ??= _b.volume;
+    _gestureStartValue = details.localFocalPoint.dx < size.width / 2
+        ? (_brightness ?? 0.5)
+        : (_volumeLevel ?? _b.volume);
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails details) {
+    if (_locked) return;
+    if (details.pointerCount >= 2) {
+      // Pinch: out = cover (fill), in = contain. Toggle only, no
+      // free zoom to get lost in.
+      if (details.scale > 1.15 && !_fitCover) {
+        setState(() => _fitCover = true);
+        _showHint('ملء الشاشة');
+      } else if (details.scale < 0.87 && _fitCover) {
+        setState(() => _fitCover = false);
+        _showHint('احتواء');
+      }
+      return;
+    }
+    final delta = details.localFocalPoint - _gestureStart;
+    if (_gestureKind == _GestureKind.none) {
+      if (delta.distance < 14) return;
+      _gestureKind = delta.dx.abs() > delta.dy.abs() * 1.2
+          ? _GestureKind.seek
+          : (_gestureStart.dx < _gestureSize.width / 2
+                ? _GestureKind.brightness
+                : _GestureKind.volume);
+      // The drag's starting value belongs to its own side.
+      _gestureStartValue = switch (_gestureKind) {
+        _GestureKind.brightness => _brightness ?? 0.5,
+        _GestureKind.volume => _volumeLevel ?? _b.volume,
+        _ => 0,
+      };
+    }
+    switch (_gestureKind) {
+      case _GestureKind.brightness:
+        final value = (_gestureStartValue - delta.dy / _gestureSize.height)
+            .clamp(0.0, 1.0);
+        if ((_brightness ?? -1) != value) {
+          _brightness = value;
+          _brightnessChanged = true;
+          unawaited(
+            ScreenBrightness.instance
+                .setApplicationScreenBrightness(value)
+                .catchError((Object _) async {}),
+          );
+        }
+        _showHint('السطوع ${(value * 100).round()}%', sticky: true);
+      case _GestureKind.volume:
+        final value = (_gestureStartValue - delta.dy / _gestureSize.height)
+            .clamp(0.0, 1.0);
+        _volumeLevel = value;
+        _b.setVolume(value);
+        _showHint('الصوت ${(value * 100).round()}%', sticky: true);
+      case _GestureKind.seek:
+        if (_b.duration <= Duration.zero) return;
+        // A full-width swipe previews ±120s; commit on release.
+        final seconds = delta.dx / _gestureSize.width * 120;
+        var target =
+            _gestureStartPos + Duration(milliseconds: (seconds * 1000).round());
+        if (target < Duration.zero) target = Duration.zero;
+        if (target > _b.duration) target = _b.duration;
+        _swipeTarget = target;
+        final diff = target - _gestureStartPos;
+        final sign = diff.isNegative ? '-' : '+';
+        _showHint(
+          '$sign${diff.inSeconds.abs()}s  ${_fmt(target)}',
+          sticky: true,
+        );
+      case _GestureKind.none:
+        break;
+    }
+  }
+
+  void _onScaleEnd(ScaleEndDetails details) {
+    if (_gestureKind == _GestureKind.seek && _swipeTarget != null) {
+      _b.seekTo(_swipeTarget!);
+      _partyBroadcastSoon();
+      _armChromeTimer();
+    }
+    _gestureKind = _GestureKind.none;
+    _swipeTarget = null;
+    _hintTimer?.cancel();
+    _hintTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _gestureHint = null);
+    });
+  }
+
+  void _seekBy(int seconds) {
+    final target = _b.position + Duration(seconds: seconds);
+    final clamped = target < Duration.zero
+        ? Duration.zero
+        : (_b.duration > Duration.zero && target > _b.duration
+              ? _b.duration
+              : target);
+    _b.seekTo(clamped);
+    _partyBroadcastSoon();
+    _armChromeTimer();
+  }
+
+  String _fmt(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    final s = d.inSeconds % 60;
+    final ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$ss' : '$m:$ss';
+  }
+
+  /// Inside the episode's real opening, per AniSkip. Unknown
+  /// interval = never in intro = no button, no auto-skip.
+  bool get _inIntro =>
+      _started &&
+      _b.ready &&
+      !_b.completed &&
+      (_intro?.contains(_b.position) ?? false);
+
+  // ----------------------------------------------------------------- build
+
+  @override
+  Widget build(BuildContext context) {
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    SystemChrome.setEnabledSystemUIMode(
+      landscape ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+    final video = _surface(landscape: landscape);
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Material(
+        color: const Color(0xFF000000),
+        child: Stack(
+          children: [
+            if (landscape)
+              Positioned.fill(child: video)
+            else
+              ClipRect(
+                child: SingleChildScrollView(
+                clipBehavior: Clip.hardEdge,
+                padding: const EdgeInsets.only(bottom: 40),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: MediaQuery.paddingOf(context).top,
+                      ),
+                      // No video in error/unavailable: a 16:9 box is
+                      // too short for the message plus the chrome
+                      // that stays up (top row, Episodes/gear pill,
+                      // retry), so the box grows instead of the
+                      // message overflowing or hiding under the pill.
+                      child: ClipRect(
+                        child: AspectRatio(
+                        aspectRatio:
+                            (_unavailable ||
+                                _failed ||
+                                (_b.error != null && !_autoFallbackBusy))
+                            ? 4 / 3
+                            : 16 / 9,
+                        child: video,
+                        ),
+                      ),
+                    ),
+                    _body(),
+                  ],
+                ),
+                ),
+              ),
+            if (_sheet != null) _backdrop(),
+            if (_sheet != null) _sheetView(),
+            if (_locked) _lockOverlay(),
+            if (_toast != null)
+              Positioned(
+                left: 20,
+                right: 20,
+                top: landscape ? 54 : null,
+                bottom: landscape ? null : 110,
+                child: IgnorePointer(child: Center(child: _toastView())),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // --------------------------------------------------------------- surface
+
+  Widget _surface({required bool landscape}) {
+    final err = _failed || (_b.error != null && !_autoFallbackBusy);
+    // Chrome hides on its timer playing or paused; error/unavailable
+    // always show it (top row + Episodes/gear pill + retry are the
+    // way out — never a bare black box with a comments card).
+    // Pre-play (choice/downloading/downloaded) has its own surface;
+    // playing chrome shows per orientation below.
+    final prePlay = !_started && !err && !_unavailable;
+    final showChrome = !prePlay && (_chrome || err || _unavailable);
+    // Portrait playing is simple only; full chrome is landscape, plus
+    // error/unavailable in either orientation (the way out).
+    final fullChrome = landscape || err || _unavailable;
+    // Landscape fills the screen: keep chrome off the notch and the
+    // home indicator. Portrait's 16:9 box already sits below the
+    // notch with the body card under it, so insets would double up.
+    final safe = landscape ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
+    final compact = !landscape;
+    // The surface detector wraps the whole stack instead of sitting
+    // under the chrome: Stack hit-testing stops at the first hit
+    // child, so a detector below the chrome never saw a drag that
+    // started on the centre play/seek buttons. As an ancestor it is
+    // always in the hit path; button taps still win the arena
+    // (leaf recognizers resolve before ancestors), while a drag
+    // starting on a button reaches the scale recognizer.
+    // Tap toggles chrome immediately, double-tap sides seek ±10,
+    // long-press 2x, vertical drag brightness/volume, horizontal
+    // drag seek-preview, pinch contain/cover. No centre flash, no
+    // enlargement — fades only.
+    return LayoutBuilder(
+      builder: (context, box) {
+        final size = Size(box.maxWidth, box.maxHeight);
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (d) => _onSurfaceTap(d, size),
+          onScaleStart: (d) => _onScaleStart(d, size),
+          onScaleUpdate: _onScaleUpdate,
+          onScaleEnd: _onScaleEnd,
+          onLongPressStart: (_) {
+            if (_locked || !_started) return;
+            _rateBeforeHold = _b.rate;
+            _b.setRate(2);
+            _showHint('2x', sticky: true);
+          },
+          onLongPressEnd: (_) {
+            if (_rateBeforeHold != null) {
+              _b.setRate(_rateBeforeHold!);
+            }
+            _rateBeforeHold = null;
+            _showHint('');
+            setState(() => _gestureHint = null);
+          },
+          child: ColoredBox(
+            color: AnivioColors.background,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (!err && !_unavailable && _started)
+                  _b.videoSurface(
+                    fit: _fitCover ? BoxFit.cover : BoxFit.contain,
+                  ),
+                if ((_loading || _b.buffering || _switching) &&
+                    !err &&
+                    !_unavailable &&
+                    _started)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: const Color(0x8C000000),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const SizedBox(
+                                width: 56,
+                                height: 56,
+                                child: CrimsonSpinner(),
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                _switching ? 'نبدّل الجودة…' : 'جارٍ التحميل…',
+                                style: const TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFFFFFFFF),
+                                ),
+                              ),
+                              const SizedBox(height: 7),
+                              Text(
+                                'يتم تجهيز الحلقة ${_ep?.number ?? _startEpisode}',
+                                style: const TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  color: AnivioColors.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_unavailable) _unavailableView(),
+                if (err && !_unavailable) _errorView(),
+                if (prePlay) _prePlayView(landscape: landscape),
+                if (!prePlay)
+                  AnimatedOpacity(
+                    opacity: showChrome && !_locked ? 1 : 0,
+                    duration: const Duration(milliseconds: 350),
+                    child: const IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0xB8000000),
+                              Color(0x1A000000),
+                              Color(0x29000000),
+                              Color(0xF0000000),
+                            ],
+                            stops: [0.0, 0.30, 0.55, 0.97],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                AnimatedOpacity(
+                  opacity: showChrome && !_locked ? 1 : 0,
+                  duration: const Duration(milliseconds: 250),
+                  child: IgnorePointer(
+                    ignoring: !showChrome || _locked,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (fullChrome)
+                          Positioned(
+                            top: (landscape ? 12 : 8) + safe.top,
+                            left: (landscape ? 18 : 12) + safe.left,
+                            right: (landscape ? 18 : 12) + safe.right,
+                            child: Directionality(
+                              textDirection: TextDirection.rtl,
+                              child: Row(
+                                children: [
+                                  _topButton(
+                                    'chevron-right',
+                                    onTap: widget.onBack,
+                                  ),
+                                  _topButton(
+                                    'lock',
+                                    key: const ValueKey('lockPlayer'),
+                                    onTap: () => setState(() {
+                                      _locked = true;
+                                      _sheet = null;
+                                      _showToast('قُفل المشغّل');
+                                    }),
+                                  ),
+                                  const Spacer(),
+                                  GestureDetector(
+                                    key: const ValueKey('watchTogether'),
+                                    onTap: () => setState(
+                                      () => _sheet = _Sheet.together,
+                                    ),
+                                    behavior: HitTestBehavior.opaque,
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 40,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0x8C101013),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        border: Border.all(
+                                          color: const Color(0x29FFFFFF),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          AnivioIcon(
+                                            'users',
+                                            size: 17,
+                                            color: AnivioColour.accent2,
+                                          ),
+                                          const SizedBox(width: 7),
+                                          const Text(
+                                            'شاهد مع أصدقائك',
+                                            style: TextStyle(
+                                              fontFamily: AnivioType.arabicFace,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w900,
+                                              color: Color(0xFFFFFFFF),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        if (!err && !_unavailable) ...[
+                          Positioned.fill(
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                bottom: compact ? 70 : 34,
+                              ),
+                              child: Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    _seekButton(
+                                      'rotate-ccw',
+                                      compact: compact,
+                                      onTap: () => _seekBy(-10),
+                                    ),
+                                    SizedBox(width: compact ? 44 : 74),
+                                    GestureDetector(
+                                      key: const ValueKey('playPause'),
+                                      onTap: () {
+                                        if (_b.playing) {
+                                          _b.pause();
+                                        } else {
+                                          _b.play();
+                                        }
+                                        _partyBroadcastSoon();
+                                        // Paused chrome hides on the same
+                                        // timer; a tap brings it back.
+                                        _armChromeTimer();
+                                      },
+                                      child: SizedBox(
+                                        width: compact ? 70 : 62,
+                                        height: compact ? 70 : 62,
+                                        child: Center(
+                                          child: AnivioIcon(
+                                            _b.playing ? 'pause' : 'play',
+                                            size: compact ? 56 : 50,
+                                            color: const Color(0xFFFFFFFF),
+                                            filled: true,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    SizedBox(width: compact ? 44 : 74),
+                                    _seekButton(
+                                      'rotate-cw',
+                                      compact: compact,
+                                      onTap: () => _seekBy(10),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (fullChrome)
+                            Positioned(
+                              left: 24 + safe.left,
+                              right: 24 + safe.right,
+                              bottom: 76 + safe.bottom,
+                              child: IgnorePointer(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Text(
+                                      _title,
+                                      textDirection: TextDirection.ltr,
+                                      textAlign: TextAlign.right,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: AnivioType.latinFace,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFFFFFFFF),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'الحلقة ${_ep?.number ?? _startEpisode} · مترجمة عربي',
+                                      textAlign: TextAlign.right,
+                                      style: const TextStyle(
+                                        fontFamily: AnivioType.arabicFace,
+                                        fontSize: AnivioType.s12_5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFCFCCD2),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                        // Bottom area: landscape/error get scrub + the pill
+                        // (time, Episodes, gear); portrait playing is simple
+                        // only — scrub and rotate on one row.
+                        Positioned(
+                          left: 19 + safe.left,
+                          right: 19 + safe.right,
+                          bottom: 13 + safe.bottom,
+                          child: _bottomArea(fullChrome: fullChrome, err: err),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // Skip pill: floating, only while the position is
+                // inside the real AniSkip opening (both orientations,
+                // chrome up or not — the opening does not wait for a
+                // tap). With auto-skip on it never shows: the skip
+                // already happened. No known interval, no pill.
+                if (_inIntro && !Prefs.skipIntro && !err && !_locked)
+                  Positioned(
+                    left: 18 + safe.left,
+                    bottom: 106 + safe.bottom,
+                    child: GestureDetector(
+                      key: const ValueKey('skipIntro'),
+                      onTap: () {
+                        _introHandled = true;
+                        _b.seekTo(_intro!.end);
+                        _partyBroadcastSoon();
+                      },
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 17,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xC7101013),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0x8CFB7185)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnivioIcon(
+                              'skip-forward',
+                              size: 19,
+                              color: AnivioColour.accent2,
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'تخطي المقدمة',
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: AnivioType.s14,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFFFFFFFF),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_started &&
+                    landscape &&
+                    _resumeBannerSecs != null &&
+                    !_resumeBannerDismissed &&
+                    !err &&
+                    !_locked)
+                  Positioned(
+                    left: 16 + safe.left,
+                    right: 16 + safe.right,
+                    bottom: 98 + safe.bottom,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(16, 15, 16, 15),
+                      decoration: BoxDecoration(
+                        color: const Color(0xEB141418),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0x1AFFFFFF)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              AnivioIcon(
+                                'history',
+                                size: 18,
+                                color: AnivioColour.accent2,
+                              ),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'أكمل من حيث توقفت',
+                                style: TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFFFFFFFF),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'توقفت عند ${_fmt(Duration(seconds: _resumeBannerSecs!))} من الحلقة ${_ep?.number ?? _startEpisode}',
+                            style: const TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 13,
+                              height: 1.7,
+                              color: AnivioColors.muted,
+                            ),
+                          ),
+                          const SizedBox(height: 13),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () => setState(
+                                    () => _resumeBannerDismissed = true,
+                                  ),
+                                  behavior: HitTestBehavior.opaque,
+                                  child: Container(
+                                    height: 48,
+                                    decoration: BoxDecoration(
+                                      color: AnivioColors.accent,
+                                      borderRadius: BorderRadius.circular(15),
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        'إكمال من ${_fmt(Duration(seconds: _resumeBannerSecs!))}',
+                                        style: const TextStyle(
+                                          fontFamily: AnivioType.arabicFace,
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFFFFFFFF),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 9),
+                              GestureDetector(
+                                onTap: () {
+                                  _b.seekTo(Duration.zero);
+                                  _partyBroadcastSoon();
+                                  setState(() => _resumeBannerDismissed = true);
+                                },
+                                behavior: HitTestBehavior.opaque,
+                                child: Container(
+                                  height: 48,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AnivioColors.surfaceRaised,
+                                    borderRadius: BorderRadius.circular(15),
+                                    border: Border.all(
+                                      color: const Color(0x1FFFFFFF),
+                                    ),
+                                  ),
+                                  child: const Center(
+                                    child: Text(
+                                      'من البداية',
+                                      style: TextStyle(
+                                        fontFamily: AnivioType.arabicFace,
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: AnivioColors.ink,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                PlayerGestureHint(label: _gestureHint),
+                if (_upNextFor == _i &&
+                    !_upNextDismissed &&
+                    _i < _eps.length - 1 &&
+                    !err)
+                  _upNextCard(bottomInset: safe.bottom),
+                if (_finished && !err && landscape)
+                  _finishOverlay(bottomInset: safe.bottom),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _scrubBar() => PlayerScrubBar(
+    key: const ValueKey('scrubBar'),
+    position: _swipeTarget ?? _b.position,
+    duration: _b.duration,
+    buffered: _b.buffered,
+    accent: AnivioColors.accent,
+    onSeek: (target) {
+      _b.seekTo(target);
+      _partyBroadcastSoon();
+      _armChromeTimer();
+    },
+  );
+
+  Widget _bottomArea({required bool fullChrome, required bool err}) {
+    final scrub = !err && !_unavailable && _started;
+    if (!fullChrome) {
+      // Portrait simple only (preview): seek bar full width, then a row
+      // with the labelled rotate pill and the time at the far end.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (scrub) _scrubBar() else const SizedBox(height: 46),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Row(
+              children: [
+                GestureDetector(
+                  key: const ValueKey('rotateButton'),
+                  onTap: () => _rotate(toLandscape: true),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    height: 42,
+                    padding: const EdgeInsets.symmetric(horizontal: 13),
+                    decoration: BoxDecoration(
+                      color: const Color(0x80101013),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: const Color(0x38FFFFFF)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnivioIcon(
+                          'maximize',
+                          size: 20,
+                          color: AnivioColour.accent2,
+                        ),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'تدوير',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFFFFFFFF),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${_fmt(_b.position)} / ${_fmt(_b.duration)}',
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    fontFamily: AnivioType.latinFace,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFE8E5EA),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [if (scrub) _scrubBar(), _bottomControls()],
+    );
+  }
+
+  /// Landscape bottom controls, preview order (LTR): Episodes glass
+  /// button, CC badge, tracking, gear, rotate, time at the far end.
+  /// No capsule container.
+  Widget _bottomControls() {
+    final cur = _current;
+    final hasSoftSubs = cur != null && !cur.hardsub && cur.subtitles.isNotEmpty;
+    Widget btn({Key? key, required Widget child, required VoidCallback onTap}) {
+      return GestureDetector(
+        key: key,
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          height: 42,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7),
+              child: child,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(
+        children: [
+          GestureDetector(
+            key: const ValueKey('episodesButton'),
+            onTap: () => setState(() => _sheet = _Sheet.episodes),
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: const Color(0x80101013),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: const Color(0x38FFFFFF)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnivioIcon(
+                    'list-video',
+                    size: 18,
+                    color: AnivioColour.accent2,
+                  ),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'الحلقات',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          btn(
+            key: const ValueKey('subtitleToggle'),
+            onTap: () => setState(() => _sheet = _Sheet.captions),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: hasSoftSubs && _subsOn
+                      ? const Color(0xFFFFFFFF)
+                      : const Color(0xFF9B97A1),
+                  width: 1.8,
+                ),
+              ),
+              child: Text(
+                'CC',
+                style: TextStyle(
+                  fontFamily: AnivioType.latinFace,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  height: 1.25,
+                  color: hasSoftSubs && _subsOn
+                      ? const Color(0xFFFFFFFF)
+                      : const Color(0xFF9B97A1),
+                ),
+              ),
+            ),
+          ),
+          btn(
+            key: const ValueKey('trackingButton'),
+            onTap: () => setState(() => _sheet = _Sheet.tracking),
+            child: const AnivioIcon(
+              'target',
+              size: 22,
+              color: Color(0xFFFFFFFF),
+            ),
+          ),
+          btn(
+            key: const ValueKey('gearButton'),
+            onTap: () => setState(() => _sheet = _Sheet.gear),
+            child: const AnivioIcon(
+              'settings',
+              size: 22,
+              color: Color(0xFFFFFFFF),
+            ),
+          ),
+          btn(
+            key: const ValueKey('rotateButton'),
+            onTap: () => _rotate(toLandscape: false),
+            child: const AnivioIcon(
+              'minimize',
+              size: 22,
+              color: Color(0xFFFFFFFF),
+            ),
+          ),
+          const Spacer(),
+          Flexible(
+            child: Text(
+              '${_fmt(_b.position)} / ${_fmt(_b.duration)}',
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: AnivioType.latinFace,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFE8E5EA),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Pre-play gate (approved preview): 16:9 box with Watch/Download
+  /// inside its bottom, info + chips below; download panel in place;
+  /// done panel with «تم التحميل»/«مشاهدة الآن». Real values only.
+  Widget _prePlayView({required bool landscape}) {
+    final ep = _ep;
+    final item = _dlItem;
+    final done = _dlDone;
+    final preparing = _loading || _variants.isEmpty;
+    final pick = _variants.isEmpty
+        ? null
+        : playerDownloadVariant(
+            _variants,
+            wantQuality: _downloads.settings.quality,
+          );
+    final tier = done?.quality ?? pick?.qualityKey ?? _quality;
+    String sizeLabel(double mb) => mb >= 1024
+        ? '${(mb / 1024).toStringAsFixed(1)} GB'
+        : '${mb.round()} MB';
+    String durLabel(int secs) =>
+        '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+
+    Widget gateBtn({
+      required Key key,
+      required String label,
+      required String icon,
+      required bool primary,
+      required VoidCallback? onTap,
+    }) {
+      return Expanded(
+        child: GestureDetector(
+          key: key,
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Opacity(
+            opacity: onTap == null ? 0.4 : 1,
+            child: Container(
+              height: 56,
+              decoration: BoxDecoration(
+                color: primary ? AnivioColors.accent : const Color(0xB8101013),
+                borderRadius: BorderRadius.circular(16),
+                border: primary
+                    ? null
+                    : Border.all(color: const Color(0x3DFFFFFF)),
+                boxShadow: primary
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x6BE11D48),
+                          blurRadius: 28,
+                          offset: Offset(0, 12),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  AnivioIcon(
+                    icon,
+                    size: 21,
+                    color: primary
+                        ? const Color(0xFFFFFFFF)
+                        : AnivioColour.accent2,
+                    filled: icon == 'play',
+                  ),
+                  const SizedBox(width: 9),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontFamily: AnivioFonts.arabic,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget panelBtn(
+      String label,
+      String icon,
+      VoidCallback onTap, {
+      bool cancel = false,
+      Key? key,
+    }) {
+      return Expanded(
+        child: GestureDetector(
+          key: key,
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            height: 46,
+            decoration: BoxDecoration(
+              color: cancel
+                  ? const Color(0x00000000)
+                  : AnivioColors.surfaceRaised,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(
+                color: cancel
+                    ? const Color(0x80FB7185)
+                    : const Color(0x1FFFFFFF),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnivioIcon(
+                  icon,
+                  size: 17,
+                  color: cancel
+                      ? AnivioColour.accent2
+                      : const Color(0xFFFFFFFF),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AnivioFonts.arabic,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: cancel
+                          ? AnivioColour.accent2
+                          : const Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget boxBottom;
+    if (item != null) {
+      final percent = (item.progress * 100).round();
+      boxBottom = Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xD6101013),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0x24FFFFFF)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                AnivioIcon('download', size: 19, color: AnivioColour.accent2),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    item.failed
+                        ? (item.error ?? 'تعذّر التحميل')
+                        : item.paused
+                        ? 'التحميل متوقف مؤقتًا'
+                        : 'جارٍ التحميل…',
+                    key: const ValueKey('downloadProgress'),
+                    style: const TextStyle(
+                      fontFamily: AnivioFonts.arabic,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: AnivioColors.ink,
+                    ),
+                  ),
+                ),
+                Text(
+                  '$percent%',
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    fontFamily: AnivioFonts.latin,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: AnivioColors.ink,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: item.sizeMB > 0 ? item.progress : null,
+                minHeight: 6,
+                color: AnivioColors.accent,
+                backgroundColor: const Color(0x33FFFFFF),
+              ),
+            ),
+            const SizedBox(height: 9),
+            Text(
+              [
+                'الحلقة ${ep?.number ?? _startEpisode}',
+                if (tier != null && tier != 'auto') tier,
+                if (item.sizeMB > 0)
+                  '${item.downloadedMB.toStringAsFixed(1)} / ${item.sizeMB.round()} MB',
+              ].join(' · '),
+              style: const TextStyle(
+                fontFamily: AnivioFonts.arabic,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AnivioColors.muted,
+              ),
+            ),
+            const SizedBox(height: 13),
+            Row(
+              children: [
+                panelBtn(
+                  item.paused || item.failed ? 'استئناف' : 'إيقاف مؤقت',
+                  item.paused || item.failed ? 'play' : 'pause',
+                  _toggleDownloadPause,
+                  key: const ValueKey('downloadPause'),
+                ),
+                const SizedBox(width: 9),
+                panelBtn(
+                  'إلغاء',
+                  'x',
+                  _cancelDownload,
+                  cancel: true,
+                  key: const ValueKey('downloadCancel'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    } else if (_downloaded) {
+      boxBottom = Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xD6101013),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0x24FFFFFF)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: const Color(0x2634D399),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0x7334D399)),
+                ),
+                child: const Center(
+                  child: AnivioIcon('check', size: 22, color: AnivioColors.ok),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'تم التحميل',
+              key: ValueKey('downloadedLabel'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: AnivioFonts.arabic,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w900,
+                color: AnivioColors.ink,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                gateBtn(
+                  key: const ValueKey('watchButton'),
+                  label: 'مشاهدة الآن',
+                  icon: 'play',
+                  primary: true,
+                  onTap: preparing ? null : _watch,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    } else {
+      boxBottom = Row(
+        children: [
+          gateBtn(
+            key: const ValueKey('watchButton'),
+            label: 'مشاهدة',
+            icon: 'play',
+            primary: true,
+            onTap: preparing ? null : _watch,
+          ),
+          const SizedBox(width: 10),
+          gateBtn(
+            key: const ValueKey('downloadEpisode'),
+            label: 'تحميل',
+            icon: 'download',
+            primary: false,
+            onTap: preparing ? null : _downloadCurrent,
+          ),
+        ],
+      );
+    }
+
+    final cover = widget.args?.cover ?? '';
+    Widget chip(String icon, String label) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        decoration: BoxDecoration(
+          color: AnivioColors.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x1FFFFFFF)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnivioIcon(icon, size: 15, color: AnivioColour.accent2),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: const TextStyle(
+                fontFamily: AnivioFonts.arabic,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFFDDD9DE),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      color: AnivioColors.background,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: SizedBox(
+                      width: landscape
+                          ? ((MediaQuery.of(context).size.height - 150) *
+                                    16 /
+                                    9)
+                                .clamp(
+                                  0.0,
+                                  MediaQuery.of(context).size.width - 32,
+                                )
+                          : null,
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(22),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (cover.startsWith('http'))
+                                CachedNetworkImage(
+                                  imageUrl: cover,
+                                  fit: BoxFit.cover,
+                                  memCacheWidth: 780,
+                                  errorWidget: (_, _, _) => const ColoredBox(
+                                    color: Color(0xFF160A24),
+                                  ),
+                                )
+                              else
+                                const ColoredBox(color: Color(0xFF160A24)),
+                              const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0x2E000000),
+                                      Color(0x14000000),
+                                      Color(0xB8000000),
+                                    ],
+                                    stops: [0, 0.45, 1],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 16,
+                                right: 16,
+                                bottom: 16,
+                                child: boxBottom,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 20, 4, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          _title,
+                          textDirection: TextDirection.ltr,
+                          textAlign: TextAlign.right,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: AnivioFonts.latin,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            color: AnivioColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          'الحلقة ${ep?.number ?? _startEpisode} · مترجمة عربي',
+                          style: const TextStyle(
+                            fontFamily: AnivioFonts.arabic,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: AnivioColors.muted,
+                          ),
+                        ),
+                        const SizedBox(height: 15),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (ep?.durationSeconds != null)
+                              chip(
+                                'clock',
+                                'المدة ${durLabel(ep!.durationSeconds!)}',
+                              ),
+                            if (tier != null && tier != 'auto')
+                              chip('gauge', 'الجودة $tier'),
+                            if (done != null && done.sizeMB > 0)
+                              chip(
+                                'download',
+                                'الحجم ${sizeLabel(done.sizeMB)}',
+                              ),
+                          ],
+                        ),
+                        if (preparing) ...[
+                          const SizedBox(height: 14),
+                          const Text(
+                            'نجهّز الحلقة…',
+                            style: TextStyle(
+                              fontFamily: AnivioFonts.arabic,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AnivioColors.muted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // RTL identity: back sits at the start side (right) in a
+          // glass circle, like every other screen — not top-left.
+          PositionedDirectional(
+            top: 8 + (landscape ? MediaQuery.paddingOf(context).top : 0),
+            start: 12,
+            child: GestureDetector(
+              key: const ValueKey('prePlayBack'),
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: const Color(0x8C101013),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0x29FFFFFF)),
+                ),
+                child: const Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 21,
+                    color: Color(0xFFFFFFFF),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _topButton(String name, {Key? key, VoidCallback? onTap}) {
+    return GestureDetector(
+      key: key,
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Center(
+          child: AnivioIcon(name, size: 23, color: const Color(0xFFFFFFFF)),
+        ),
+      ),
+    );
+  }
+
+  Widget _seekButton(
+    String name, {
+    required VoidCallback onTap,
+    bool compact = false,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: compact ? 58 : 54,
+        height: compact ? 58 : 54,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AnivioIcon(
+              name,
+              size: compact ? 41 : 38,
+              color: const Color(0xFFFFFFFF),
+            ),
+            const Align(
+              alignment: Alignment(0, 0.12),
+              child: Text(
+                '10',
+                style: TextStyle(
+                  fontFamily: AnivioType.latinFace,
+                  fontSize: AnivioType.s11,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFFFFFFFF),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _unavailableView() {
+    // Reserve the chrome that stays up in this state (top row above,
+    // Episodes/gear pill below) so the retry button is never under
+    // the pill, and scale down rather than overflow on short boxes
+    // or large text.
+    return LayoutBuilder(
+      builder: (context, box) => Center(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 52, 24, 62),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: (box.maxWidth - 48).clamp(0, 520).toDouble(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnivioIcon(
+                    'circle-alert',
+                    size: 40,
+                    color: AnivioColour.accent2,
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'لا توجد ترجمة عربية لهذا العمل بعد',
+                    key: ValueKey('playerUnavailable'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Anivio يعرض الأعمال المترجمة للعربية فقط، وهذا العمل ما وصلته ترجمة عربية حتى الآن.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 13.5,
+                      height: 1.7,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFFCFCCD2),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _pillButton('حاول مجددًا', primary: true, onTap: _retry),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _errorView() {
+    final lower = _lowerQuality;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 26),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 300),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: const Color(0x24E11D48),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0x73E11D48)),
+                  ),
+                  child: Center(
+                    child: AnivioIcon(
+                      'wifi-off',
+                      size: 32,
+                      color: AnivioColour.accent2,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'انقطع الاتصال',
+                key: ValueKey('playerError'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFFFFFFFF),
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                'تعذّر تحميل الحلقة. موضعك محفوظ عند ${_fmt(_b.position)}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 14,
+                  height: 1.8,
+                  fontWeight: FontWeight.w500,
+                  color: AnivioColors.muted,
+                ),
+              ),
+              const SizedBox(height: 18),
+              GestureDetector(
+                onTap: _retry,
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: AnivioColors.accent,
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: const Center(
+                    child: Text(
+                      'إعادة المحاولة',
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (lower != null) ...[
+                const SizedBox(height: 9),
+                GestureDetector(
+                  onTap: () {
+                    setState(() => _failed = false);
+                    _switchQuality(lower.qualityKey);
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: AnivioColors.surfaceRaised,
+                      borderRadius: BorderRadius.circular(15),
+                      border: Border.all(color: const Color(0x1FFFFFFF)),
+                    ),
+                    child: const Center(
+                      child: Text(
+                        'جرّب جودة أقل',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w900,
+                          color: AnivioColors.ink,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pillButton(
+    String label, {
+    required bool primary,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 46),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
+        decoration: BoxDecoration(
+          color: primary ? AnivioColour.accent : const Color(0x26FFFFFF),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Center(
+          widthFactor: 1,
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFFFFFFFF),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _upNextCard({double bottomInset = 0}) {
+    final next = _eps[_i + 1];
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 92 + bottomInset,
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: const Color(0xF0141418),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: const Color(0x1AFFFFFF)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'الحلقة التالية',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          color: AnivioColour.accent2,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'الحلقة ${next.number}',
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          color: Color(0xFFFFFFFF),
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        next.durationSeconds != null
+                            ? '$_title · ${next.durationSeconds! ~/ 60} دقيقة'
+                            : _title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          color: AnivioColors.muted,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  width: 52,
+                  height: 52,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: CircularProgressIndicator(
+                          value: Prefs.autoplayNext
+                              ? (_upNextIn / 5).clamp(0.0, 1.0)
+                              : 1,
+                          strokeWidth: 3,
+                          color: AnivioColors.accent,
+                          backgroundColor: const Color(0x33FFFFFF),
+                        ),
+                      ),
+                      Text(
+                        Prefs.autoplayNext ? '$_upNextIn' : '',
+                        style: const TextStyle(
+                          fontFamily: AnivioType.latinFace,
+                          color: Color(0xFFFFFFFF),
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 15),
+            GestureDetector(
+              onTap: () => _go(_i + 1),
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AnivioColors.accent,
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: const Center(
+                  child: Text(
+                    'تشغيل الآن',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 9),
+            GestureDetector(
+              onTap: _dismissUpNext,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AnivioColors.surfaceRaised,
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: const Color(0x1FFFFFFF)),
+                ),
+                child: const Center(
+                  child: Text(
+                    'إلغاء',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900,
+                      color: AnivioColors.ink,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _finishOverlay({double bottomInset = 0}) {
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 92 + bottomInset,
+      child: ContinueMangaCard(
+        anime: Media(
+          _title,
+          widget.args?.cover ?? '',
+          id: _mediaId,
+          episodes: _eps.length,
+        ),
+        onOpenReader: widget.onOpenReader,
+        onOpenDetails: widget.onOpenDetails,
+        onDismiss: () => setState(() => _finished = false),
+      ),
+    );
+  }
+
+  Widget _lockOverlay() {
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    return Positioned.fill(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {},
+        child: Stack(
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: landscape ? 28 : 44,
+              child: Center(
+                child: GestureDetector(
+                  key: const ValueKey('unlockButton'),
+                  onTap: () {
+                    setState(() => _locked = false);
+                    _showToast('فُتح قفل المشغّل');
+                    _armChromeTimer();
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 46),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xC7101013),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: const Color(0x2EFFFFFF)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnivioIcon(
+                          'unlock',
+                          size: 17,
+                          color: AnivioColour.accent2,
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'فتح القفل',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            color: Color(0xFFFFFFFF),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body() {
+    final ep = _ep;
+    final cur = _current;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+      child: AnivioSurface(
+        spec: AnivioMaterial.panel,
+        radius: BorderRadius.circular(AnivioRadius.card),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              ep == null ? 'الحلقة $_startEpisode' : 'الحلقة ${ep.number}',
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: AnivioType.s21,
+                fontWeight: FontWeight.w900,
+                color: AnivioColour.ink,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              [
+                if (cur?.hardsub == true)
+                  'ترجمة عربية مدمجة'
+                else if (cur != null && cur.subtitles.isNotEmpty)
+                  'ترجمة عربية',
+                if (_b.duration > Duration.zero)
+                  '${_b.duration.inMinutes} دقيقة',
+                if (_isLocal) 'منزّلة على جهازك',
+              ].join(' · '),
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: AnivioType.s13_5,
+                color: AnivioColour.muted,
+              ),
+            ),
+            if (_finished) ...[
+              const SizedBox(height: 16),
+              ContinueMangaCard(
+                anime: Media(
+                  _title,
+                  widget.args?.cover ?? '',
+                  id: _mediaId,
+                  episodes: _eps.length,
+                ),
+                onOpenReader: widget.onOpenReader,
+                onOpenDetails: widget.onOpenDetails,
+                onDismiss: () => setState(() => _finished = false),
+              ),
+            ],
+            Padding(
+              padding: const EdgeInsets.only(top: 24, bottom: 14),
+              child: Row(
+                children: [
+                  Text(
+                    'التعليقات',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s19,
+                      fontWeight: FontWeight.w900,
+                      color: AnivioColour.ink,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (_commentList != null)
+                    Text(
+                      '${_commentList!.length}',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontFamily: AnivioType.latinFace,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: AnivioColour.muted,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            ..._commentsBody(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _commentsBody() {
+    if (_mediaId == null) {
+      return [
+        Padding(
+          padding: EdgeInsets.only(bottom: 16),
+          child: Text(
+            'التعليقات غير متاحة لهذا العمل.',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 13.5,
+              color: AnivioColour.muted,
+            ),
+          ),
+        ),
+      ];
+    }
+    if (_commentsFailed) {
+      return [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'تعذّر تحميل التعليقات.',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 13.5,
+                    color: AnivioColour.muted,
+                  ),
+                ),
+              ),
+              _pillButton('حاول مجددًا', primary: false, onTap: _loadComments),
+            ],
+          ),
+        ),
+      ];
+    }
+    final list = _commentList;
+    if (list == null) {
+      return [
+        Padding(
+          padding: EdgeInsets.only(bottom: 16),
+          child: Text(
+            'نحمّل التعليقات…',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 13.5,
+              color: AnivioColour.muted,
+            ),
+          ),
+        ),
+      ];
+    }
+    return [
+      if (list.isEmpty)
+        Padding(
+          padding: EdgeInsets.only(bottom: 8),
+          child: Text(
+            'لا تعليقات على هذه الحلقة بعد — كن أول من يعلّق.',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 13.5,
+              color: AnivioColour.muted,
+            ),
+          ),
+        ),
+      for (final c in list) _commentRow(c),
+      const SizedBox(height: 8),
+      if (_comments.signedIn)
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0x0FFFFFFF),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: const Color(0x1FFFFFFF)),
+                ),
+                child: Center(
+                  child: TextField(
+                    controller: _commentDraft,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _postComment(),
+                    cursorColor: AnivioColour.accent,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 14,
+                      color: AnivioColour.ink,
+                    ),
+                    decoration: InputDecoration.collapsed(
+                      hintText: 'أضف تعليق…',
+                      hintStyle: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 14,
+                        color: AnivioColour.faint,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 9),
+            GestureDetector(
+              key: const ValueKey('postComment'),
+              onTap: _postComment,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 48,
+                height: 48,
+                decoration: const BoxDecoration(
+                  color: AnivioColour.accent,
+                  shape: BoxShape.circle,
+                ),
+                child: Transform.flip(
+                  flipX: true,
+                  child: const Center(
+                    child: AnivioIcon(
+                      'send',
+                      size: 18,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        )
+      else
+        Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text(
+            'سجّل دخولك عشان تعلّق على الحلقة.',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 13.5,
+              color: AnivioColour.muted,
+            ),
+          ),
+        ),
+      const SizedBox(height: 10),
+    ];
+  }
+
+  Widget _commentRow(EpisodeComment c) {
+    final mine = c.userId == _comments.me && c.userId.isNotEmpty;
+    final initial = c.username.trim().isEmpty
+        ? '؟'
+        : c.username.trim().characters.first;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 13),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0x14FFFFFF))),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: AnivioColour.accent,
+            ),
+            child: Center(
+              child: Text(
+                initial,
+                style: const TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s15,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFFFFFFFF),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        c.username.isEmpty ? 'مستخدم' : c.username,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: AnivioType.s13_5,
+                          fontWeight: FontWeight.w900,
+                          color: AnivioColour.ink,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _when(c.createdAt),
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s12,
+                        fontWeight: FontWeight.w500,
+                        color: AnivioColour.faint,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  c.body,
+                  style: const TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s13_5,
+                    height: 1.65,
+                    color: Color(0xFFCFCCD2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (mine)
+            GestureDetector(
+              onTap: () async {
+                try {
+                  await _comments.remove(c.id);
+                  await _loadComments();
+                } catch (_) {
+                  _showToast('تعذّر حذف التعليق');
+                }
+              },
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Center(
+                  child: AnivioIcon(
+                    'trash-2',
+                    size: 17,
+                    color: AnivioColour.faint,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _when(DateTime at) {
+    final diff = DateTime.now().difference(at);
+    if (diff.inMinutes < 1) return 'الآن';
+    if (diff.inMinutes < 60) return 'قبل ${diff.inMinutes} دقيقة';
+    if (diff.inHours < 24) return 'قبل ${diff.inHours} ساعة';
+    if (diff.inDays < 30) return 'قبل ${diff.inDays} يوم';
+    return '${at.year}/${at.month}/${at.day}';
+  }
+
+  // ---------------------------------------------------------------- sheets
+
+  Widget _backdrop() {
+    return Positioned.fill(
+      child: GestureDetector(
+        onTap: () {
+          setState(() => _sheet = null);
+          _armChromeTimer();
+        },
+        child: const ColoredBox(color: Color(0x8C000000)),
+      ),
+    );
+  }
+
+  Widget _sheetView() {
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    final title = switch (_sheet) {
+      _Sheet.gear => 'إعدادات المشغّل',
+      _Sheet.quality => 'الجودة',
+      _Sheet.speed => 'سرعة التشغيل',
+      _Sheet.episodes => 'الحلقات',
+      _Sheet.together => 'شاهد مع أصدقائك',
+      _Sheet.captions => 'التحكم بالترجمة',
+      _Sheet.tracking => 'تفضيلات التتبع',
+      null => '',
+    };
+    if (_sheet == _Sheet.together) return _partyPanel(landscape);
+    final media = MediaQuery.of(context);
+    final screenW = media.size.width;
+    final inset = landscape ? ((screenW - 580) / 2).clamp(0.0, 400.0) : 0.0;
+    // Built outside AnivioSheetLayer, so lift it above the keyboard
+    // the same way the layer does.
+    final keyboard = media.viewInsets.bottom;
+    final available = media.size.height -
+        keyboard -
+        (landscape ? 10 : 0) -
+        (keyboard > 0 ? media.viewPadding.top + 12 : 0);
+    return Positioned(
+      left: inset,
+      right: inset,
+      bottom: (landscape ? 10 : 0) + keyboard,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 300),
+        curve: const Cubic(0.2, 0.9, 0.3, 1),
+        builder: (context, t, child) => Transform.translate(
+          offset: Offset(0, 60 * (1 - t)),
+          child: Opacity(opacity: t, child: child),
+        ),
+        child: AnivioSheetDrag(
+          onDismiss: () {
+            setState(() => _sheet = null);
+            _armChromeTimer();
+          },
+          child: AnivioSheetKeyboardReveal(
+            child: Container(
+            constraints: BoxConstraints(
+              maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
+                  .clamp(0.0, available < 0 ? 0.0 : available),
+            ),
+            decoration: BoxDecoration(
+              color: const Color(0xF018181E),
+              borderRadius: landscape
+                  ? BorderRadius.circular(28)
+                  : const BorderRadius.vertical(top: Radius.circular(28)),
+              border: Border.all(color: const Color(0x1AFFFFFF)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
+                  child: SizedBox(
+                    width: 44,
+                    height: 5,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color(0xFF3C3C45),
+                        borderRadius: BorderRadius.all(Radius.circular(99)),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            color: AnivioColour.ink,
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () {
+                          setState(() => _sheet = null);
+                          _armChromeTimer();
+                        },
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: AnivioColors.surfaceRaised,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0x1FFFFFFF)),
+                          ),
+                          child: Center(
+                            child: AnivioIcon(
+                              'x',
+                              size: 16,
+                              color: AnivioColour.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      0,
+                      20,
+                      landscape ? 20 : 30,
+                    ),
+                    child: switch (_sheet) {
+                      _Sheet.gear => _gearBody(),
+                      _Sheet.quality => _qualityBody(),
+                      _Sheet.speed => _speedBody(),
+                      _Sheet.episodes => _episodesBody(),
+                      _Sheet.captions => _captionsBody(),
+                      _Sheet.tracking => _trackingBody(),
+                      _Sheet.together => const SizedBox.shrink(),
+                      null => const SizedBox.shrink(),
+                    },
+                  ),
+                ),
+              ],
+            ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _optRow({
+    required String label,
+    String? sub,
+    String? value,
+    String? icon,
+    bool on = false,
+    Key? key,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      key: key,
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 54),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+        decoration: BoxDecoration(
+          color: on ? const Color(0x24E11D48) : null,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Row(
+          children: [
+            if (icon != null) ...[
+              AnivioIcon(icon, size: 20, color: AnivioColour.accent2),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: on
+                          ? const Color(0xFFFFFFFF)
+                          : const Color(0xFFDDD9DE),
+                    ),
+                  ),
+                  if (sub != null)
+                    Text(
+                      sub,
+                      style: const TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AnivioColors.faint,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (value != null)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    value,
+                    style: const TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AnivioColors.faint,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  AnivioIcon(
+                    'chevron-left',
+                    size: 16,
+                    color: AnivioColors.faint,
+                  ),
+                ],
+              ),
+            if (on) AnivioIcon('check', size: 20, color: AnivioColour.accent2),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Gear sheet (preview): two option rows opening sub-sheets.
+  /// Quality + speed only; tiers real, never provider names.
+  Widget _gearBody() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _optRow(
+          label: 'الجودة',
+          icon: 'gauge',
+          value: _quality == 'auto' ? 'تلقائي' : (_quality ?? 'تلقائي'),
+          key: const ValueKey('gearQuality'),
+          onTap: () => setState(() => _sheet = _Sheet.quality),
+        ),
+        _optRow(
+          label: 'السرعة',
+          icon: 'play',
+          value: _b.rate == 1 ? '1×' : '${_b.rate}×',
+          key: const ValueKey('gearSpeed'),
+          onTap: () => setState(() => _sheet = _Sheet.speed),
+        ),
+      ],
+    );
+  }
+
+  Widget _qualityBody() {
+    String desc(String k) => switch (k) {
+      'auto' => 'حسب سرعة اتصالك',
+      '1080p' => 'أعلى وضوح',
+      '720p' => 'وضوح عالٍ',
+      '480p' => 'توفير بيانات',
+      _ => '',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final k in _qualityKeys)
+          _optRow(
+            label: k == 'auto' ? 'تلقائي' : k,
+            sub: desc(k).isEmpty ? null : desc(k),
+            on: _quality == k,
+            key: ValueKey('quality$k'),
+            onTap: () => _switchQuality(k),
+          ),
+      ],
+    );
+  }
+
+  Widget _speedBody() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final r in _speeds)
+          _optRow(
+            label: r == 1
+                ? '1×'
+                : '${r == r.truncateToDouble() ? r.toInt() : r}×',
+            sub: r == 1 ? 'السرعة العادية' : null,
+            on: _b.rate == r,
+            key: ValueKey('speed$r'),
+            onTap: () => setState(() => _b.setRate(r)),
+          ),
+      ],
+    );
+  }
+
+  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) {
+    return GestureDetector(
+      onTap: () => onChanged(!value),
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 300),
+        width: 51,
+        height: 31,
+        decoration: BoxDecoration(
+          color: value ? AnivioColors.accent : const Color(0x57787880),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: AnimatedAlign(
+          duration: const Duration(milliseconds: 300),
+          curve: const Cubic(0.3, 1.35, 0.5, 1),
+          alignment: value
+              ? AlignmentDirectional.centerEnd
+              : AlignmentDirectional.centerStart,
+          child: Container(
+            width: 27,
+            height: 27,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFFFFFF),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x59000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 3),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _menuRow({
+    required String icon,
+    required String label,
+    String? sub,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    bool last = false,
+  }) {
+    return GestureDetector(
+      onTap: () => onChanged(!value),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        decoration: BoxDecoration(
+          border: last
+              ? null
+              : const Border(bottom: BorderSide(color: Color(0xFF1E1E24))),
+        ),
+        child: Row(
+          children: [
+            AnivioIcon(icon, size: 20, color: AnivioColour.accent2),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFE8E5EA),
+                    ),
+                  ),
+                  if (sub != null)
+                    Text(
+                      sub,
+                      style: const TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1.55,
+                        color: AnivioColors.faint,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            _appleToggle(value, onChanged),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _menuBox(List<Widget> rows) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AnivioColors.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0x1FFFFFFF)),
+      ),
+      child: Column(children: rows),
+    );
+  }
+
+  /// Tracking preferences (preview): four Apple toggles, wired to Prefs.
+  Widget _trackingBody() {
+    return _menuBox([
+      _menuRow(
+        icon: 'check',
+        label: 'تعليم كمُشاهدة عند 90%',
+        value: Prefs.markWatched90,
+        onChanged: (v) => setState(() => Prefs.setMarkWatched90(v)),
+      ),
+      _menuRow(
+        icon: 'history',
+        label: 'مزامنة التقدم',
+        value: Prefs.syncProgress,
+        onChanged: (v) => setState(() => Prefs.setSyncProgress(v)),
+      ),
+      _menuRow(
+        icon: 'play',
+        label: 'تشغيل تلقائي للحلقة التالية',
+        sub: 'بعدّاد 5 ثوانٍ',
+        value: Prefs.autoplayNext,
+        onChanged: (v) => setState(() => Prefs.setAutoplayNext(v)),
+      ),
+      _menuRow(
+        icon: 'skip-forward',
+        label: 'تخطي المقدمة تلقائيًا',
+        value: Prefs.skipIntro,
+        onChanged: (v) {
+          setState(() => Prefs.setSkipIntro(v));
+          // Turning auto-skip on mid-opening skips it now.
+          _maybeAutoSkipIntro();
+        },
+        last: true,
+      ),
+    ]);
+  }
+
+  /// Subtitle control (preview): show toggle, size/background sliders,
+  /// position segmented. Hardsub is burned in — said honestly.
+  Widget _captionsBody() {
+    final cur = _current;
+    final hardsub = cur?.hardsub ?? true;
+    Widget sliderRow(
+      String icon,
+      String label,
+      String value,
+      double v,
+      double min,
+      double max,
+      ValueChanged<double> onChanged,
+    ) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(4, 13, 4, 5),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                AnivioIcon(icon, size: 18, color: AnivioColour.accent2),
+                const SizedBox(width: 9),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFE8E5EA),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  value,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    fontFamily: AnivioFonts.latin,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AnivioColors.muted,
+                  ),
+                ),
+              ],
+            ),
+            SliderTheme(
+              data: SliderThemeData(
+                activeTrackColor: AnivioColors.accent,
+                inactiveTrackColor: const Color(0xFF2C2C34),
+                thumbColor: const Color(0xFFFFFFFF),
+                trackHeight: 5,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 12),
+              ),
+              child: Slider(
+                value: v,
+                min: min,
+                max: max,
+                onChanged: hardsub ? null : onChanged,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _menuBox([
+          _menuRow(
+            icon: 'captions',
+            label: 'إظهار الترجمة',
+            sub: hardsub ? 'الترجمة مدمجة في الفيديو' : null,
+            value: hardsub ? true : _subsOn,
+            onChanged: (v) async {
+              if (hardsub || cur == null) return;
+              setState(() => _subsOn = v);
+              try {
+                await _applySub(cur);
+              } on _SubtitleLoadException {
+                if (mounted) setState(() => _subsOn = false);
+                _showToast('تعذّر تحميل الترجمة العربية');
+              }
+            },
+            last: true,
+          ),
+        ]),
+        sliderRow(
+          'type',
+          'حجم الخط',
+          '${_subSize.round()}',
+          _subSize,
+          12,
+          23,
+          (v) => setState(() {
+            _subSize = v;
+            _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+          }),
+        ),
+        sliderRow(
+          'square',
+          'خلفية الترجمة',
+          '${(_subBg * 100).round()}%',
+          _subBg,
+          0,
+          0.92,
+          (v) => setState(() {
+            _subBg = v;
+            _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+          }),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: AnivioColors.surfaceRaised,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0x1FFFFFFF)),
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < 3; i++)
+                Expanded(
+                  child: GestureDetector(
+                    onTap: hardsub
+                        ? null
+                        : () => setState(() {
+                            _subPos = i;
+                            _b.setSubtitleStyle(
+                              size: _subSize,
+                              bg: _subBg,
+                              pos: _subPos,
+                            );
+                          }),
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: _subPos == i
+                            ? AnivioColors.accent
+                            : const Color(0x00000000),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Center(
+                        child: Text(
+                          ['أسفل', 'الوسط', 'أعلى'][i],
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: _subPos == i
+                                ? const Color(0xFFFFFFFF)
+                                : AnivioColors.muted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _episodesBody() {
+    if (_eps.isEmpty) {
+      return Text(
+        'لا حلقات متاحة بعد.',
+        style: TextStyle(
+          fontFamily: AnivioType.arabicFace,
+          fontSize: 14,
+          color: AnivioColour.muted,
+        ),
+      );
+    }
+    final cover = widget.args?.cover ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var k = 0; k < _eps.length; k++)
+          GestureDetector(
+            key: ValueKey('episode${_eps[k].number}'),
+            onTap: () => _go(k),
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: k == _i ? const Color(0x2EE11D48) : AnivioColors.surface,
+                borderRadius: BorderRadius.circular(17),
+                border: Border.all(
+                  color: k == _i
+                      ? const Color(0x99E11D48)
+                      : const Color(0x1FFFFFFF),
+                ),
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: SizedBox(
+                      width: 82,
+                      height: 50,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (cover.startsWith('http'))
+                            CachedNetworkImage(
+                              imageUrl: cover,
+                              fit: BoxFit.cover,
+                              memCacheWidth: 780,
+                              errorWidget: (_, _, _) =>
+                                  const ColoredBox(color: Color(0xFF2A0A18)),
+                            )
+                          else
+                            const ColoredBox(color: Color(0xFF2A0A18)),
+                          const Center(
+                            child: AnivioIcon(
+                              'play',
+                              size: 17,
+                              color: Color(0xFFFFFFFF),
+                              filled: true,
+                            ),
+                          ),
+                          PositionedDirectional(
+                            start: 7,
+                            bottom: 4,
+                            child: Text(
+                              'EP ${_eps[k].number}',
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontFamily: AnivioFonts.latin,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFFFFFFF),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'الحلقة ${_eps[k].number}',
+                          style: const TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w900,
+                            color: AnivioColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _isWatched(_eps[k].number)
+                              ? 'اكتملت'
+                              : _resumeSecs[_eps[k].number] != null
+                              ? 'توقفت عند ${_fmt(Duration(seconds: _resumeSecs[_eps[k].number]!))}'
+                              : _eps[k].durationSeconds != null
+                              ? '${_eps[k].durationSeconds! ~/ 60} دقيقة'
+                              : 'لم تبدأ',
+                          style: const TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 12.5,
+                            color: AnivioColors.faint,
+                          ),
+                        ),
+                        if (_resumeSecs[_eps[k].number] != null &&
+                            _eps[k].durationSeconds != null) ...[
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: LinearProgressIndicator(
+                              value:
+                                  (_resumeSecs[_eps[k].number]! /
+                                          _eps[k].durationSeconds!)
+                                      .clamp(0.0, 1.0),
+                              minHeight: 5,
+                              color: AnivioColors.accent,
+                              backgroundColor: const Color(0xFF2A2A31),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _isWatched(_eps[k].number)
+                              ? const Color(0x2434D399)
+                              : k == _i
+                              ? const Color(0x24E11D48)
+                              : AnivioColors.surfaceRaised,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _isWatched(_eps[k].number)
+                              ? 'شوهدت'
+                              : k == _i
+                              ? 'جارٍ المشاهدة'
+                              : _resumeSecs[_eps[k].number] != null
+                              ? 'أكمل'
+                              : 'لم تبدأ',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                            color: _isWatched(_eps[k].number)
+                                ? AnivioColors.ok
+                                : k == _i
+                                ? AnivioColour.accent2
+                                : AnivioColors.faint,
+                          ),
+                        ),
+                      ),
+                      if (_downloads.completedFor(
+                            DownloadKind.episode,
+                            _title,
+                            _eps[k].number,
+                          ) !=
+                          null) ...[
+                        const SizedBox(height: 5),
+                        AnivioIcon(
+                          'download',
+                          size: 15,
+                          color: AnivioColour.accent2,
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ---- Watch party (rooms 0007) ----
+
+  void _partyBroadcastSoon() {
+    if (!_partyHost) return;
+    // Let the engine settle into the new state first.
+    Timer(const Duration(milliseconds: 350), _partyBroadcast);
+  }
+
+  Future<void> _partyBroadcast() async {
+    final room = _partyRoom;
+    if (room == null || !_partyHost) return;
+    try {
+      await _rooms.broadcast(
+        room.id,
+        playing: _b.playing,
+        positionSeconds: _b.position.inSeconds,
+        episode: _currentEpisode,
+      );
+    } catch (_) {}
+  }
+
+  bool _partyPollBusy = false;
+
+  void _partyStartPoll() {
+    _partyPoll?.cancel();
+    _partyPoll = Timer.periodic(const Duration(seconds: 3), (_) async {
+      // A slow tick must not stack duplicate room/message requests on
+      // top of itself; the next tick catches up.
+      if (_partyPollBusy) return;
+      _partyPollBusy = true;
+      try {
+        await _partyPollTick();
+      } finally {
+        _partyPollBusy = false;
+      }
+    });
+  }
+
+  Future<void> _partyPollTick() async {
+      final room = _partyRoom;
+      if (room == null) return;
+      var episode = room.episode;
+      if (_partyHost) {
+        episode = _currentEpisode;
+        await _partyBroadcast();
+      } else {
+        try {
+          final fresh = await _rooms.room(room.id);
+          if (!mounted || fresh == null || _partyRoom?.id != room.id) return;
+          episode = fresh.episode;
+          setState(() => _partyRoom = fresh.copyWith(joined: true));
+          _partyFollow(fresh);
+        } catch (_) {}
+      }
+      try {
+        final messages = await _rooms.messages(room.id, episode: episode);
+        // Unchanged list: skip the rebuild (this fired every 3s even
+        // when nobody had said anything).
+        final unchanged =
+            messages.length == _partyMessages.length &&
+            (messages.isEmpty || messages.last.id == _partyMessages.last.id);
+        if (mounted && _partyRoom?.id == room.id && !unchanged) {
+          setState(() => _partyMessages = messages);
+        }
+      } catch (_) {}
+  }
+
+  /// Member side: match the host's play/pause and position when the
+  /// drift is real (>2.5s), never fighting small clock differences.
+  void _partyFollow(Room room) {
+    if (_partyHost) return;
+    if (room.episode != _currentEpisode && !_partySwitchingEpisode) {
+      final index = _eps.indexWhere((e) => e.number == room.episode);
+      if (index >= 0) {
+        _partySwitchingEpisode = true;
+        unawaited(
+          _go(index).whenComplete(() => _partySwitchingEpisode = false),
+        );
+        return;
+      }
+    }
+    if (!_b.ready || _loading) return;
+    final target = Duration(seconds: room.livePositionSeconds);
+    if ((_b.position - target).abs() > const Duration(milliseconds: 2500)) {
+      _b.seekTo(target);
+    }
+    if (room.playing && !_b.playing) {
+      _b.play();
+    } else if (!room.playing && _b.playing) {
+      _b.pause();
+    }
+  }
+
+  Future<void> _partyCreate() async {
+    if (_partyBusy) return;
+    setState(() => _partyBusy = true);
+    try {
+      final room = await _rooms.createRoom(
+        title: 'مشاهدة $_title',
+        mediaId: _mediaId,
+        mediaTitle: _title,
+        episode: _currentEpisode,
+      );
+      if (!mounted) return;
+      setState(() {
+        _partyRoom = room;
+        _partyNotReady = false;
+      });
+      _partyStartPoll();
+      await _partyBroadcast();
+      _showToast('انفتحت الغرفة — رمزها ${room.code}');
+    } on RoomsNotReadyException {
+      if (mounted) setState(() => _partyNotReady = true);
+    } catch (_) {
+      _showToast('ما تمّش فتح الغرفة، حاول مرة ثانية');
+    } finally {
+      if (mounted) setState(() => _partyBusy = false);
+    }
+  }
+
+  Future<void> _partyJoin() async {
+    final code = _partyCode.text.trim();
+    if (code.isEmpty || _partyBusy) {
+      if (code.isEmpty) _showToast('اكتب رمز الغرفة');
+      return;
+    }
+    setState(() => _partyBusy = true);
+    try {
+      final room = await _rooms.joinByCode(code);
+      if (!mounted) return;
+      setState(() {
+        _partyRoom = room;
+        _partyNotReady = false;
+      });
+      _partyCode.clear();
+      _partyStartPoll();
+      _partyFollow(room);
+      _showToast('انضممت لغرفة ${room.title}');
+    } on RoomsNotReadyException {
+      if (mounted) setState(() => _partyNotReady = true);
+    } catch (e) {
+      _showToast(
+        '$e'.contains('ما لقينا')
+            ? 'ما لقينا غرفة بهذا الرمز — تأكد منه'
+            : 'ما تمّش الانضمام، حاول مرة ثانية',
+      );
+    } finally {
+      if (mounted) setState(() => _partyBusy = false);
+    }
+  }
+
+  Future<void> _partyLeave() async {
+    final room = _partyRoom;
+    _partyPoll?.cancel();
+    if (mounted) {
+      setState(() {
+        _partyRoom = null;
+        _partyMessages = const [];
+      });
+    }
+    if (room != null) {
+      try {
+        await _rooms.leave(room);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _partySend() async {
+    final room = _partyRoom;
+    final text = _partyDraft.text.trim();
+    if (room == null || text.isEmpty) return;
+    try {
+      await _rooms.sendMessage(room.id, text, episode: room.episode);
+      _partyDraft.clear();
+      final messages = await _rooms.messages(room.id, episode: room.episode);
+      if (mounted) setState(() => _partyMessages = messages);
+    } catch (_) {
+      _showToast('ما تمّش الإرسال، حاول مرة ثانية');
+    }
+  }
+
+  Widget _partyButton(
+    String label,
+    VoidCallback? onTap, {
+    bool primary = false,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 50),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        decoration: BoxDecoration(
+          color: primary ? AnivioColour.accent : AnivioColors.surfaceRaised,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: const Color(0x1FFFFFFF)),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 15,
+              fontWeight: FontWeight.w900,
+              color: AnivioColors.ink,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _partyField(TextEditingController controller, String hint) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 50),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: AnivioColors.surfaceRaised,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: const Color(0x1FFFFFFF)),
+      ),
+      alignment: Alignment.center,
+      child: TextField(
+        controller: controller,
+        cursorColor: AnivioColour.accent,
+        style: const TextStyle(
+          fontFamily: AnivioType.arabicFace,
+          fontSize: 14.5,
+          fontWeight: FontWeight.w500,
+          color: AnivioColors.ink,
+        ),
+        decoration: InputDecoration.collapsed(
+          hintText: hint,
+          hintStyle: const TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: 14.5,
+            fontWeight: FontWeight.w500,
+            color: AnivioColors.muted,
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _partyBody() {
+    const titleStyle = TextStyle(
+      fontFamily: AnivioType.arabicFace,
+      fontSize: 22,
+      fontWeight: FontWeight.w900,
+      color: AnivioColors.ink,
+    );
+    const bodyStyle = TextStyle(
+      fontFamily: AnivioType.arabicFace,
+      fontSize: 14.5,
+      height: 1.85,
+      fontWeight: FontWeight.w500,
+      color: AnivioColors.muted,
+    );
+    if (!_rooms.configured || !_rooms.signedIn) {
+      return const [
+        Text('سجّل دخولك أولًا', style: titleStyle),
+        SizedBox(height: 9),
+        Text(
+          'المشاهدة الجماعية مربوطة بحسابك في Anivio — سجّل دخولك وارجع هنا.',
+          style: bodyStyle,
+        ),
+      ];
+    }
+    if (_partyNotReady) {
+      return const [
+        Text(
+          'الغرف تستنى تفعيل الخادم',
+          key: ValueKey('togetherNotReady'),
+          style: titleStyle,
+        ),
+        SizedBox(height: 9),
+        Text(
+          'المشاهدة الجماعية جاهزة في التطبيق، وتستنى تفعيل الخادم '
+          'عشان تنفتح.',
+          style: bodyStyle,
+        ),
+      ];
+    }
+    final room = _partyRoom;
+    if (room == null) {
+      return [
+        const Text('شاهدوا مع بعض', style: titleStyle),
+        const SizedBox(height: 9),
+        const Text(
+          'افتح غرفة لهذه الحلقة وشارك رمزها، أو انضم برمز غرفة '
+          'صديقك — المضيف يتحكم بالتشغيل والكل يمشي معاه.',
+          style: bodyStyle,
+        ),
+        const SizedBox(height: 18),
+        _partyButton(
+          _partyBusy ? 'جارٍ فتح الغرفة…' : 'افتح غرفة لهذه الحلقة',
+          _partyBusy ? null : _partyCreate,
+          primary: true,
+        ),
+        const SizedBox(height: 12),
+        _partyField(_partyCode, 'رمز الغرفة'),
+        const SizedBox(height: 10),
+        _partyButton('انضم بالرمز', _partyBusy ? null : _partyJoin),
+      ];
+    }
+    return [
+      Text(room.title, style: titleStyle, maxLines: 2),
+      const SizedBox(height: 9),
+      Text(
+        'الرمز ${room.code} · ${room.memberCount} في الغرفة · '
+        'الحلقة ${room.episode}'
+        '${_partyHost ? ' · أنت المضيف، تشغيلك يمشي على الكل' : ' · أنت تتبع المضيف'}'
+        '${room.episode != _currentEpisode ? '\nالغرفة على الحلقة ${room.episode} وأنت على $_currentEpisode — بدّل الحلقة عشان تتزامنوا.' : ''}',
+        style: bodyStyle,
+      ),
+      const SizedBox(height: 18),
+      for (final m in _partyMessages) ...[
+        Text(
+          m.author,
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: 13,
+            fontWeight: FontWeight.w900,
+            color: AnivioColour.accent2,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(m.body, style: bodyStyle),
+        const SizedBox(height: 12),
+      ],
+      Row(
+        children: [
+          Expanded(
+            child: _partyField(_partyDraft, 'علّق على الحلقة ${room.episode}…'),
+          ),
+          const SizedBox(width: 10),
+          _partyButton('إرسال', _partySend, primary: true),
+        ],
+      ),
+      const SizedBox(height: 14),
+      _partyButton('غادر الغرفة', _partyLeave),
+    ];
+  }
+
+  /// Watch-party side panel (preview layout), wired to rooms
+  /// (0007): create/join, host broadcast, member follow, room chat.
+  /// Until the migration is pasted it shows the honest waiting state.
+  Widget _partyPanel(bool landscape) {
+    final media = MediaQuery.of(context);
+    final w = media.size.width;
+    return Positioned(
+      top: 0,
+      // The room-code and chat fields live at the panel's bottom:
+      // shrink the panel to the space above the keyboard instead of
+      // letting the keyboard cover them.
+      bottom: media.viewInsets.bottom,
+      right: 0,
+      width: landscape
+          ? (w * 0.46).clamp(0.0, 360.0)
+          : (w * 0.84).clamp(0.0, 332.0),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 320),
+        curve: const Cubic(0.2, 0.9, 0.3, 1),
+        builder: (context, t, child) =>
+            Transform.translate(offset: Offset(70 * (1 - t), 0), child: child),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(21, landscape ? 28 : 54, 21, 30),
+          decoration: const BoxDecoration(
+            color: Color(0xFF101014),
+            borderRadius: BorderRadius.horizontal(left: Radius.circular(26)),
+            border: Border(left: BorderSide(color: Color(0x17FFFFFF))),
+          ),
+          child: AnivioSheetKeyboardReveal(
+            child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'شاهد مع أصدقائك',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: AnivioColors.ink,
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () {
+                        setState(() => _sheet = null);
+                        _armChromeTimer();
+                      },
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 17),
+                        decoration: BoxDecoration(
+                          color: AnivioColors.surfaceRaised,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0x1FFFFFFF)),
+                        ),
+                        child: const Center(
+                          child: Text(
+                            'إغلاق',
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColors.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                Row(
+                  textDirection: TextDirection.ltr,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    for (var i = 0; i < 3; i++) ...[
+                      Container(
+                        width: 54,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFF45454F),
+                            width: 2,
+                          ),
+                        ),
+                        child: const Center(
+                          child: Text(
+                            '+',
+                            style: TextStyle(
+                              fontSize: 23,
+                              color: Color(0xFF8F8B96),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 11),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 18),
+                ..._partyBody(),
+              ],
+            ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _toastView() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFFFF),
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x80000000),
+            blurRadius: 34,
+            offset: Offset(0, 14),
+          ),
+        ],
+      ),
+      child: Text(
+        _toast!,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontFamily: AnivioType.arabicFace,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w900,
+          color: Color(0xFF111111),
+        ),
+      ),
+    );
+  }
+}
+
+/// Engine stand-in when media_kit cannot start: every open fails, so
+/// the player's honest error state shows.
+class _UnavailableBackend extends PlayerBackend {
+  String? _error;
+  @override
+  Future<void> open(PlayableStream s) async {
+    _error = 'engine unavailable';
+    notifyListeners();
+  }
+
+  @override
+  bool get ready => false;
+  @override
+  bool get playing => false;
+  @override
+  bool get buffering => false;
+  @override
+  String? get error => _error;
+  @override
+  double get rate => 1;
+  @override
+  Duration get position => Duration.zero;
+  @override
+  Duration get duration => Duration.zero;
+  @override
+  bool get completed => false;
+  @override
+  Future<void> play() async {}
+  @override
+  Future<void> pause() async {}
+  @override
+  Future<void> seekTo(Duration d) async {}
+  @override
+  Future<void> setRate(double r) async {}
+  @override
+  Future<void> setSubtitle(SubtitleTrack? t) async {}
+  @override
+  Widget view(PlayerChrome chrome) => videoSurface();
+}

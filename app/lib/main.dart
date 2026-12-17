@@ -1,0 +1,246 @@
+import 'dart:async';
+
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:material_ui/material_ui.dart';
+
+import 'package:media_kit/media_kit.dart' show MediaKit;
+
+import 'data/app_state.dart';
+import 'data/downloads/real_download_engine.dart';
+import 'data/mia_legacy_cleanup.dart';
+import 'data/first_run.dart';
+import 'data/history_store.dart';
+import 'data/nav_colour.dart';
+import 'data/my_list.dart';
+import 'data/prefs.dart';
+import 'design/anivio_palette.dart' show anivioLightMode;
+import 'glass/app_glass.dart' show LiquidGlassSetting;
+import 'screens/launch_splash.dart';
+import 'screens/new_shell.dart';
+import 'theme/app_theme.dart';
+import 'theme/thmanyah_fonts.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Arabic face, embedded as base64 (no binary assets on the push route).
+  await loadThmanyahSans();
+  MediaKit.ensureInitialized();
+  await LiquidGlass.precache();
+  await Prefs.load();
+  await FirstRun.load();
+  await NavColourSetting.load();
+  await LiquidGlassSetting.load();
+  await myList.load();
+  await historyStore.load();
+  await loadLastEpisodes();
+  await MiaLegacyCleanup.run();
+  // Downloads: load the registry and resume what was interrupted.
+  downloadEngine.start();
+  loadCatalog();
+  runApp(AnivioApp());
+  // Pre-warm the Render Free backend while the user browses, so it is
+  // already waking (or warm) before any episode or chapter is opened.
+  // Fire-and-forget and silent by design: [BackendClient.warmUp] never
+  // throws and is never awaited here, so it cannot delay startup.
+  unawaited(backendClient.warmUp());
+  unawaited(loadGenres());
+  _restoreSession();
+}
+
+class AnivioApp extends StatefulWidget {
+  AnivioApp({super.key, Locale? initialLocale, bool? initialDark})
+    : initialLocale =
+          initialLocale ??
+          Locale(Uri.base.queryParameters['lang'] ?? Prefs.locale ?? 'ar'),
+      forceTheme =
+          initialDark != null || Uri.base.queryParameters.containsKey('theme'),
+      initialDark =
+          initialDark ?? (Uri.base.queryParameters['theme'] != 'light');
+  final Locale initialLocale;
+  final bool initialDark;
+  final bool forceTheme;
+
+  @override
+  State<AnivioApp> createState() => _AnivioAppState();
+}
+
+class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
+  late Locale _locale = widget.initialLocale;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.forceTheme) {
+      themeModeN.value = widget.initialDark ? ThemeMode.dark : ThemeMode.light;
+    }
+    themeModeN.addListener(_onTheme);
+    dataTick.addListener(refreshUser);
+    activeProfileId.addListener(_onProfile);
+  }
+
+  void _onTheme() => setState(() {});
+
+  void _onProfile() {
+    syncRepo.profileId = activeProfileId.value;
+    dataTick.value++;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    themeModeN.removeListener(_onTheme);
+    dataTick.removeListener(refreshUser);
+    activeProfileId.removeListener(_onProfile);
+    super.dispose();
+  }
+
+  /// Google sign-in returns here as anivio://login-callback?code=...
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation info) async {
+    if (info.uri.scheme != 'anivio') return false;
+    try {
+      if (supabase.completeRecovery(info.uri)) {
+        openPage.value = 'newpass';
+        return true;
+      }
+      if (supabase.completeFragmentSession(info.uri)) {
+        // An email-confirmation (or email-change) link signed the user in.
+        await supabase.refreshSession();
+        await refreshAfterAuth();
+        openPage.value = 'signedin';
+        return true;
+      }
+      if (await supabase.completeOAuth(info.uri)) {
+        // The new build has no profile picker and no username step: the shell
+        // is already behind this route, so the session just refreshes.
+        await refreshAfterAuth();
+        openPage.value = 'signedin';
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  String get _font => _locale.languageCode == 'ar' ? 'ThmanyahSans' : 'Inter';
+
+  @override
+  Widget build(BuildContext context) {
+    // The reference screens resolve their colours through the
+    // palette (see anivio_palette.dart); publish the resolved
+    // appearance before any child builds. Default stays dark.
+    anivioLightMode = switch (themeModeN.value) {
+      ThemeMode.light => true,
+      ThemeMode.dark => false,
+      ThemeMode.system =>
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.light,
+    };
+    // Fonts: Thmanyah Sans (AR, embedded, loaded in main) and Inter (EN,
+    // bundled asset); system fallback covers glyphs neither carries.
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      scrollBehavior: const MaterialScrollBehavior().copyWith(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+      ),
+      title: 'Anivio',
+      locale: _locale,
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      // Without these a TextField has no MaterialLocalizations and renders as
+      // a grey error box: the sync page's sign-in fields were the first ones
+      // to hit it.
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      themeMode: themeModeN.value,
+      theme: _withTransitions(AppTheme.light(_font)),
+      darkTheme: _withTransitions(AppTheme.dark(_font)),
+      builder: (context, child) => ColoredBox(
+        color: anivioLightMode
+            ? const Color(0xFFF6F3EE)
+            : const Color(0xFF050505),
+        child: Directionality(
+          textDirection: _locale.languageCode == 'ar'
+              ? TextDirection.rtl
+              : TextDirection.ltr,
+          child: child!,
+        ),
+      ),
+      home: LaunchGate(
+        // A returning user gets the splash and then the home; a new install
+        // opens on the walkthrough instead, so no splash is put over it.
+        splash: FirstRun.done,
+        child: NewShell(
+          onToggleLocale: () {
+            setState(
+              () => _locale = _locale.languageCode == 'ar'
+                  ? const Locale('en')
+                  : const Locale('ar'),
+            );
+            Prefs.saveLocale(_locale.languageCode);
+          },
+          onToggleTheme: () {
+            final m = themeModeN.value;
+            final dark =
+                m == ThemeMode.dark ||
+                (m == ThemeMode.system &&
+                    WidgetsBinding
+                            .instance
+                            .platformDispatcher
+                            .platformBrightness ==
+                        Brightness.dark);
+            themeModeN.value = dark ? ThemeMode.light : ThemeMode.dark;
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// One simple motion everywhere: pushed pages slide (with iOS swipe-back)
+/// instead of appearing instantly, on every platform. Sheets keep the
+/// platform's own slide-up entrance. The shell's routes set their own
+/// 300ms duration; this covers any route pushed outside it.
+ThemeData _withTransitions(ThemeData theme) => theme.copyWith(
+  pageTransitionsTheme: const PageTransitionsTheme(
+    builders: {
+      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+      TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+    },
+  ),
+);
+
+/// Restores the saved sign-in after the first frame, then loads the user's data.
+/// A restored session is announced in the account area; a refresh rejected
+/// here already sets [authNotice] through SupabaseClient.onRefreshRejected.
+Future<void> _restoreSession() async {
+  if (useMock || !supabase.configured) return;
+  if (await supabase.restore()) {
+    // Fresh profile on startup: updates the persisted display-name
+    // cache before screens are told to re-read it (userTick below),
+    // so a renamed account never shows the old name after a restart.
+    try {
+      await supabase.currentUser();
+    } catch (_) {}
+    await loadProfiles();
+    dataTick.value++;
+    authNotice.value = 'restored';
+    // The account's saved avatar wins over the device copy once signed in.
+    try {
+      final saved = await profileRepo.avatar();
+      if (saved != null && saved.isNotEmpty) {
+        if (saved.startsWith('anivio-avatar:')) {
+          final index = int.tryParse(saved.substring('anivio-avatar:'.length));
+          if (index != null) await historyStore.setAvatar(index: index);
+        } else if (saved.startsWith('http')) {
+          await historyStore.setAvatar(
+            index: historyStore.avatarIndex,
+            url: saved,
+          );
+        }
+      }
+    } catch (_) {}
+  }
+  userTick.value++;
+}
