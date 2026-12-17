@@ -79,6 +79,17 @@ class BackendArabicSource implements ArabicSource {
   /// instantly instead of re-racing the backend.
   final Map<String, String> _synopsisCache = {};
 
+  /// Episode lists and title resolution are re-asked by details,
+  /// synopsis prefetch and the player for the same work. Cache the
+  /// settled answer briefly and coalesce identical in-flight calls:
+  /// reopening a work (or opening the player right after details)
+  /// must not repeat the whole search + listing fan-out.
+  static const _listingTtl = Duration(minutes: 5);
+  final Map<String, (DateTime, List<TitleHit>)> _resolveCache = {};
+  final Map<String, Future<List<TitleHit>>> _resolveInFlight = {};
+  final Map<String, (DateTime, EpisodeListing?)> _listingCache = {};
+  final Map<String, Future<EpisodeListing?>> _listingInFlight = {};
+
   /// Candidate titles for one work: display title first, then every
   /// alternate name AniList gives it (romaji, native, synonyms).
   static List<String> _candidates(
@@ -110,6 +121,44 @@ class BackendArabicSource implements ArabicSource {
   /// only surfaces when every search failed and nothing matched, so
   /// the screen offers retry instead of claiming "no Arabic".
   Future<List<TitleHit>> _resolveAnime(
+    String title,
+    String? altTitle,
+    List<String> altTitles, {
+    bool includeRaw = false,
+  }) {
+    final key =
+        '${includeRaw ? 'raw' : 'ar'}|${_candidates(title, altTitle, altTitles).map(normTitle).join('|')}';
+    final cached = _resolveCache[key];
+    if (cached != null && DateTime.now().difference(cached.$1) < _listingTtl) {
+      return Future.value(cached.$2);
+    }
+    final inFlight = _resolveInFlight[key];
+    if (inFlight != null) return inFlight;
+    final future =
+        _resolveAnimeFresh(
+          title,
+          altTitle,
+          altTitles,
+          includeRaw: includeRaw,
+        ).then((hits) {
+          // Empty answers stay uncached: they may be a transient
+          // upstream hiccup, and honest-empty must stay fresh.
+          if (hits.isNotEmpty) _resolveCache[key] = (DateTime.now(), hits);
+          return hits;
+        });
+    _resolveInFlight[key] = future;
+    future.then(
+      (_) {
+        _resolveInFlight.remove(key);
+      },
+      onError: (_) {
+        _resolveInFlight.remove(key);
+      },
+    );
+    return future;
+  }
+
+  Future<List<TitleHit>> _resolveAnimeFresh(
     String title,
     String? altTitle,
     List<String> altTitles, {
@@ -159,58 +208,136 @@ class BackendArabicSource implements ArabicSource {
     String title, {
     String? altTitle,
     List<String> altTitles = const [],
-  }) async =>
-      (await episodeListing(title, altTitle: altTitle, altTitles: altTitles))
-          ?.numbers;
+  }) async => (await episodeListing(
+    title,
+    altTitle: altTitle,
+    altTitles: altTitles,
+  ))?.numbers;
 
   @override
   Future<EpisodeListing?> episodeListing(
     String title, {
     String? altTitle,
     List<String> altTitles = const [],
+  }) {
+    final key = _candidates(
+      title,
+      altTitle,
+      altTitles,
+    ).map(normTitle).join('|');
+    final cached = _listingCache[key];
+    if (cached != null && DateTime.now().difference(cached.$1) < _listingTtl) {
+      return Future.value(cached.$2);
+    }
+    final inFlight = _listingInFlight[key];
+    if (inFlight != null) return inFlight;
+    final future =
+        _episodeListingFresh(
+          title,
+          altTitle: altTitle,
+          altTitles: altTitles,
+        ).then((listing) {
+          if (listing != null && listing.numbers.isNotEmpty) {
+            _listingCache[key] = (DateTime.now(), listing);
+          }
+          return listing;
+        });
+    _listingInFlight[key] = future;
+    future.then(
+      (_) {
+        _listingInFlight.remove(key);
+      },
+      onError: (_) {
+        _listingInFlight.remove(key);
+      },
+    );
+    return future;
+  }
+
+  Future<EpisodeListing?> _episodeListingFresh(
+    String title, {
+    String? altTitle,
+    List<String> altTitles = const [],
   }) async {
-    final hits = await _resolveAnime(title, altTitle, altTitles,
-        includeRaw: true);
+    final hits = await _resolveAnime(
+      title,
+      altTitle,
+      altTitles,
+      includeRaw: true,
+    );
     if (hits.isEmpty) return null;
-    // Arabic sources first; raw-video sources only when no Arabic
-    // source lists episodes (subtitle addons then supply Arabic).
-    final ordered = [
-      for (final h in hits) if (h.arabic) h,
-      for (final h in hits) if (!h.arabic && h.raw) h,
+    // Arabic sources race first; raw-video sources only when no
+    // Arabic source lists episodes (subtitle addons then supply
+    // Arabic). Racing instead of walking hit-by-hit means one slow
+    // or hanging listing no longer delays the whole episode list.
+    final arabic = [
+      for (final h in hits)
+        if (h.arabic) h,
     ];
-    Object? lastError;
+    final raw = [
+      for (final h in hits)
+        if (!h.arabic && h.raw) h,
+    ];
+    final arabicListing = await _firstListing(arabic);
+    if (arabicListing != null) return arabicListing;
+    return _firstListing(raw);
+  }
+
+  /// First non-empty listing among [hits], all fetched in parallel.
+  /// Null when every hit answered empty/404; throws only when no hit
+  /// answered at all, so the screen offers retry instead of claiming
+  /// unavailability.
+  Future<EpisodeListing?> _firstListing(List<TitleHit> hits) async {
+    if (hits.isEmpty) return null;
+    final done = Completer<EpisodeListing?>();
+    var remaining = hits.length;
     var answered = 0;
-    for (final hit in ordered) {
-      try {
-        final j = await _backend.animeEpisodes(
-          hit.provider,
-          hit.id,
-          animeTitle: hit.title,
-          allowRaw: hit.raw,
-        );
-        answered++;
-        final list = j['episodes'];
-        if (list is! List) continue;
-        final numbers = <int>{
-          for (final n in list)
-            if (n is num) n.toInt(),
-        }.toList()..sort();
-        if (numbers.isNotEmpty) {
-          return EpisodeListing(numbers,
-              arabic: j['arabic'] == true || hit.arabic);
-        }
-      } on ApiException catch (e) {
-        if (e.status == 404) {
+    Object? lastError;
+    for (final hit in hits) {
+      () async {
+        try {
+          final j = await _backend.animeEpisodes(
+            hit.provider,
+            hit.id,
+            animeTitle: hit.title,
+            allowRaw: hit.raw,
+          );
           answered++;
-        } else {
+          final list = j['episodes'];
+          if (list is List) {
+            final numbers = <int>{
+              for (final n in list)
+                if (n is num) n.toInt(),
+            }.toList()..sort();
+            if (numbers.isNotEmpty && !done.isCompleted) {
+              done.complete(
+                EpisodeListing(
+                  numbers,
+                  arabic: j['arabic'] == true || hit.arabic,
+                ),
+              );
+              return;
+            }
+          }
+        } on ApiException catch (e) {
+          if (e.status == 404) {
+            answered++;
+          } else {
+            lastError = e;
+          }
+        } catch (e) {
           lastError = e;
         }
-      } catch (e) {
-        lastError = e;
-      }
+        if (--remaining == 0 && !done.isCompleted) {
+          if (answered == 0 && lastError != null) {
+            done.completeError(lastError!);
+          } else {
+            done.complete(null);
+          }
+        }
+      }();
     }
-    if (answered == 0 && lastError != null) throw lastError;
-    return null;
+    return done.future;
   }
 
   @override
@@ -369,7 +496,11 @@ class BackendArabicSource implements ArabicSource {
         final results = await _backend.searchManga(title);
         return matchTitleHits(results, [title]).isNotEmpty;
       }
-      return (await _resolveAnime(title, altTitle, altTitles)).any((h) => h.arabic);
+      return (await _resolveAnime(
+        title,
+        altTitle,
+        altTitles,
+      )).any((h) => h.arabic);
     } catch (_) {
       return null;
     }

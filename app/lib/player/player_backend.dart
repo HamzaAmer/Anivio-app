@@ -5,42 +5,55 @@ import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:media_kit_video/media_kit_video.dart';
 
+import 'hls_header_proxy.dart';
 import 'stream_source.dart';
 import '../design/anivio_design_system.dart';
 
 /// What the app's player screen needs from a video engine. Lets tests swap in a fake.
 /// The real engine is media_kit (libmpv): HLS, audio and subtitle tracks, speed, gestures.
 class PlayerChrome {
-  const PlayerChrome(
-      {required this.title,
-      required this.onBack,
-      required this.onSettings,
-      this.subtitle = '',
-      this.minimal = false,
-      this.onFullscreen,
-      this.onRotate,
-      this.onNext,
-      this.nextLabel = '',
-      this.onEpisodes,
-      this.onLock,
-      this.onSpeed,
-      this.onSubtitles,
-      this.onQuality,
-      this.qualityLabel = '',
-      this.speedLabel = '',
-      this.subtitlesOn = false,
-      this.subtitlesLabel = '',
-      this.episodesLabel = '',
-      this.onSleep,
-      this.sleepActive = false,
-      this.sleepLabel = '',
-      this.onComments,
-      this.commentsLabel = ''});
+  const PlayerChrome({
+    required this.title,
+    required this.onBack,
+    required this.onSettings,
+    this.subtitle = '',
+    this.minimal = false,
+    this.onFullscreen,
+    this.onRotate,
+    this.onNext,
+    this.nextLabel = '',
+    this.onEpisodes,
+    this.onLock,
+    this.onSpeed,
+    this.onSubtitles,
+    this.onQuality,
+    this.qualityLabel = '',
+    this.speedLabel = '',
+    this.subtitlesOn = false,
+    this.subtitlesLabel = '',
+    this.episodesLabel = '',
+    this.onSleep,
+    this.sleepActive = false,
+    this.sleepLabel = '',
+    this.onComments,
+    this.commentsLabel = '',
+  });
   final String title, subtitle, nextLabel;
   final VoidCallback onBack, onSettings;
   final VoidCallback? onNext, onFullscreen, onRotate;
-  final VoidCallback? onEpisodes, onLock, onSpeed, onSubtitles, onQuality, onSleep, onComments;
-  final String qualityLabel, speedLabel, subtitlesLabel, episodesLabel, sleepLabel, commentsLabel;
+  final VoidCallback? onEpisodes,
+      onLock,
+      onSpeed,
+      onSubtitles,
+      onQuality,
+      onSleep,
+      onComments;
+  final String qualityLabel,
+      speedLabel,
+      subtitlesLabel,
+      episodesLabel,
+      sleepLabel,
+      commentsLabel;
   final bool subtitlesOn, sleepActive;
 
   /// Portrait: the design keeps the small video almost bare — play, seek and
@@ -77,6 +90,7 @@ abstract class PlayerBackend extends ChangeNotifier {
   /// How far the engine has buffered, for the scrub bar's buffered
   /// track. Zero when the engine does not report it.
   Duration get buffered => Duration.zero;
+
   /// The video with the library's touch controls (gestures, seek bar) and our top/bottom bars.
   Widget view(PlayerChrome chrome);
 
@@ -96,9 +110,12 @@ class CrimsonSpinner extends StatefulWidget {
   State<CrimsonSpinner> createState() => _CrimsonSpinnerState();
 }
 
-class _CrimsonSpinnerState extends State<CrimsonSpinner> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(duration: const Duration(milliseconds: 900), vsync: this)
-    ..repeat();
+class _CrimsonSpinnerState extends State<CrimsonSpinner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    duration: const Duration(milliseconds: 900),
+    vsync: this,
+  )..repeat();
 
   @override
   void dispose() {
@@ -113,9 +130,8 @@ class _CrimsonSpinnerState extends State<CrimsonSpinner> with SingleTickerProvid
       height: widget.size,
       child: AnimatedBuilder(
         animation: _c,
-        builder: (context, _) => CustomPaint(
-          painter: _SpinnerPainter(_c.value * math.pi * 2),
-        ),
+        builder: (context, _) =>
+            CustomPaint(painter: _SpinnerPainter(_c.value * math.pi * 2)),
       ),
     );
   }
@@ -134,7 +150,13 @@ class _SpinnerPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     canvas.drawCircle(Offset(r, r), r - 2, paint);
     paint.color = AnivioColors.accent;
-    canvas.drawArc(Rect.fromCircle(center: Offset(r, r), radius: r - 2), angle, math.pi * 1.4, false, paint);
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(r, r), radius: r - 2),
+      angle,
+      math.pi * 1.4,
+      false,
+      paint,
+    );
   }
 
   @override
@@ -210,6 +232,7 @@ class MediaKitBackend extends PlayerBackend {
   }
   late final mk.Player _player;
   late final VideoController _video;
+  HlsHeaderProxy? _hlsProxy;
   late final List<dynamic> _subs;
   bool _playing = false, _buffering = false, _ready = false, _completed = false;
   Duration _position = Duration.zero, _duration = Duration.zero;
@@ -230,8 +253,7 @@ class MediaKitBackend extends PlayerBackend {
     _stallTimer?.cancel();
     _stallTimer = Timer(_stallAfter, () {
       if (_error == null && (!_ready || _buffering)) {
-        _error =
-            'playback stalled: no video within ${_stallAfter.inSeconds}s';
+        _error = 'playback stalled: no video within ${_stallAfter.inSeconds}s';
         _buffering = false;
         notifyListeners();
       }
@@ -265,6 +287,8 @@ class MediaKitBackend extends PlayerBackend {
   @override
   void dispose() {
     _stallTimer?.cancel();
+    unawaited(_hlsProxy?.close() ?? Future<void>.value());
+    _hlsProxy = null;
     for (final sub in _subs) {
       try {
         sub.cancel();
@@ -288,11 +312,26 @@ class MediaKitBackend extends PlayerBackend {
     _armStallTimer();
     notifyListeners();
     try {
-      // headers (Referer/Origin) are mandatory for gogo/zoro CDN links — omit them and the CDN 403s.
+      // Header-gated HLS goes through the loopback proxy: mpv sends
+      // httpHeaders for the playlist but not reliably for cross-host
+      // segments on iOS, which made every addon episode load its
+      // duration then die on 403 segments. The proxy fetches playlist
+      // and segments with the source headers on-device.
+      final headers = headersForStream(s);
+      var playUrl = s.url;
+      Map<String, String>? playHeaders = headers;
+      final previousProxy = _hlsProxy;
+      _hlsProxy = null;
+      if (previousProxy != null) unawaited(previousProxy.close());
+      if (s.isM3u8 && headers != null && headers.isNotEmpty) {
+        _hlsProxy = await HlsHeaderProxy.start(headers);
+        playUrl = _hlsProxy!.register(s.url);
+        playHeaders = null;
+      }
       // Bounded: an open() that never returns must still resolve to
       // the error state (with retry), never an endless spinner.
       await _player
-          .open(mk.Media(s.url, httpHeaders: headersForStream(s)))
+          .open(mk.Media(playUrl, httpHeaders: playHeaders))
           .timeout(_stallAfter);
     } catch (e) {
       _error = '$e';
@@ -342,7 +381,13 @@ class MediaKitBackend extends PlayerBackend {
     if (t == null) {
       await _player.setSubtitleTrack(mk.SubtitleTrack.no());
     } else {
-      await _player.setSubtitleTrack(mk.SubtitleTrack.data(await t.loadSrt(), title: t.label, language: t.lang));
+      await _player.setSubtitleTrack(
+        mk.SubtitleTrack.data(
+          await t.loadSrt(),
+          title: t.label,
+          language: t.lang,
+        ),
+      );
     }
   }
 
@@ -391,5 +436,4 @@ class MediaKitBackend extends PlayerBackend {
   /// instead of a competing set of controls.
   @override
   Widget view(PlayerChrome c) => videoSurface();
-
 }

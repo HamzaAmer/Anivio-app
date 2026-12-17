@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../api/backend_client.dart';
 import '../title_match.dart';
 import '../typed_models.dart';
@@ -176,35 +178,73 @@ class ArabicFirstStreamSource implements StreamSource {
       // the first spelling's provider being down must not fail the
       // episode when the same work matched under another
       // spelling/source.
-      Object? lastError;
-      final arabicHits = [for (final h in _hits) if (_isArabicHit(h)) h];
-      final rawHits = [for (final h in _hits) if (!_isArabicHit(h) && h.raw) h];
+      final arabicHits = [
+        for (final h in _hits)
+          if (_isArabicHit(h)) h,
+      ];
+      final rawHits = [
+        for (final h in _hits)
+          if (!_isArabicHit(h) && h.raw) h,
+      ];
       final attempts = <BackendStreamSource>[
         if (arabicHits.isNotEmpty)
           BackendStreamSource(
-              title: arabicHits.first.title,
-              backend: _backend,
-              matches: arabicHits),
+            title: arabicHits.first.title,
+            backend: _backend,
+            matches: arabicHits,
+          ),
         if (rawHits.isNotEmpty)
           BackendStreamSource(
-              title: rawHits.first.title,
-              backend: _backend,
-              matches: rawHits,
-              allowRaw: true),
+            title: rawHits.first.title,
+            backend: _backend,
+            matches: rawHits,
+            allowRaw: true,
+          ),
         if (arabicHits.isEmpty && rawHits.isEmpty)
           for (final useTitle in resolved.titles)
             BackendStreamSource(title: useTitle, backend: _backend),
       ];
-      for (final inner in attempts) {
-        try {
-          final eps = await inner.episodes(animeId);
-          if (eps.isNotEmpty) {
-            _inner = inner;
-            return eps;
+      // Arabic and raw listings start together. Arabic keeps
+      // priority: a raw answer that lands first waits up to 3s for
+      // the Arabic listing before winning, so a slow Arabic source
+      // no longer blocks the episode list for its full timeout, and
+      // a fast Arabic source still always wins.
+      Object? lastError;
+      final futures = <Future<(BackendStreamSource, List<Episode>)?>>[
+        for (final inner in attempts)
+          () async {
+            try {
+              final eps = await inner.episodes(animeId);
+              return eps.isEmpty ? null : (inner, eps);
+            } catch (e) {
+              lastError = e;
+              return null;
+            }
+          }(),
+      ];
+      (BackendStreamSource, List<Episode>)? winner;
+      if (futures.isEmpty) {
+        winner = null;
+      } else if (futures.length == 1) {
+        winner = await futures.first;
+      } else {
+        final first = await Future.any(futures);
+        if (first != null && identical(first.$1, attempts.first)) {
+          winner = first;
+        } else if (first != null) {
+          winner = await futures.first
+              .timeout(const Duration(seconds: 3), onTimeout: () => null)
+              .then((arabic) => arabic ?? first);
+        } else {
+          for (final f in futures.skip(1)) {
+            winner = await f;
+            if (winner != null) break;
           }
-        } catch (e) {
-          lastError = e;
         }
+      }
+      if (winner != null) {
+        _inner = winner.$1;
+        return winner.$2;
       }
       final flaky = resolved.hadHits || resolved.searchFailed;
       if (attempt == 0 && flaky) continue;
@@ -222,11 +262,17 @@ class ArabicFirstStreamSource implements StreamSource {
     // is dropped, never kept as a silent English fallback. When nothing
     // Arabic remains the episode is honestly unavailable.
     final variants = await inner.streams(episode);
-    final arabic = [for (final v in variants) if (v.isArabic) v];
+    final arabic = [
+      for (final v in variants)
+        if (v.isArabic) v,
+    ];
     if (arabic.isNotEmpty) return sortArabicFirst(arabic);
     // No Arabic source: raw video only, and the player must attach
     // addon Arabic/auto-translated Arabic before playing it.
-    final raw = [for (final v in variants) if (v.isAddonEligible) v];
+    final raw = [
+      for (final v in variants)
+        if (v.isAddonEligible) v,
+    ];
     if (raw.isEmpty) throw const NoArabicSourceException();
     return sortArabicFirst(raw);
   }

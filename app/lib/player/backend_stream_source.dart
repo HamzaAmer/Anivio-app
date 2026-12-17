@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../data/api/api_client.dart';
 import '../data/api/backend_client.dart';
 import '../data/title_match.dart' show TitleHit;
@@ -73,7 +75,8 @@ class BackendStreamSource implements StreamSource {
   /// tries in order when a tier is not served by the primary.
   List<(String provider, String id, String title)> _matches = const [];
 
-  static String _norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), '');
+  static String _norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), '');
 
   static const _qualityOrder = ['1080p', '720p', '480p', 'default'];
 
@@ -123,8 +126,7 @@ class BackendStreamSource implements StreamSource {
         matches.add((h.provider, h.id, h.title));
       }
     } else {
-      final results =
-          await _backend.searchAnime(title, includeRaw: allowRaw);
+      final results = await _backend.searchAnime(title, includeRaw: allowRaw);
       final want = _norm(title);
       for (final r in results) {
         final m = r as Map<String, dynamic>;
@@ -133,7 +135,8 @@ class BackendStreamSource implements StreamSource {
         }
       }
     }
-    if (matches.isEmpty) throw NoArabicSourceException('not found on backend: $title');
+    if (matches.isEmpty)
+      throw NoArabicSourceException('not found on backend: $title');
     _matches = matches;
     // Fail over across the matched sources, like the details screen's
     // episode list already does: the first match's provider being down
@@ -145,48 +148,65 @@ class BackendStreamSource implements StreamSource {
     // answered 404/empty is this the honest unavailable; any transport
     // failure with no success is a retryable error, never a claim that
     // no Arabic source exists.
+    // All matched listings race in parallel; the first non-empty
+    // answer wins. Walking them sequentially let one slow listing
+    // delay the player's episode list by its full timeout even when
+    // another source answered instantly.
+    final done = Completer<List<Episode>>();
+    var remaining = matches.length;
     Object? lastError;
     for (final match in matches) {
-      final Map<String, dynamic> j;
-      try {
-        j = await _backend.animeEpisodes(match.$1, match.$2, animeTitle: match.$3, allowRaw: allowRaw);
-      } on ApiException catch (e) {
-        // 404 is that listing's honest unavailable; anything else is
-        // a failure the next match may still recover from.
-        if (e.status != 404) lastError = e;
-        continue;
-      } catch (e) {
-        lastError = e;
-        continue;
-      }
-      final numbers = j['episodes'];
-      if (numbers is! List || numbers.isEmpty) {
-        continue;
-      }
-      // The backend may have fallen back: use the provider/id it
-      // actually served.
-      _provider = '${j['provider']}';
-      _animeId = '${j['anime_id']}';
-      return [
-        for (final n in numbers)
-          if (n is num)
-            Episode(
-              id: '$_provider|$_animeId|$n',
-              number: n.toInt(),
-              title: 'الحلقة ${n.toInt()}',
-            ),
-      ];
+      () async {
+        try {
+          final j = await _backend.animeEpisodes(
+            match.$1,
+            match.$2,
+            animeTitle: match.$3,
+            allowRaw: allowRaw,
+          );
+          final numbers = j['episodes'];
+          if (numbers is List && numbers.isNotEmpty && !done.isCompleted) {
+            // The backend may have fallen back: use the provider/id
+            // it actually served.
+            _provider = '${j['provider']}';
+            _animeId = '${j['anime_id']}';
+            done.complete([
+              for (final n in numbers)
+                if (n is num)
+                  Episode(
+                    id: '$_provider|$_animeId|$n',
+                    number: n.toInt(),
+                    title: 'الحلقة ${n.toInt()}',
+                  ),
+            ]);
+            return;
+          }
+        } on ApiException catch (e) {
+          // 404 is that listing's honest unavailable; anything else
+          // is a failure another match may still recover from.
+          if (e.status != 404) lastError = e;
+        } catch (e) {
+          lastError = e;
+        }
+        if (--remaining == 0 && !done.isCompleted) {
+          if (lastError != null) {
+            done.completeError(lastError!);
+          } else {
+            // Every match answered 404/empty: honestly unavailable.
+            done.completeError(const NoArabicSourceException());
+          }
+        }
+      }();
     }
-    if (lastError != null) throw lastError;
-    // Every match answered 404/empty: honestly unavailable.
-    throw const NoArabicSourceException();
+    return done.future;
   }
 
   @override
   Future<List<PlayableStream>> streams(Episode episode) async {
     final provider = _provider;
     final animeId = _animeId;
-    if (provider == null || animeId == null) throw StateError('episodes() must be called first');
+    if (provider == null || animeId == null)
+      throw StateError('episodes() must be called first');
     final wanted = _matches.isEmpty ? [(provider, animeId, title)] : _matches;
     // Providers are fetched in parallel, not one after another: with a
     // cold backend each call can take tens of seconds, and sequential
@@ -198,7 +218,13 @@ class BackendStreamSource implements StreamSource {
       for (final match in wanted)
         () async {
           try {
-            return await _backend.animeEpisode(match.$1, match.$2, episode.number, animeTitle: match.$3, allowRaw: allowRaw);
+            return await _backend.animeEpisode(
+              match.$1,
+              match.$2,
+              episode.number,
+              animeTitle: match.$3,
+              allowRaw: allowRaw,
+            );
           } on ApiException catch (e) {
             if (e.status == 404) {
               sawNotFound = true;
@@ -247,7 +273,8 @@ class BackendStreamSource implements StreamSource {
       // arabic flag or a known Arabic-hardsub source. An English
       // hardsub answer (hardsub true, arabic false, raw false) is
       // neither Arabic nor raw and the wrapper drops it.
-      final hardsub = !hasArabicTrack &&
+      final hardsub =
+          !hasArabicTrack &&
           !rawEpisode &&
           j['hardsub'] != false &&
           ((j['hardsub'] == true &&
@@ -275,9 +302,9 @@ class BackendStreamSource implements StreamSource {
             // HLS playlist is not a plain file.
             isM3u8:
                 s['is_m3u8'] == true ||
-                (Uri.tryParse(url)?.path ?? url)
-                    .toLowerCase()
-                    .endsWith('.m3u8'),
+                (Uri.tryParse(url)?.path ?? url).toLowerCase().endsWith(
+                  '.m3u8',
+                ),
             // A per-source flag, when the backend ever sends one,
             // overrides the episode-level evidence — except that an
             // Arabic track still means softsub (see above).
@@ -315,7 +342,9 @@ class BackendStreamSource implements StreamSource {
       // Prefer HLS when quality ties.
       final hls = (b.isM3u8 ? 1 : 0) - (a.isM3u8 ? 1 : 0);
       if (hls != 0) return hls;
-      return (providerOrder[a.provider] ?? 99).compareTo(providerOrder[b.provider] ?? 99);
+      return (providerOrder[a.provider] ?? 99).compareTo(
+        providerOrder[b.provider] ?? 99,
+      );
     });
     return out;
   }
