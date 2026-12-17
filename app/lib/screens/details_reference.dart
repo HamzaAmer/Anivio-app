@@ -120,6 +120,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   _Units _unitsState = _Units.loading;
   Future<List<Chapter>>? _chaptersPrefetch;
   Future<EpisodeListing?>? _listingPrefetch;
+
+  /// Generation of the current units load; an incomplete-list
+  /// retry from an older load must not overwrite a newer one.
+  int _unitsGen = 0;
+  Timer? _incompleteRetry;
   String? _synopsisAr;
   List<int> _episodes = const [];
   bool _episodesArabic = true;
@@ -159,6 +164,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   @override
   void dispose() {
+    _incompleteRetry?.cancel();
     myList.removeListener(_rebuild);
     historyStore.removeListener(_rebuild);
     lastEpisode.removeListener(_rebuild);
@@ -256,11 +262,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         // ArabicSource caches _loadUnits reads.
         if (_manga) {
           _chaptersPrefetch = _arabic.chapters(title0);
+          // _loadUnits awaits this later; ignore() only stops an
+          // early failure from reporting as unhandled meanwhile.
+          _chaptersPrefetch!.ignore();
         } else {
           _listingPrefetch = _arabic.episodeListing(
             title0,
             altTitles: widget.args?.altTitles ?? const [],
           );
+          _listingPrefetch!.ignore();
         }
       }
       final detail = await _source.richDetail(id);
@@ -306,17 +316,36 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   Future<void> _loadUnits(RichDetail detail) async {
+    final gen = ++_unitsGen;
+    _incompleteRetry?.cancel();
     setState(() => _unitsState = _Units.loading);
     try {
       if (_manga) {
         final chapters =
             await (_chaptersPrefetch ?? _arabic.chapters(detail.title));
-        if (!mounted) return;
+        if (!mounted || gen != _unitsGen) return;
         setState(() {
           _chapters = chapters;
           _unitsState = chapters.isEmpty ? _Units.unavailable : _Units.ready;
         });
+        // Progressive: first source shows now, slower sources
+        // finish on the backend; re-ask shortly so their chapters
+        // merge in without the user reopening the work.
+        if (chapters.isNotEmpty && !_arabic.lastChaptersComplete) {
+          _scheduleIncompleteRetry(detail, gen, 1);
+        }
       } else {
+        // Aired episodes show immediately from AniList's count —
+        // the old app never made the episodes tab wait for the
+        // source listing — and the listing replaces them when it
+        // lands. Never invent unaired numbers.
+        final aired0 = detail.airedEpisodes ?? 0;
+        if (aired0 > 0) {
+          setState(() {
+            _episodes = [for (var i = 1; i <= aired0; i++) i];
+            _unitsState = _Units.ready;
+          });
+        }
         final listing =
             await (_listingPrefetch ??
                 _arabic.episodeListing(
@@ -324,7 +353,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   altTitle: detail.altTitle,
                   altTitles: detail.titleVariants,
                 ));
-        if (!mounted) return;
+        if (!mounted || gen != _unitsGen) return;
         // No source listing at all: aired episodes still show and
         // play through the raw+addon path; only a work with no aired
         // episodes is unavailable. Never invent unaired numbers.
@@ -333,15 +362,87 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             ? listing.numbers
             : [for (var i = 1; i <= aired; i++) i];
         setState(() {
-          _episodes = numbers;
+          // Merge, never shrink: a progressive first-source list
+          // must not hide aired episodes already on screen.
+          _episodes = _mergeEpisodes(_episodes, numbers);
           _episodesArabic = listing?.arabic ?? false;
           _unitsState = numbers.isEmpty ? _Units.unavailable : _Units.ready;
         });
+        if (listing != null && !listing.complete) {
+          _scheduleIncompleteRetry(detail, gen, 1);
+        }
       }
     } catch (_) {
-      if (mounted) setState(() => _unitsState = _Units.error);
+      // A provisional aired list already on screen stays: the
+      // player resolves each episode itself, so a listing failure
+      // must not blank episodes the old app always showed.
+      if (mounted && _episodes.isEmpty) {
+        setState(() => _unitsState = _Units.error);
+      }
     }
   }
+
+  /// Progressive lists: first source is already on screen; keep
+  /// re-asking on a short backoff while the backend finishes the
+  /// union, merging each answer in. Merging never shrinks the
+  /// list and never downgrades Arabic to raw, so rows the user is
+  /// looking at cannot vanish or flicker while the rest arrives.
+  void _scheduleIncompleteRetry(RichDetail detail, int gen, int attempt) {
+    _incompleteRetry?.cancel();
+    const delays = [2, 4, 8, 15, 25, 40];
+    if (attempt > delays.length) return;
+    _incompleteRetry = Timer(Duration(seconds: delays[attempt - 1]), () async {
+      if (!mounted || gen != _unitsGen) return;
+      try {
+        if (_manga) {
+          final chapters = await _arabic.chapters(detail.title);
+          if (!mounted || gen != _unitsGen || chapters.isEmpty) return;
+          setState(() {
+            _chapters = _mergeChapters(_chapters, chapters);
+            _unitsState = _Units.ready;
+          });
+          if (!_arabic.lastChaptersComplete) {
+            _scheduleIncompleteRetry(detail, gen, attempt + 1);
+          }
+        } else {
+          final listing = await _arabic.episodeListing(
+            detail.title,
+            altTitle: detail.altTitle,
+            altTitles: detail.titleVariants,
+          );
+          if (!mounted || gen != _unitsGen || listing == null) return;
+          setState(() {
+            _episodes = _mergeEpisodes(_episodes, listing.numbers);
+            _episodesArabic = _episodesArabic || listing.arabic;
+            _unitsState = _Units.ready;
+          });
+          if (!listing.complete) {
+            _scheduleIncompleteRetry(detail, gen, attempt + 1);
+          }
+        }
+      } catch (_) {
+        // The partial list stays; pull-to-refresh remains available.
+        _scheduleIncompleteRetry(detail, gen, attempt + 1);
+      }
+    });
+  }
+
+  static List<Chapter> _mergeChapters(
+    List<Chapter> shown,
+    List<Chapter> fresh,
+  ) {
+    final byNumber = {for (final c in shown) c.number: c};
+    for (final c in fresh) {
+      byNumber.putIfAbsent(c.number, () => c);
+    }
+    return byNumber.values.toList()..sort(
+      (a, b) =>
+          (num.tryParse(a.number) ?? 0).compareTo(num.tryParse(b.number) ?? 0),
+    );
+  }
+
+  static List<int> _mergeEpisodes(List<int> shown, List<int> fresh) =>
+      {...shown, ...fresh}.toList()..sort();
 
   /// Sakura pull-to-refresh on the chapters/episodes tab: ask again
   /// past the in-app cache so a chapter/episode that just landed
@@ -350,6 +451,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   Future<bool> _refreshUnits() async {
     final detail = _detail;
     if (detail == null) return false;
+    _unitsGen++;
+    _incompleteRetry?.cancel();
     try {
       if (_manga) {
         final before = _chapters.isEmpty
@@ -370,13 +473,16 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               : b,
         );
         setState(() {
-          _chapters = chapters;
+          _chapters = _mergeChapters(_chapters, chapters);
           _unitsState = _Units.ready;
           _freshUnit =
               (before != null && (num.tryParse(newest.number) ?? 0) > before)
               ? newest.number
               : null;
         });
+        if (!_arabic.lastChaptersComplete) {
+          _scheduleIncompleteRetry(detail, _unitsGen, 1);
+        }
         return true;
       }
       final before = _episodes.isEmpty
@@ -394,11 +500,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       }
       final newest = listing.numbers.reduce((a, b) => a > b ? a : b);
       setState(() {
-        _episodes = listing.numbers;
-        _episodesArabic = listing.arabic;
+        _episodes = _mergeEpisodes(_episodes, listing.numbers);
+        _episodesArabic = _episodesArabic || listing.arabic;
         _unitsState = _Units.ready;
         _freshUnit = (before != null && newest > before) ? '$newest' : null;
       });
+      if (!listing.complete) {
+        _scheduleIncompleteRetry(detail, _unitsGen, 1);
+      }
       return true;
     } catch (_) {
       return false;

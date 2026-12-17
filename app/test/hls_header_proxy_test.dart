@@ -15,21 +15,81 @@ void main() {
       '#EXTINF:4,\n'
       'https://segments.example/seg-1.jpg?mod=1\n',
       Uri.parse('https://cdn.example/show/master.m3u8'),
-      (url) => 'proxy:$url',
+      (url, {isPlaylist}) => 'proxy:${isPlaylist ?? '-'}:$url',
     );
-    expect(out, contains('URI="proxy:https://cdn.example/show/key.bin"'));
-    expect(out, contains('URI="proxy:https://cdn.example/show/init.mp4"'));
-    expect(out, contains('proxy:https://cdn.example/show/720/index.m3u8'));
-    expect(out, contains('proxy:https://segments.example/seg-1.jpg?mod=1'));
+    expect(out, contains('URI="proxy:false:https://cdn.example/show/key.bin"'));
+    expect(
+      out,
+      contains('URI="proxy:false:https://cdn.example/show/init.mp4"'),
+    );
+    expect(out, contains('proxy:true:https://cdn.example/show/720/index.m3u8'));
+    expect(
+      out,
+      contains('proxy:false:https://segments.example/seg-1.jpg?mod=1'),
+    );
+  });
+
+  test('loopback names carry real playlist/segment extensions', () {
+    // Token-only playlist URL (no path extension at all).
+    expect(
+      HlsHeaderProxy.loopbackName(
+        'https://cdn.example/?token=abc',
+        isPlaylist: true,
+      ),
+      'list.m3u8',
+    );
+    // Disguised segment extensions become .ts; real ones survive.
+    expect(
+      HlsHeaderProxy.loopbackName(
+        'https://segments.example/seg-1.webp?mod=1',
+        isPlaylist: false,
+      ),
+      'seg.ts',
+    );
+    expect(
+      HlsHeaderProxy.loopbackName('https://cdn.example/?token=seg'),
+      'seg.ts',
+    );
+    expect(
+      HlsHeaderProxy.loopbackName('https://cdn.example/init.mp4'),
+      'seg.mp4',
+    );
+    expect(
+      HlsHeaderProxy.loopbackName('https://cdn.example/audio/ja/index.m3u8'),
+      'list.m3u8',
+    );
+  });
+
+  test('VOD duration is the EXTINF sum only with ENDLIST', () {
+    expect(
+      HlsHeaderProxy.parseVodDuration(
+        '#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n'
+        '#EXTINF:4.004,\na.ts\n#EXTINF:3.920844,\nb.ts\n'
+        '#EXT-X-ENDLIST\n',
+      ),
+      const Duration(milliseconds: 7925),
+    );
+    // Live/event playlist: no invented duration.
+    expect(
+      HlsHeaderProxy.parseVodDuration('#EXTM3U\n#EXTINF:4,\na.ts\n'),
+      isNull,
+    );
+    // Master playlist: no segments, no duration.
+    expect(
+      HlsHeaderProxy.parseVodDuration(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n720.m3u8\n',
+      ),
+      isNull,
+    );
   });
 
   test('variant master keeps Japanese audio, drops dub audio', () {
     final out = HlsHeaderProxy.buildVariantMaster(
       '#EXTM3U\n'
-      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja",URI="audio/ja/index.m3u8"\n'
-      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="en",URI="audio/en/index.m3u8"\n'
-      '#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,AUDIO="aac"\n'
-      'index-f2.m3u8\n',
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja",URI="audio/ja/index.m3u8"\n'
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="en",URI="audio/en/index.m3u8"\n'
+          '#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,AUDIO="aac"\n'
+          'index-f2.m3u8\n',
       Uri.parse('https://cdn.example/show/master.m3u8'),
       'https://cdn.example/show/index-f2.m3u8',
     );
@@ -60,11 +120,13 @@ void main() {
         await request.response.close();
       });
 
+      var playlistHits = 0;
       final playlistServer = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
         0,
       );
       playlistServer.listen((request) async {
+        playlistHits++;
         seen['playlist-referer'] = request.headers.value(
           HttpHeaders.refererHeader,
         );
@@ -75,9 +137,16 @@ void main() {
             'application',
             'vnd.apple.mpegurl',
           );
+          request.response.headers.set(
+            HttpHeaders.cacheControlHeader,
+            'max-age=31536000',
+          );
           request.response.write(
-            '#EXTM3U\n#EXTINF:4,\n'
-            'http://127.0.0.1:${segmentServer.port}/seg-1.jpg?mod=1\n',
+            '#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:4,\n'
+            'http://127.0.0.1:${segmentServer.port}/seg-1.jpg?mod=1\n'
+            '#EXTINF:2,\n'
+            'http://127.0.0.1:${segmentServer.port}/seg-2.jpg?mod=1\n'
+            '#EXT-X-ENDLIST\n',
           );
         }
         await request.response.close();
@@ -89,17 +158,29 @@ void main() {
       });
       final client = HttpClient();
       try {
-        final playlistUrl = proxy.register(
-          'http://127.0.0.1:${playlistServer.port}/index.m3u8',
-        );
+        final upstreamPlaylist =
+            'http://127.0.0.1:${playlistServer.port}/index.m3u8';
+        // Prime learns the VOD duration before mpv opens.
+        await proxy.prime(upstreamPlaylist);
+        expect(proxy.vodDuration, const Duration(seconds: 6));
+        final playlistUrl = proxy.register(upstreamPlaylist, isPlaylist: true);
+        expect(playlistUrl, contains('/hls/list.m3u8?'));
         final playlistResponse = await (await client.getUrl(
           Uri.parse(playlistUrl),
         )).close();
         expect(playlistResponse.statusCode, HttpStatus.ok);
+        // Upstream cache validators never reach the demuxer.
+        expect(
+          playlistResponse.headers.value(HttpHeaders.cacheControlHeader),
+          'no-store',
+        );
         final playlist = await utf8.decodeStream(playlistResponse);
+        expect(playlist, contains('#EXT-X-ENDLIST'));
         final segmentUrl = playlist
             .split('\n')
             .firstWhere((line) => line.startsWith('http://127.0.0.1:'));
+        // Disguised .jpg segment is served under a real .ts name.
+        expect(segmentUrl, contains('/hls/seg.ts?'));
         final segmentResponse = await (await client.getUrl(
           Uri.parse(segmentUrl),
         )).close();
@@ -112,6 +193,13 @@ void main() {
         expect(seen['playlist-referer'], 'https://player.example/');
         expect(seen['segment-referer'], 'https://player.example/');
         expect(seen['segment-ua'], 'AnivioTest/1.0');
+        // Final VOD playlist is cached: reloads never refetch
+        // upstream (prime was the only upstream playlist hit).
+        final reload = await (await client.getUrl(Uri.parse(playlistUrl)))
+            .close();
+        expect(reload.statusCode, HttpStatus.ok);
+        await utf8.decodeStream(reload);
+        expect(playlistHits, 1);
       } finally {
         client.close(force: true);
         await proxy.close();

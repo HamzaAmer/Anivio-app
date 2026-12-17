@@ -8,9 +8,18 @@ import 'mangadex_source.dart';
 /// is used instead (see app_state.dart).
 abstract class ChapterSource {
   Future<MangaWork?> findWork(String title);
+
   /// [forceRefresh] (sakura pull-to-refresh) asks past every cache;
-  /// sources without a cache layer ignore it.
-  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false});
+  /// sources without a cache layer ignore it. [arabicOnly] (the
+  /// details chapters tab) must not fetch English chapter lists at
+  /// all: they are never shown there, and fetching them only adds
+  /// wait and failure modes (One Piece: ~12 English feed pages
+  /// whose failure discarded the Arabic list, 2026-12-17).
+  Future<List<Chapter>> chapters(
+    String workId, {
+    bool forceRefresh = false,
+    bool arabicOnly = false,
+  });
 
   /// Pages of one chapter. [title] + [chapterNumber] identify the same
   /// chapter across providers so a backend source can fail over at page
@@ -26,6 +35,14 @@ abstract class ChapterSource {
   /// [BackendChapterSource] / [MangaDexSource]). Sources that always serve
   /// one language leave the default.
   String get lastServedLang => 'en';
+
+  /// Whether the last [chapters] list is the full union. The
+  /// backend answers fast with the sources that replied and lets a
+  /// slow source finish behind the response; that partial list
+  /// reports false here so callers show it now but neither cache
+  /// it as final nor present its gaps as fact. Sources that always
+  /// answer whole leave the default.
+  bool get lastComplete => true;
 }
 
 class MangaDexChapterSource implements ChapterSource {
@@ -36,19 +53,31 @@ class MangaDexChapterSource implements ChapterSource {
   String get lastServedLang => _dex.lastServedLang;
 
   @override
+  bool get lastComplete => true;
+
+  @override
   Future<MangaWork?> findWork(String title) async {
     final id = await _dex.findManga(title);
     return id == null ? null : MangaWork(id: id, title: title);
   }
 
   @override
-  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false}) =>
-      _dex.chapters(workId);
+  Future<List<Chapter>> chapters(
+    String workId, {
+    bool forceRefresh = false,
+    bool arabicOnly = false,
+  }) => _dex.chapters(workId, arabicOnly: arabicOnly);
 
   @override
-  Future<List<ChapterPage>> pages(String chapterId, {String? title, String? chapterNumber}) async {
+  Future<List<ChapterPage>> pages(
+    String chapterId, {
+    String? title,
+    String? chapterNumber,
+  }) async {
     final urls = await _dex.pages(chapterId);
-    return [for (var i = 0; i < urls.length; i++) ChapterPage(index: i, url: urls[i])];
+    return [
+      for (var i = 0; i < urls.length; i++) ChapterPage(index: i, url: urls[i]),
+    ];
   }
 }
 
@@ -61,13 +90,29 @@ class MockChapterSource implements ChapterSource {
   String get lastServedLang => 'en';
 
   @override
-  Future<MangaWork?> findWork(String title) async => MangaWork(id: 'mock', title: title);
+  bool get lastComplete => true;
 
   @override
-  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false}) async =>
-      [for (var i = 1; i <= chapterCount; i++) Chapter('mock-ch-$i', '$i', 'Chapter $i', pagesPerChapter)];
+  Future<MangaWork?> findWork(String title) async =>
+      MangaWork(id: 'mock', title: title);
 
   @override
-  Future<List<ChapterPage>> pages(String chapterId, {String? title, String? chapterNumber}) async =>
-      [for (var i = 0; i < pagesPerChapter; i++) ChapterPage(index: i, url: 'mock://$chapterId/$i')];
+  Future<List<Chapter>> chapters(
+    String workId, {
+    bool forceRefresh = false,
+    bool arabicOnly = false,
+  }) async => [
+    for (var i = 1; i <= chapterCount; i++)
+      Chapter('mock-ch-$i', '$i', 'Chapter $i', pagesPerChapter),
+  ];
+
+  @override
+  Future<List<ChapterPage>> pages(
+    String chapterId, {
+    String? title,
+    String? chapterNumber,
+  }) async => [
+    for (var i = 0; i < pagesPerChapter; i++)
+      ChapterPage(index: i, url: 'mock://$chapterId/$i'),
+  ];
 }

@@ -14,13 +14,17 @@ class MangaDexSource {
   /// 'mixed' when the list merges Arabic and English chapters.
   String lastServedLang = 'en';
 
-  static String _norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), '');
+  /// Letters/digits of every script survive, so an alt title like
+  /// "ONE PIECE学園" never normalizes into "onepiece".
+  static String _norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
 
   /// Only an exact title match (main or alternative title) counts. A fuzzy first hit
   /// would open a different manga, so no match means no chapters.
   Future<String?> findManga(String title) async {
     final j = await _api.getJson(
-        '$_api0/manga?title=${Uri.encodeQueryComponent(title)}&limit=10&$_rating');
+      '$_api0/manga?title=${Uri.encodeQueryComponent(title)}&limit=10&$_rating',
+    );
     final want = _norm(title);
     for (final m in j['data'] as List) {
       final a = m['attributes'];
@@ -43,9 +47,24 @@ class MangaDexSource {
   /// backend itself paginates fully (limit=100 + offset until total), so
   /// no page cap is applied here; the cap that existed was in [_feed]
   /// below, now fixed to page through all results too.
-  Future<List<Chapter>> chapters(String mangaId) async {
-    final ar = await _feed(mangaId, 'ar');
-    final en = await _feed(mangaId, 'en');
+  Future<List<Chapter>> chapters(
+    String mangaId, {
+    bool arabicOnly = false,
+  }) async {
+    // Arabic-only callers (details tab) never fetch the English
+    // feed: One Piece's ~12 English pages were pure wait there,
+    // and one page timing out discarded the Arabic list with it.
+    if (arabicOnly) {
+      final ar = await _feed(mangaId, 'ar');
+      lastServedLang = 'ar';
+      return ar;
+    }
+    final feeds = await Future.wait([
+      _feed(mangaId, 'ar'),
+      _feed(mangaId, 'en'),
+    ]);
+    final ar = feeds[0];
+    final en = feeds[1];
     final merged = <Chapter>[...ar, ...en];
     merged.sort(_byNumberThenArabic);
     lastServedLang = ar.isNotEmpty && en.isNotEmpty
@@ -63,25 +82,44 @@ class MangaDexSource {
   }
 
   Future<List<Chapter>> _feed(String mangaId, String lang) async {
+    Future<dynamic> page(int offset) => _api.getJson(
+      '$_api0/manga/$mangaId/feed?translatedLanguage[]=$lang&limit=100'
+      '&offset=$offset&includeExternalUrl=0&order[chapter]=asc&$_rating',
+    );
+    final first = await page(0);
+    final total = (first['total'] as num?)?.toInt() ?? 0;
+    final batches = <List>[first['data'] as List];
+    // Remaining pages in small parallel batches (MangaDex asks for
+    // ~5 req/s per IP): sequential paging made a 1200-chapter feed
+    // twelve round trips end to end.
+    final offsets = [for (var o = 100; o < total; o += 100) o];
+    for (var i = 0; i < offsets.length; i += 4) {
+      final slice = offsets.skip(i).take(4);
+      final pages = await Future.wait([for (final o in slice) page(o)]);
+      batches.addAll([for (final j in pages) j['data'] as List]);
+    }
     final out = <Chapter>[];
     final seen = <String>{};
-    var offset = 0;
-    while (true) {
-      final j = await _api.getJson('$_api0/manga/$mangaId/feed?translatedLanguage[]=$lang&limit=100'
-          '&offset=$offset&includeExternalUrl=0&order[chapter]=asc&$_rating');
-      final total = (j['total'] as num?)?.toInt() ?? 0;
-      final data = j['data'] as List;
-      if (data.isEmpty) break;
+    for (final data in batches) {
       for (final c in data) {
         final a = c['attributes'];
         final pages = (a['pages'] ?? 0) as int;
         final num = (a['chapter'] ?? '') as String;
-        if (a['externalUrl'] != null || pages == 0 || !seen.add(num)) continue;
-        out.add(Chapter(c['id'] as String, num, (a['title'] ?? '') as String, pages, language: lang));
+        if (a['externalUrl'] != null || pages == 0 || !seen.add(num)) {
+          continue;
+        }
+        out.add(
+          Chapter(
+            c['id'] as String,
+            num,
+            (a['title'] ?? '') as String,
+            pages,
+            language: lang,
+          ),
+        );
       }
-      offset += data.length;
-      if (offset >= total) break;
     }
+    out.sort(_byNumberThenArabic);
     return out;
   }
 
@@ -89,6 +127,9 @@ class MangaDexSource {
     final j = await _api.getJson('$_api0/at-home/server/$chapterId');
     final base = j['baseUrl'] as String;
     final ch = j['chapter'];
-    return [for (final f in ch['dataSaver'] as List) '$base/data-saver/${ch['hash']}/$f'];
+    return [
+      for (final f in ch['dataSaver'] as List)
+        '$base/data-saver/${ch['hash']}/$f',
+    ];
   }
 }

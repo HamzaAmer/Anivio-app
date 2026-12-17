@@ -45,6 +45,8 @@ class ReferenceHomeScreen extends StatefulWidget {
     super.key,
     this.onSearch,
     this.onDiscover,
+    this.onOpenCategory,
+    this.onOpenLibrary,
     this.onNotifications,
     this.onOpenDetails,
     this.onOpenPlayer,
@@ -71,9 +73,18 @@ class ReferenceHomeScreen extends StatefulWidget {
   /// directly (user 2026-12-15: adopt the better search, first tap).
   final VoidCallback? onSearch;
 
-  /// Discover entries (hint card, section المزيد) open Discover,
-  /// which keeps its own place without a duplicate search layer.
+  /// The empty-continue hint card's اكتشف الأعمال opens Discover/
+  /// Search. Section المزيد no longer comes here: each section
+  /// opens its own endless category page through [onOpenCategory].
   final VoidCallback? onDiscover;
+
+  /// A section's المزيد opens that section's full category page,
+  /// carrying the exact catalog query the row itself uses.
+  final OpenCategory? onOpenCategory;
+
+  /// أكمل المشاهدة's الكل opens the library tab, where every
+  /// watching/reading work lives (home shows only the first three).
+  final VoidCallback? onOpenLibrary;
 
   /// The header's bell opens the notifications center.
   final VoidCallback? onNotifications;
@@ -583,6 +594,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                       'أكمل المشاهدة',
                       icon: 'history',
                       trailing: 'الكل',
+                      onTrailing: widget.onOpenLibrary,
                     ),
                     for (final e in cont) _continueEntry(e),
                   ] else if (!_hintDismissed) ...[
@@ -599,6 +611,21 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     );
   }
 
+  /// A section head whose المزيد opens that section's endless
+  /// category page. [args] carries the exact query the row below it
+  /// uses (feed sort/type/country, or the browse call), so the page
+  /// is the same list continued — never Search.
+  Widget _categoryHead(HomeCategoryArgs args) {
+    return _sectionHead(
+      args.title,
+      icon: args.icon,
+      trailing: 'المزيد',
+      onTrailing: widget.onOpenCategory == null
+          ? null
+          : () => widget.onOpenCategory!(args),
+    );
+  }
+
   /// The poster sections for the selected chip. Order is the approved
   /// one: رائج الآن، الأعلى هذا الأسبوع، then أحدث الحلقات, then the
   /// rest. Manga/manhwa/movie chips swap the row sources and drop the
@@ -607,9 +634,25 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     switch (_chip) {
       case 2:
         return [
-          _sectionHead('رائج الآن', icon: 'flame', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'رائج الآن',
+              icon: 'flame',
+              subtitle: 'مانجا',
+              sort: 'POPULARITY_DESC',
+              type: 'MANGA',
+            ),
+          ),
           _feedRow(mangaFeed),
-          _sectionHead('الأعلى تقييمًا', icon: 'star', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'الأعلى تقييمًا',
+              icon: 'star',
+              subtitle: 'مانجا',
+              sort: 'SCORE_DESC',
+              type: 'MANGA',
+            ),
+          ),
           _browseRow(
             'mangaTop',
             () => _source.browse(sort: 'SCORE_DESC', type: 'MANGA', per: 18),
@@ -618,9 +661,27 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         ];
       case 3:
         return [
-          _sectionHead('رائج الآن', icon: 'flame', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'رائج الآن',
+              icon: 'flame',
+              subtitle: 'مانهوا',
+              sort: 'POPULARITY_DESC',
+              type: 'MANGA',
+              country: 'KR',
+            ),
+          ),
           _feedRow(manhwaFeed),
-          _sectionHead('الأعلى تقييمًا', icon: 'star', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'الأعلى تقييمًا',
+              icon: 'star',
+              subtitle: 'مانهوا',
+              sort: 'SCORE_DESC',
+              type: 'MANGA',
+              country: 'KR',
+            ),
+          ),
           _browseRow(
             'manhwaTop',
             () => _source.browse(
@@ -634,7 +695,15 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         ];
       case 4:
         return [
-          _sectionHead('رائج الآن', icon: 'flame', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'رائج الآن',
+              icon: 'flame',
+              subtitle: 'أفلام',
+              sort: 'POPULARITY_DESC',
+              format: 'MOVIE',
+            ),
+          ),
           _browseRow(
             'movies',
             () => _source.browse(
@@ -643,7 +712,15 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               per: 18,
             ),
           ),
-          _sectionHead('الأعلى تقييمًا', icon: 'star', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'الأعلى تقييمًا',
+              icon: 'star',
+              subtitle: 'أفلام',
+              sort: 'SCORE_DESC',
+              format: 'MOVIE',
+            ),
+          ),
           _browseRow(
             'moviesTop',
             () => _source.browse(sort: 'SCORE_DESC', format: 'MOVIE', per: 18),
@@ -654,14 +731,31 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         final because = _browse['because'];
         final latest = historyStore.latest;
         return [
-          _sectionHead('رائج الآن', icon: 'flame', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'رائج الآن',
+              icon: 'flame',
+              subtitle: 'أنمي',
+              sort: 'TRENDING_DESC',
+            ),
+          ),
           _mediaRow(trending),
-          _sectionHead('الأعلى هذا الأسبوع', icon: 'star', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'الأعلى هذا الأسبوع',
+              icon: 'star',
+              subtitle: 'أنمي',
+              sort: 'SCORE_DESC',
+            ),
+          ),
           _feedRow(topRatedFeed),
-          _sectionHead(
-            'أحدث الحلقات',
-            icon: 'clapperboard',
-            trailing: 'المزيد',
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'أحدث الحلقات',
+              icon: 'clapperboard',
+              subtitle: 'أنمي',
+              aired: true,
+            ),
           ),
           _airedRow(),
           if (because != null && because.isNotEmpty && latest != null) ...[
@@ -673,7 +767,14 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             ),
             _mediaRow(because),
           ],
-          _sectionHead('الأكثر شعبية', icon: 'trending-up', trailing: 'المزيد'),
+          _categoryHead(
+            const HomeCategoryArgs(
+              title: 'الأكثر شعبية',
+              icon: 'trending-up',
+              subtitle: 'أنمي',
+              sort: 'POPULARITY_DESC',
+            ),
+          ),
           _mediaRow(explore),
           ..._endlessAired(),
         ];
@@ -1508,7 +1609,12 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// .sec-head: margin 24 0 14; h3 19 w900 with a 34px glass circle carrying an
   /// 18px accent2 Lucide icon; the trailing control is the reference's glass
   /// button (radius 999, padding 7/15, accent2 13.5 w800).
-  Widget _sectionHead(String title, {String? icon, String? trailing}) {
+  Widget _sectionHead(
+    String title, {
+    String? icon,
+    String? trailing,
+    VoidCallback? onTrailing,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(top: 24, bottom: 14),
       child: Row(
@@ -1544,8 +1650,9 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
           const Spacer(),
           if (trailing != null)
             AnivioPressable(
-              // المزيد / الكل open discover (the full browse).
-              onTap: widget.onDiscover ?? widget.onSearch,
+              // المزيد opens the section's category page; الكل opens
+              // the library. Neither lands on Search any more.
+              onTap: onTrailing,
               behavior: HitTestBehavior.opaque,
               child: AnivioSurface(
                 spec: AnivioMaterial.secHead,

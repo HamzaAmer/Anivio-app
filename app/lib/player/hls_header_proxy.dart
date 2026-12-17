@@ -18,6 +18,17 @@ import 'dart:math';
 /// playlist URI (variants, segments, keys, maps, alternate media) to
 /// loopback, and streams segment bytes back to mpv. No video passes
 /// through the backend.
+///
+/// Loopback URLs keep real HLS/media extensions (`list.m3u8`,
+/// `seg.ts`, ...). The old extensionless `/hls?t=..&u=..` shape was
+/// a regression against the old direct-open player: ffmpeg's HLS
+/// demuxer checks segment URL extensions, and an extensionless
+/// loopback URL (whose only dots are in `127.0.0.1`) can be
+/// rejected/retried segment after segment — playback then crawls
+/// like a live stream, the reported duration grows with position,
+/// and buffering repeats despite a fast connection, even though
+/// the upstream playlist is a complete VOD playlist
+/// (`#EXT-X-PLAYLIST-TYPE:VOD` + `#EXT-X-ENDLIST`).
 class HlsHeaderProxy {
   HlsHeaderProxy._(this._server, this._headers, this._token);
 
@@ -26,8 +37,27 @@ class HlsHeaderProxy {
   final String _token;
   final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
-    ..idleTimeout = const Duration(seconds: 30);
+    ..idleTimeout = const Duration(seconds: 30)
+    // Bytes pass through untouched: a decompressed body with the
+    // upstream Content-Length copied over it would truncate/stall
+    // segment delivery. Upstream is asked for identity encoding.
+    ..autoUncompress = false;
   bool _closed = false;
+
+  /// Rewritten VOD playlists by upstream URL (+ variant). A playlist
+  /// with `#EXT-X-ENDLIST` never changes, so mpv playlist reloads
+  /// and seeks are answered locally instead of refetching upstream.
+  final Map<String, List<int>> _playlistCache = {};
+
+  /// Total duration of the VOD media playlist, summed from its
+  /// `#EXTINF` entries once a playlist with `#EXT-X-ENDLIST` has
+  /// been seen. Zero until then. The player uses it as the known
+  /// duration floor so the seek bar is correct from the first
+  /// frame even while mpv still reports a growing/unknown duration.
+  Duration vodDuration = Duration.zero;
+
+  /// Called when [vodDuration] is first learned or grows.
+  void Function(Duration duration)? onVodDuration;
 
   static Future<HlsHeaderProxy> start(Map<String, String> headers) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -47,10 +77,48 @@ class HlsHeaderProxy {
         .replaceAll('=', '');
   }
 
+  /// Media extensions ffmpeg's HLS demuxer accepts for segments.
+  /// A disguised upstream extension (`.jpg`, `.webp`, token-only
+  /// URLs with no extension at all) is rewritten to `.ts`, the
+  /// container these segments actually carry.
+  static const _segmentExtensions = {
+    'ts',
+    'm4s',
+    'mp4',
+    'm4v',
+    'mov',
+    'm4a',
+    'aac',
+    'mp3',
+    'vtt',
+    'webvtt',
+    'key',
+    'bin',
+  };
+
+  static String _extensionOf(String url) {
+    final path = Uri.tryParse(url)?.path ?? url;
+    final dot = path.lastIndexOf('.');
+    if (dot < 0 || dot == path.length - 1) return '';
+    final ext = path.substring(dot + 1).toLowerCase();
+    return RegExp(r'^[a-z0-9]+$').hasMatch(ext) ? ext : '';
+  }
+
+  /// Loopback path for [upstreamUrl]: playlists end in `.m3u8`,
+  /// segments keep a real media extension (`.ts` when the upstream
+  /// name is disguised or extensionless).
+  static String loopbackName(String upstreamUrl, {bool? isPlaylist}) {
+    final ext = _extensionOf(upstreamUrl);
+    if (isPlaylist == true || ext == 'm3u8') return 'list.m3u8';
+    if (_segmentExtensions.contains(ext)) return 'seg.$ext';
+    return 'seg.ts';
+  }
+
   /// Loopback URL mpv should open for [upstreamUrl].
-  String register(String upstreamUrl) {
+  String register(String upstreamUrl, {bool? isPlaylist}) {
     final encoded = base64UrlEncode(utf8.encode(upstreamUrl));
-    return 'http://127.0.0.1:${_server.port}/hls'
+    return 'http://127.0.0.1:${_server.port}/hls/'
+        '${loopbackName(upstreamUrl, isPlaylist: isPlaylist)}'
         '?t=$_token&u=$encoded';
   }
 
@@ -59,8 +127,21 @@ class HlsHeaderProxy {
   String registerVariant(String masterUrl, String variantUrl) {
     final master = base64UrlEncode(utf8.encode(masterUrl));
     final variant = base64UrlEncode(utf8.encode(variantUrl));
-    return 'http://127.0.0.1:${_server.port}/hls'
+    return 'http://127.0.0.1:${_server.port}/hls/master.m3u8'
         '?t=$_token&u=$master&v=$variant';
+  }
+
+  /// Fetches the media playlist at [upstreamUrl] now (best effort):
+  /// learns [vodDuration] before mpv opens and warms the playlist
+  /// cache so mpv's own playlist request is answered locally.
+  /// Failures are swallowed — mpv retries through the proxy and
+  /// surfaces the real error exactly as before.
+  Future<void> prime(String upstreamUrl) async {
+    try {
+      final upstream = Uri.parse(upstreamUrl);
+      final bytes = await _fetchPlaylistBytes(upstream, null);
+      if (bytes != null) _cachePlaylist(upstream, null, bytes);
+    } catch (_) {}
   }
 
   Future<void> close() async {
@@ -71,9 +152,15 @@ class HlsHeaderProxy {
   }
 
   Future<void> _handle(HttpRequest request) async {
+    // Stream segment bytes as they arrive. dart:io's default
+    // buffered output holds data back until its buffer fills or
+    // the response closes, which made segment delivery bursty
+    // enough to underrun mpv's cache on a fast connection.
+    request.response.bufferOutput = false;
     try {
       if (_closed ||
-          request.uri.path != '/hls' ||
+          !(request.uri.path == '/hls' ||
+              request.uri.path.startsWith('/hls/')) ||
           request.uri.queryParameters['t'] != _token) {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
@@ -110,8 +197,85 @@ class HlsHeaderProxy {
     }
   }
 
+  String _cacheKey(Uri upstream, Uri? variant) => '$upstream|${variant ?? ''}';
+
+  void _cachePlaylist(Uri upstream, Uri? variant, List<int> bytes) {
+    if (_playlistCache.length >= 16) _playlistCache.clear();
+    _playlistCache[_cacheKey(upstream, variant)] = bytes;
+  }
+
+  /// Rewrites a fetched playlist, learns the VOD duration from it,
+  /// and caches the rewritten bytes when the playlist is final
+  /// (`#EXT-X-ENDLIST`) or a rebuilt one-variant master.
+  List<int> _processPlaylist(
+    String body,
+    Uri finalUri,
+    Uri upstream,
+    Uri? variant,
+  ) {
+    final learned = parseVodDuration(body);
+    if (learned != null && learned > vodDuration) {
+      vodDuration = learned;
+      onVodDuration?.call(learned);
+    }
+    final selected = variant == null
+        ? body
+        : buildVariantMaster(body, finalUri, variant.toString());
+    final bytes = utf8.encode(rewritePlaylist(selected, finalUri, register));
+    if (variant != null || body.contains('#EXT-X-ENDLIST')) {
+      _cachePlaylist(upstream, variant, bytes);
+    }
+    return bytes;
+  }
+
+  Future<List<int>?> _fetchPlaylistBytes(Uri upstream, Uri? variant) async {
+    final outgoing = await _client.openUrl('GET', upstream);
+    outgoing.followRedirects = true;
+    outgoing.maxRedirects = 8;
+    _headers.forEach(outgoing.headers.set);
+    outgoing.headers.set(HttpHeaders.acceptHeader, '*/*');
+    outgoing.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
+    outgoing.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    final response = await outgoing.close();
+    if (response.statusCode >= 400) {
+      await response.drain<void>();
+      return null;
+    }
+    final body = await utf8.decodeStream(response);
+    if (!body.trimLeft().startsWith('#EXTM3U')) return null;
+    return _processPlaylist(
+      body,
+      _finalUri(upstream, response),
+      upstream,
+      variant,
+    );
+  }
+
+  Future<void> _servePlaylistBytes(HttpRequest request, List<int> bytes) async {
+    request.response.statusCode = HttpStatus.ok;
+    request.response.headers.contentType = ContentType(
+      'application',
+      'vnd.apple.mpegurl',
+      charset: 'utf-8',
+    );
+    // Never let a copied upstream `max-age=31536000`/ETag make the
+    // demuxer treat this loopback playlist as a cacheable live
+    // edge; the proxy itself caches final VOD playlists.
+    request.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    request.response.contentLength = bytes.length;
+    request.response.add(bytes);
+    await request.response.close();
+  }
+
   Future<void> _proxy(HttpRequest request, Uri upstream, {Uri? variant}) async {
     final method = request.method.toUpperCase() == 'HEAD' ? 'HEAD' : 'GET';
+    if (method == 'GET' && request.uri.path.toLowerCase().endsWith('.m3u8')) {
+      final cached = _playlistCache[_cacheKey(upstream, variant)];
+      if (cached != null) {
+        await _servePlaylistBytes(request, cached);
+        return;
+      }
+    }
     final outgoing = await _client.openUrl(method, upstream);
     outgoing.followRedirects = true;
     outgoing.maxRedirects = 8;
@@ -120,6 +284,7 @@ class HlsHeaderProxy {
     // header set even with the right Referer/User-Agent.
     outgoing.headers.set(HttpHeaders.acceptHeader, '*/*');
     outgoing.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
+    outgoing.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     final range = request.headers.value(HttpHeaders.rangeHeader);
     if (range != null && range.isNotEmpty) {
       outgoing.headers.set(HttpHeaders.rangeHeader, range);
@@ -160,19 +325,8 @@ class HlsHeaderProxy {
         await request.response.close();
         return;
       }
-      final selected = variant == null
-          ? body
-          : buildVariantMaster(body, finalUri, variant.toString());
-      final rewritten = rewritePlaylist(selected, finalUri, register);
-      final bytes = utf8.encode(rewritten);
-      request.response.headers.contentType = ContentType(
-        'application',
-        'vnd.apple.mpegurl',
-        charset: 'utf-8',
-      );
-      request.response.contentLength = bytes.length;
-      request.response.add(bytes);
-      await request.response.close();
+      final bytes = _processPlaylist(body, finalUri, upstream, variant);
+      await _servePlaylistBytes(request, bytes);
       return;
     }
 
@@ -203,8 +357,16 @@ class HlsHeaderProxy {
     from.headers.forEach((name, values) {
       final lower = name.toLowerCase();
       if (!copied.contains(lower)) return;
-      // Playlist length changes when URIs are rewritten.
-      if (playlist && lower == HttpHeaders.contentLengthHeader) return;
+      // Playlist length changes when URIs are rewritten, and its
+      // upstream cache validators must not reach the demuxer (see
+      // _servePlaylistBytes).
+      if (playlist &&
+          (lower == HttpHeaders.contentLengthHeader ||
+              lower == HttpHeaders.etagHeader ||
+              lower == HttpHeaders.lastModifiedHeader ||
+              lower == HttpHeaders.cacheControlHeader)) {
+        return;
+      }
       for (final value in values) {
         to.headers.add(name, value);
       }
@@ -214,26 +376,70 @@ class HlsHeaderProxy {
     }
   }
 
+  /// Total duration of a finished VOD media playlist: the sum of
+  /// its `#EXTINF` segment durations. Null for master playlists,
+  /// live/event playlists without `#EXT-X-ENDLIST`, and anything
+  /// without segments — a duration is never invented.
+  static Duration? parseVodDuration(String body) {
+    if (!body.contains('#EXT-X-ENDLIST')) return null;
+    var seconds = 0.0;
+    var segments = 0;
+    for (final match in RegExp(r'#EXTINF:([\d.]+)').allMatches(body)) {
+      final value = double.tryParse(match.group(1)!);
+      if (value == null) continue;
+      seconds += value;
+      segments++;
+    }
+    if (segments == 0 || seconds <= 0) return null;
+    return Duration(milliseconds: (seconds * 1000).round());
+  }
+
   /// Rewrites every URI in an HLS playlist through [register]:
   /// variant/segment lines and URI="..." attributes (keys, init maps,
-  /// alternate audio/subtitle renditions, I-frame playlists).
+  /// alternate audio/subtitle renditions, I-frame playlists). The
+  /// register callback is told whether the URI is a playlist so the
+  /// loopback URL can carry a real `.m3u8`/segment extension even
+  /// when the upstream URL is token-only or disguised.
   static String rewritePlaylist(
     String body,
     Uri playlistUri,
-    String Function(String upstreamUrl) register,
+    String Function(String upstreamUrl, {bool? isPlaylist}) register,
   ) {
     final uriAttribute = RegExp(r'URI="([^"]+)"');
+    // What the next bare URI line is: a variant playlist after
+    // #EXT-X-STREAM-INF, a media segment after #EXTINF.
+    bool? nextIsPlaylist;
     return body
         .split('\n')
         .map((line) {
           final trimmed = line.trim();
           if (trimmed.isEmpty) return line;
           if (!trimmed.startsWith('#')) {
-            return register(playlistUri.resolve(trimmed).toString());
+            final isPlaylist = nextIsPlaylist;
+            nextIsPlaylist = null;
+            return register(
+              playlistUri.resolve(trimmed).toString(),
+              isPlaylist: isPlaylist,
+            );
           }
+          if (trimmed.startsWith('#EXT-X-STREAM-INF')) {
+            nextIsPlaylist = true;
+          } else if (trimmed.startsWith('#EXTINF')) {
+            nextIsPlaylist = false;
+          }
+          // Alternate renditions and I-frame playlists are
+          // playlists; keys and init maps are segment-like files.
+          final attrIsPlaylist =
+              trimmed.startsWith('#EXT-X-MEDIA:') ||
+                  trimmed.startsWith('#EXT-X-I-FRAME-STREAM-INF')
+              ? true
+              : (trimmed.startsWith('#EXT-X-KEY:') ||
+                        trimmed.startsWith('#EXT-X-MAP:')
+                    ? false
+                    : null);
           return line.replaceAllMapped(uriAttribute, (match) {
             final value = match.group(1)!;
-            return 'URI="${register(playlistUri.resolve(value).toString())}"';
+            return 'URI="${register(playlistUri.resolve(value).toString(), isPlaylist: attrIsPlaylist)}"';
           });
         })
         .join('\n');

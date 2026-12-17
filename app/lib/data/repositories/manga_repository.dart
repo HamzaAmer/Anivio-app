@@ -1,3 +1,4 @@
+import '../api/api_client.dart' show ApiException;
 import '../models.dart';
 import '../sources/chapter_source.dart';
 import '../typed_models.dart';
@@ -17,7 +18,8 @@ import '../typed_models.dart';
 /// two sources apart (backend ids are `provider|id`, direct ids are bare),
 /// so [pages] routes to the source that served the chapter.
 class MangaRepository {
-  MangaRepository(this._source, {ChapterSource? fallback}) : _fallback = fallback;
+  MangaRepository(this._source, {ChapterSource? fallback})
+    : _fallback = fallback;
   final ChapterSource _source;
   final ChapterSource? _fallback;
 
@@ -31,14 +33,28 @@ class MangaRepository {
   /// language (keys 'ar' / 'en'). Empty before the first load.
   Map<String, int> lastChapterLangCounts = const {};
 
-  Future<List<Chapter>> chaptersFor(String title, {bool forceRefresh = false}) async {
+  /// Whether the last [chaptersFor] list is the full union (see
+  /// [ChapterSource.lastComplete]). A partial list is shown now but
+  /// must not be cached as final or read as "chapters missing".
+  bool lastChaptersComplete = true;
+
+  Future<List<Chapter>> chaptersFor(
+    String title, {
+    bool forceRefresh = false,
+    bool arabicOnly = false,
+  }) async {
     Object? primaryError;
     try {
       final w = await _source.findWork(title);
       if (w != null) {
-        final ch = await _source.chapters(w.id, forceRefresh: forceRefresh);
+        final ch = await _source.chapters(
+          w.id,
+          forceRefresh: forceRefresh,
+          arabicOnly: arabicOnly,
+        );
         lastChaptersLang = _source.lastServedLang;
         lastChapterLangCounts = _countLangs(ch);
+        lastChaptersComplete = _source.lastComplete;
         return ch;
       }
     } catch (e) {
@@ -49,13 +65,28 @@ class MangaRepository {
       try {
         final fw = await fb.findWork(title);
         if (fw != null) {
-          final ch = await fb.chapters(fw.id, forceRefresh: forceRefresh);
+          final ch = await fb.chapters(
+            fw.id,
+            forceRefresh: forceRefresh,
+            arabicOnly: arabicOnly,
+          );
           lastChaptersLang = fb.lastServedLang;
           lastChapterLangCounts = _countLangs(ch);
+          lastChaptersComplete = fb.lastComplete;
           return ch;
         }
-      } catch (_) {
-        // Fallback failed too: the primary error below is the real failure.
+      } catch (e) {
+        // The fallback was actually asked and failed: that is a
+        // failure to retry, never an honest "no Arabic chapters".
+        // Swallowing it into [] is what showed «لا فصول عربية لهذا
+        // العمل بعد» for One Piece on first open (2026-12-17) when
+        // the backend search missed and MangaDex direct timed out.
+        // A primary 404 ("no chapters on any source") does not
+        // outrank a fallback transport failure either.
+        if (primaryError == null ||
+            (primaryError is ApiException && primaryError.status == 404)) {
+          rethrow;
+        }
       }
     }
     if (primaryError != null) throw primaryError;

@@ -116,6 +116,58 @@ class BugReportArgs {
   final String? screenContext;
 }
 
+/// Opens the full, endless category page for one home section (the
+/// section's «المزيد»). Carries exactly the catalog query the home
+/// row itself uses — [sort]/[type]/[country]/[format]/[genre] are
+/// AniList values passed to `BrowseSource.browse` page after page —
+/// so the category is the same list, continued, never a search.
+/// [aired] is the أحدث الحلقات section instead: released episodes,
+/// newest first, through `BrowseSource.aired`.
+class HomeCategoryArgs {
+  const HomeCategoryArgs({
+    required this.title,
+    required this.icon,
+    this.subtitle,
+    this.sort = 'POPULARITY_DESC',
+    this.type = 'ANIME',
+    this.country,
+    this.format,
+    this.genre,
+    this.aired = false,
+  });
+
+  /// The section's own heading, exactly as home shows it
+  /// ('رائج الآن', 'الأعلى تقييمًا', …).
+  final String title;
+
+  /// The section head's icon name (see anivio_icons.dart).
+  final String icon;
+
+  /// Which home chip the section came from ('مانجا', 'مانهوا',
+  /// 'أفلام', 'أنمي'), so two sections sharing a title stay distinct.
+  final String? subtitle;
+
+  /// AniList MediaSort ('TRENDING_DESC', 'SCORE_DESC', …).
+  final String sort;
+
+  /// AniList MediaType ('ANIME' or 'MANGA'; manhwa is MANGA + KR).
+  final String type;
+
+  /// Country of origin filter ('KR' for manhwa), or null.
+  final String? country;
+
+  /// AniList MediaFormat filter ('MOVIE' for the movies chip), or null.
+  final String? format;
+
+  /// AniList genre name filter, or null.
+  final String? genre;
+
+  /// True for أحدث الحلقات: episode cards that open the player,
+  /// paged through the airing schedule instead of the catalog.
+  final bool aired;
+}
+
 typedef OpenDetails = void Function(DetailsArgs args);
 typedef OpenPlayer = void Function(PlayerArgs args);
 typedef OpenReader = void Function(ReaderArgs args);
+typedef OpenCategory = void Function(HomeCategoryArgs args);

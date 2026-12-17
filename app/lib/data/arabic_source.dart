@@ -19,9 +19,18 @@ import 'title_match.dart';
 /// Episode listing with its subtitle mode: Arabic source, or raw
 /// video whose Arabic subtitles come from addons/auto-translation.
 class EpisodeListing {
-  const EpisodeListing(this.numbers, {required this.arabic});
+  const EpisodeListing(
+    this.numbers, {
+    required this.arabic,
+    this.complete = true,
+  });
   final List<int> numbers;
   final bool arabic;
+
+  /// False while slower backend sources are still finishing behind
+  /// this response (progressive listing): show these episodes now,
+  /// then re-ask shortly and merge the rest in.
+  final bool complete;
   bool get raw => !arabic;
 }
 
@@ -49,6 +58,11 @@ abstract interface class ArabicSource {
   /// force_refresh=true so the backend re-asks every source past
   /// its own caches — a chapter that just landed shows at once.
   Future<List<Chapter>> chapters(String title, {bool forceRefresh = false});
+
+  /// Whether the last [chapters] list is the full union. False
+  /// while a slow backend source is still finishing behind the
+  /// response: show the list, then re-ask shortly for the rest.
+  bool get lastChaptersComplete;
 
   /// Whether an Arabic source exists for the title: true/false when
   /// the backend answered, null when it could not be asked (offline,
@@ -78,6 +92,11 @@ class BackendArabicSource implements ArabicSource {
   BackendArabicSource(this._backend, this._manga);
   final BackendClient _backend;
   final MangaRepository _manga;
+
+  bool _lastChaptersComplete = true;
+
+  @override
+  bool get lastChaptersComplete => _lastChaptersComplete;
 
   /// In-app synopsis cache: reopening a work shows its Arabic story
   /// instantly instead of re-racing the backend.
@@ -252,7 +271,12 @@ class BackendArabicSource implements ArabicSource {
           altTitles: altTitles,
           forceRefresh: forceRefresh,
         ).then((listing) {
-          if (listing != null && listing.numbers.isNotEmpty) {
+          // A partial (progressive) listing is shown now but never
+          // cached as final: the incomplete retry must re-ask and
+          // merge the completed union instead of the gaps.
+          if (listing != null &&
+              listing.numbers.isNotEmpty &&
+              listing.complete) {
             _listingCache[key] = (DateTime.now(), listing);
           }
           return listing;
@@ -295,8 +319,10 @@ class BackendArabicSource implements ArabicSource {
       for (final h in hits)
         if (!h.arabic && h.raw) h,
     ];
-    final arabicListing =
-        await _firstListing(arabic, forceRefresh: forceRefresh);
+    final arabicListing = await _firstListing(
+      arabic,
+      forceRefresh: forceRefresh,
+    );
     if (arabicListing != null) return arabicListing;
     return _firstListing(raw, forceRefresh: forceRefresh);
   }
@@ -336,6 +362,8 @@ class BackendArabicSource implements ArabicSource {
                 EpisodeListing(
                   numbers,
                   arabic: j['arabic'] == true || hit.arabic,
+                  // Absent on older backends: whole-or-nothing.
+                  complete: j['complete'] != false,
                 ),
               );
               return;
@@ -486,13 +514,20 @@ class BackendArabicSource implements ArabicSource {
       final cached = _chaptersCache[key];
       if (cached != null &&
           DateTime.now().difference(cached.$1) < _listingTtl) {
+        _lastChaptersComplete = true; // only complete lists cache
         return Future.value(cached.$2);
       }
     }
     Future<List<Chapter>> fetch() async {
       try {
         final out = await _chaptersFresh(title, forceRefresh: forceRefresh);
-        if (out.isNotEmpty) _chaptersCache[key] = (DateTime.now(), out);
+        // A partial union (slow source still finishing server-side)
+        // is shown now but never cached as final: reopening — or
+        // the details tab's incomplete retry — must re-ask and get
+        // the completed list instead of the gaps.
+        if (out.isNotEmpty && _lastChaptersComplete) {
+          _chaptersCache[key] = (DateTime.now(), out);
+        }
         return out;
       } finally {
         if (!forceRefresh) _chaptersInFlight.remove(key);
@@ -503,10 +538,18 @@ class BackendArabicSource implements ArabicSource {
     return _chaptersInFlight.putIfAbsent(key, fetch);
   }
 
-  Future<List<Chapter>> _chaptersFresh(String title, {bool forceRefresh = false}) async {
+  Future<List<Chapter>> _chaptersFresh(
+    String title, {
+    bool forceRefresh = false,
+  }) async {
     final List<Chapter> all;
     try {
-      all = await _manga.chaptersFor(title, forceRefresh: forceRefresh);
+      all = await _manga.chaptersFor(
+        title,
+        forceRefresh: forceRefresh,
+        arabicOnly: true,
+      );
+      _lastChaptersComplete = _manga.lastChaptersComplete;
     } on ApiException catch (e) {
       // The backend's 404 is its "no chapters for this title" answer:
       // unavailable, not a failure to retry.

@@ -35,25 +35,55 @@ class BackendChapterSource implements ChapterSource {
   @override
   String get lastServedLang => _servedLang;
 
-  static String _norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), '');
+  bool _complete = true;
+
+  @override
+  bool get lastComplete => _complete;
+
+  /// Letters/digits of every script survive: the old [a-z0-9 + Arabic]
+  /// strip turned the alt title "ONE PIECE学園" (One Piece Academy)
+  /// into "onepiece", an exact match for the wrong work.
+  static String _norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
 
   static String _encode(String provider, String id) => '$provider|$id';
 
   static String _providerOf(String encoded) => encoded.split('|').first;
 
-  static String _idOf(String encoded) => encoded.substring(encoded.indexOf('|') + 1);
+  static String _idOf(String encoded) =>
+      encoded.substring(encoded.indexOf('|') + 1);
 
   @override
   Future<MangaWork?> findWork(String title) async {
     final results = await _backend.searchManga(title);
     final want = _norm(title);
+    MangaWork? workOf(Map<String, dynamic> m) {
+      final work = MangaWork(
+        id: _encode('${m['provider']}', '${m['id']}'),
+        title: title,
+        cover: '${m['cover'] ?? ''}',
+      );
+      _titles[work.id] = title;
+      return work;
+    }
+
+    // Primary-title exact first.
     for (final r in results) {
       final m = r as Map<String, dynamic>;
-      if (_norm('${m['title']}') == want) {
-        final work = MangaWork(
-            id: _encode('${m['provider']}', '${m['id']}'), title: title, cover: '${m['cover'] ?? ''}');
-        _titles[work.id] = title;
-        return work;
+      if (_norm('${m['title']}') == want) return workOf(m);
+    }
+    // Then alt-title exact: search dedupe can keep a split/colored
+    // entry whose alt titles carry the asked name while the exact
+    // entry collapsed into it (One Piece, 2026-12-17). Chapters are
+    // gathered by title across every source either way, so this
+    // entry still yields the full Arabic union — while returning
+    // null here sent the app to a slow partial fallback that read
+    // as «لا فصول عربية». Exact alt only; never fuzzy.
+    for (final r in results) {
+      final m = r as Map<String, dynamic>;
+      final alts = m['alt_titles'];
+      if (alts is List && alts.any((a) => _norm('$a') == want)) {
+        return workOf(m);
       }
     }
     // No exact match: never open a different manga by mistake. Same rule as
@@ -62,16 +92,23 @@ class BackendChapterSource implements ChapterSource {
   }
 
   @override
-  Future<List<Chapter>> chapters(String workId, {bool forceRefresh = false}) async {
+  Future<List<Chapter>> chapters(
+    String workId, {
+    bool forceRefresh = false,
+    bool arabicOnly = false, // backend chapters are Arabic-only already
+  }) async {
     // Arabic only (user rule): the backend forces lang=ar under its
     // arabic-only toggle, so the old parallel ar+en fetch ran the
     // same full source fan-out twice and merged duplicates — half
     // the chapter-list wait for nothing. One request; the backend
     // unions every Arabic source's range by chapter number.
-    final (ar, arError) = await _chaptersIn(workId, 'ar', forceRefresh: forceRefresh);
+    final (ar, arError) = await _chaptersIn(
+      workId,
+      'ar',
+      forceRefresh: forceRefresh,
+    );
     if (ar == null) {
-      throw arError ??
-          ApiException("no chapters for this title", status: 404);
+      throw arError ?? ApiException("no chapters for this title", status: 404);
     }
     _servedLang = 'ar';
     return ar;
@@ -82,12 +119,20 @@ class BackendChapterSource implements ChapterSource {
   /// so the parallel ar/en fetches cannot overwrite each other's error)
   /// and is surfaced only when the other language also yielded nothing;
   /// otherwise the available language is still shown.
-  Future<(List<Chapter>?, ApiException?)> _chaptersIn(String workId, String lang,
-      {bool forceRefresh = false}) async {
+  Future<(List<Chapter>?, ApiException?)> _chaptersIn(
+    String workId,
+    String lang, {
+    bool forceRefresh = false,
+  }) async {
     Map<String, dynamic> j;
     try {
-      j = await _backend.mangaChapters(_providerOf(workId), _idOf(workId),
-          lang: lang, mangaTitle: _titles[workId], forceRefresh: forceRefresh);
+      j = await _backend.mangaChapters(
+        _providerOf(workId),
+        _idOf(workId),
+        lang: lang,
+        mangaTitle: _titles[workId],
+        forceRefresh: forceRefresh,
+      );
     } on ApiException catch (e) {
       if (e.status == 404) return (null, null);
       return (null, e);
@@ -95,6 +140,8 @@ class BackendChapterSource implements ChapterSource {
     // The backend may have fallen back: chapter ids use the provider that
     // actually served, so pages resolve against the right source.
     final usedProvider = '${j['provider']}';
+    // Absent on older backends: their lists were whole-or-nothing.
+    _complete = j['complete'] != false;
     final seen = <String>{};
     final out = <Chapter>[];
     for (final c in j['chapters'] as List) {
@@ -106,13 +153,15 @@ class BackendChapterSource implements ChapterSource {
       final encoded = _encode('${m['provider'] ?? usedProvider}', '${m['id']}');
       final title = _titles[workId];
       if (title != null) _chapterKeys[encoded] = (title, number);
-      out.add(Chapter(
-        encoded,
-        number,
-        '${m['title'] ?? ''}',
-        0, // the backend returns no page count; pages load lazily in the reader.
-        language: lang,
-      ));
+      out.add(
+        Chapter(
+          encoded,
+          number,
+          '${m['title'] ?? ''}',
+          0, // the backend returns no page count; pages load lazily in the reader.
+          language: lang,
+        ),
+      );
     }
     out.sort(_byNumberThenArabic);
     return (out, null);
@@ -144,7 +193,8 @@ class BackendChapterSource implements ChapterSource {
     final headers = Map<String, String>.from((j['headers'] as Map?) ?? {});
     final pages = j['pages'] as List;
     return [
-      for (var i = 0; i < pages.length; i++) ChapterPage(index: i, url: '${pages[i]}', headers: headers),
+      for (var i = 0; i < pages.length; i++)
+        ChapterPage(index: i, url: '${pages[i]}', headers: headers),
     ];
   }
 }

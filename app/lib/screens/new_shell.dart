@@ -4,8 +4,9 @@
 //
 // The bar's five slots are his file's: الرئيسية، الموسم، المجتمع، مكتبتي،
 // المزيد. الموسم is the season screen; the home header's search button pushes
-// discover (which is not a bar slot, so the lens stays on home while it
-// shows), and discover's own search button pushes the full search screen.
+// the full search screen, and a home section's المزيد pushes that
+// section's endless category page (not a bar slot, so the lens stays
+// on home while it shows).
 //
 // المزيد is the account screen: a tab, not a pushed page, so the bar stays
 // and the lens sits on it. Its rows push the settings screens.
@@ -58,6 +59,7 @@ import '../glass/glass_tab_bar.dart';
 import 'about_reference.dart';
 import 'account_reference.dart';
 import 'bug_report_reference.dart';
+import 'category_reference.dart';
 import 'mia_reference.dart';
 import 'account_settings_reference.dart';
 import 'appearance_reference.dart';
@@ -103,10 +105,12 @@ const Set<String> _chromeHiddenRoutes = {
 };
 
 /// The tab the lens sits on while a pushed route shows. Settings and the
-/// account screens belong to المزيد; discover belongs to الرئيسية. Routes
+/// account screens belong to المزيد; discover/category belong to
+/// الرئيسية. Routes
 /// not listed keep the current tab's lens.
 const Map<String, int> _routeLens = {
   'discover': 0,
+  'category': 0,
   'appearance': 4,
   'avatar': 4,
   'myprofile': 4,
@@ -165,6 +169,23 @@ Map<String, WidgetBuilder> newRoutes(
       onOpenDetails: (a) => push('details', a),
       onOpenLogin: () => push('login'),
       auth: auth,
+    ),
+    // A home section's المزيد: that section's full, endless
+    // category page (its own query, paged), lens on الرئيسية and
+    // the capsule/Mia chrome over it like every pushed screen.
+    'category': (_) => ReferenceCategoryScreen(
+      args: args is HomeCategoryArgs
+          ? args
+          : const HomeCategoryArgs(
+              title: 'رائج الآن',
+              icon: 'flame',
+              subtitle: 'أنمي',
+              sort: 'TRENDING_DESC',
+            ),
+      onBack: () => back(null),
+      onOpenDetails: (a) => push('details', a),
+      onOpenPlayer: (a) => push('player', a),
+      source: browseSource,
     ),
     // Discover is pushed from home's discover entries; the shell
     // adds its back button (the screen itself has none).
@@ -650,9 +671,14 @@ class _NewShellState extends State<NewShell> {
             ReferenceHomeScreen(
               onOpenAi: () => _open('ai'),
               onSearch: () => _open('search'),
-              // Discover layer removed (user 2026-12-15): every
-              // search/browse entry opens the one Search screen.
+              // The hint card's اكتشف الأعمال opens the one Search
+              // screen (discover layer removed, user 2026-12-15).
               onDiscover: () => _open('search'),
+              // A section's المزيد opens that section's endless
+              // category page, not Search; أكمل المشاهدة's الكل
+              // opens the library tab.
+              onOpenCategory: (a) => _open('category', a),
+              onOpenLibrary: () => _onTab(3),
               onNotifications: () => _open('notifications'),
               onOpenDetails: (a) => _open('details', a),
               onOpenPlayer: (a) => _open('player', a),

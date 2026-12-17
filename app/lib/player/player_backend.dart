@@ -102,11 +102,20 @@ abstract class PlayerBackend extends ChangeNotifier {
 
 class MediaKitBackend extends PlayerBackend {
   MediaKitBackend() {
-    _player = mk.Player();
+    // 96 MB demuxer cache (media_kit default is 32 MB): HLS
+    // segments arrive in 4s chunks through the loopback proxy, and
+    // the smaller cache underran into repeated buffering on fast
+    // connections whenever a segment fetch hiccuped.
+    _player = mk.Player(
+      configuration: const mk.PlayerConfiguration(bufferSize: 96 * 1024 * 1024),
+    );
     _video = VideoController(_player);
     _subs = [
       _player.stream.playing.listen((v) {
         _playing = v;
+        // Playing with a playlist-known duration is ready even if
+        // mpv has not reported a duration yet.
+        if (v && _knownDuration > Duration.zero) _ready = true;
         notifyListeners();
       }),
       _player.stream.buffering.listen((v) {
@@ -141,7 +150,10 @@ class MediaKitBackend extends PlayerBackend {
       }),
       _player.stream.duration.listen((d) {
         _duration = d;
-        _ready = d > Duration.zero;
+        // Once ready, stay ready: a transient zero/growing engine
+        // duration must not un-ready a playing VOD stream whose
+        // playlist duration is already known.
+        if (d > Duration.zero) _ready = true;
         if (_ready && !_buffering) _stallTimer?.cancel();
         notifyListeners();
       }),
@@ -173,6 +185,13 @@ class MediaKitBackend extends PlayerBackend {
   late final List<dynamic> _subs;
   bool _playing = false, _buffering = false, _ready = false, _completed = false;
   Duration _position = Duration.zero, _duration = Duration.zero;
+
+  /// VOD duration summed from the media playlist's `#EXTINF`
+  /// entries by the HLS proxy. mpv can report a growing,
+  /// live-like duration for proxied HLS even when the playlist is
+  /// a finished VOD playlist; the playlist total is authoritative,
+  /// so [duration] never reports less than it.
+  Duration _knownDuration = Duration.zero;
   Duration _buffered = Duration.zero;
   String? _error;
   double _rate = 1;
@@ -244,6 +263,7 @@ class MediaKitBackend extends PlayerBackend {
     _completed = false;
     _position = Duration.zero;
     _duration = Duration.zero;
+    _knownDuration = Duration.zero;
     _buffering = true;
     _buffered = Duration.zero;
     _armStallTimer();
@@ -263,10 +283,28 @@ class MediaKitBackend extends PlayerBackend {
       if (s.isM3u8 &&
           ((headers != null && headers.isNotEmpty) || s.masterUrl != null)) {
         _hlsProxy = await HlsHeaderProxy.start(headers ?? const {});
+        _hlsProxy!.onVodDuration = (d) {
+          if (d > _knownDuration) {
+            _knownDuration = d;
+            notifyListeners();
+          }
+        };
         playUrl = s.masterUrl == null
-            ? _hlsProxy!.register(s.url)
+            ? _hlsProxy!.register(s.url, isPlaylist: true)
             : _hlsProxy!.registerVariant(s.masterUrl!, s.url);
         playHeaders = null;
+        // Learn the VOD duration and warm the proxy's playlist
+        // cache before mpv opens, so the seek bar shows the full
+        // duration from the first frame instead of a growing
+        // live-like total. Best effort with a short bound: a slow
+        // playlist must not delay playback beyond the fetch mpv
+        // would have done itself.
+        await _hlsProxy!
+            .prime(s.url)
+            .timeout(const Duration(seconds: 6), onTimeout: () {});
+        if (_hlsProxy!.vodDuration > _knownDuration) {
+          _knownDuration = _hlsProxy!.vodDuration;
+        }
       }
       // Bounded: an open() that never returns must still resolve to
       // the error state (with retry), never an endless spinner.
@@ -294,7 +332,8 @@ class MediaKitBackend extends PlayerBackend {
   @override
   Duration get position => _position;
   @override
-  Duration get duration => _duration;
+  Duration get duration =>
+      _duration > _knownDuration ? _duration : _knownDuration;
   @override
   bool get completed => _completed;
   @override

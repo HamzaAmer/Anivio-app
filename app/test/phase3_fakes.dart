@@ -176,6 +176,10 @@ class FakeArabicSource implements ArabicSource {
   List<int>? episodesResult = const [1, 2, 3];
   bool episodesArabic = true;
   List<Chapter> chaptersResult = const [];
+  bool chaptersComplete = true;
+
+  @override
+  bool get lastChaptersComplete => chaptersComplete;
   bool? availableResult = true;
   String? synopsisArResult;
   Object? episodesError;

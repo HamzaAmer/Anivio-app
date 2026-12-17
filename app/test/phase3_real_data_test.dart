@@ -739,7 +739,7 @@ void main() {
     // through the raw+addon Arabic path (never unavailable, never
     // English subtitles).
     expect(find.text('الحلقة 1'), findsOneWidget);
-    expect(_says('ترجمة عربية عبر الإضافات'), findsWidgets);
+    expect(_says('ترجمة بواسطة الإضافات'), findsWidgets);
 
     final arabic = FakeArabicSource()..episodesError = StateError('down');
     await _pump(
@@ -753,12 +753,11 @@ void main() {
       height: 2200,
     );
     await _tapText(t, 'الحلقات');
-    expect(find.text('حاول مرة ثانية'), findsOneWidget);
-    arabic
-      ..episodesError = null
-      ..episodesResult = const [1];
-    await _tapText(t, 'حاول مرة ثانية');
+    // Aired episodes from AniList's count stay on screen even when
+    // the source listing fails (old-app behaviour): the player
+    // resolves each episode, so no error panel blanks the tab.
     expect(find.text('الحلقة 1'), findsOneWidget);
+    expect(find.text('حاول مرة ثانية'), findsNothing);
 
     ReaderArgs? reader;
     await _pump(
