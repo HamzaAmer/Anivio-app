@@ -69,10 +69,8 @@ jobs:
               exit 1
               ;;
           esac
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::Release $TAG already exists; refusing to overwrite it."
-            exit 1
-          fi
+          # An existing release for $TAG is replaced at publish time:
+          # assets are clobbered, notes refreshed, marked latest.
 
           mkdir -p dist
           apk="$(find artifacts/apk -type f -name '*.apk' -print -quit)"
@@ -93,13 +91,14 @@ jobs:
 
           ### ✨ أبرز المميزات
 
-          - كتالوج واسع للأنمي والمانجا والمانهوا من AniList، يضم أكثر من 17,000 عمل
+          - كتالوج واسع للأنمي والمانجا والمانهوا
           - بحث فوري وتصفح حسب التصنيفات والمواسم والأنواع
           - مشاهدة وقراءة بترجمات عربية من مصادر متعددة
           - مكتبة شخصية ومفضلة وسجل للمشاهدة والقراءة
           - تتبع تقدم الحلقات والفصول
           - تنزيل الحلقات والفصول للمشاهدة والقراءة دون اتصال
-          - واجهة عربية كاملة باتجاه من اليمين إلى اليسار (RTL) وتصميم داكن
+          - ميا — مساعدة ذكية تتحدث العربية فقط، ترشّح لك حسب ذوقك وتحميك من الحرق
+- واجهة عربية كاملة باتجاه من اليمين إلى اليسار (RTL) وتصميم داكن
 
           ### 📥 التنزيل والتثبيت
 
@@ -136,7 +135,12 @@ jobs:
           if [ -n "$TARGET" ]; then
             args+=(--target "$TARGET")
           fi
-          gh release create "$TAG" dist/Anivio.apk dist/Anivio.ipa "${args[@]}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Anivio.apk dist/Anivio.ipa --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Anivio $TAG" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" dist/Anivio.apk dist/Anivio.ipa "${args[@]}"
+          fi
 
           url="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
           echo "Published: $url"
