@@ -23,6 +23,21 @@ void main() {
     expect(out, contains('proxy:https://segments.example/seg-1.jpg?mod=1'));
   });
 
+  test('variant master keeps Japanese audio, drops dub audio', () {
+    final out = HlsHeaderProxy.buildVariantMaster(
+      '#EXTM3U\n'
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja",URI="audio/ja/index.m3u8"\n'
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="en",URI="audio/en/index.m3u8"\n'
+      '#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,AUDIO="aac"\n'
+      'index-f2.m3u8\n',
+      Uri.parse('https://cdn.example/show/master.m3u8'),
+      'https://cdn.example/show/index-f2.m3u8',
+    );
+    expect(out, contains('audio/ja/index.m3u8'));
+    expect(out, isNot(contains('audio/en/index.m3u8')));
+    expect(out, contains('https://cdn.example/show/index-f2.m3u8'));
+  });
+
   test(
     'proxy sends source headers to playlist and cross-host segment',
     () async {

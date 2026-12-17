@@ -54,6 +54,15 @@ class HlsHeaderProxy {
         '?t=$_token&u=$encoded';
   }
 
+  /// Loopback URL for one video variant plus its separate audio
+  /// rendition, rebuilt from [masterUrl] as a one-variant master.
+  String registerVariant(String masterUrl, String variantUrl) {
+    final master = base64UrlEncode(utf8.encode(masterUrl));
+    final variant = base64UrlEncode(utf8.encode(variantUrl));
+    return 'http://127.0.0.1:${_server.port}/hls'
+        '?t=$_token&u=$master&v=$variant';
+  }
+
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
@@ -84,7 +93,15 @@ class HlsHeaderProxy {
         await request.response.close();
         return;
       }
-      await _proxy(request, upstream);
+      final variantEncoded = request.uri.queryParameters['v'];
+      final variant = variantEncoded == null
+          ? null
+          : Uri.parse(
+              utf8.decode(
+                base64Url.decode(base64Url.normalize(variantEncoded)),
+              ),
+            );
+      await _proxy(request, upstream, variant: variant);
     } catch (_) {
       try {
         request.response.statusCode = HttpStatus.badGateway;
@@ -93,7 +110,7 @@ class HlsHeaderProxy {
     }
   }
 
-  Future<void> _proxy(HttpRequest request, Uri upstream) async {
+  Future<void> _proxy(HttpRequest request, Uri upstream, {Uri? variant}) async {
     final method = request.method.toUpperCase() == 'HEAD' ? 'HEAD' : 'GET';
     final outgoing = await _client.openUrl(method, upstream);
     outgoing.followRedirects = true;
@@ -143,7 +160,10 @@ class HlsHeaderProxy {
         await request.response.close();
         return;
       }
-      final rewritten = rewritePlaylist(body, finalUri, register);
+      final selected = variant == null
+          ? body
+          : buildVariantMaster(body, finalUri, variant.toString());
+      final rewritten = rewritePlaylist(selected, finalUri, register);
       final bytes = utf8.encode(rewritten);
       request.response.headers.contentType = ContentType(
         'application',
@@ -217,5 +237,69 @@ class HlsHeaderProxy {
           });
         })
         .join('\n');
+  }
+
+  /// One-variant master: the chosen video variant plus its audio
+  /// rendition (original/Japanese first, else the master default).
+  /// Other audio languages are dropped so playback never starts on a
+  /// dub. Returns [body] unchanged when the variant is not found.
+  static String buildVariantMaster(
+    String body,
+    Uri masterUri,
+    String variantUrl,
+  ) {
+    final lines = body.split('\n');
+    String? streamInf;
+    String? audioGroup;
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+      final uri = lines
+          .skip(i + 1)
+          .map((l) => l.trim())
+          .firstWhere(
+            (l) => l.isNotEmpty && !l.startsWith('#'),
+            orElse: () => '',
+          );
+      if (uri.isEmpty || masterUri.resolve(uri).toString() != variantUrl) {
+        continue;
+      }
+      streamInf = line;
+      audioGroup = RegExp(r'AUDIO="([^"]+)"').firstMatch(line)?.group(1);
+      break;
+    }
+    if (streamInf == null) return body;
+    final media = lines
+        .map((l) => l.trim())
+        .where(
+          (l) =>
+              l.startsWith('#EXT-X-MEDIA:') &&
+              l.contains('TYPE=AUDIO') &&
+              (audioGroup == null || l.contains('GROUP-ID="$audioGroup"')) &&
+              l.contains('URI='),
+        )
+        .toList();
+    String? chosen;
+    for (final candidate in media) {
+      if (candidate.contains('LANGUAGE="ja"')) {
+        chosen = candidate;
+        break;
+      }
+    }
+    chosen ??= media.firstWhere(
+      (l) => l.contains('DEFAULT=YES'),
+      orElse: () => media.isEmpty ? '' : media.first,
+    );
+    final out = <String>['#EXTM3U', '#EXT-X-VERSION:3'];
+    if (chosen.isNotEmpty) {
+      out.add(
+        chosen
+            .replaceAll('DEFAULT=NO', 'DEFAULT=YES')
+            .replaceAll('AUTOSELECT=NO', 'AUTOSELECT=YES'),
+      );
+    }
+    out.add(streamInf);
+    out.add(variantUrl);
+    return out.join('\n');
   }
 }

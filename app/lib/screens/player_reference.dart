@@ -243,10 +243,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       ArabicFirstStreamSource(
         title: widget.args?.title ?? '',
         altTitle: widget.altTitle ?? widget.args?.altTitles.firstOrNull,
-        altTitles: [
-          ...?widget.args?.altTitles,
-          ...?widget.altTitles,
-        ],
+        altTitles: [...?widget.args?.altTitles, ...?widget.altTitles],
         backend: backendClient,
       );
   CommentsSource get _comments => widget.comments ?? commentsRepo;
@@ -583,9 +580,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     _introForEpisode = null;
     // Warm the AniList->MAL mapping while streams resolve; the
     // AniSkip call itself waits for the real duration (cut match).
-    unawaited(
-      (widget.skipIntroSource ?? skipIntroSource).prefetch(_mediaId),
-    );
+    unawaited((widget.skipIntroSource ?? skipIntroSource).prefetch(_mediaId));
     _upNextDismissed = false;
     _resetUpNext();
     if (_isLocal) {
@@ -631,9 +626,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Future<void> _play(PlayableStream s) async {
     // Raw video never opens before Arabic addon subtitles are in
     // hand: no Arabic track resolved = honest failure, no raw frames.
-    if (_subsOn &&
-        !s.hardsub &&
-        !s.subtitles.any((t) => t.lang == 'ar')) {
+    if (_subsOn && !s.hardsub && !s.subtitles.any((t) => t.lang == 'ar')) {
       final addon = await _addonArabicTrack();
       if (addon == null) throw const _SubtitleLoadException();
     }
@@ -807,7 +800,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // engine's own completed event. Below it — half an episode —
     // nothing is marked.
     if (_eps.isNotEmpty &&
-        episodeReachedCompletion(position: _b.position, duration: _b.duration)) {
+        episodeReachedCompletion(
+          position: _b.position,
+          duration: _b.duration,
+        )) {
       _markCompleted(_i);
     }
     if (_b.completed) {
@@ -1572,17 +1568,17 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                    Padding(
-                      padding: EdgeInsets.only(
-                        top: MediaQuery.paddingOf(context).top,
-                      ),
-                      // No video in error/unavailable: a 16:9 box is
-                      // too short for the message plus the chrome
-                      // that stays up (top row, Episodes/gear pill,
-                      // retry), so the box grows instead of the
-                      // message overflowing or hiding under the pill.
-                      child: ClipRect(
-                        child: AspectRatio(
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: MediaQuery.paddingOf(context).top,
+                    ),
+                    // No video in error/unavailable: a 16:9 box is
+                    // too short for the message plus the chrome
+                    // that stays up (top row, Episodes/gear pill,
+                    // retry), so the box grows instead of the
+                    // message overflowing or hiding under the pill.
+                    child: ClipRect(
+                      child: AspectRatio(
                         aspectRatio:
                             (_unavailable ||
                                 _failed ||
@@ -1590,16 +1586,16 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                             ? 4 / 3
                             : 16 / 9,
                         child: video,
-                        ),
                       ),
                     ),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        clipBehavior: Clip.hardEdge,
-                        padding: const EdgeInsets.only(bottom: 40),
-                        child: _body(),
-                      ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      clipBehavior: Clip.hardEdge,
+                      padding: const EdgeInsets.only(bottom: 40),
+                      child: _body(),
                     ),
+                  ),
                 ],
               ),
             if (_sheet != null) _backdrop(),
@@ -2203,7 +2199,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   /// No capsule container.
   Widget _bottomControls() {
     final cur = _current;
-    final hasSoftSubs = cur != null && !cur.hardsub && cur.subtitles.isNotEmpty;
+    // CC only where subtitles can be controlled: soft/addon tracks.
+    // Embedded (hardsub) works hide it entirely.
+    final hasSoftSubs = cur != null && !cur.hardsub;
     Widget btn({Key? key, required Widget child, required VoidCallback onTap}) {
       return GestureDetector(
         key: key,
@@ -2259,35 +2257,37 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 2),
-          btn(
-            key: const ValueKey('subtitleToggle'),
-            onTap: () => setState(() => _sheet = _Sheet.captions),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: hasSoftSubs && _subsOn
-                      ? const Color(0xFFFFFFFF)
-                      : const Color(0xFF9B97A1),
-                  width: 1.8,
+          if (hasSoftSubs) ...[
+            const SizedBox(width: 2),
+            btn(
+              key: const ValueKey('subtitleToggle'),
+              onTap: () => setState(() => _sheet = _Sheet.captions),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: hasSoftSubs && _subsOn
+                        ? const Color(0xFFFFFFFF)
+                        : const Color(0xFF9B97A1),
+                    width: 1.8,
+                  ),
                 ),
-              ),
-              child: Text(
-                'CC',
-                style: TextStyle(
-                  fontFamily: AnivioType.latinFace,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  height: 1.25,
-                  color: hasSoftSubs && _subsOn
-                      ? const Color(0xFFFFFFFF)
-                      : const Color(0xFF9B97A1),
+                child: Text(
+                  'CC',
+                  style: TextStyle(
+                    fontFamily: AnivioType.latinFace,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.25,
+                    color: hasSoftSubs && _subsOn
+                        ? const Color(0xFFFFFFFF)
+                        : const Color(0xFF9B97A1),
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
           btn(
             key: const ValueKey('trackingButton'),
             onTap: () => setState(() => _sheet = _Sheet.tracking),
@@ -2494,11 +2494,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                 if (!item.failed && !item.paused && item.sizeMB <= 0)
                   const SakuraLoading.inline(size: 24)
                 else
-                  AnivioIcon(
-                    'download',
-                    size: 19,
-                    color: AnivioColour.accent2,
-                  ),
+                  AnivioIcon('download', size: 19, color: AnivioColour.accent2),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
@@ -3699,7 +3695,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // Built outside AnivioSheetLayer, so lift it above the keyboard
     // the same way the layer does.
     final keyboard = media.viewInsets.bottom;
-    final available = media.size.height -
+    final available =
+        media.size.height -
         keyboard -
         (landscape ? 10 : 0) -
         (keyboard > 0 ? media.viewPadding.top + 12 : 0);
@@ -3722,96 +3719,98 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           },
           child: AnivioSheetKeyboardReveal(
             child: Container(
-            constraints: BoxConstraints(
-              maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
-                  .clamp(0.0, available < 0 ? 0.0 : available),
-            ),
-            decoration: BoxDecoration(
-              color: const Color(0xF018181E),
-              borderRadius: landscape
-                  ? BorderRadius.circular(28)
-                  : const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: const Color(0x1AFFFFFF)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
-                  child: SizedBox(
-                    width: 44,
-                    height: 5,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color(0xFF3C3C45),
-                        borderRadius: BorderRadius.all(Radius.circular(99)),
+              constraints: BoxConstraints(
+                maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
+                    .clamp(0.0, available < 0 ? 0.0 : available),
+              ),
+              decoration: BoxDecoration(
+                color: const Color(0xF018181E),
+                borderRadius: landscape
+                    ? BorderRadius.circular(28)
+                    : const BorderRadius.vertical(top: Radius.circular(28)),
+                border: Border.all(color: const Color(0x1AFFFFFF)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
+                    child: SizedBox(
+                      width: 44,
+                      height: 5,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0xFF3C3C45),
+                          borderRadius: BorderRadius.all(Radius.circular(99)),
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
-                            color: AnivioColour.ink,
-                          ),
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          setState(() => _sheet = null);
-                          _armChromeTimer();
-                        },
-                        behavior: HitTestBehavior.opaque,
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: AnivioColors.surfaceRaised,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0x1FFFFFFF)),
-                          ),
-                          child: Center(
-                            child: AnivioIcon(
-                              'x',
-                              size: 16,
-                              color: AnivioColour.muted,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      0,
-                      20,
-                      landscape ? 20 : 30,
+                        GestureDetector(
+                          onTap: () {
+                            setState(() => _sheet = null);
+                            _armChromeTimer();
+                          },
+                          behavior: HitTestBehavior.opaque,
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: AnivioColors.surfaceRaised,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: const Color(0x1FFFFFFF),
+                              ),
+                            ),
+                            child: Center(
+                              child: AnivioIcon(
+                                'x',
+                                size: 16,
+                                color: AnivioColour.muted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    child: switch (_sheet) {
-                      _Sheet.gear => _gearBody(),
-                      _Sheet.quality => _qualityBody(),
-                      _Sheet.speed => _speedBody(),
-                      _Sheet.episodes => _episodesBody(),
-                      _Sheet.captions => _captionsBody(),
-                      _Sheet.tracking => _trackingBody(),
-                      _Sheet.together => const SizedBox.shrink(),
-                      null => const SizedBox.shrink(),
-                    },
                   ),
-                ),
-              ],
-            ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        0,
+                        20,
+                        landscape ? 20 : 30,
+                      ),
+                      child: switch (_sheet) {
+                        _Sheet.gear => _gearBody(),
+                        _Sheet.quality => _qualityBody(),
+                        _Sheet.speed => _speedBody(),
+                        _Sheet.episodes => _episodesBody(),
+                        _Sheet.captions => _captionsBody(),
+                        _Sheet.tracking => _trackingBody(),
+                        _Sheet.together => const SizedBox.shrink(),
+                        null => const SizedBox.shrink(),
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -4502,32 +4501,32 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   }
 
   Future<void> _partyPollTick() async {
-      final room = _partyRoom;
-      if (room == null) return;
-      var episode = room.episode;
-      if (_partyHost) {
-        episode = _currentEpisode;
-        await _partyBroadcast();
-      } else {
-        try {
-          final fresh = await _rooms.room(room.id);
-          if (!mounted || fresh == null || _partyRoom?.id != room.id) return;
-          episode = fresh.episode;
-          setState(() => _partyRoom = fresh.copyWith(joined: true));
-          _partyFollow(fresh);
-        } catch (_) {}
-      }
+    final room = _partyRoom;
+    if (room == null) return;
+    var episode = room.episode;
+    if (_partyHost) {
+      episode = _currentEpisode;
+      await _partyBroadcast();
+    } else {
       try {
-        final messages = await _rooms.messages(room.id, episode: episode);
-        // Unchanged list: skip the rebuild (this fired every 3s even
-        // when nobody had said anything).
-        final unchanged =
-            messages.length == _partyMessages.length &&
-            (messages.isEmpty || messages.last.id == _partyMessages.last.id);
-        if (mounted && _partyRoom?.id == room.id && !unchanged) {
-          setState(() => _partyMessages = messages);
-        }
+        final fresh = await _rooms.room(room.id);
+        if (!mounted || fresh == null || _partyRoom?.id != room.id) return;
+        episode = fresh.episode;
+        setState(() => _partyRoom = fresh.copyWith(joined: true));
+        _partyFollow(fresh);
       } catch (_) {}
+    }
+    try {
+      final messages = await _rooms.messages(room.id, episode: episode);
+      // Unchanged list: skip the rebuild (this fired every 3s even
+      // when nobody had said anything).
+      final unchanged =
+          messages.length == _partyMessages.length &&
+          (messages.isEmpty || messages.last.id == _partyMessages.last.id);
+      if (mounted && _partyRoom?.id == room.id && !unchanged) {
+        setState(() => _partyMessages = messages);
+      }
+    } catch (_) {}
   }
 
   /// Member side: match the host's play/pause and position when the
@@ -4853,85 +4852,85 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           ),
           child: AnivioSheetKeyboardReveal(
             child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'شاهد مع أصدقائك',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          color: AnivioColors.ink,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'شاهد مع أصدقائك',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: AnivioColors.ink,
+                          ),
                         ),
                       ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        setState(() => _sheet = null);
-                        _armChromeTimer();
-                      },
-                      behavior: HitTestBehavior.opaque,
-                      child: Container(
-                        height: 40,
-                        padding: const EdgeInsets.symmetric(horizontal: 17),
-                        decoration: BoxDecoration(
-                          color: AnivioColors.surfaceRaised,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0x1FFFFFFF)),
-                        ),
-                        child: const Center(
-                          child: Text(
-                            'إغلاق',
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w900,
-                              color: AnivioColors.ink,
+                      GestureDetector(
+                        onTap: () {
+                          setState(() => _sheet = null);
+                          _armChromeTimer();
+                        },
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          height: 40,
+                          padding: const EdgeInsets.symmetric(horizontal: 17),
+                          decoration: BoxDecoration(
+                            color: AnivioColors.surfaceRaised,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0x1FFFFFFF)),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'إغلاق',
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w900,
+                                color: AnivioColors.ink,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  textDirection: TextDirection.ltr,
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    for (var i = 0; i < 3; i++) ...[
-                      Container(
-                        width: 54,
-                        height: 54,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: const Color(0xFF45454F),
-                            width: 2,
-                          ),
-                        ),
-                        child: const Center(
-                          child: Text(
-                            '+',
-                            style: TextStyle(
-                              fontSize: 23,
-                              color: Color(0xFF8F8B96),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 11),
                     ],
-                  ],
-                ),
-                const SizedBox(height: 18),
-                ..._partyBody(),
-              ],
-            ),
+                  ),
+                  const SizedBox(height: 24),
+                  Row(
+                    textDirection: TextDirection.ltr,
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < 3; i++) ...[
+                        Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: const Color(0xFF45454F),
+                              width: 2,
+                            ),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              '+',
+                              style: TextStyle(
+                                fontSize: 23,
+                                color: Color(0xFF8F8B96),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 11),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  ..._partyBody(),
+                ],
+              ),
             ),
           ),
         ),

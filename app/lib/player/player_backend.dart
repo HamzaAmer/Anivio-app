@@ -260,9 +260,12 @@ class MediaKitBackend extends PlayerBackend {
       final previousProxy = _hlsProxy;
       _hlsProxy = null;
       if (previousProxy != null) unawaited(previousProxy.close());
-      if (s.isM3u8 && headers != null && headers.isNotEmpty) {
-        _hlsProxy = await HlsHeaderProxy.start(headers);
-        playUrl = _hlsProxy!.register(s.url);
+      if (s.isM3u8 &&
+          ((headers != null && headers.isNotEmpty) || s.masterUrl != null)) {
+        _hlsProxy = await HlsHeaderProxy.start(headers ?? const {});
+        playUrl = s.masterUrl == null
+            ? _hlsProxy!.register(s.url)
+            : _hlsProxy!.registerVariant(s.masterUrl!, s.url);
         playHeaders = null;
       }
       // Bounded: an open() that never returns must still resolve to
@@ -342,27 +345,64 @@ class MediaKitBackend extends PlayerBackend {
   }
 
   Widget videoSurface({BoxFit fit = BoxFit.contain}) {
-    return Video(
-      controller: _video,
-      controls: NoVideoControls,
-      fit: fit,
-      fill: AnivioColors.background,
-      subtitleViewConfiguration: SubtitleViewConfiguration(
-        style: TextStyle(
-          height: 1.6,
-          fontSize: _subSize,
-          color: const Color(0xffffffff),
-          fontWeight: FontWeight.w800,
-          backgroundColor: Color.fromRGBO(0, 0, 0, _subBg),
+    // Own subtitle overlay: media_kit's SubtitleView caches its
+    // padding at init (position never moved) and scales the font by
+    // sqrt(area/1080p) (size 23 rendered ~8px on a phone). Here size,
+    // background and position apply exactly as chosen, live.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Video(
+          controller: _video,
+          controls: NoVideoControls,
+          fit: fit,
+          fill: AnivioColors.background,
+          subtitleViewConfiguration: const SubtitleViewConfiguration(
+            visible: false,
+          ),
         ),
-        textAlign: TextAlign.center,
-        padding: EdgeInsets.fromLTRB(
-          14.0,
-          _subPos == 2 ? 60.0 : 0.0,
-          14.0,
-          _subPos == 0 ? 90.0 : (_subPos == 1 ? 220.0 : 14.0),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: StreamBuilder<List<String>>(
+              stream: _player.stream.subtitle,
+              initialData: _player.state.subtitle,
+              builder: (context, snapshot) {
+                final lines = (snapshot.data ?? const <String>[])
+                    .map((l) => l.trim())
+                    .where((l) => l.isNotEmpty)
+                    .toList();
+                if (lines.isEmpty) return const SizedBox.shrink();
+                return Align(
+                  alignment: _subPos == 2
+                      ? Alignment.topCenter
+                      : _subPos == 1
+                      ? Alignment.center
+                      : Alignment.bottomCenter,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      14,
+                      _subPos == 2 ? 54 : 14,
+                      14,
+                      _subPos == 0 ? 86 : 14,
+                    ),
+                    child: Text(
+                      lines.join('\n'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        height: 1.45,
+                        fontSize: _subSize,
+                        color: const Color(0xffffffff),
+                        fontWeight: FontWeight.w800,
+                        backgroundColor: Color.fromRGBO(0, 0, 0, _subBg),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 

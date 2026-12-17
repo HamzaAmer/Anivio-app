@@ -312,6 +312,9 @@ class BackendStreamSource implements StreamSource {
                 ? false
                 : (s['hardsub'] is bool ? s['hardsub'] as bool : hardsub),
             provider: serving,
+            masterUrl: (s['master_url'] as String?)?.isNotEmpty == true
+                ? s['master_url'] as String
+                : null,
             rawVideo: rawEpisode && s['raw_video'] == true,
             subtitles: subtitles,
             headers: Map<String, String>.from((s['headers'] as Map?) ?? {}),

@@ -3,23 +3,29 @@ import '../data/typed_models.dart';
 enum AudioKind { sub, dub }
 
 class SubtitleTrack {
-  const SubtitleTrack({required this.lang, required this.label, required this.loadSrt});
+  const SubtitleTrack({
+    required this.lang,
+    required this.label,
+    required this.loadSrt,
+  });
   final String lang, label;
   final Future<String> Function() loadSrt;
 }
 
 class PlayableStream {
-  const PlayableStream(
-      {required this.url,
-      required this.audio,
-      this.subtitles = const [],
-      this.credit = '',
-      this.headers = const {},
-      this.quality = '',
-      this.isM3u8 = false,
-      this.hardsub = false,
-      this.rawVideo = false,
-      this.provider = ''});
+  const PlayableStream({
+    required this.url,
+    required this.audio,
+    this.subtitles = const [],
+    this.credit = '',
+    this.headers = const {},
+    this.quality = '',
+    this.isM3u8 = false,
+    this.hardsub = false,
+    this.rawVideo = false,
+    this.provider = '',
+    this.masterUrl,
+  });
   final String url; // HLS (.m3u8) or MP4
   final AudioKind audio;
   final List<SubtitleTrack> subtitles;
@@ -50,10 +56,15 @@ class PlayableStream {
   /// the serving stream silently and never shows the provider in the UI.
   final String provider;
 
+  /// Master playlist when [url] is a video-only variant whose audio
+  /// is a separate rendition; opening [url] alone would be silent.
+  final String? masterUrl;
+
   /// True for a single adaptive HLS playlist: one URL, no fixed resolution.
   /// Such a stream is labelled "auto (adaptive)" and never split into
   /// fake per-resolution tiers.
-  bool get isAdaptive => isM3u8 && (quality.isEmpty || quality == 'default' || quality == 'auto');
+  bool get isAdaptive =>
+      isM3u8 && (quality.isEmpty || quality == 'default' || quality == 'auto');
 
   /// Container of the file behind [url] (query string ignored). Used to
   /// pick a playable default: MP4 plays everywhere, while MKV does not
@@ -83,7 +94,8 @@ class PlayableStream {
 
   /// Selection key: 'auto' for an adaptive or unlabelled stream, otherwise
   /// the real tier the source serves ('1080p', '720p', '480p').
-  String get qualityKey => (quality.isEmpty || quality == 'default') ? 'auto' : quality;
+  String get qualityKey =>
+      (quality.isEmpty || quality == 'default') ? 'auto' : quality;
 }
 
 /// INTERFACE BOUNDARY for video. The player screen only talks to this.
@@ -112,22 +124,34 @@ class TestStreamSource implements StreamSource {
   const TestStreamSource({this.episodeCount = 3});
   final int episodeCount;
   static const url = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-  static const credit = 'Test stream: Big Buck Bunny, Blender Foundation, CC BY 3.0';
+  static const credit =
+      'Test stream: Big Buck Bunny, Blender Foundation, CC BY 3.0';
 
   @override
-  Future<List<Episode>> episodes(String animeId) async =>
-      [for (var i = 1; i <= episodeCount; i++) Episode(id: '$animeId:$i', number: i)];
+  Future<List<Episode>> episodes(String animeId) async => [
+    for (var i = 1; i <= episodeCount; i++)
+      Episode(id: '$animeId:$i', number: i),
+  ];
 
-  static const _en = '1\n00:00:01,000 --> 00:00:05,000\nTest subtitle (English)\n\n2\n00:00:06,000 --> 00:00:10,000\nSecond test line\n';
-  static const _ar = '1\n00:00:01,000 --> 00:00:05,000\nترجمة تجريبية (عربي)\n\n2\n00:00:06,000 --> 00:00:10,000\nالسطر التجريبي الثاني\n';
+  static const _en =
+      '1\n00:00:01,000 --> 00:00:05,000\nTest subtitle (English)\n\n2\n00:00:06,000 --> 00:00:10,000\nSecond test line\n';
+  static const _ar =
+      '1\n00:00:01,000 --> 00:00:05,000\nترجمة تجريبية (عربي)\n\n2\n00:00:06,000 --> 00:00:10,000\nالسطر التجريبي الثاني\n';
 
   @override
   Future<List<PlayableStream>> streams(Episode episode) async => [
-        for (final a in AudioKind.values)
-          // One adaptive HLS URL: quality 'auto', never split into fake tiers.
-          PlayableStream(url: url, audio: a, quality: 'auto', isM3u8: true, credit: credit, subtitles: [
-            SubtitleTrack(lang: 'en', label: 'English', loadSrt: () async => _en),
-            SubtitleTrack(lang: 'ar', label: 'العربية', loadSrt: () async => _ar),
-          ]),
-      ];
+    for (final a in AudioKind.values)
+      // One adaptive HLS URL: quality 'auto', never split into fake tiers.
+      PlayableStream(
+        url: url,
+        audio: a,
+        quality: 'auto',
+        isM3u8: true,
+        credit: credit,
+        subtitles: [
+          SubtitleTrack(lang: 'en', label: 'English', loadSrt: () async => _en),
+          SubtitleTrack(lang: 'ar', label: 'العربية', loadSrt: () async => _ar),
+        ],
+      ),
+  ];
 }
