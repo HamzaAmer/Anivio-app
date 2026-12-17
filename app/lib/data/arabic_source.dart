@@ -1,0 +1,377 @@
+import 'dart:async';
+
+import 'api/api_client.dart';
+import 'api/backend_client.dart';
+import 'models.dart';
+import 'repositories/manga_repository.dart';
+import 'title_match.dart';
+
+/// Arabic-subtitled availability and unit lists, from the own backend.
+///
+/// The backend serves Arabic-subtitled sources only, so a title match
+/// there IS the Arabic availability answer; no provider names are ever
+/// exposed to the UI. Matching is strict (exact normalized title, the
+/// romaji alt title, and the season-suffix equivalence in
+/// [sameTitle] — "Black Clover Season 2" is the backend's
+/// "Black Clover 2nd Season"): a fuzzy hit could list another show's
+/// episodes, so no match returns null/empty — the honest "no Arabic
+/// source yet" state — and never an English fallback.
+/// Episode listing with its subtitle mode: Arabic source, or raw
+/// video whose Arabic subtitles come from addons/auto-translation.
+class EpisodeListing {
+  const EpisodeListing(this.numbers, {required this.arabic});
+  final List<int> numbers;
+  final bool arabic;
+  bool get raw => !arabic;
+}
+
+abstract interface class ArabicSource {
+  Future<EpisodeListing?> episodeListing(
+    String title, {
+    String? altTitle,
+    List<String> altTitles = const [],
+  });
+
+  /// Episode numbers available with Arabic subtitles, ascending.
+  /// Null when the backend has no match for the title (no Arabic
+  /// source). Throws on transport/backend failure so the screen can
+  /// offer retry instead of claiming unavailability.
+  Future<List<int>?> episodes(
+    String title, {
+    String? altTitle,
+    List<String> altTitles = const [],
+  });
+
+  /// Arabic chapters for a manga/manhwa title, ascending. Empty when
+  /// no Arabic chapters exist. Throws on failure.
+  Future<List<Chapter>> chapters(String title);
+
+  /// Whether an Arabic source exists for the title: true/false when
+  /// the backend answered, null when it could not be asked (offline,
+  /// cold start) — the UI then says nothing rather than guessing.
+  Future<bool?> available(
+    String title, {
+    required bool manga,
+    String? altTitle,
+    List<String> altTitles = const [],
+  });
+
+  /// The mandatory Arabic story for the title (anime/manga/manhwa):
+  /// Arabic sources first (matched strictly by title like
+  /// [episodes]), then the backend's cached free translation of
+  /// [english]. Null only when both fail — the screen then offers
+  /// retry; English never shows in the Arabic UI.
+  Future<String?> synopsisAr(
+    String title, {
+    String? altTitle,
+    List<String> altTitles = const [],
+    bool manga = false,
+    String english = '',
+  });
+}
+
+class BackendArabicSource implements ArabicSource {
+  BackendArabicSource(this._backend, this._manga);
+  final BackendClient _backend;
+  final MangaRepository _manga;
+
+  /// In-app synopsis cache: reopening a work shows its Arabic story
+  /// instantly instead of re-racing the backend.
+  final Map<String, String> _synopsisCache = {};
+
+  /// Candidate titles for one work: display title first, then every
+  /// alternate name AniList gives it (romaji, native, synonyms).
+  static List<String> _candidates(
+    String title,
+    String? altTitle,
+    List<String> altTitles,
+  ) => titleCandidates(title, altTitle: altTitle, altTitles: altTitles);
+
+  /// Every backend hit matching any candidate, exact first.
+  ///
+  /// Phase 1 searches the display title and the romaji alt (plus
+  /// their pre-subtitle heads, [searchQueriesFor]) in parallel and
+  /// pools the results, matched against ALL candidates: searching
+  /// the English title often returns the romaji listing ("Orb: On
+  /// the Movements of the Earth" returns "Chi.: Chikyuu no Undou ni
+  /// Tsuite"), searching the romaji can return the English one, and
+  /// the head query surfaces listings the full English title misses
+  /// (Frieren, verified live 2026-12-14). Only when phase 1 matches
+  /// nothing does phase 2 search the remaining AniList variants
+  /// ([altTitles]: native/synonyms) — providers sometimes list a
+  /// work under an alternate romanization or release title, and
+  /// that miss read as a false "no Arabic". Phase 2 costs extra
+  /// backend searches, so it never runs when phase 1 already found
+  /// the work. Matching stays exact/season-canonical against every
+  /// candidate; no fuzzy hit is ever accepted.
+  ///
+  /// A search that fails (the backend answers 503 when every
+  /// provider is momentarily down) does not abort the others — it
+  /// only surfaces when every search failed and nothing matched, so
+  /// the screen offers retry instead of claiming "no Arabic".
+  Future<List<TitleHit>> _resolveAnime(
+    String title,
+    String? altTitle,
+    List<String> altTitles, {
+    bool includeRaw = false,
+  }) async {
+    final primary = titleCandidates(title, altTitle: altTitle);
+    final all = _candidates(title, altTitle, altTitles);
+    final pooled = <dynamic>[];
+    Object? lastError;
+    var answered = 0;
+    Future<void> searchAll(List<String> queries) async {
+      final answers = await Future.wait([
+        for (final q in queries)
+          () async {
+            try {
+              final r = await _backend.searchAnime(q, includeRaw: includeRaw);
+              answered++;
+              return r;
+            } catch (e) {
+              lastError = e;
+              return const <dynamic>[];
+            }
+          }(),
+      ]);
+      for (final a in answers) {
+        pooled.addAll(a);
+      }
+    }
+
+    final phase1Queries = searchQueriesFor(primary);
+    await searchAll(phase1Queries);
+    var hits = matchTitleHits(pooled, all);
+    if (hits.isEmpty && all.length > primary.length) {
+      await searchAll([
+        for (final q in searchQueriesFor(all))
+          if (!phase1Queries.any((p) => normTitle(p) == normTitle(q))) q,
+      ]);
+      hits = matchTitleHits(pooled, all);
+    }
+    final error = lastError;
+    if (hits.isEmpty && answered == 0 && error != null) throw error;
+    return hits;
+  }
+
+  @override
+  Future<List<int>?> episodes(
+    String title, {
+    String? altTitle,
+    List<String> altTitles = const [],
+  }) async =>
+      (await episodeListing(title, altTitle: altTitle, altTitles: altTitles))
+          ?.numbers;
+
+  @override
+  Future<EpisodeListing?> episodeListing(
+    String title, {
+    String? altTitle,
+    List<String> altTitles = const [],
+  }) async {
+    final hits = await _resolveAnime(title, altTitle, altTitles,
+        includeRaw: true);
+    if (hits.isEmpty) return null;
+    // Arabic sources first; raw-video sources only when no Arabic
+    // source lists episodes (subtitle addons then supply Arabic).
+    final ordered = [
+      for (final h in hits) if (h.arabic) h,
+      for (final h in hits) if (!h.arabic && h.raw) h,
+    ];
+    Object? lastError;
+    var answered = 0;
+    for (final hit in ordered) {
+      try {
+        final j = await _backend.animeEpisodes(
+          hit.provider,
+          hit.id,
+          animeTitle: hit.title,
+          allowRaw: hit.raw,
+        );
+        answered++;
+        final list = j['episodes'];
+        if (list is! List) continue;
+        final numbers = <int>{
+          for (final n in list)
+            if (n is num) n.toInt(),
+        }.toList()..sort();
+        if (numbers.isNotEmpty) {
+          return EpisodeListing(numbers,
+              arabic: j['arabic'] == true || hit.arabic);
+        }
+      } on ApiException catch (e) {
+        if (e.status == 404) {
+          answered++;
+        } else {
+          lastError = e;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (answered == 0 && lastError != null) throw lastError;
+    return null;
+  }
+
+  @override
+  Future<String?> synopsisAr(
+    String title, {
+    String? altTitle,
+    List<String> altTitles = const [],
+    bool manga = false,
+    String english = '',
+  }) async {
+    // Arabic story is mandatory. All paths race in parallel with
+    // short timeouts — Arabic sources AND the cached free
+    // translation start together, first Arabic text wins. The old
+    // sequential failover (each source 404 ~8s, then translation
+    // ~11s) left «جارٍ تجهيز» up for minutes (IPA #41, verified
+    // live 2026-12-15). English never shows.
+    final cacheKey = '${manga ? 'm' : 'a'}:${title.toLowerCase()}';
+    final cached = _synopsisCache[cacheKey];
+    if (cached != null) return cached;
+    final paths = <Future<String?>>[
+      if (manga)
+        for (final q in _candidates(title, altTitle, altTitles).take(3))
+          _guard(() async {
+            final j = await _backend.mangaSynopsis(q);
+            return _arabicText(j);
+          }),
+      if (!manga) _animeSynopsis(title, altTitle, altTitles),
+      if (english.trim().isNotEmpty) _translate(english),
+    ];
+    final text = await _firstArabic(paths);
+    if (text != null) _synopsisCache[cacheKey] = text;
+    return text;
+  }
+
+  String? _arabicText(Map<String, dynamic> j) {
+    final text = '${j['description_ar'] ?? ''}'.trim();
+    return text.isNotEmpty && RegExp(r'[\u0600-\u06ff]').hasMatch(text)
+        ? text
+        : null;
+  }
+
+  /// One path, bounded: a slow source yields null instead of
+  /// holding the race (and the panel) hostage.
+  Future<String?> _guard(Future<String?> Function() run) async {
+    try {
+      return await run().timeout(const Duration(seconds: 15));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// First non-null Arabic text among [paths]; null only when every
+  /// path settled empty.
+  Future<String?> _firstArabic(List<Future<String?>> paths) {
+    if (paths.isEmpty) return Future.value(null);
+    final done = Completer<String?>();
+    var remaining = paths.length;
+    for (final path in paths) {
+      path.then((text) {
+        if (done.isCompleted) return;
+        if (text != null && text.isNotEmpty) {
+          done.complete(text);
+        } else if (--remaining == 0) {
+          done.complete(null);
+        }
+      });
+    }
+    return done.future;
+  }
+
+  Future<String?> _animeSynopsis(
+    String title,
+    String? altTitle,
+    List<String> altTitles,
+  ) async {
+    final List<TitleHit> hits;
+    try {
+      hits = await _resolveAnime(
+        title,
+        altTitle,
+        altTitles,
+      ).timeout(const Duration(seconds: 15));
+    } catch (_) {
+      return null;
+    }
+    bool storyFirst(TitleHit h) =>
+        h.id.startsWith('animecloud-legacy:') || h.id.startsWith('anime4up:');
+    final ordered = [
+      for (final h in hits)
+        if (storyFirst(h)) h,
+      for (final h in hits)
+        if (!storyFirst(h)) h,
+    ].take(4);
+    // Sources race each other too: four 8s 404s in parallel cost
+    // one 8s wait, not four.
+    return _firstArabic([
+      for (final hit in ordered)
+        _guard(() async {
+          final j = await _backend.animeSynopsis(hit.provider, hit.id);
+          return _arabicText(j);
+        }),
+    ]);
+  }
+
+  Future<String?> _translate(String english) async {
+    if (english.trim().isEmpty) return null;
+    try {
+      final j = await _backend.translateSynopsis(english);
+      final text = '${j['description_ar'] ?? ''}'.trim();
+      if (text.isNotEmpty && RegExp(r'[\u0600-\u06ff]').hasMatch(text)) {
+        return text;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
+  Future<List<Chapter>> chapters(String title) async {
+    final List<Chapter> all;
+    try {
+      all = await _manga.chaptersFor(title);
+    } on ApiException catch (e) {
+      // The backend's 404 is its "no chapters for this title" answer:
+      // unavailable, not a failure to retry.
+      if (e.status == 404) return const [];
+      rethrow;
+    }
+    // Arabic only: the merged repository list can carry English
+    // chapters for gaps; those are not offered here. Chapters whose
+    // language the source did not state are dropped too — unknown is
+    // not Arabic.
+    // Dedupe re-uploads of the same chapter number and sort
+    // ascending, so the endless chapter list never shows a number
+    // twice or out of order whichever source served it.
+    final seen = <String>{};
+    final out = [
+      for (final c in all)
+        if (c.language == 'ar' && seen.add(c.number)) c,
+    ];
+    out.sort(
+      (a, b) =>
+          (num.tryParse(a.number) ?? 0).compareTo(num.tryParse(b.number) ?? 0),
+    );
+    return out;
+  }
+
+  @override
+  Future<bool?> available(
+    String title, {
+    required bool manga,
+    String? altTitle,
+    List<String> altTitles = const [],
+  }) async {
+    try {
+      if (manga) {
+        final results = await _backend.searchManga(title);
+        return matchTitleHits(results, [title]).isNotEmpty;
+      }
+      return (await _resolveAnime(title, altTitle, altTitles)).any((h) => h.arabic);
+    } catch (_) {
+      return null;
+    }
+  }
+}

@@ -1,0 +1,358 @@
+import 'dart:math';
+
+import '../api/api_client.dart' show ApiException;
+import '../supabase/supabase_client.dart';
+
+/// One work room / watch-party room (migration 0007).
+class Room {
+  const Room({
+    required this.id,
+    required this.hostId,
+    required this.title,
+    required this.mediaId,
+    required this.mediaTitle,
+    required this.episode,
+    required this.code,
+    required this.playing,
+    required this.positionSeconds,
+    required this.playbackUpdatedAt,
+    required this.createdAt,
+    this.memberCount = 0,
+    this.joined = false,
+  });
+
+  final String id, hostId, title, mediaTitle, code;
+  final int? mediaId;
+  final int episode;
+  final bool playing;
+  final int positionSeconds;
+  final DateTime playbackUpdatedAt, createdAt;
+  final int memberCount;
+  final bool joined;
+
+  /// Where the host's playback should be right now: the broadcast
+  /// position, advanced by wall-clock while playing.
+  int get livePositionSeconds => playing
+      ? positionSeconds + DateTime.now().difference(playbackUpdatedAt).inSeconds
+      : positionSeconds;
+
+  Room copyWith({int? memberCount, bool? joined}) => Room(
+    id: id,
+    hostId: hostId,
+    title: title,
+    mediaId: mediaId,
+    mediaTitle: mediaTitle,
+    episode: episode,
+    code: code,
+    playing: playing,
+    positionSeconds: positionSeconds,
+    playbackUpdatedAt: playbackUpdatedAt,
+    createdAt: createdAt,
+    memberCount: memberCount ?? this.memberCount,
+    joined: joined ?? this.joined,
+  );
+}
+
+class RoomMessage {
+  const RoomMessage(
+    this.id,
+    this.userId,
+    this.author,
+    this.body,
+    this.createdAt, {
+    this.episode = 1,
+  });
+  final String id, userId, author, body;
+  final DateTime createdAt;
+
+  /// The episode this comment belongs to (the room's episode when
+  /// it was sent); comments never leak across episodes.
+  final int episode;
+}
+
+/// Thrown when migration 0007 has not been applied yet, so screens
+/// show the honest waiting-on-the-server state instead of an error.
+class RoomsNotReadyException implements Exception {
+  const RoomsNotReadyException();
+  @override
+  String toString() => 'rooms migration not applied';
+}
+
+/// What the community rooms section and the player party panel call.
+abstract interface class RoomsSource {
+  bool get configured;
+  bool get signedIn;
+  String get me;
+  Future<List<Room>> rooms();
+  Future<Room> createRoom({
+    required String title,
+    int? mediaId,
+    required String mediaTitle,
+    required int episode,
+  });
+  Future<Room> joinByCode(String code);
+  Future<void> join(Room room);
+  Future<void> leave(Room room);
+
+  /// Episode comments inside the room: only [episode]'s thread.
+  Future<List<RoomMessage>> messages(String roomId, {required int episode});
+  Future<void> sendMessage(String roomId, String body, {required int episode});
+
+  /// Host only (RLS): broadcast play/pause/seek to the room.
+  Future<void> broadcast(
+    String roomId, {
+    required bool playing,
+    required int positionSeconds,
+    int? episode,
+  });
+
+  /// The room's current playback state, for members following along.
+  Future<Room?> room(String roomId);
+}
+
+class RoomsRepository implements RoomsSource {
+  RoomsRepository(this._sb);
+  final SupabaseClient _sb;
+
+  @override
+  bool get configured => _sb.configured;
+  @override
+  bool get signedIn => _sb.signedIn;
+  @override
+  String get me => _sb.session?.userId ?? '';
+  String get _name {
+    final e = _sb.session?.email ?? '';
+    return e.contains('@') ? e.split('@').first : 'user';
+  }
+
+  static const _cols =
+      'id,host_id,title,media_id,media_title,episode,code,playing,'
+      'position_seconds,playback_updated_at,created_at,'
+      'room_members(user_id)';
+
+  /// Same columns without the members embed, for a database whose
+  /// room_members foreign key predates the current migration (the
+  /// embed then fails with PGRST200 even though the tables exist).
+  static const _colsPlain =
+      'id,host_id,title,media_id,media_title,episode,code,playing,'
+      'position_seconds,playback_updated_at,created_at';
+
+  /// Only a genuinely missing table means "migration not applied
+  /// yet": PostgREST PGRST205 / Postgres 42P01. Everything else —
+  /// a missing column (PGRST204/42703), a missing relationship
+  /// (PGRST200), a constraint violation on a legacy column, an
+  /// RLS/grant refusal (42501) — is schema drift on an applied
+  /// migration and must surface as a real failure with retry, not
+  /// as the "waiting for server activation" state. The old
+  /// message-substring check misread all of those ("Could not find
+  /// the 'code' column of 'rooms'…", "null value in column
+  /// \"anime_id\" of relation \"rooms\" violates not-null…") as
+  /// not-ready, so rooms looked unactivated forever.
+  static bool _isTableMissing(ApiException e) {
+    if (e.code == 'PGRST205' || e.code == '42P01') return true;
+    final m = e.message.toLowerCase();
+    return m.contains('pgrst205') ||
+        m.contains('could not find the table') ||
+        (m.contains('relation') &&
+            (m.contains('rooms') || m.contains('room_')) &&
+            m.contains('does not exist'));
+  }
+
+  Future<T> _guard<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on ApiException catch (e) {
+      if (_isTableMissing(e)) throw const RoomsNotReadyException();
+      rethrow;
+    }
+  }
+
+  /// Select rooms, retrying without the members embed when the
+  /// relationship is missing from the schema cache (PGRST200).
+  Future<List<dynamic>> _selectRooms(String suffix) async {
+    try {
+      return await _sb.select('rooms', query: 'select=$_cols&$suffix');
+    } on ApiException catch (e) {
+      final m = e.message.toLowerCase();
+      if (e.code != 'PGRST200' && !m.contains('relationship')) rethrow;
+      return _sb.select('rooms', query: 'select=$_colsPlain&$suffix');
+    }
+  }
+
+  Room? _parse(dynamic r) {
+    if (r is! Map || r['id'] is! String) return null;
+    final members = r['room_members'] is List
+        ? r['room_members'] as List
+        : const [];
+    DateTime date(dynamic v) => DateTime.tryParse('$v') ?? DateTime.now();
+    return Room(
+      id: r['id'] as String,
+      hostId: '${r['host_id'] ?? ''}',
+      title: '${r['title'] ?? ''}',
+      mediaId: (r['media_id'] as num?)?.toInt(),
+      mediaTitle: '${r['media_title'] ?? ''}',
+      episode: (r['episode'] as num?)?.toInt() ?? 1,
+      code: '${r['code'] ?? ''}',
+      playing: r['playing'] == true,
+      positionSeconds: (r['position_seconds'] as num?)?.toInt() ?? 0,
+      playbackUpdatedAt: date(r['playback_updated_at']),
+      createdAt: date(r['created_at']),
+      memberCount: members.length,
+      joined: members.any((m) => m is Map && m['user_id'] == me),
+    );
+  }
+
+  @override
+  Future<List<Room>> rooms() => _guard(() async {
+    final rows = await _selectRooms('order=created_at.desc&limit=30');
+    return [for (final r in rows) ?_parse(r)];
+  });
+
+  @override
+  Future<Room?> room(String roomId) => _guard(() async {
+    final rows = await _selectRooms('id=eq.$roomId&limit=1');
+    return rows.isEmpty ? null : _parse(rows.first);
+  });
+
+  static String _newCode() {
+    const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    final rnd = Random.secure();
+    return [for (var i = 0; i < 6; i++) chars[rnd.nextInt(chars.length)]]
+        .join();
+  }
+
+  @override
+  Future<Room> createRoom({
+    required String title,
+    int? mediaId,
+    required String mediaTitle,
+    required int episode,
+  }) => _guard(() async {
+    // Code collisions are rare (31^6); one retry is plenty.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final code = _newCode();
+      try {
+        await _sb.insert('rooms', {
+          'host_id': me,
+          // rooms.title is capped at 80 chars by the migration; the
+          // player builds "مشاهدة <title>", which a long work title
+          // pushes past the cap and the insert then fails outright.
+          'title': title.trim().length > 80
+              ? title.trim().substring(0, 80).trim()
+              : title.trim(),
+          'media_id': mediaId,
+          'media_title': mediaTitle,
+          'episode': episode,
+          'code': code,
+        });
+        final rows = await _selectRooms('code=eq.$code&limit=1');
+        final room = rows.isEmpty ? null : _parse(rows.first);
+        if (room == null) throw ApiException('room create returned nothing');
+        await join(room);
+        return room.copyWith(joined: true, memberCount: 1);
+      } on ApiException catch (e) {
+        if (attempt == 0 && e.status == 409) continue;
+        rethrow;
+      }
+    }
+    throw ApiException('room create failed');
+  });
+
+  @override
+  Future<Room> joinByCode(String code) => _guard(() async {
+    final rows = await _selectRooms(
+      'code=eq.${code.trim().toUpperCase()}&limit=1',
+    );
+    final room = rows.isEmpty ? null : _parse(rows.first);
+    if (room == null) {
+      throw ApiException(
+        'ما لقينا غرفة بهذا الرمز — تأكد منه وحاول مرة ثانية.',
+      );
+    }
+    await join(room);
+    return room.copyWith(joined: true);
+  });
+
+  @override
+  Future<void> join(Room room) => _guard(() async {
+    final row = {'room_id': room.id, 'user_id': me, 'display_name': _name};
+    try {
+      await _sb.upsert('room_members', row, onConflict: 'room_id,user_id');
+    } on ApiException catch (e) {
+      // merge-duplicates is INSERT … ON CONFLICT DO UPDATE, which
+      // needs UPDATE privilege + an UPDATE policy on room_members;
+      // migration 0007 granted neither, so joining (and therefore
+      // creating, which joins the host) was refused even with the
+      // tables in place. A plain insert needs only INSERT; already
+      // being a member answers 409, which is success here.
+      if (e.status != 403 && e.code != '42501' && e.code != '42P10') {
+        rethrow;
+      }
+      try {
+        await _sb.insert('room_members', row);
+      } on ApiException catch (e2) {
+        if (e2.status != 409) rethrow;
+      }
+    }
+  });
+
+  @override
+  Future<void> leave(Room room) => _guard(
+    () => _sb.delete('room_members', 'room_id=eq.${room.id}&user_id=eq.$me'),
+  );
+
+  @override
+  Future<List<RoomMessage>> messages(String roomId, {required int episode}) =>
+      _guard(() async {
+        final rows = await _sb.select(
+          'room_messages',
+          query:
+              'select=*&room_id=eq.$roomId&episode=eq.$episode'
+              '&order=created_at.asc&limit=200',
+        );
+        return [
+          for (final r in rows)
+            if (r is Map && r['id'] is String && r['body'] is String)
+              RoomMessage(
+                r['id'] as String,
+                '${r['user_id'] ?? ''}',
+                (r['author_name'] as String?)?.trim().isNotEmpty == true
+                    ? r['author_name'] as String
+                    : 'مستخدم',
+                r['body'] as String,
+                DateTime.tryParse('${r['created_at']}') ?? DateTime.now(),
+                episode: (r['episode'] as num?)?.toInt() ?? episode,
+              ),
+        ];
+      });
+
+  @override
+  Future<void> sendMessage(
+    String roomId,
+    String body, {
+    required int episode,
+  }) => _guard(
+    () => _sb.insert('room_messages', {
+      'room_id': roomId,
+      'user_id': me,
+      'author_name': _name,
+      'episode': episode,
+      'body': body.trim(),
+    }),
+  );
+
+  @override
+  Future<void> broadcast(
+    String roomId, {
+    required bool playing,
+    required int positionSeconds,
+    int? episode,
+  }) => _guard(
+    () => _sb.patch('rooms', 'id=eq.$roomId', {
+      'playing': playing,
+      'position_seconds': positionSeconds,
+      'playback_updated_at': DateTime.now().toUtc().toIso8601String(),
+      'episode': ?episode,
+    }),
+  );
+}

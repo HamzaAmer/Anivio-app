@@ -1,0 +1,496 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// One dated watch/read event: the user completed (reached the
+/// completion threshold of) or explicitly marked seen one episode
+/// or chapter on one day. Merely opening a unit never creates one. This is the record the profile graphs
+/// draw from; before it existed the graphs could only show sample data.
+class HistoryEvent {
+  const HistoryEvent({
+    required this.mediaId,
+    required this.manga,
+    required this.number,
+    required this.at,
+    this.title = '',
+    this.genres = const [],
+  });
+  final int mediaId;
+  final bool manga;
+
+  /// Episode or chapter number (chapter may be fractional).
+  final num number;
+  final DateTime at;
+  final String title;
+  final List<String> genres;
+
+  Map<String, dynamic> toJson() => {
+    'i': mediaId,
+    'm': manga,
+    'n': number,
+    'd': at.toIso8601String(),
+    't': title,
+    'g': genres,
+  };
+
+  static HistoryEvent? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final at = DateTime.tryParse('${j['d'] ?? ''}');
+    if (at == null || j['i'] is! int || j['n'] is! num) return null;
+    return HistoryEvent(
+      mediaId: j['i'] as int,
+      manga: j['m'] == true,
+      number: j['n'] as num,
+      at: at,
+      title: '${j['t'] ?? ''}',
+      genres: [for (final g in (j['g'] as List? ?? [])) '$g'],
+    );
+  }
+}
+
+/// On-device dated history, watched-episode sets, user ratings and the
+/// chosen avatar. Everything here is real user activity recorded as it
+/// happens ([recordProgress] in app_state feeds it); nothing is seeded.
+///
+/// The last-episode map in app_state is only a resume pointer (the
+/// episode to continue from); it is never evidence that an episode
+/// was watched. Watched/read state is exactly these sets: completing
+/// episode 1 marks episode 1 only, never the ones after it.
+class HistoryStore extends ChangeNotifier {
+  HistoryStore([SharedPreferences? prefs]) : _prefs = prefs;
+  SharedPreferences? _prefs;
+
+  static const _eventsKey = 'history_events_v1';
+  static const _watchedKey = 'watched_episodes_v1';
+  static const _unwatchedKey = 'unwatched_episodes_v1';
+  static const _readKey = 'read_chapters_v1';
+  static const _ratingsKey = 'user_ratings_v1';
+  static const _avatarKey = 'avatar_choice_v1';
+  static const _avatarUrlKey = 'avatar_url_v1';
+
+  /// Cap so the store cannot grow without bound; oldest events drop.
+  static const _maxEvents = 4000;
+
+  final List<HistoryEvent> _events = [];
+  final Map<int, Set<int>> _watched = {};
+
+  /// Episodes explicitly unmarked with the eye: they stay unseen
+  /// until completed again or re-marked.
+  final Map<int, Set<int>> _unwatched = {};
+  final Map<int, Set<num>> _read = {};
+  final Map<int, int> _ratings = {};
+
+  /// Index into the 22 preset avatars, or null when never chosen.
+  int? avatarIndex;
+
+  /// Custom avatar image URL; wins over [avatarIndex] when set.
+  String? avatarUrl;
+
+  bool _loaded = false;
+  bool get loaded => _loaded;
+
+  List<HistoryEvent> get events => List.unmodifiable(_events);
+
+  Future<SharedPreferences> get _p async =>
+      _prefs ??= await SharedPreferences.getInstance();
+
+  Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final p = await _p;
+      final raw = p.getString(_eventsKey);
+      if (raw != null) {
+        for (final x in jsonDecode(raw) as List) {
+          final e = HistoryEvent.fromJson(x);
+          if (e != null) _events.add(e);
+        }
+      }
+      final watched = p.getString(_watchedKey);
+      if (watched != null) {
+        final j = jsonDecode(watched) as Map<String, dynamic>;
+        for (final e in j.entries) {
+          final id = int.tryParse(e.key);
+          if (id == null || e.value is! List) continue;
+          _watched[id] = {
+            for (final n in e.value as List)
+              if (n is num) n.toInt(),
+          };
+        }
+      }
+      final ratings = p.getString(_ratingsKey);
+      if (ratings != null) {
+        final j = jsonDecode(ratings) as Map<String, dynamic>;
+        for (final e in j.entries) {
+          final id = int.tryParse(e.key);
+          if (id != null && e.value is num) {
+            _ratings[id] = (e.value as num).toInt();
+          }
+        }
+      }
+      for (final (key, target) in [(_unwatchedKey, _unwatched)]) {
+        final rawSet = p.getString(key);
+        if (rawSet == null) continue;
+        final j = jsonDecode(rawSet) as Map<String, dynamic>;
+        for (final e in j.entries) {
+          final id = int.tryParse(e.key);
+          if (id == null || e.value is! List) continue;
+          target[id] = {
+            for (final n in e.value as List)
+              if (n is num) n.toInt(),
+          };
+        }
+      }
+      final rawRead = p.getString(_readKey);
+      if (rawRead != null) {
+        final j = jsonDecode(rawRead) as Map<String, dynamic>;
+        for (final e in j.entries) {
+          final id = int.tryParse(e.key);
+          if (id == null || e.value is! List) continue;
+          _read[id] = {
+            for (final n in e.value as List)
+              if (n is num) n,
+          };
+        }
+      }
+      avatarIndex = p.getInt(_avatarKey);
+      avatarUrl = p.getString(_avatarUrlKey);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Records one completed (or explicitly marked) episode/chapter.
+  /// Callers must only call this at/after the completion threshold
+  /// (see progress_marking.dart) or for an explicit eye mark — never
+  /// on open, or a half-watched episode would count as watched.
+  /// The same unit completed again on the same day is one event
+  /// (replays do not inflate the graphs); on a later day it counts
+  /// again. Only this exact unit enters the watched/read set.
+  Future<void> record(HistoryEvent e) async {
+    final sameDay = _events.any(
+      (x) =>
+          x.mediaId == e.mediaId &&
+          x.manga == e.manga &&
+          x.number == e.number &&
+          x.at.year == e.at.year &&
+          x.at.month == e.at.month &&
+          x.at.day == e.at.day,
+    );
+    if (!e.manga && e.number is int) {
+      (_watched[e.mediaId] ??= {}).add(e.number as int);
+      _unwatched[e.mediaId]?.remove(e.number as int);
+    }
+    if (e.manga) {
+      (_read[e.mediaId] ??= {}).add(e.number);
+    }
+    if (sameDay) {
+      notifyListeners();
+      await _saveWatched();
+      return;
+    }
+    _events.add(e);
+    if (_events.length > _maxEvents) {
+      _events.removeRange(0, _events.length - _maxEvents);
+    }
+    notifyListeners();
+    await _saveEvents();
+    await _saveWatched();
+  }
+
+  /// Watched episode numbers for one anime (empty when none recorded).
+  Set<int> watchedOf(int mediaId) => _watched[mediaId] ?? const {};
+
+  /// Marks episodes watched without dated events — imported history,
+  /// whose viewing dates are unknown. The watched set then holds the
+  /// real imported episodes, so counts never assume 1..max.
+  Future<void> markWatchedBulk(int mediaId, Set<int> episodes) async {
+    final valid = episodes.where((e) => e > 0).toSet();
+    (_watched[mediaId] ??= {}).addAll(valid);
+    _unwatched[mediaId]?.removeAll(valid);
+    notifyListeners();
+    await _saveWatched();
+  }
+
+  /// First dated event, or null: when tracking in Anivio began. The
+  /// profile graphs label themselves from this instead of implying
+  /// the empty months before it were zero viewing.
+  DateTime? get trackingSince {
+    DateTime? first;
+    for (final e in _events) {
+      if (first == null || e.at.isBefore(first)) first = e.at;
+    }
+    return first;
+  }
+
+  bool isWatched(int mediaId, int episode) =>
+      _watched[mediaId]?.contains(episode) ?? false;
+
+  /// The details eye toggle, both directions and consistent with
+  /// chapters: marking seen logs a dated event so the graphs learn
+  /// about it; unmarking removes the set entry AND its dated events
+  /// (and remembers the unmark, so last-episode progress cannot
+  /// resurrect it), so eye, counts and graphs always agree.
+  Future<void> setWatched(
+    int mediaId,
+    int episode,
+    bool seen, {
+    String title = '',
+    List<String> genres = const [],
+  }) async {
+    if (seen) {
+      await record(
+        HistoryEvent(
+          mediaId: mediaId,
+          manga: false,
+          number: episode,
+          at: DateTime.now(),
+          title: title,
+          genres: genres,
+        ),
+      );
+    } else {
+      _watched[mediaId]?.remove(episode);
+      (_unwatched[mediaId] ??= {}).add(episode);
+      _events.removeWhere(
+        (e) => !e.manga && e.mediaId == mediaId && e.number == episode,
+      );
+      notifyListeners();
+      await _saveEvents();
+      await _saveWatched();
+      await _saveSets();
+    }
+  }
+
+  /// Episodes that count as seen for one title, matching the
+  /// details eye exactly: the explicit watched set minus explicit
+  /// eye-unmarks. The resume pointer (last-episode map) never adds
+  /// episodes here — starting episode 1, or finishing it and having
+  /// the pointer advance to episode 2, must not mark episode 2 (or
+  /// everything up to the pointer) as watched.
+  int seenEpisodeCount(int mediaId) {
+    final watched = _watched[mediaId] ?? const <int>{};
+    final unwatched = _unwatched[mediaId] ?? const <int>{};
+    return watched.difference(unwatched).length;
+  }
+
+  /// Highest episode actually completed/marked for one title, or 0.
+  /// This — not the resume pointer — is what "last watched", new-
+  /// episode notifications and Mia's spoiler cap must use.
+  int highestWatched(int mediaId) {
+    final watched = _watched[mediaId];
+    if (watched == null || watched.isEmpty) return 0;
+    final unwatched = _unwatched[mediaId] ?? const <int>{};
+    var top = 0;
+    for (final n in watched) {
+      if (n > top && !unwatched.contains(n)) top = n;
+    }
+    return top;
+  }
+
+  /// Highest chapter actually completed/marked for one title, or
+  /// null when none. Exact set only: reading chapter 1 never
+  /// implies the following chapters were read.
+  num? highestRead(int mediaId) {
+    final read = readOf(mediaId);
+    if (read.isEmpty) return null;
+    return read.reduce((a, b) => a > b ? a : b);
+  }
+
+  bool isUnwatched(int mediaId, int episode) =>
+      _unwatched[mediaId]?.contains(episode) ?? false;
+
+  bool isRead(int mediaId, num chapter) =>
+      (_read[mediaId]?.contains(chapter) ?? false) ||
+      _events.any(
+        (e) => e.manga && e.mediaId == mediaId && e.number == chapter,
+      );
+
+  Set<num> readOf(int mediaId) => {
+    ...?_read[mediaId],
+    for (final e in _events)
+      if (e.manga && e.mediaId == mediaId) e.number,
+  };
+
+  /// The details eye toggle for chapters, both directions:
+  /// unmarking removes the read entry and its dated events so
+  /// progress/stats agree; marking logs a dated event.
+  Future<void> setRead(
+    int mediaId,
+    num chapter,
+    bool seen, {
+    String title = '',
+    List<String> genres = const [],
+  }) async {
+    if (seen) {
+      await record(
+        HistoryEvent(
+          mediaId: mediaId,
+          manga: true,
+          number: chapter,
+          at: DateTime.now(),
+          title: title,
+          genres: genres,
+        ),
+      );
+      await _saveSets();
+    } else {
+      _read[mediaId]?.remove(chapter);
+      _events.removeWhere(
+        (e) => e.manga && e.mediaId == mediaId && e.number == chapter,
+      );
+      notifyListeners();
+      await _saveEvents();
+      await _saveSets();
+    }
+  }
+
+  /// The user's own 1–10 rating for a title, or null.
+  int? ratingOf(int mediaId) => _ratings[mediaId];
+
+  Future<void> setRating(int mediaId, int? score) async {
+    if (score == null) {
+      _ratings.remove(mediaId);
+    } else {
+      _ratings[mediaId] = score.clamp(1, 10);
+    }
+    notifyListeners();
+    try {
+      final p = await _p;
+      await p.setString(
+        _ratingsKey,
+        jsonEncode({for (final e in _ratings.entries) '${e.key}': e.value}),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setAvatar({int? index, String? url}) async {
+    avatarIndex = index;
+    avatarUrl = (url == null || url.trim().isEmpty) ? null : url.trim();
+    notifyListeners();
+    try {
+      final p = await _p;
+      if (index == null) {
+        await p.remove(_avatarKey);
+      } else {
+        await p.setInt(_avatarKey, index);
+      }
+      if (avatarUrl == null) {
+        await p.remove(_avatarUrlKey);
+      } else {
+        await p.setString(_avatarUrlKey, avatarUrl!);
+      }
+    } catch (_) {}
+  }
+
+  // --- Aggregates the profile/library screens draw ---
+
+  /// Episode events per day for the last [days] days, oldest first;
+  /// the last entry is today.
+  List<int> episodesPerDay({int days = 7, DateTime? now}) {
+    final today = _day(now ?? DateTime.now());
+    return [
+      for (var i = days - 1; i >= 0; i--)
+        _events
+            .where(
+              (e) =>
+                  !e.manga && _day(e.at) == today.subtract(Duration(days: i)),
+            )
+            .length,
+    ];
+  }
+
+  /// Episode events per month for the last [months] months, oldest
+  /// first; the last entry is the current month.
+  List<int> episodesPerMonth({int months = 6, DateTime? now}) {
+    final n = now ?? DateTime.now();
+    return [
+      for (var i = months - 1; i >= 0; i--)
+        () {
+          final m = DateTime(n.year, n.month - i);
+          return _events
+              .where(
+                (e) => !e.manga && e.at.year == m.year && e.at.month == m.month,
+              )
+              .length;
+        }(),
+    ];
+  }
+
+  /// Consecutive days with at least one event, ending today (or
+  /// yesterday, so an evening streak is not broken at midnight).
+  int streakDays({DateTime? now}) {
+    if (_events.isEmpty) return 0;
+    final days = {for (final e in _events) _day(e.at)};
+    var cursor = _day(now ?? DateTime.now());
+    if (!days.contains(cursor)) {
+      cursor = cursor.subtract(const Duration(days: 1));
+      if (!days.contains(cursor)) return 0;
+    }
+    var streak = 0;
+    while (days.contains(cursor)) {
+      streak++;
+      cursor = cursor.subtract(const Duration(days: 1));
+    }
+    return streak;
+  }
+
+  /// Distinct chapters read (dated record only).
+  int get chaptersRead => {
+    for (final e in _events)
+      if (e.manga) '${e.mediaId}:${e.number}',
+  }.length;
+
+  /// Distinct episodes watched in the dated/watched record.
+  int get episodesWatched => _watched.values.fold(0, (a, s) => a + s.length);
+
+  /// Most recent event, for "because you watched".
+  HistoryEvent? get latest => _events.isEmpty ? null : _events.last;
+
+  static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  Future<void> _saveEvents() async {
+    try {
+      final p = await _p;
+      await p.setString(
+        _eventsKey,
+        jsonEncode([for (final e in _events) e.toJson()]),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _saveWatched() async {
+    try {
+      final p = await _p;
+      await p.setString(
+        _watchedKey,
+        jsonEncode({
+          for (final e in _watched.entries)
+            '${e.key}': e.value.toList()..sort(),
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _saveSets() async {
+    try {
+      final p = await _p;
+      await p.setString(
+        _unwatchedKey,
+        jsonEncode({
+          for (final e in _unwatched.entries) '${e.key}': e.value.toList(),
+        }),
+      );
+      await p.setString(
+        _readKey,
+        jsonEncode({
+          for (final e in _read.entries) '${e.key}': e.value.toList(),
+        }),
+      );
+    } catch (_) {}
+  }
+}
+
+/// The shared store. Loaded at startup (main) and by screens that need
+/// it before main ran (tests seed SharedPreferences, then load()).
+final historyStore = HistoryStore();

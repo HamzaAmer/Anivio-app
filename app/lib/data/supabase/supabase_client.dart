@@ -1,0 +1,482 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+import '../api/api_client.dart';
+
+/// Why a sign-in (or sign-up) failed, so the login screen can say the real
+/// reason instead of a generic message.
+enum AuthErrorKind {
+  notConfigured,
+  notSignedIn,
+  emailNotConfirmed,
+  wrongCredentials,
+  alreadyRegistered,
+  weakPassword,
+  rateLimited,
+  offline,
+  unknown,
+}
+
+/// Classifies a sign-in/sign-up failure. [configured] is the client's
+/// `configured` flag: without the build-time Supabase defines nothing else
+/// can be diagnosed.
+AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
+  if (!configured) return AuthErrorKind.notConfigured;
+  final m = e is ApiException ? e.message : '$e';
+  final lower = m.toLowerCase();
+  if (lower.contains('socketexception') ||
+      lower.contains('timeoutexception') ||
+      lower.contains('clientexception') ||
+      lower.contains('failed host lookup') ||
+      lower.contains('connection closed') ||
+      lower.contains('connection refused') ||
+      lower.contains('network is unreachable')) {
+    return AuthErrorKind.offline;
+  }
+  if (lower.contains('not confirmed')) return AuthErrorKind.emailNotConfirmed;
+  if (lower.contains('not signed in') || lower.contains('no session')) return AuthErrorKind.notSignedIn;
+  if (lower.contains('already registered') ||
+      lower.contains('already exists') ||
+      lower.contains('email_exists') ||
+      lower.contains('user_already_exists')) {
+    return AuthErrorKind.alreadyRegistered;
+  }
+  if (lower.contains('password') &&
+      (lower.contains('weak') || lower.contains('at least') || lower.contains('too short'))) {
+    return AuthErrorKind.weakPassword;
+  }
+  if ((e is ApiException && e.status == 429) ||
+      lower.contains('rate limit') ||
+      lower.contains('too many requests') ||
+      lower.contains('over_email_send_rate_limit') ||
+      lower.contains('over_request_rate_limit')) {
+    return AuthErrorKind.rateLimited;
+  }
+  if (e is ApiException && (e.status == 400 || e.status == 401)) return AuthErrorKind.wrongCredentials;
+  return AuthErrorKind.unknown;
+}
+
+/// Public project values, passed at build time. Never commit them, never use a service-role key.
+const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+
+class AuthSession {
+  AuthSession({required this.accessToken, required this.refreshToken, required this.userId, required this.email, this.displayName});
+  String accessToken;
+  String refreshToken;
+  final String userId;
+  final String? email;
+
+  /// Last display name the server reported (or the user just saved),
+  /// persisted with the session so a restart shows the current name
+  /// immediately instead of falling back to the email prefix until a
+  /// fresh currentUser() round-trip lands.
+  String? displayName;
+}
+
+/// The signed-in user as GoTrue reports it (GET /auth/v1/user). [newEmail]
+/// is set while an email change waits for its confirmation link;
+/// [emailConfirmed] is false until the signup address is confirmed.
+class AuthUser {
+  const AuthUser({required this.id, this.email, this.newEmail, this.emailConfirmed = false, this.displayName, this.createdAt});
+  final String id;
+  final String? email;
+  final String? newEmail;
+  final bool emailConfirmed;
+  final String? displayName;
+  /// Account creation time (GoTrue created_at), when reported.
+  final DateTime? createdAt;
+}
+
+/// Thin REST client for Supabase Auth (GoTrue) and PostgREST, anon key only.
+/// Row level security (supabase/migrations) is what protects the data.
+class SupabaseClient {
+  SupabaseClient({http.Client? client, this.url = supabaseUrl, this.anonKey = supabaseAnonKey, FlutterSecureStorage? store, this.persist = true})
+      : _http = client ?? http.Client(),
+        _store = store ?? const FlutterSecureStorage();
+  final http.Client _http;
+  final FlutterSecureStorage _store;
+  bool persist;
+  final String url;
+  final String anonKey;
+  AuthSession? _session;
+  static const _kSession = 'anivio_session_v1';
+
+  /// Called when a refresh token is rejected by the server and the user is
+  /// signed out because of it. The app wires this to a visible notice: a
+  /// rejected refresh must not look like a silent sign-out.
+  void Function()? onRefreshRejected;
+
+  AuthSession? get session => _session;
+
+  /// Setting a session keeps it in the Keychain so the user stays signed in across launches.
+  set session(AuthSession? s) {
+    _session = s;
+    _saveSession();
+  }
+
+  Future<void> _saveSession() async {
+    try {
+      final s = _session;
+      if (s == null || !persist) {
+        await _store.delete(key: _kSession);
+      } else {
+        await _store.write(
+            key: _kSession,
+            value: jsonEncode({'a': s.accessToken, 'r': s.refreshToken, 'u': s.userId, 'e': s.email, 'n': s.displayName}));
+      }
+    } catch (_) {}
+  }
+
+  /// Loads the saved session and renews it. Returns true when signed in afterwards.
+  /// A rejected refresh token signs out; a network failure keeps the saved session.
+  Future<bool> restore() async {
+    if (!configured || !persist) return false;
+    try {
+      final raw = await _store.read(key: _kSession);
+      if (raw == null) return false;
+      final j = jsonDecode(raw) as Map;
+      _session = AuthSession(
+          accessToken: j['a'] as String, refreshToken: (j['r'] ?? '') as String, userId: (j['u'] ?? '') as String, email: j['e'] as String?, displayName: j['n'] as String?);
+    } catch (_) {
+      return false;
+    }
+    await refreshSession();
+    return signedIn;
+  }
+
+  Completer<bool>? _refreshing;
+
+  /// Swaps the refresh token for a new access token. Returns false if the server rejected it.
+  Future<bool> refreshSession() {
+    final cur = _refreshing;
+    if (cur != null) return cur.future;
+    final c = _refreshing = Completer<bool>();
+    () async {
+      final s = _session;
+      if (s == null || s.refreshToken.isEmpty) return false;
+      try {
+        final res = await _http
+            .post(Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
+                headers: _headers(auth: false), body: jsonEncode({'refresh_token': s.refreshToken}))
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 400 || res.statusCode == 401 || res.statusCode == 403) {
+          session = null;
+          onRefreshRejected?.call();
+          return false;
+        }
+        if (res.statusCode != 200) return true;
+        final n = _toSession(jsonDecode(res.body));
+        if (n == null) return true;
+        session = AuthSession(
+            accessToken: n.accessToken,
+            refreshToken: n.refreshToken.isEmpty ? s.refreshToken : n.refreshToken,
+            userId: n.userId.isEmpty ? s.userId : n.userId,
+            email: n.email ?? s.email,
+            displayName: n.displayName ?? s.displayName);
+        return true;
+      } catch (_) {
+        return true; // offline: keep what we have
+      }
+    }().then(c.complete, onError: (_) => c.complete(true)).whenComplete(() => _refreshing = null);
+    return c.future;
+  }
+
+  bool get configured => url.isNotEmpty && anonKey.isNotEmpty;
+  bool get signedIn => session != null;
+
+  /// A session access token safe to hand to the own backend (Mia):
+  /// refreshes first when the JWT is expired or about to expire. The exp
+  /// claim is read client-side only to time the refresh — the backend
+  /// verifies the signature itself. Null when signed out or the refresh
+  /// was rejected (session cleared by [refreshSession]).
+  Future<String?> validAccessToken() async {
+    final s = _session;
+    if (s == null) return null;
+    if (_expiresWithin(s.accessToken, const Duration(minutes: 2))) {
+      await refreshSession();
+    }
+    return _session?.accessToken;
+  }
+
+  static bool _expiresWithin(String jwt, Duration window) {
+    try {
+      final parts = jwt.split('.');
+      if (parts.length != 3) return true;
+      var payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
+      payload += '=' * ((4 - payload.length % 4) % 4);
+      final claims = jsonDecode(utf8.decode(base64Decode(payload))) as Map;
+      final exp = claims['exp'];
+      if (exp is! num) return true;
+      final expiry = DateTime.fromMillisecondsSinceEpoch((exp * 1000).round());
+      return expiry.isBefore(DateTime.now().add(window));
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Map<String, String> _headers({bool auth = true}) => {
+        'apikey': anonKey,
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${auth && session != null ? session!.accessToken : anonKey}',
+      };
+
+  Future<dynamic> _send(Future<http.Response> Function() call) async {
+    if (!configured) throw ApiException('الخدمة مش مضبوطة في هذا الإصدار');
+    try {
+      var res = await call().timeout(const Duration(seconds: 12));
+      if (res.statusCode == 401 && _session != null && _session!.refreshToken.isNotEmpty) {
+        if (await refreshSession() && _session != null) res = await call().timeout(const Duration(seconds: 12));
+      }
+      if (res.statusCode >= 400) {
+        String msg = 'HTTP ${res.statusCode}';
+        String? code;
+        try {
+          final j = jsonDecode(res.body);
+          msg = (j['msg'] ?? j['error_description'] ?? j['message'] ?? msg).toString();
+          // PostgREST reports a stable `code` (PGRST205 table missing,
+          // PGRST204 column missing, 42501 permission denied, ...);
+          // GoTrue uses `error_code`. Keep it: callers must tell a
+          // not-yet-applied migration apart from schema drift or an
+          // RLS/grant refusal instead of guessing from the message.
+          code = (j['code'] ?? j['error_code'])?.toString();
+        } catch (_) {}
+        throw ApiException(msg, status: res.statusCode, code: code);
+      }
+      return res.body.isEmpty ? null : jsonDecode(res.body);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw ApiException('$e');
+    }
+  }
+
+  AuthSession? _toSession(dynamic j) {
+    if (j is! Map || j['access_token'] == null) return null;
+    final u = j['user'] as Map?;
+    final meta = u?['user_metadata'] as Map?;
+    return AuthSession(
+        accessToken: j['access_token'] as String,
+        refreshToken: (j['refresh_token'] ?? '') as String,
+        userId: (u?['id'] ?? '') as String,
+        email: u?['email'] as String?,
+        displayName: meta?['display_name'] as String?);
+  }
+
+  /// True when signed in. False means the project wants email confirmation first.
+  Future<bool> signUp(String email, String password, {String? displayName}) async {
+    final j = await _send(() => _http.post(
+        Uri.parse('$url/auth/v1/signup?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+        headers: _headers(auth: false),
+        body: jsonEncode({'email': email, 'password': password, if (displayName != null) 'data': {'display_name': displayName}})));
+    session = _toSession(j);
+    return session != null;
+  }
+
+  Future<void> signIn(String email, String password) async {
+    final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/token?grant_type=password'),
+        headers: _headers(auth: false), body: jsonEncode({'email': email, 'password': password})));
+    session = _toSession(j);
+    if (session == null) throw ApiException('sign-in returned no session');
+  }
+
+  /// Verifies a one-time code from an auth email (recovery or signup) and
+  /// signs in with the session it returns. The recovery code only exists in
+  /// the email when the dashboard's recovery template includes the token.
+  Future<void> verifyOtp(String email, String token, {String type = 'recovery'}) async {
+    final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/verify'),
+        headers: _headers(auth: false),
+        body: jsonEncode({'type': type, 'email': email, 'token': token})));
+    session = _toSession(j);
+    if (session == null) throw ApiException('code verification returned no session');
+  }
+
+  /// Re-sends an auth email: [type] 'signup' for the confirmation mail,
+  /// 'email_change' while a new address waits for confirmation.
+  Future<void> resend(String email, {String type = 'signup'}) => _send(() => _http.post(
+      Uri.parse('$url/auth/v1/resend?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+      headers: _headers(auth: false),
+      body: jsonEncode({'type': type, 'email': email})));
+
+  /// The signed-in user, or null when signed out. Throws on network/server
+  /// failure so callers do not mistake "could not check" for "signed out".
+  Future<AuthUser?> currentUser() async {
+    if (!signedIn) return null;
+    final j = await _send(() => _http.get(Uri.parse('$url/auth/v1/user'), headers: _headers()));
+    if (j is! Map) return null;
+    final meta = j['user_metadata'] as Map?;
+    final freshName = meta?['display_name'] as String?;
+    if (freshName != null && _session != null && _session!.displayName != freshName) {
+      _session!.displayName = freshName;
+      _saveSession();
+    }
+    return AuthUser(
+      id: (j['id'] ?? '') as String,
+      email: j['email'] as String?,
+      newEmail: j['new_email'] as String?,
+      emailConfirmed: j['email_confirmed_at'] != null || j['confirmed_at'] != null,
+      displayName: meta?['display_name'] as String?,
+      createdAt: DateTime.tryParse('${j['created_at'] ?? ''}'),
+    );
+  }
+
+  /// Starts an email change. The current address stays active until the
+  /// confirmation link sent to [email] is opened (and, with secure email
+  /// change on, the one sent to the current address too). Returns the
+  /// pending address GoTrue reports, when it reports one.
+  Future<String?> updateEmail(String email) async {
+    if (!signedIn) throw ApiException('not signed in');
+    final j = await _send(() => _http.put(
+        Uri.parse('$url/auth/v1/user?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+        headers: _headers(),
+        body: jsonEncode({'email': email})));
+    return j is Map ? (j['new_email'] as String? ?? email) : email;
+  }
+
+  /// Updates the profile display name (user_metadata.display_name, the
+  /// same value signup stores and currentUser reports, so the account
+  /// card, profile and greeting all read the new name). Returns the
+  /// name the server reports back.
+  Future<String?> updateDisplayName(String name) async {
+    if (!signedIn) throw ApiException('not signed in');
+    final j = await _send(() => _http.put(Uri.parse('$url/auth/v1/user'),
+        headers: _headers(), body: jsonEncode({'data': {'display_name': name}})));
+    final meta = j is Map ? j['user_metadata'] as Map? : null;
+    final saved = meta?['display_name'] as String? ?? name;
+    if (_session != null) {
+      _session!.displayName = saved;
+      _saveSession();
+    }
+    return saved;
+  }
+
+  /// Deletes the account through the `delete_account` RPC.
+  ///
+  /// BLOCKER: no migration defines that function yet (checked
+  /// supabase/migrations 0001-0006). The migration still needed is a
+  /// security-definer function `public.delete_account()` granted to
+  /// authenticated that deletes the caller's row from auth.users
+  /// (`delete from auth.users where id = auth.uid()`); every app table
+  /// already cascades from auth.users. Until it exists the server answers
+  /// 404 and this throws — the UI must report that, never a false success.
+  /// The design's 30-day recovery window is NOT what this does: as
+  /// documented here the delete is immediate, so either the RPC schedules
+  /// the erasure (plus a job that runs it) or the success copy changes.
+  Future<void> deleteAccount() async {
+    if (!signedIn) throw ApiException('not signed in');
+    await rpc('delete_account');
+    session = null;
+  }
+
+  String? _verifier;
+
+  /// Redirect the browser returns to after Google. Must be in Supabase > Auth > URL Configuration.
+  static const oauthRedirect = 'anivio://login-callback';
+
+  /// Starts Google sign-in (PKCE). Returns the URL to open in the browser.
+  Uri googleAuthUrl() {
+    final rnd = Random.secure();
+    _verifier = base64Url.encode(List<int>.generate(48, (_) => rnd.nextInt(256))).replaceAll('=', '');
+    final challenge = base64Url.encode(sha256.convert(utf8.encode(_verifier!)).bytes).replaceAll('=', '');
+    return Uri.parse('$url/auth/v1/authorize').replace(queryParameters: {
+      'provider': 'google',
+      'redirect_to': oauthRedirect,
+      'code_challenge': challenge,
+      'code_challenge_method': 's256',
+    });
+  }
+
+  /// Handles the anivio://login-callback?code=... link. Returns true if it was ours and signed in.
+  Future<bool> completeOAuth(Uri link) async {
+    if (link.scheme != 'anivio' || link.host != 'login-callback') return false;
+    final code = link.queryParameters['code'];
+    final v = _verifier;
+    if (code == null || v == null) return false;
+    _verifier = null;
+    final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/token?grant_type=pkce'),
+        headers: _headers(auth: false), body: jsonEncode({'auth_code': code, 'code_verifier': v})));
+    session = _toSession(j);
+    return session != null;
+  }
+
+  /// Sends the reset email. The link returns to the app (anivio://login-callback).
+  Future<void> requestPasswordReset(String email) => _send(() => _http.post(
+      Uri.parse('$url/auth/v1/recover?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+      headers: _headers(auth: false),
+      body: jsonEncode({'email': email})));
+
+  /// Handles the recovery link (anivio://login-callback#access_token=...&type=recovery).
+  /// Returns true if it was one; the temporary session then lets the user set a new password.
+  bool completeRecovery(Uri link) {
+    if (link.scheme != 'anivio' || link.host != 'login-callback' || link.fragment.isEmpty) return false;
+    final f = Uri.splitQueryString(link.fragment);
+    if (f['type'] != 'recovery' || f['access_token'] == null) return false;
+    _session = AuthSession(accessToken: f['access_token']!, refreshToken: '', userId: '', email: null);
+    return true;
+  }
+
+  /// Handles an email-link return that carries its session in the fragment
+  /// (anivio://login-callback#access_token=...&refresh_token=...&type=signup
+  /// or type=email_change). Returns true when it signed the user in.
+  /// Recovery links are [completeRecovery]'s, because they must land on the
+  /// new-password step instead of the shell.
+  bool completeFragmentSession(Uri link) {
+    if (link.scheme != 'anivio' || link.host != 'login-callback' || link.fragment.isEmpty) return false;
+    final f = Uri.splitQueryString(link.fragment);
+    final type = f['type'];
+    if (type != 'signup' && type != 'email_change' && type != 'magiclink') return false;
+    if (f['access_token'] == null) return false;
+    session = AuthSession(
+        accessToken: f['access_token']!,
+        refreshToken: f['refresh_token'] ?? '',
+        userId: '',
+        email: null);
+    return true;
+  }
+
+  Future<void> updatePassword(String newPassword) {
+    if (!signedIn) throw ApiException('not signed in');
+    return _send(() => _http.put(Uri.parse('$url/auth/v1/user'),
+        headers: _headers(), body: jsonEncode({'password': newPassword})));
+  }
+
+  Future<void> signOut() async {
+    final s = session;
+    session = null;
+    if (s == null || !configured) return;
+    try {
+      await _http.post(Uri.parse('$url/auth/v1/logout'),
+          headers: {'apikey': anonKey, 'Authorization': 'Bearer ${s.accessToken}'});
+    } catch (_) {}
+  }
+
+  Future<List<dynamic>> select(String table, {String query = ''}) async =>
+      (await _send(() => _http.get(Uri.parse('$url/rest/v1/$table?$query'), headers: _headers()))) as List<dynamic>;
+
+  /// Calls a Postgres function (security definer RPC) with the signed-in user's token.
+  Future<dynamic> rpc(String fn, [Map<String, dynamic> args = const {}]) => _send(
+      () => _http.post(Uri.parse('$url/rest/v1/rpc/$fn'), headers: _headers(), body: jsonEncode(args)));
+
+  Future<dynamic> insert(String table, Map<String, dynamic> row) => _send(() => _http.post(
+      Uri.parse('$url/rest/v1/$table'),
+      headers: {..._headers(), 'Prefer': 'return=minimal'},
+      body: jsonEncode(row)));
+
+  Future<void> upsert(String table, Map<String, dynamic> row, {String onConflict = ''}) => _send(() => _http.post(
+      Uri.parse('$url/rest/v1/$table${onConflict.isEmpty ? '' : '?on_conflict=$onConflict'}'),
+      headers: {..._headers(), 'Prefer': 'resolution=merge-duplicates,return=minimal'},
+      body: jsonEncode(row)));
+
+  Future<void> patch(String table, String filter, Map<String, dynamic> body) => _send(() => _http.patch(
+      Uri.parse('$url/rest/v1/$table?$filter'),
+      headers: {..._headers(), 'Prefer': 'return=minimal'},
+      body: jsonEncode(body)));
+
+  Future<void> delete(String table, String filter) =>
+      _send(() => _http.delete(Uri.parse('$url/rest/v1/$table?$filter'), headers: _headers()));
+}

@@ -1,0 +1,553 @@
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/physics.dart'
+    show SpringDescription, SpringSimulation, Tolerance;
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show Material, MaterialType;
+
+/// How many modal bottom sheets are open right now, app-wide.
+///
+/// The capsule bar and Mia are shell chrome drawn over the Navigator
+/// (see new_shell.dart), so a sheet built inside a screen — which is
+/// how every sheet in this app is built; there is no
+/// showModalBottomSheet anywhere — renders underneath them and its
+/// lower options sit hidden behind the bar. The shell listens to this
+/// count and slides the chrome away while any sheet is open, so the
+/// sheet is the topmost thing on screen and every option is reachable.
+final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
+
+/// Wraps one open bottom sheet (or the search voice overlay, which has
+/// the same bottom-anchored cancel control) and reports it to
+/// [anivioOpenSheetCount] for as long as it is mounted. Mounting is
+/// the signal, so closing the sheet, popping its route, or switching
+/// away all release the chrome with no per-screen bookkeeping.
+///
+/// The count changes after the frame: a sheet mounts while its screen
+/// is rebuilding, and notifying the shell synchronously would call
+/// setState during build. One frame later the chrome starts its usual
+/// 300ms slide/fade, and it ignores pointers from that moment, so
+/// sheet options are tappable even while it is still sliding away.
+class AnivioSheetChromeGate extends StatefulWidget {
+  const AnivioSheetChromeGate({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<AnivioSheetChromeGate> createState() => _AnivioSheetChromeGateState();
+}
+
+class _AnivioSheetChromeGateState extends State<AnivioSheetChromeGate> {
+  bool _counted = false;
+  bool _disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Opened and closed within one frame: never counted, nothing to
+      // release.
+      if (_disposed) return;
+      _counted = true;
+      anivioOpenSheetCount.value++;
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    if (_counted) {
+      _counted = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        anivioOpenSheetCount.value--;
+      });
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Drag distance (logical px) past which a sheet dismisses instead of
+/// springing back, and the downward fling velocity that dismisses at
+/// any distance. Shared by every sheet so the gesture feels the same
+/// app-wide.
+const double anivioSheetDismissDistance = 96;
+const double anivioSheetDismissVelocity = 650;
+
+/// The dismissible body of a bottom sheet: drag down and it follows
+/// the finger; release past [anivioSheetDismissDistance] (or fling
+/// down) and it slides away and calls [onDismiss]; release short of
+/// that and it springs back. Simple motion only — a short ease, no
+/// bounce, pulse, or grow.
+///
+/// The drag works from anywhere on the sheet surface — handle,
+/// header, body, buttons, fields — via a pointer [Listener] that
+/// never joins the gesture arena (taps/fields/switches/sliders are
+/// untouched). It engages on a downward drag while any inner
+/// vertical scrollable is at its top; a mid-list scroll still
+/// scrolls the list.
+///
+/// [confirmDismiss] may veto a dismissal (return false): the sheet
+/// springs back and stays open. Sheets whose fields keep their draft
+/// in the screen's controllers do not need it — closing and
+/// reopening shows the draft again, so nothing typed is lost.
+class AnivioSheetDrag extends StatefulWidget {
+  const AnivioSheetDrag({
+    super.key,
+    required this.onDismiss,
+    required this.child,
+    this.confirmDismiss,
+    this.onOffsetChanged,
+  });
+
+  final VoidCallback onDismiss;
+  final Future<bool> Function()? confirmDismiss;
+  final Widget child;
+
+  /// Reports the current drag offset so a surrounding scrim can fade
+  /// with the sheet.
+  final ValueChanged<double>? onOffsetChanged;
+
+  @override
+  State<AnivioSheetDrag> createState() => _AnivioSheetDragState();
+}
+
+class _AnivioSheetDragState extends State<AnivioSheetDrag>
+    with TickerProviderStateMixin {
+  double _offset = 0;
+  bool _settling = false;
+  final GlobalKey _bodyKey = GlobalKey();
+  late final AnimationController _anim = AnimationController.unbounded(
+    vsync: this,
+  );
+
+  /// Entrance: the sheet rises from below its own height over the app's
+  /// standard 300ms ease instead of appearing instantly.
+  late final AnimationController _enter = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (WidgetsBinding
+        .instance
+        .platformDispatcher
+        .accessibilityFeatures
+        .disableAnimations) {
+      _enter.value = 1;
+    } else {
+      _enter.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    _enter.dispose();
+    super.dispose();
+  }
+
+  void _setOffset(double value) {
+    final next = value < 0 ? 0.0 : value;
+    if (next == _offset) return;
+    _offset = next;
+    widget.onOffsetChanged?.call(next);
+    if (mounted) setState(() {});
+  }
+
+  double get _sheetHeight {
+    final box = _bodyKey.currentContext?.findRenderObject() as RenderBox?;
+    final h = box?.size.height ?? 0;
+    return h > 0 ? h : 480;
+  }
+
+  /// Velocity-aware spring settle: the sheet keeps the finger's speed
+  /// and decelerates into place instead of snapping over a fixed
+  /// duration (device feedback 2026-12-15: dismissal felt abrupt
+  /// against the app's smoothness). Near-critically damped — no bounce.
+  Future<void> _springTo(double target, double velocity) async {
+    final sim = SpringSimulation(
+      const SpringDescription(mass: 1, stiffness: 220, damping: 30),
+      _offset,
+      target,
+      velocity,
+      tolerance: const Tolerance(distance: 0.5, velocity: 5),
+    );
+    void tick() => _setOffset(_anim.value);
+    _anim.addListener(tick);
+    try {
+      await _anim.animateWith(sim);
+    } finally {
+      _anim.removeListener(tick);
+    }
+    _setOffset(target);
+  }
+
+  Future<void> dismissAnimated([double velocity = 0]) async {
+    if (_settling) return;
+    _settling = true;
+    final confirm = widget.confirmDismiss;
+    if (confirm != null && !await confirm()) {
+      _settling = false;
+      await _springTo(0, velocity);
+      return;
+    }
+    if (!mounted) return;
+    // A slow drag past the threshold still leaves gently, never snaps.
+    await _springTo(_sheetHeight, velocity < 320 ? 320 : velocity);
+    if (mounted) widget.onDismiss();
+  }
+
+  Future<void> _springBack(double velocity) async {
+    if (_settling || _offset == 0) return;
+    _settling = true;
+    await _springTo(0, velocity);
+    _settling = false;
+  }
+
+  void _release(double velocity) {
+    if (_offset > anivioSheetDismissDistance ||
+        velocity > anivioSheetDismissVelocity) {
+      dismissAnimated(velocity);
+    } else {
+      _springBack(velocity);
+    }
+  }
+
+  // Drag-from-anywhere (user 2026-12-15: «خلي السحب من اي مكان يغلق
+  // اي ورقة»): a Listener observes the pointer without joining the
+  // gesture arena, so taps, text fields, switches and sliders keep
+  // working exactly as before. The sheet engages only on a real
+  // downward drag while any inner vertical scrollable is at its top
+  // (or reaches its top mid-gesture); scrolling content down from
+  // mid-list still scrolls the list, never the sheet.
+  int? _pointer;
+  double _startY = 0;
+  double _startX = 0;
+  double _lastY = 0;
+  double _engageBaseY = 0;
+  double? _topReachedY;
+  bool _engaged = false;
+  bool _scrollAtTop = true;
+  final List<(Duration, double)> _samples = [];
+
+  bool _onScrollNotification(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    final atTop = n.metrics.pixels <= n.metrics.minScrollExtent + 0.5;
+    if (atTop && !_scrollAtTop && _pointer != null && !_engaged) {
+      _topReachedY = _lastY;
+    }
+    _scrollAtTop = atTop;
+    return false;
+  }
+
+  void _pointerDown(PointerDownEvent e) {
+    if (_settling || _pointer != null) return;
+    _pointer = e.pointer;
+    _startY = _lastY = e.position.dy;
+    _startX = e.position.dx;
+    _topReachedY = null;
+    _engaged = false;
+    _samples
+      ..clear()
+      ..add((e.timeStamp, e.position.dy));
+  }
+
+  void _pointerMove(PointerMoveEvent e) {
+    if (e.pointer != _pointer || _settling) return;
+    _lastY = e.position.dy;
+    _samples.add((e.timeStamp, e.position.dy));
+    if (_samples.length > 8) _samples.removeAt(0);
+    if (!_engaged) {
+      if (!_scrollAtTop) return;
+      final base = _topReachedY ?? _startY;
+      // Downward-dominant only: a sideways swipe (chip rows, sliders,
+      // text selection) that drifts down must not become a dismissal.
+      if (e.position.dy - base > 12 &&
+          e.position.dy - base > (e.position.dx - _startX).abs()) {
+        _engaged = true;
+        _engageBaseY = base + 12;
+      } else {
+        return;
+      }
+    }
+    _setOffset(e.position.dy - _engageBaseY);
+  }
+
+  double get _velocity {
+    if (_samples.length < 2) return 0;
+    final (t0, y0) = _samples.first;
+    final (t1, y1) = _samples.last;
+    final dt = (t1 - t0).inMicroseconds / 1e6;
+    return dt <= 0 ? 0 : (y1 - y0) / dt;
+  }
+
+  void _pointerUp(PointerEvent e) {
+    if (e.pointer != _pointer) return;
+    final engaged = _engaged;
+    final velocity = _velocity;
+    _pointer = null;
+    _engaged = false;
+    if (engaged && !_settling) _release(velocity);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _pointerDown,
+        onPointerMove: _pointerMove,
+        onPointerUp: _pointerUp,
+        onPointerCancel: _pointerUp,
+        child: AnimatedBuilder(
+          animation: _enter,
+          builder: (context, child) {
+            final t = Curves.easeOutCubic.transform(_enter.value);
+            final rise = _sheetHeight * 0.35 > 180
+                ? 180.0
+                : _sheetHeight * 0.35;
+            return Opacity(
+              opacity: 0.4 + 0.6 * t,
+              child: Transform.translate(
+                offset: Offset(0, _offset + (1 - t) * rise),
+                child: child,
+              ),
+            );
+          },
+          child: KeyedSubtree(key: _bodyKey, child: widget.child),
+        ),
+      ),
+    );
+  }
+}
+
+/// Keeps the focused field inside a sheet visible while the keyboard
+/// rises. There is no Scaffold anywhere in this app, so nothing
+/// resizes for the keyboard by itself: the sheet is lifted by the
+/// keyboard inset (see [AnivioSheetLayer] and the few sheets built
+/// outside it), which shrinks the sheet's scroll viewport from below.
+/// The framework does not re-scroll the caret when the inset changes,
+/// so a field near the sheet's bottom would end up clipped below the
+/// fold — the create-room sheet's fields vanished that way. On every
+/// inset increase this scrolls the nearest scrollable just enough to
+/// bring the focused field back above the fold, with a small margin;
+/// a field already visible does not move, so nothing jumps.
+class AnivioSheetKeyboardReveal extends StatefulWidget {
+  const AnivioSheetKeyboardReveal({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<AnivioSheetKeyboardReveal> createState() =>
+      _AnivioSheetKeyboardRevealState();
+}
+
+class _AnivioSheetKeyboardRevealState extends State<AnivioSheetKeyboardReveal> {
+  double _lastInset = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (inset > _lastInset) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+    _lastInset = inset;
+    return widget.child;
+  }
+
+  void _reveal() {
+    if (!mounted) return;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return;
+    // Only fields inside this sheet: a field on the screen behind it
+    // must not scroll the sheet.
+    if (focusContext
+            .findAncestorStateOfType<_AnivioSheetKeyboardRevealState>() !=
+        this) {
+      return;
+    }
+    final scrollable = Scrollable.maybeOf(focusContext);
+    if (scrollable == null) return;
+    final position = scrollable.position;
+    if (position.axis != Axis.vertical || !position.hasContentDimensions) {
+      return;
+    }
+    final viewport = scrollable.context.findRenderObject() as RenderBox?;
+    final field = focusContext.findRenderObject() as RenderBox?;
+    if (viewport == null || field == null || !field.hasSize) return;
+    final viewportRect = viewport.localToGlobal(Offset.zero) & viewport.size;
+    final fieldRect = field.localToGlobal(Offset.zero) & field.size;
+    const margin = 24.0;
+    var target = position.pixels;
+    if (fieldRect.bottom + margin > viewportRect.bottom) {
+      target += fieldRect.bottom + margin - viewportRect.bottom;
+    } else if (fieldRect.top - margin < viewportRect.top) {
+      target -= viewportRect.top - (fieldRect.top - margin);
+    } else {
+      return;
+    }
+    position.jumpTo(
+      target.clamp(position.minScrollExtent, position.maxScrollExtent),
+    );
+  }
+}
+
+/// One whole bottom-sheet layer: scrim + sheet, dismissible the same
+/// way everywhere — tap the empty area, or drag the sheet down (see
+/// [AnivioSheetDrag]). Includes [AnivioSheetChromeGate], so the
+/// capsule bar and Mia hide while it is open.
+///
+/// The sheet is anchored to the bottom edge at full width; a sheet
+/// that wants side/bottom insets keeps its own margin inside
+/// [child], exactly as it did inside its old Align/Positioned.
+///
+/// Keyboard: the sheet sits on top of the keyboard (its bottom edge
+/// is the keyboard inset, which animates frame by frame, so the sheet
+/// rides up with it) and its height is capped to the space left above
+/// the keyboard, so a tall sheet scrolls instead of sliding under the
+/// notch. Sheets must not add the keyboard inset to their own bottom
+/// padding on top of this — that double-counts and floats the sheet.
+/// [AnivioSheetKeyboardReveal] keeps the focused field in view.
+class AnivioSheetLayer extends StatefulWidget {
+  const AnivioSheetLayer({
+    super.key,
+    required this.onDismiss,
+    required this.child,
+    this.scrimColor = const Color(0x9E000000),
+    this.scrimBlur = false,
+    this.confirmDismiss,
+  });
+
+  final VoidCallback onDismiss;
+  final Future<bool> Function()? confirmDismiss;
+  final Widget child;
+
+  /// The dim behind the sheet; fades as the sheet is dragged away.
+  final Color scrimColor;
+
+  /// The reference's 3px backdrop blur over the scrim, where the
+  /// screen's sheet already had it.
+  final bool scrimBlur;
+
+  @override
+  State<AnivioSheetLayer> createState() => _AnivioSheetLayerState();
+}
+
+class _AnivioSheetLayerState extends State<AnivioSheetLayer>
+    with SingleTickerProviderStateMixin {
+  double _offset = 0;
+  final GlobalKey<_AnivioSheetDragState> _dragKey = GlobalKey();
+
+  /// Scrim fades in with the sheet's entrance instead of snapping on.
+  late final AnimationController _enter = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (WidgetsBinding
+        .instance
+        .platformDispatcher
+        .accessibilityFeatures
+        .disableAnimations) {
+      _enter.value = 1;
+    } else {
+      _enter.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _enter.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scrimTap() async {
+    // Same spring dismissal as a drag — never an instant vanish.
+    await _dragKey.currentState?.dismissAnimated();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final keyboard = media.viewInsets.bottom;
+    // Space above the keyboard, keeping clear of the notch while the
+    // keyboard is up. Without a keyboard the cap is the full height,
+    // exactly as before.
+    final maxSheetHeight =
+        media.size.height -
+        keyboard -
+        (keyboard > 0 ? media.viewPadding.top + 12 : 0);
+    final fade = (1 - _offset / 480).clamp(0.0, 1.0);
+    final scrim = AnimatedBuilder(
+      animation: _enter,
+      builder: (context, _) => ColoredBox(
+        color: widget.scrimColor.withValues(
+          alpha: widget.scrimColor.a * fade * _enter.value,
+        ),
+      ),
+    );
+    // Transparent Material + decoration-free default text style: a
+    // sheet mounted outside a Material (a dialog route on the root
+    // Navigator is the known case) otherwise inherits the framework's
+    // fallback text style — yellow underlines under every label.
+    return Material(
+      type: MaterialType.transparency,
+      child: DefaultTextStyle.merge(
+        style: const TextStyle(decoration: TextDecoration.none),
+        child: AnivioSheetChromeGate(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Semantics(
+                  button: true,
+                  label: 'إغلاق',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _scrimTap,
+                    child: widget.scrimBlur
+                        ? ClipRect(
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
+                              child: scrim,
+                            ),
+                          )
+                        : scrim,
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: keyboard,
+                child: AnivioSheetDrag(
+                  key: _dragKey,
+                  onDismiss: widget.onDismiss,
+                  confirmDismiss: widget.confirmDismiss,
+                  onOffsetChanged: (v) {
+                    if (mounted) setState(() => _offset = v);
+                  },
+                  child: AnivioSheetKeyboardReveal(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: maxSheetHeight < 0 ? 0 : maxSheetHeight,
+                      ),
+                      child: widget.child,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
