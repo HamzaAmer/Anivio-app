@@ -1593,7 +1593,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       title: last ? 'الحلقة $n والأخيرة' : 'الحلقة $n',
       line: [
         if (d.duration != null) '${d.duration} دقيقة',
-        _episodesArabic ? 'ترجمة عربية' : 'ترجمة عربية عبر الإضافات',
+        _episodesArabic ? 'ترجمة عربية' : 'ترجمة بواسطة الإضافات',
       ].join(' · '),
       seen: seen,
       onTap: widget.onOpenPlayer == null

@@ -1564,13 +1564,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             if (landscape)
               Positioned.fill(child: video)
             else
-              ClipRect(
-                child: SingleChildScrollView(
-                clipBehavior: Clip.hardEdge,
-                padding: const EdgeInsets.only(bottom: 40),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+              // Video stays FIXED above the scroll area: a platform
+              // view inside a scroll view does not clip on iOS, so
+              // its black layer slid over the comments card while
+              // scrolling. Only the body scrolls now.
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                     Padding(
                       padding: EdgeInsets.only(
                         top: MediaQuery.paddingOf(context).top,
@@ -1592,10 +1592,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                         ),
                       ),
                     ),
-                    _body(),
-                  ],
-                ),
-                ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        clipBehavior: Clip.hardEdge,
+                        padding: const EdgeInsets.only(bottom: 40),
+                        child: _body(),
+                      ),
+                    ),
+                ],
               ),
             if (_sheet != null) _backdrop(),
             if (_sheet != null) _sheetView(),
@@ -3336,8 +3340,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               [
                 if (cur?.hardsub == true)
                   'ترجمة عربية مدمجة'
-                else if (cur != null && cur.subtitles.isNotEmpty)
-                  'ترجمة عربية',
+                else if (cur != null)
+                  'ترجمة بواسطة الإضافات',
                 if (_b.duration > Duration.zero)
                   '${_b.duration.inMinutes} دقيقة',
                 if (_isLocal) 'منزّلة على جهازك',
@@ -4177,7 +4181,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           _menuRow(
             icon: 'captions',
             label: 'إظهار الترجمة',
-            sub: hardsub ? 'الترجمة مدمجة في الفيديو' : null,
+            sub: hardsub ? 'الترجمة مدمجة في الفيديو' : 'ترجمة بواسطة الإضافات',
             value: hardsub ? true : _subsOn,
             onChanged: (v) async {
               if (hardsub || cur == null) return;

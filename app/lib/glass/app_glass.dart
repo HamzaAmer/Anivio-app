@@ -13,7 +13,7 @@ import '../theme/app_theme.dart';
 /// toggle and the style (داكن 0 / متوازن 1 / حيوي 2) visibly apply, and both
 /// survive a restart through [LiquidGlassSetting].
 final ValueNotifier<bool> liquidGlassN = ValueNotifier<bool>(false);
-final ValueNotifier<int> liquidGlassStyleN = ValueNotifier<int>(1);
+final ValueNotifier<int> liquidGlassStyleN = ValueNotifier<int>(2);
 
 class LiquidGlassSetting {
   static const String _onKey = 'liquid_glass';
@@ -23,7 +23,7 @@ class LiquidGlassSetting {
     try {
       final p = await SharedPreferences.getInstance();
       liquidGlassN.value = p.getBool(_onKey) ?? false;
-      liquidGlassStyleN.value = (p.getInt(_styleKey) ?? 1).clamp(0, 2);
+      liquidGlassStyleN.value = (p.getInt(_styleKey) ?? 2).clamp(0, 2);
     } catch (_) {
       // No store on this platform: glass stays off, the approved default.
     }
@@ -80,17 +80,17 @@ LiquidGlassSpec liquidGlassSpec({
 }) {
   final s = style.clamp(0, 2);
   final dark = brightness == Brightness.dark;
-  final blur = const [14.0, 24.0, 38.0][s];
-  final sheen = const [0.05, 0.09, 0.16][s];
+  final blur = const [0.0, 24.0, 10.0][s]; // 1 fake: no blur, 3 saturation, 4 shader
+  final sheen = const [0.10, 0.14, 0.08][s];
   if (base != null) {
     // Frosted tint of the chosen fill: near-opaque when داكن, clearly
     // translucent when حيوي, pulled toward crimson in the lively style.
     final rgb = s == 2 ? Color.lerp(base, _crimson, 0.35)! : base;
     return LiquidGlassSpec(
-      fill: rgb.withValues(alpha: const [0.94, 0.80, 0.58][s]),
+      fill: rgb.withValues(alpha: const [0.92, 0.72, 0.45][s]),
       rim: s == 2
           ? const Color(0x99FB7185)
-          : Color.fromRGBO(255, 255, 255, const [0.16, 0.28, 0.45][s]),
+          : Color.fromRGBO(255, 255, 255, const [0.22, 0.55, 0.35][s]),
       blur: blur,
       tint: switch (s) {
         0 => const Color(0x4D000000),
@@ -176,8 +176,8 @@ class AppGlassLayer extends StatelessWidget {
             brightness: b,
             // داكن: heavily tinted, gentle frost. حيوي: barely tinted,
             // deep frost. متوازن sits between, near the package default.
-            tintAmount: const [1.0, 0.5, 0.15][s],
-            frost: const [6.0, 12.0, 22.0][s],
+            tintAmount: const [1.0, 0.6, 0.1][s],
+            frost: const [0.0, 8.0, 18.0][s],
           ),
           child: child,
         );
@@ -262,10 +262,34 @@ class FrostedBase extends StatelessWidget {
         ),
       ),
     );
-    final blur = BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: spec.blur, sigmaY: spec.blur),
-      child: box,
-    );
+    // Mode 1 (FakeGlass): gradient only, zero backdrop cost.
+    // Mode 3: blur + saturation boost so poster colours glow through,
+    // with the strong rim from the spec. Mode 4: light blur under the
+    // shader refraction shape.
+    final Widget blur;
+    if (style.clamp(0, 2) == 0) {
+      blur = box;
+    } else if (style.clamp(0, 2) == 1) {
+      const sat = 1.6;
+      const lumR = 0.2126, lumG = 0.7152, lumB = 0.0722;
+      blur = ColorFiltered(
+        colorFilter: const ColorFilter.matrix([
+          lumR + (1 - lumR) * sat, lumG - lumG * sat, lumB - lumB * sat, 0, 0,
+          lumR - lumR * sat, lumG + (1 - lumG) * sat, lumB - lumB * sat, 0, 0,
+          lumR - lumR * sat, lumG - lumG * sat, lumB + (1 - lumB) * sat, 0, 0,
+          0, 0, 0, 1, 0,
+        ]),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: spec.blur, sigmaY: spec.blur),
+          child: box,
+        ),
+      );
+    } else {
+      blur = BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: spec.blur, sigmaY: spec.blur),
+        child: box,
+      );
+    }
     return circle
         ? ClipOval(child: blur)
         : ClipRRect(borderRadius: r!, child: blur);

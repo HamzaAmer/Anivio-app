@@ -58,7 +58,7 @@ const List<(String, String, Color)> _navColours = [
 ];
 
 /// The three glass styles, in the reference's own order.
-const List<String> _glassStyles = ['داكن', 'متوازن', 'حيوي'];
+const List<String> _glassStyles = ['خفيف', 'مشبع', 'انكسار']; // FakeGlass / Saturation+Rim / Shader
 
 class ReferenceAppearanceScreen extends StatefulWidget {
   const ReferenceAppearanceScreen({super.key, this.onBack});

@@ -203,8 +203,9 @@ class _GlassTabBarState extends State<GlassTabBar>
                                 base: fill,
                               ),
                             ),
-                            Positioned.fill(
-                              child: LiquidGlass(
+                            if (style == 2)
+                              Positioned.fill(
+                                child: LiquidGlass(
                                 appearance: AppGlass.neutral(
                                   b,
                                   style: style,
@@ -213,9 +214,9 @@ class _GlassTabBarState extends State<GlassTabBar>
                                 shape: LiquidRoundedSuperellipse(
                                   borderRadius: barRadius,
                                 ),
-                                child: const SizedBox.expand(),
+                                  child: const SizedBox.expand(),
+                                ),
                               ),
-                            ),
                           ],
                         );
                       },
