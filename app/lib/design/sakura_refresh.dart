@@ -10,6 +10,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import 'anivio_tokens.dart';
+import 'sakura_loading.dart';
 
 /// Wraps a vertical scrollable. Pulling past the top (only while
 /// [enabled]) arms the refresh; releasing past the threshold calls
@@ -109,7 +110,7 @@ class _SakuraRefreshState extends State<SakuraRefresh>
       _refreshing = true;
       _pull = _threshold;
     });
-    _spin.repeat();
+    if (!MediaQuery.disableAnimationsOf(context)) _spin.repeat();
     var ok = false;
     try {
       ok = await widget.onRefresh();
@@ -159,7 +160,7 @@ class _SakuraRefreshState extends State<SakuraRefresh>
                 child: AnimatedBuilder(
                   animation: _spin,
                   builder: (_, _) =>
-                      CustomPaint(painter: _PetalsPainter(_spin.value)),
+                      CustomPaint(painter: SakuraPetalsPainter(_spin.value)),
                 ),
               ),
             ),
@@ -187,7 +188,7 @@ class _SakuraRefreshState extends State<SakuraRefresh>
                             scale: scale,
                             child: const CustomPaint(
                               size: Size(76, 76),
-                              painter: _SakuraPainter(),
+                              painter: SakuraFlowerPainter(),
                             ),
                           ),
                         );
@@ -248,139 +249,4 @@ class _SakuraRefreshState extends State<SakuraRefresh>
       ),
     );
   }
-}
-
-/// The flower itself: five gradient petals, the top one solid
-/// crimson with a white dot so the spin reads despite the symmetry,
-/// gold stamens, crimson heart. No ring, no arrow (approved).
-class _SakuraPainter extends CustomPainter {
-  const _SakuraPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width / 2, size.height / 2);
-    final r = size.width / 2;
-    // Soft crimson glow behind the flower.
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            AnivioColour.accent.withValues(alpha: 0.32),
-            AnivioColour.accent.withValues(alpha: 0),
-          ],
-        ).createShader(Rect.fromCircle(center: c, radius: r)),
-    );
-
-    Path petal() {
-      // Preview petal, scaled from its 100×100 viewBox: notched tip.
-      final s = size.width / 100;
-      return Path()
-        ..moveTo(50 * s, 50 * s)
-        ..cubicTo(38 * s, 34 * s, 40 * s, 14 * s, 46 * s, 6 * s)
-        ..lineTo(50 * s, 12 * s)
-        ..lineTo(54 * s, 6 * s)
-        ..cubicTo(60 * s, 14 * s, 62 * s, 34 * s, 50 * s, 50 * s)
-        ..close();
-    }
-
-    final gradient = Paint()
-      ..shader = const RadialGradient(
-        center: Alignment(0, -0.24),
-        radius: 0.65,
-        colors: [Color(0xFFFFE4E6), Color(0xFFFDA4AF), Color(0xFFE11D48)],
-        stops: [0, 0.55, 1],
-      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    for (var i = 0; i < 5; i++) {
-      canvas.save();
-      canvas.translate(c.dx, c.dy);
-      canvas.rotate(i * 72 * math.pi / 180);
-      canvas.translate(-c.dx, -c.dy);
-      canvas.drawPath(
-        petal(),
-        i == 0 ? (Paint()..color = AnivioColour.accent) : gradient,
-      );
-      if (i == 0) {
-        canvas.drawCircle(
-          Offset(c.dx, size.height * 0.09),
-          size.width * 0.04,
-          Paint()..color = const Color(0xFFFFF1F2),
-        );
-      }
-      canvas.restore();
-    }
-
-    final stamen = Paint()
-      ..color = const Color(0xFFFBBF24)
-      ..strokeWidth = size.width * 0.024
-      ..strokeCap = StrokeCap.round;
-    final s = size.width / 100;
-    for (final (x, y) in [(50, 40), (59, 45), (41, 45), (56, 57), (44, 57)]) {
-      canvas.drawLine(c, Offset(x * s, y * s), stamen);
-    }
-    canvas.drawCircle(
-      c,
-      size.width * 0.045,
-      Paint()..color = AnivioColour.accent,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_SakuraPainter old) => false;
-}
-
-/// Falling petals on one canvas: a fixed pool, each petal a
-/// precomputed path placed by transform only — no shadows, no
-/// per-frame path building.
-class _PetalsPainter extends CustomPainter {
-  const _PetalsPainter(this.t);
-  final double t;
-
-  static const _count = 26;
-  static final Path _petal = Path()
-    ..moveTo(0, -9)
-    ..cubicTo(7, -6, 8, 3, 0, 10)
-    ..cubicTo(-8, 3, -7, -6, 0, -9)
-    ..close();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint();
-    for (var i = 0; i < _count; i++) {
-      // Deterministic per-petal seeds (golden-ratio scatter).
-      final seed = (i * 0.6180339887) % 1.0;
-      final seed2 = (i * 0.7548776662) % 1.0;
-      final fall = (t * 0.62 + seed) % 1.0;
-      final x = seed2 * size.width + math.sin((fall * 4 + seed * 6.28)) * 26;
-      final y = -24 + fall * (size.height * 0.72);
-      final scale = 0.7 + seed * 0.9;
-      final alpha =
-          (fall < 0.08
-                  ? fall / 0.08
-                  : fall > 0.8
-                  ? (1 - fall) / 0.2
-                  : 1.0)
-              .clamp(0.0, 1.0);
-      paint.color = Color.lerp(
-        const Color(0xFFFDA4AF),
-        AnivioColour.accent,
-        seed2,
-      )!.withValues(alpha: 0.75 * alpha);
-      canvas.save();
-      canvas.translate(x, y);
-      canvas.rotate(seed * 6.28 + fall * 5.2);
-      // Fake 3D flip: squash horizontally as the petal tumbles.
-      canvas.scale(
-        scale * (0.35 + 0.65 * math.cos(fall * 9 + seed * 6.28).abs()),
-        scale,
-      );
-      canvas.drawPath(_petal, paint);
-      canvas.restore();
-    }
-  }
-
-  @override
-  bool shouldRepaint(_PetalsPainter old) => old.t != t;
 }

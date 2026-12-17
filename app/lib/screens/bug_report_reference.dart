@@ -17,6 +17,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
+import '../design/sakura_loading.dart';
 
 Color get _surface => anivioTone(0xFF141418);
 Color get _surfaceBorder => anivioTone(0xFF26262E);
@@ -236,14 +237,23 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
                 : AnivioColour.accent,
             borderRadius: BorderRadius.circular(AnivioShape.r_btn),
           ),
-          child: Text(
-            _sending ? 'جارٍ الإرسال…' : 'ابعت البلاغ',
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
-              color: const Color(0xFFFFFFFF),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_sending) ...[
+                const SakuraLoading.inline(size: 24),
+                const SizedBox(width: 8),
+              ],
+              Text(
+                _sending ? 'جارٍ الإرسال…' : 'ابعت البلاغ',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFFFFFFFF),
+                ),
+              ),
+            ],
           ),
         ),
       ),

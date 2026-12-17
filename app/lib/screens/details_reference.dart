@@ -30,6 +30,7 @@ import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
+import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'continue_manga_card.dart';
 import 'nav_args.dart';
@@ -512,11 +513,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                           children: [
                             if (_loading) ...[
                               const SizedBox(height: 16),
-                              const SkeletonBox(height: 144, radius: 22),
-                              const SizedBox(height: 13),
-                              const SkeletonBox(height: 76, radius: 22),
-                              const SizedBox(height: 13),
-                              const SkeletonBox(height: 54, radius: 17),
+                              const SakuraLoading(
+                                size: 76,
+                                minHeight: 300,
+                                label: 'جارٍ التحميل…',
+                              ),
                             ] else if (_notFound) ...[
                               const SizedBox(height: 16),
                               const StatePanel(
@@ -1036,14 +1037,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         if (synopsis.isEmpty && _synopsisFailed)
           StatePanel.error(onRetry: () => _loadSynopsisAr(d))
         else if (synopsis.isEmpty)
-          Text(
-            'جارٍ تجهيز قصة العمل بالعربية…',
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: AnivioType.s14_5,
-              height: 1.95,
-              color: AnivioColour.muted,
-            ),
+          const SakuraLoading.inline(
+            size: 26,
+            label: 'جارٍ تجهيز قصة العمل بالعربية…',
           )
         else ...[
           Text(
@@ -1518,14 +1514,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ),
         const SizedBox(height: 10),
         switch (_unitsState) {
-          _Units.loading => const Column(
-            children: [
-              SkeletonBox(height: 66, radius: 18),
-              SizedBox(height: 10),
-              SkeletonBox(height: 66, radius: 18),
-              SizedBox(height: 10),
-              SkeletonBox(height: 66, radius: 18),
-            ],
+          _Units.loading => const SakuraLoading(
+            size: 64,
+            minHeight: 218,
+            label: 'جارٍ التحميل…',
           ),
           _Units.error => StatePanel.error(onRetry: () => _loadUnits(d)),
           _Units.unavailable => StatePanel(
@@ -2645,13 +2637,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             },
           )
         else if (list == null)
-          const Column(
-            children: [
-              SkeletonBox(height: 58, radius: 18),
-              SizedBox(height: 10),
-              SkeletonBox(height: 58, radius: 18),
-            ],
-          )
+          const SakuraLoading(size: 52, minHeight: 140)
         else if (list.isEmpty)
           Padding(
             padding: EdgeInsets.symmetric(vertical: 18),
@@ -2677,7 +2663,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           else if (_commentsMoreBusy)
             const Padding(
               padding: EdgeInsets.only(top: 8),
-              child: Text('جارٍ تحميل المزيد…', textAlign: TextAlign.center),
+              child: Center(
+                child: SakuraLoading.inline(
+                  size: 24,
+                  label: 'جارٍ تحميل المزيد…',
+                ),
+              ),
             )
           else if (_commentsEnded && list.isNotEmpty)
             const Padding(

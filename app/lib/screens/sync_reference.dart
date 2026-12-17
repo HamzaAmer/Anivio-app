@@ -34,6 +34,7 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/sakura_loading.dart';
 import 'real_data_widgets.dart';
 
 Color get _surface => anivioTone(0xFF141418);
@@ -656,13 +657,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
             body: 'إعدادات ربط هذا التطبيق ناقصة في هذا البناء، فما نقدروش نربط حسابك بيه توا.',
           )
         else if (connection == null)
-          const Column(
-            children: [
-              SkeletonBox(height: 50, radius: 16),
-              SizedBox(height: 10),
-              SkeletonBox(height: 50, radius: 16),
-            ],
-          )
+          const SakuraLoading(size: 48, minHeight: 110)
         else if (connection.connected) ...[
           _connectedLine(s, connection),
           const SizedBox(height: 13),
@@ -678,6 +673,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
                   : disconnecting
                   ? 'جارٍ قطع الربط…'
                   : 'مزامنة الآن',
+              busy: busy,
               onTap: jobBusy || disconnecting
                   ? null
                   : () => _fetchReview(s, connectFirst: false),
@@ -703,6 +699,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
           const SizedBox(height: 13),
           _primaryButton(
             runningHere ? _job.label : 'ربط الحساب واستيراد التقدم',
+            busy: runningHere,
             onTap: jobBusy ? null : () => _fetchReview(s, connectFirst: true),
           ),
         ],
@@ -914,7 +911,11 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
   }
 
   /// .btn.primary: the flat crimson connect button.
-  Widget _primaryButton(String label, {VoidCallback? onTap}) {
+  Widget _primaryButton(
+    String label, {
+    VoidCallback? onTap,
+    bool busy = false,
+  }) {
     return AnivioPressable(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -927,14 +928,27 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
             color: AnivioColour.accent,
             borderRadius: BorderRadius.circular(AnivioShape.r_btn),
           ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 15,
-              fontWeight: FontWeight.w900,
-              color: anivioTone(0xFFFFFFFF),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy) ...[
+                const SakuraLoading.inline(size: 24),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: anivioTone(0xFFFFFFFF),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1192,6 +1206,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
                   children: [
                     _primaryButton(
                       applying ? 'جارٍ الاستيراد…' : 'استيراد $confirmed عملًا',
+                      busy: applying,
                       onTap: applying || confirmed == 0 ? null : _applyReview,
                     ),
                     const SizedBox(height: 10),

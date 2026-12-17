@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart' as mk;
@@ -99,68 +98,6 @@ abstract class PlayerBackend extends ChangeNotifier {
   /// still render (they are part of the surface, not the controls).
   Widget videoSurface({BoxFit fit = BoxFit.contain}) =>
       const ColoredBox(color: AnivioColors.background);
-}
-
-/// Crimson buffering spinner in the Anivio identity. Widgets-only (no
-/// Material import): a rotating arc drawn with [CustomPaint].
-class CrimsonSpinner extends StatefulWidget {
-  const CrimsonSpinner({super.key, this.size = 44});
-  final double size;
-  @override
-  State<CrimsonSpinner> createState() => _CrimsonSpinnerState();
-}
-
-class _CrimsonSpinnerState extends State<CrimsonSpinner>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    duration: const Duration(milliseconds: 900),
-    vsync: this,
-  )..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: widget.size,
-      height: widget.size,
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (context, _) =>
-            CustomPaint(painter: _SpinnerPainter(_c.value * math.pi * 2)),
-      ),
-    );
-  }
-}
-
-class _SpinnerPainter extends CustomPainter {
-  _SpinnerPainter(this.angle);
-  final double angle;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.shortestSide / 2;
-    final paint = Paint()
-      ..color = const Color(0x33FFFFFF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round;
-    canvas.drawCircle(Offset(r, r), r - 2, paint);
-    paint.color = AnivioColors.accent;
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(r, r), radius: r - 2),
-      angle,
-      math.pi * 1.4,
-      false,
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_SpinnerPainter old) => old.angle != angle;
 }
 
 class MediaKitBackend extends PlayerBackend {

@@ -44,6 +44,7 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
+import '../design/sakura_loading.dart';
 
 // From the reference CSS.
 Color get _surface => anivioTone(0xFF141418);
@@ -1044,6 +1045,7 @@ class _ReferenceAccountSettingsScreenState
         const SizedBox(height: 18),
         _button(
           label: _busy ? 'جارٍ الحفظ…' : 'حفظ الاسم',
+          busy: _busy,
           primary: true,
           enabled: _nameFbKind == 'ok' && !_busy,
           onTap: _saveName,
@@ -1878,6 +1880,7 @@ class _ReferenceAccountSettingsScreenState
                       label: _disconnectingId == app.id
                           ? 'جارٍ قطع الربط…'
                           : 'قطع الربط',
+                      busy: _disconnectingId == app.id,
                       primary: false,
                       enabled:
                           _disconnectingId == null &&
@@ -2504,7 +2507,10 @@ class _ReferenceAccountSettingsScreenState
       margin: const EdgeInsets.only(top: 8),
       child: Row(
         children: [
-          if (kind.isNotEmpty) ...[
+          if (kind.isEmpty && text.startsWith('جاري')) ...[
+            const SakuraLoading.inline(size: 20),
+            const SizedBox(width: 7),
+          ] else if (kind.isNotEmpty) ...[
             _RefIcon(
               kind == 'ok' ? _Ic.circleCheck : _Ic.circleAlert,
               size: 15,
@@ -2538,6 +2544,7 @@ class _ReferenceAccountSettingsScreenState
     required bool primary,
     String? icon,
     bool enabled = true,
+    bool busy = false,
     required VoidCallback onTap,
   }) {
     return GestureDetector(
@@ -2559,7 +2566,10 @@ class _ReferenceAccountSettingsScreenState
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (icon != null) ...[
+              if (busy) ...[
+                const SakuraLoading.inline(size: 24),
+                const SizedBox(width: 8),
+              ] else if (icon != null) ...[
                 _RefIcon(icon, size: 18, color: primary ? _white : _ink),
                 const SizedBox(width: 8),
               ],

@@ -26,7 +26,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material, RefreshIndicator;
+import 'package:material_ui/material_ui.dart' show Material;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/app_state.dart'
@@ -41,6 +41,8 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
+import '../design/sakura_loading.dart';
+import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
@@ -486,8 +488,11 @@ class _ReferenceNotificationsScreenState
             Positioned.fill(
               child: SafeArea(
                 bottom: false,
-                child: RefreshIndicator(
-                  onRefresh: _load,
+                child: SakuraRefresh(
+                  onRefresh: () async {
+                    await _load();
+                    return true;
+                  },
                   child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
@@ -722,11 +727,7 @@ class _ReferenceNotificationsScreenState
   List<Widget> _list() {
     if (_loading && _items.isEmpty) {
       return const [
-        SkeletonBox(height: 96, radius: 18),
-        SizedBox(height: 11),
-        SkeletonBox(height: 96, radius: 18),
-        SizedBox(height: 11),
-        SkeletonBox(height: 96, radius: 18),
+        SakuraLoading(size: 72, minHeight: 310, label: 'جارٍ التحميل…'),
       ];
     }
     if (_failed) {

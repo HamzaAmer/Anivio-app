@@ -35,6 +35,7 @@ import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_design_system.dart';
+import '../design/sakura_loading.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
@@ -186,7 +187,7 @@ class _ReferenceDiscoverScreenState extends State<ReferenceDiscoverScreen> {
                 if (_failed)
                   StatePanel.error(onRetry: _load, offline: _offline)
                 else if (works == null)
-                  _gridSkeleton()
+                  _gridLoading()
                 else if (works.isEmpty)
                   _noResults()
                 else
@@ -200,37 +201,12 @@ class _ReferenceDiscoverScreenState extends State<ReferenceDiscoverScreen> {
     );
   }
 
-  Widget _gridSkeleton() {
-    return LayoutBuilder(
-      builder: (context, box) {
-        const gap = 13.0;
-        final w = (box.maxWidth - gap * 2) / 3;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (var i = 0; i < 6; i++)
-              SizedBox(
-                width: w,
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AspectRatio(
-                      aspectRatio: 2 / 2.9,
-                      child: SkeletonBox(height: 160, radius: 18),
-                    ),
-                    SizedBox(height: 9),
-                    SkeletonBox(height: 12),
-                    SizedBox(height: 6),
-                    SkeletonBox(height: 10, width: 50),
-                  ],
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
+  /// The poster grid still loading: the sakura where the grid will be.
+  Widget _gridLoading() => const SakuraLoading(
+    size: 76,
+    minHeight: 420,
+    label: 'جارٍ التحميل…',
+  );
 
   /// .app-head: the later rules win - glass-soft, radius 22, padding 10/12,
   /// margin 8 0 16; name 18 w900, hi 13 muted; .ai-mini-btn 48 circle on the

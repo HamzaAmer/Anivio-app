@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
 
 import '../data/app_state.dart';
+import '../design/sakura_loading.dart';
 import '../data/continuation.dart';
 import '../l10n/strings.dart';
 import '../theme/app_theme.dart';
@@ -160,7 +161,7 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
       return _shell(
         ink: ink,
         card: card,
-        child: Text(s.t('contLoading'), style: TextStyle(color: sub, fontSize: 14, height: 1.5)),
+        child: SakuraLoading.inline(size: 26, label: s.t('contLoading')),
       );
     }
     final offer = _o;
@@ -281,7 +282,7 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
     }
     final ch = _chapters;
     if (ch == null) {
-      return Text(s.t('loadingCh'), style: TextStyle(color: sub, fontSize: 14));
+      return SakuraLoading.inline(size: 24, label: s.t('loadingCh'));
     }
     if (ch.isEmpty) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

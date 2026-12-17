@@ -30,8 +30,7 @@ import 'package:material_ui/material_ui.dart'
         Material,
         TextCapitalization,
         TextField,
-        TextInputAction,
-        RefreshIndicator;
+        TextInputAction;
 
 import '../data/app_state.dart' show communityRepo, roomsRepo, userTick;
 import '../data/history_store.dart';
@@ -43,6 +42,8 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
+import '../design/sakura_loading.dart';
+import '../design/sakura_refresh.dart';
 import 'real_data_widgets.dart';
 
 /// The reference's own surfaces, read from its `glass-off` cascade.
@@ -401,9 +402,10 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: RefreshIndicator(
+              child: SakuraRefresh(
                 onRefresh: () async {
                   await Future.wait([_load(), _loadBell(), _loadRooms()]);
+                  return true;
                 },
                 child: SingleChildScrollView(
                   controller: _scroll,
@@ -814,7 +816,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
       ),
       const SizedBox(height: 13),
       if (rooms == null)
-        const SkeletonBox(height: 96, radius: 22)
+        const SakuraLoading(size: 56, minHeight: 150)
       else if (rooms.isEmpty)
         const StatePanel(
           icon: 'users',
@@ -1057,14 +1059,23 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
               borderRadius: BorderRadius.circular(AnivioShape.r_btn),
             ),
             child: Center(
-              child: Text(
-                _creatingRoom ? 'جارٍ فتح الغرفة…' : 'افتح الغرفة',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  color: anivioTone(0xFFFFFFFF),
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_creatingRoom) ...[
+                    const SakuraLoading.inline(size: 24),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(
+                    _creatingRoom ? 'جارٍ فتح الغرفة…' : 'افتح الغرفة',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: anivioTone(0xFFFFFFFF),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1149,13 +1160,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         ),
         const SizedBox(height: 10),
         if (messages == null)
-          const Column(
-            children: [
-              SkeletonBox(height: 58, radius: 18),
-              SizedBox(height: 10),
-              SkeletonBox(height: 58, radius: 18),
-            ],
-          )
+          const SakuraLoading(size: 52, minHeight: 140)
         else if (messages.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1252,9 +1257,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
     final posts = _posts;
     if (posts == null) {
       return const [
-        SkeletonBox(height: 150, radius: 22),
-        SizedBox(height: 13),
-        SkeletonBox(height: 150, radius: 22),
+        SakuraLoading(size: 72, minHeight: 313, label: 'جارٍ التحميل…'),
       ];
     }
     if (posts.isEmpty) {
@@ -1278,7 +1281,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
       else if (_feedMoreBusy)
         const Padding(
           padding: EdgeInsets.only(top: 8, bottom: 16),
-          child: Text('جارٍ تحميل المزيد…', textAlign: TextAlign.center),
+          child: Center(
+            child: SakuraLoading.inline(size: 24, label: 'جارٍ تحميل المزيد…'),
+          ),
         )
       else if (_feedEnded && posts.isNotEmpty)
         const Padding(
@@ -1395,13 +1400,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                       },
                     )
                   else if (replies == null)
-                    const Column(
-                      children: [
-                        SkeletonBox(height: 58, radius: 18),
-                        SizedBox(height: 10),
-                        SkeletonBox(height: 58, radius: 18),
-                      ],
-                    )
+                    const SakuraLoading(size: 52, minHeight: 140)
                   else if (replies.isEmpty)
                     Padding(
                       padding: EdgeInsets.symmetric(vertical: 16),
@@ -1427,9 +1426,11 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                     else if (_repliesMoreBusy)
                       const Padding(
                         padding: EdgeInsets.only(top: 8),
-                        child: Text(
-                          'جارٍ تحميل المزيد…',
-                          textAlign: TextAlign.center,
+                        child: Center(
+                          child: SakuraLoading.inline(
+                            size: 24,
+                            label: 'جارٍ تحميل المزيد…',
+                          ),
                         ),
                       )
                     else if (_repliesEnded && replies.isNotEmpty)
@@ -1714,14 +1715,23 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                 color: AnivioColour.accent,
                 borderRadius: BorderRadius.circular(AnivioShape.r_btn),
               ),
-              child: Text(
-                _publishing ? 'جارٍ النشر…' : 'انشر',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  color: anivioTone(0xFFFFFFFF),
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_publishing) ...[
+                    const SakuraLoading.inline(size: 22),
+                    const SizedBox(width: 7),
+                  ],
+                  Text(
+                    _publishing ? 'جارٍ النشر…' : 'انشر',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: anivioTone(0xFFFFFFFF),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

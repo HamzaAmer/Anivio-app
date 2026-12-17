@@ -210,23 +210,8 @@ class AvatarImage extends StatelessWidget {
   }
 }
 
-/// Loading skeleton block (flat panel colour, opacity pulse via the
-/// design system's reveal — no shimmer gradient).
-class SkeletonBox extends StatelessWidget {
-  const SkeletonBox({super.key, this.height = 16, this.width, this.radius = 8});
-  final double height;
-  final double? width;
-  final double radius;
-  @override
-  Widget build(BuildContext context) => Container(
-    height: height,
-    width: width,
-    decoration: BoxDecoration(
-      color: rdPanel2,
-      borderRadius: BorderRadius.circular(radius),
-    ),
-  );
-}
+// Loading states are the sakura flower everywhere (SakuraLoading in
+// design/sakura_loading.dart); there is no skeleton block any more.
 
 /// The honest state panel: empty, error (with retry), offline (with
 /// retry) or a plain note. Same panel/border/radius as the screens.

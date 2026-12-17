@@ -1,5 +1,4 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart' show CircularProgressIndicator;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart'
@@ -7,6 +6,7 @@ import 'package:material_ui/material_ui.dart'
 
 import '../data/app_state.dart';
 import '../design/anivio_sheet.dart';
+import '../design/sakura_loading.dart';
 import '../data/continuation.dart';
 import '../data/progress_marking.dart';
 import '../data/reading_progress.dart';
@@ -1000,7 +1000,7 @@ class _Note extends StatelessWidget {
   );
 }
 
-/// Full-width loading state: spinner + label, in the same card shape as a
+/// Full-width loading state: sakura + label, in the same card shape as a
 /// page, so the strip doesn't flash a bare dark box while a chapter loads.
 class _LoadingBlock extends StatelessWidget {
   const _LoadingBlock({required this.text});
@@ -1018,10 +1018,7 @@ class _LoadingBlock extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const CircularProgressIndicator(
-            color: AppColors.crimson,
-            strokeWidth: 2.5,
-          ),
+          const SakuraLoading(size: 64),
           const SizedBox(height: 16),
           Text(
             text,
@@ -1267,10 +1264,7 @@ class _ReaderPageState extends State<_ReaderPage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const CircularProgressIndicator(
-                        color: AppColors.crimson,
-                        strokeWidth: 2.5,
-                      ),
+                      const SakuraLoading(size: 56),
                       const SizedBox(height: 16),
                       Text(
                         '${s.t('page')} ${i + 1} / ${widget.total}',

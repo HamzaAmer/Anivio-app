@@ -14,7 +14,7 @@
 // Flat fallback surfaces (#141418 / #26262e), no gradients, no shadows,
 // simple fades only.
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material, RefreshIndicator;
+import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/api/api_client.dart' show ApiClient, ApiException;
 import '../data/app_state.dart' show genreNames;
@@ -26,6 +26,8 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
+import '../design/sakura_loading.dart';
+import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart' show CoverImage, genreAr, showPosterStatusSheet;
 
@@ -364,9 +366,10 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
         color: AnivioColour.bg,
         child: SafeArea(
           bottom: false,
-          child: RefreshIndicator(
+          child: SakuraRefresh(
             onRefresh: () async {
               await Future.wait([_loadSeason(), _loadUpcoming(_upTab)]);
+              return true;
             },
             child: SingleChildScrollView(
               controller: _scroll,
@@ -616,7 +619,7 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
 
   Widget _seasonBody() {
     return switch (_state) {
-      _Load.loading => _skeletonGrid(),
+      _Load.loading => _gridLoading(),
       _Load.ready => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -637,7 +640,12 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
           else if (_seasonMoreBusy)
             const Padding(
               padding: EdgeInsets.only(top: 24),
-              child: Text('جارٍ تحميل المزيد…', textAlign: TextAlign.center),
+              child: Center(
+                child: SakuraLoading.inline(
+                  size: 24,
+                  label: 'جارٍ تحميل المزيد…',
+                ),
+              ),
             )
           else if (_seasonEnded && _works.isNotEmpty)
             const Padding(
@@ -669,48 +677,9 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     };
   }
 
-  /// Flat placeholder posters while loading — static, no pulse.
-  Widget _skeletonGrid() {
-    return LayoutBuilder(
-      builder: (context, box) {
-        const gap = 13.0;
-        final w = (box.maxWidth - gap * 2) / 3;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (var i = 0; i < 6; i++)
-              SizedBox(
-                width: w,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AspectRatio(
-                      aspectRatio: 2 / 3,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: _surface,
-                          borderRadius: BorderRadius.circular(AnivioRadius.row),
-                          border: Border.all(color: _surfaceBorder),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: _surface,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
+  /// The season grid still loading: the sakura where the grid will be.
+  Widget _gridLoading() =>
+      const SakuraLoading(size: 76, minHeight: 420, label: 'جارٍ التحميل…');
 
   /// Three-column poster grid, 2:3 covers, English title, rating pill.
   Widget _posterGrid(List<Media> works) {
@@ -946,7 +915,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
   Widget _upcomingBody() {
     final state = _upState[_upTab] ?? _Load.loading;
     return switch (state) {
-      _Load.loading => _notice('clock', 'جارٍ التحميل…', 'نجيبوا في القادم.'),
+      _Load.loading => const SakuraLoading(
+        size: 64,
+        minHeight: 190,
+        label: 'جارٍ التحميل…',
+      ),
       _Load.ready => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -961,6 +934,16 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
                 setState(() => _upMoreFailed.remove(_upTab));
                 _loadMoreUpcoming(_upTab);
               },
+            )
+          else if (_upMoreBusy)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Center(
+                child: SakuraLoading.inline(
+                  size: 24,
+                  label: 'جارٍ تحميل المزيد…',
+                ),
+              ),
             )
           else if (_upEnded.contains(_upTab) &&
               (_upWorks[_upTab] ?? const []).isNotEmpty)

@@ -4,7 +4,7 @@
 //   1. stagePhone — the phone's home screen, where the Anivio icon sits.
 //   2. stageSplash — the icon expands into the splash, the wordmark follows.
 //   3. stageHome — the app's home screen, its sections rising in one after
-//      another while the lower lists fill from skeletons.
+//      another while the lower lists fill in.
 //
 // It is a preview, not a login path: it runs on a tap of the icon and starts
 // again when the route is opened again.
@@ -23,6 +23,7 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
 import '../design/anivio_logo.dart';
+import '../design/sakura_loading.dart';
 
 /// The reference's easing for every entry it plays.
 const Cubic _ease = Cubic(0.32, 0.72, 0.24, 1);
@@ -684,7 +685,7 @@ class _ReferenceSecondDayScreenState extends State<ReferenceSecondDayScreen>
                         ? Column(
                             children: [for (final e in _newEps) _episodeRow(e)],
                           )
-                        : _skeletons(3, 92),
+                        : _loadingRows(3, 92),
                   ),
                 ),
                 _rise(
@@ -697,7 +698,7 @@ class _ReferenceSecondDayScreenState extends State<ReferenceSecondDayScreen>
                     onAction: null,
                     child: _filled
                         ? _posterGrid()
-                        : _skeletons(6, 168, grid: true),
+                        : _loadingRows(6, 168, grid: true),
                   ),
                 ),
                 _section(
@@ -707,7 +708,7 @@ class _ReferenceSecondDayScreenState extends State<ReferenceSecondDayScreen>
                       ? Column(
                           children: [for (final e in _latest) _episodeRow(e)],
                         )
-                      : _skeletons(3, 92),
+                      : _loadingRows(3, 92),
                 ),
                 _section(
                   icon: 'trending-up',
@@ -719,7 +720,7 @@ class _ReferenceSecondDayScreenState extends State<ReferenceSecondDayScreen>
                               _rankRow(i, _byKey(_rank[i][0]), _rank[i][1]),
                           ],
                         )
-                      : _skeletons(4, 92),
+                      : _loadingRows(4, 92),
                 ),
               ],
             ),
@@ -1648,42 +1649,12 @@ class _ReferenceSecondDayScreenState extends State<ReferenceSecondDayScreen>
     );
   }
 
-  /// The reference's skeletons keep the content's own dimensions, so nothing
-  /// moves when the rows fill in. Its sweep is a gradient, so these are flat.
-  Widget _skeletons(int count, double height, {bool grid = false}) {
-    if (grid) {
-      return GridView.count(
-        crossAxisCount: 3,
-        mainAxisSpacing: 13,
-        crossAxisSpacing: 13,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        childAspectRatio: 0.53,
-        children: [
-          for (var i = 0; i < count; i++)
-            Container(
-              decoration: BoxDecoration(
-                color: AnivioColour.panel,
-                borderRadius: BorderRadius.circular(17),
-                border: Border.all(color: AnivioColour.line),
-              ),
-            ),
-        ],
-      );
-    }
-    return Column(
-      children: [
-        for (var i = 0; i < count; i++)
-          Container(
-            height: height,
-            margin: const EdgeInsets.only(bottom: 10),
-            decoration: BoxDecoration(
-              color: AnivioColour.panel,
-              borderRadius: BorderRadius.circular(19),
-              border: Border.all(color: AnivioColour.line),
-            ),
-          ),
-      ],
+  /// Rows still loading: the sakura in the rows' own height, so
+  /// nothing moves when they fill in.
+  Widget _loadingRows(int count, double height, {bool grid = false}) {
+    return SakuraLoading(
+      size: 64,
+      minHeight: grid ? height * 2 + 13 : count * (height + 10),
     );
   }
 }

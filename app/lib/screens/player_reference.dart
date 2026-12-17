@@ -84,6 +84,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/sakura_loading.dart';
 import '../player/player_backend.dart';
 import '../player/player_chrome_widgets.dart';
 import '../player/stream_source.dart';
@@ -1692,11 +1693,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const SizedBox(
-                                width: 56,
-                                height: 56,
-                                child: CrimsonSpinner(),
-                              ),
+                              const SakuraLoading(size: 76, petalCount: 22),
                               const SizedBox(height: 16),
                               Text(
                                 _switching ? 'نبدّل الجودة…' : 'جارٍ التحميل…',
@@ -2494,7 +2491,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           children: [
             Row(
               children: [
-                AnivioIcon('download', size: 19, color: AnivioColour.accent2),
+                if (!item.failed && !item.paused && item.sizeMB <= 0)
+                  const SakuraLoading.inline(size: 24)
+                else
+                  AnivioIcon(
+                    'download',
+                    size: 19,
+                    color: AnivioColour.accent2,
+                  ),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
@@ -2528,7 +2532,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             ClipRRect(
               borderRadius: BorderRadius.circular(99),
               child: LinearProgressIndicator(
-                value: item.sizeMB > 0 ? item.progress : null,
+                // Unknown total: the sakura by the label carries the
+                // wait; the bar itself only ever shows real progress.
+                value: item.sizeMB > 0 ? item.progress : 0,
                 minHeight: 6,
                 color: AnivioColors.accent,
                 backgroundColor: const Color(0x33FFFFFF),
@@ -2788,14 +2794,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                         ),
                         if (preparing) ...[
                           const SizedBox(height: 14),
-                          const Text(
-                            'نجهّز الحلقة…',
-                            style: TextStyle(
-                              fontFamily: AnivioFonts.arabic,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AnivioColors.muted,
-                            ),
+                          const SakuraLoading.inline(
+                            size: 26,
+                            label: 'نجهّز الحلقة…',
                           ),
                         ],
                       ],
@@ -4647,6 +4648,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     String label,
     VoidCallback? onTap, {
     bool primary = false,
+    bool busy = false,
   }) {
     return GestureDetector(
       onTap: onTap,
@@ -4660,14 +4662,27 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           border: Border.all(color: const Color(0x1FFFFFFF)),
         ),
         child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 15,
-              fontWeight: FontWeight.w900,
-              color: AnivioColors.ink,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy) ...[
+                const SakuraLoading.inline(size: 24),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: AnivioColors.ink,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -4760,6 +4775,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           _partyBusy ? 'جارٍ فتح الغرفة…' : 'افتح غرفة لهذه الحلقة',
           _partyBusy ? null : _partyCreate,
           primary: true,
+          busy: _partyBusy,
         ),
         const SizedBox(height: 12),
         _partyField(_partyCode, 'رمز الغرفة'),

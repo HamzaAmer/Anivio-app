@@ -40,6 +40,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_tokens.dart';
+import '../design/sakura_loading.dart';
 
 /// The six states of the confirmation flow, in the reference's order.
 enum EmailConfirmState { sent, pending, change, success, expired, offline }
@@ -122,7 +123,7 @@ class _ReferenceEmailConfirmScreenState
   int _remaining = _resendSeconds;
   Timer? _tick;
 
-  /// The send-in-flight spinner on the resend button and the two retry buttons.
+  /// The send-in-flight sakura on the resend button and the two retry buttons.
   bool _sending = false;
 
   final TextEditingController _newEmail = TextEditingController();
@@ -997,7 +998,7 @@ class _ReferenceEmailConfirmScreenState
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (busy)
-                const _Spinner(dark: false)
+                const SakuraLoading.inline(size: 24)
               else if (icon != null)
                 AnivioIcon(
                   icon,
@@ -1042,7 +1043,7 @@ class _ReferenceEmailConfirmScreenState
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (_sending)
-                const _Spinner(dark: true)
+                const SakuraLoading.inline(size: 24)
               else
                 AnivioIcon(
                   'refresh-cw',
@@ -1317,7 +1318,7 @@ class _ReferenceEmailConfirmScreenState
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (_sending) ...[
-                            const _Spinner(dark: false),
+                            const SakuraLoading.inline(size: 24),
                             const SizedBox(width: 8),
                           ],
                           Text(
@@ -1677,74 +1678,6 @@ TextStyle get _countdownInBanner => TextStyle(
   fontWeight: FontWeight.w700,
   color: anivioTone(0xFFFFFFFF),
 );
-
-/// .spinner: an 18 ring with a turning gap, .7s linear.
-class _Spinner extends StatefulWidget {
-  const _Spinner({required this.dark});
-
-  /// On the ghost button the ring is white at .18 with the rose on top.
-  final bool dark;
-
-  @override
-  State<_Spinner> createState() => _SpinnerState();
-}
-
-class _SpinnerState extends State<_Spinner> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 700),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // The ghost button's ring is white at .18 with the rose on top; on the
-    // crimson button it is white at .35 with white on top.
-    final ring = widget.dark ? anivioTone(0x2EFFFFFF) : anivioTone(0x59FFFFFF);
-    final head = widget.dark ? _rose : anivioTone(0xFFFFFFFF);
-    return RotationTransition(
-      turns: _c,
-      child: CustomPaint(
-        size: const Size(18, 18),
-        painter: _SpinnerPainter(ring: ring, head: head),
-      ),
-    );
-  }
-}
-
-/// .spinner's ring: a full circle in the dim colour and a quarter arc in the
-/// bright one. Drawn rather than bordered, because a circle-shaped Border
-/// cannot carry two colours.
-class _SpinnerPainter extends CustomPainter {
-  const _SpinnerPainter({required this.ring, required this.head});
-
-  final Color ring;
-  final Color head;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Rect.fromCircle(
-      center: Offset(size.width / 2, size.height / 2),
-      radius: size.width / 2 - 1.25,
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.butt
-      ..isAntiAlias = true;
-    canvas.drawCircle(rect.center, rect.width / 2, paint..color = ring);
-    canvas.drawArc(rect, -math.pi / 2, math.pi / 2, false, paint..color = head);
-  }
-
-  @override
-  bool shouldRepaint(_SpinnerPainter old) =>
-      old.ring != ring || old.head != head;
-}
 
 /// The success check: the reference's ring at .45 opacity and its tick, drawn
 /// as far as each stroke's own progress allows.

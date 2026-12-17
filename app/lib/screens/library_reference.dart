@@ -13,7 +13,7 @@
 // Scope: the library section only. The bottom navigation is shell chrome in the
 // reference, so it is not built here; the section keeps its own bottom padding.
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material, RefreshIndicator;
+import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/app_state.dart' show anilistSource, lastEpisode, lastSyncAt;
 import '../data/history_store.dart';
@@ -24,6 +24,7 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_design_system.dart';
+import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
@@ -133,10 +134,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
       textDirection: TextDirection.rtl,
       child: Material(
         color: AnivioColour.bg,
-        child: RefreshIndicator(
+        child: SakuraRefresh(
           onRefresh: () async {
             await _loadReadPositions(force: true);
             await myList.backfillCovers(anilistSource.coversByIds);
+            return true;
           },
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),

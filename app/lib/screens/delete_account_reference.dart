@@ -39,6 +39,7 @@ import 'package:material_ui/material_ui.dart'
 
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
+import '../design/sakura_loading.dart';
 
 // From the reference CSS.
 Color get _panel => anivioTone(0xFF141418); // .card, .field, .icon-btn
@@ -692,7 +693,7 @@ class _ReferenceDeleteAccountScreenState
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (busy)
-              const _Spinner()
+              const SakuraLoading.inline(size: 24)
             else if (icon != null)
               _RefIcon(icon, size: 19, color: ink),
             if (busy || icon != null) const SizedBox(width: 8),
@@ -1069,53 +1070,6 @@ class _RefIcon extends StatelessWidget {
       width: size,
       height: size,
       colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-    );
-  }
-}
-
-/// .spinner: a 19 ring, 2.5 wide, turning once every 0.7s.
-class _Spinner extends StatefulWidget {
-  const _Spinner();
-
-  @override
-  State<_Spinner> createState() => _SpinnerState();
-}
-
-class _SpinnerState extends State<_Spinner> with SingleTickerProviderStateMixin {
-  late final AnimationController _turn = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 700),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _turn.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RotationTransition(
-      turns: _turn,
-      child: Container(
-        width: 19,
-        height: 19,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: anivioTone(0x59FFFFFF), width: 2.5),
-        ),
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Container(
-            width: 2.5,
-            height: 2.5,
-            decoration: BoxDecoration(
-              color: _white,
-              shape: BoxShape.circle,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

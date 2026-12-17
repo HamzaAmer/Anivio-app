@@ -32,6 +32,7 @@ import '../data/typed_models.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/sakura_loading.dart';
 import 'nav_args.dart';
 
 /// Page indices to prefetch around [current] (0-based) out of [count]
@@ -509,11 +510,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 44,
-              height: 44,
-              child: CircularProgressIndicatorShim(),
-            ),
+            SakuraLoading(size: 72, petalCount: 22),
             SizedBox(height: 14),
             Text(
               'نجهّز الفصل…',
@@ -693,7 +690,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       fadeInDuration: const Duration(milliseconds: 150),
       placeholder: (_, _) => const AspectRatio(
         aspectRatio: 600 / 880,
-        child: Center(child: CircularProgressIndicatorShim()),
+        child: Center(child: SakuraLoading(size: 56)),
       ),
       errorWidget: (_, _, _) => _pageError(index),
     );
@@ -2369,63 +2366,4 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       ],
     );
   }
-}
-
-/// Crimson spinner without a Material import (the reader file stays
-/// widgets-only like the reference build).
-class CircularProgressIndicatorShim extends StatefulWidget {
-  const CircularProgressIndicatorShim({super.key});
-  @override
-  State<CircularProgressIndicatorShim> createState() =>
-      _CircularProgressIndicatorShimState();
-}
-
-class _CircularProgressIndicatorShimState
-    extends State<CircularProgressIndicatorShim>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    duration: const Duration(milliseconds: 900),
-    vsync: this,
-  )..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) =>
-          CustomPaint(size: const Size(40, 40), painter: _ArcPainter(_c.value)),
-    );
-  }
-}
-
-class _ArcPainter extends CustomPainter {
-  _ArcPainter(this.t);
-  final double t;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.shortestSide / 2;
-    final paint = Paint()
-      ..color = const Color(0x33FFFFFF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round;
-    canvas.drawCircle(Offset(r, r), r - 2, paint);
-    paint.color = _C.crimson;
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(r, r), radius: r - 2),
-      t * 6.28318,
-      4.4,
-      false,
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ArcPainter old) => old.t != t;
 }

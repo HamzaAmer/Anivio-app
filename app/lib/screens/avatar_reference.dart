@@ -29,6 +29,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
+import '../design/sakura_loading.dart';
 import 'real_data_widgets.dart';
 
 Color get _surface => anivioTone(0xFF141418);
@@ -500,14 +501,23 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
             borderRadius: BorderRadius.circular(AnivioShape.r_btn),
           ),
           child: Center(
-            child: Text(
-              _saving ? 'جارٍ الحفظ…' : 'حفظ الصورة',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 16,
-                fontWeight: FontWeight.w900,
-                color: anivioTone(0xFFFFFFFF),
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_saving) ...[
+                  const SakuraLoading.inline(size: 24),
+                  const SizedBox(width: 8),
+                ],
+                Text(
+                  _saving ? 'جارٍ الحفظ…' : 'حفظ الصورة',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    color: anivioTone(0xFFFFFFFF),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

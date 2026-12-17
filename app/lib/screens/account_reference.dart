@@ -46,6 +46,7 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
 import '../design/mia_character.dart';
 import '../design/mia_login.dart';
+import '../design/sakura_loading.dart';
 
 /// The states of the account flow, in the reference's own order.
 enum AccountScreenState {
@@ -749,7 +750,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
               ),
               child: Center(
                 child: _busy
-                    ? const _Spinner()
+                    ? const SakuraLoading.inline(size: 24)
                     : Text(
                         'دخول',
                         style: TextStyle(
@@ -1954,7 +1955,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (busy)
-              const _Spinner()
+              const SakuraLoading.inline(size: 24)
             else if (icon != null)
               AnivioIcon(
                 icon,
@@ -2734,66 +2735,6 @@ TextStyle get _num => TextStyle(
   fontWeight: FontWeight.w700,
   color: AnivioColour.ink,
 );
-
-/// .spinner: the 19 ring on the crimson button.
-class _Spinner extends StatefulWidget {
-  const _Spinner();
-
-  @override
-  State<_Spinner> createState() => _SpinnerState();
-}
-
-class _SpinnerState extends State<_Spinner>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 700),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RotationTransition(
-      turns: _c,
-      child: CustomPaint(
-        size: const Size(19, 19),
-        painter: _RingPainter(
-          ring: anivioTone(0x59FFFFFF),
-          head: anivioTone(0xFFFFFFFF),
-        ),
-      ),
-    );
-  }
-}
-
-class _RingPainter extends CustomPainter {
-  const _RingPainter({required this.ring, required this.head});
-
-  final Color ring;
-  final Color head;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Rect.fromCircle(
-      center: Offset(size.width / 2, size.height / 2),
-      radius: size.width / 2 - 1.25,
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..isAntiAlias = true;
-    canvas.drawCircle(rect.center, rect.width / 2, paint..color = ring);
-    canvas.drawArc(rect, -3.14159 / 2, 3.14159 / 2, false, paint..color = head);
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) => old.ring != ring || old.head != head;
-}
 
 /// The reference writes a literal arrow character that Thmanyah Sans does not carry,
 /// so the same shaft and head are drawn.

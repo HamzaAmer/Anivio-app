@@ -19,7 +19,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material, RefreshIndicator;
+import 'package:material_ui/material_ui.dart' show Material;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/app_state.dart';
@@ -35,6 +35,8 @@ import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_design_system.dart';
+import '../design/sakura_loading.dart';
+import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
@@ -532,8 +534,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         color: AnivioColour.bg,
         child: SafeArea(
           bottom: false,
-          child: RefreshIndicator(
-            onRefresh: _refresh,
+          child: SakuraRefresh(
+            onRefresh: () async {
+              await _refresh();
+              return true;
+            },
             child: SingleChildScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -553,7 +558,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                       state.status == LoadStatus.error)
                     StatePanel.error(onRetry: loadCatalog)
                   else if (_heroEntry == null)
-                    const SkeletonBox(height: 420, radius: 22)
+                    const SakuraLoading(
+                      size: 84,
+                      minHeight: 420,
+                      label: 'جارٍ التحميل…',
+                    )
                   else
                     AnimatedSwitcher(
                       duration: const Duration(milliseconds: 600),
@@ -676,7 +685,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       if (catalog.value.status == LoadStatus.error) {
         return StatePanel.error(onRetry: loadCatalog);
       }
-      return _rowSkeleton();
+      return _rowLoading();
     }
     return SizedBox(
       height: 218,
@@ -704,7 +713,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
           valueListenable: feed.failed,
           builder: (_, failed, _) => failed
               ? StatePanel.error(onRetry: () => unawaited(feed.more()))
-              : _rowSkeleton(),
+              : _rowLoading(),
         );
       },
     );
@@ -715,13 +724,13 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _loadBrowse(key, fetch);
       });
-      return _rowSkeleton();
+      return _rowLoading();
     }
     if (_browseFailed.contains(key)) {
       return StatePanel.error(onRetry: () => _loadBrowse(key, fetch));
     }
     final items = _browse[key];
-    if (items == null) return _rowSkeleton();
+    if (items == null) return _rowLoading();
     if (items.isEmpty) {
       return const StatePanel(
         icon: 'search-x',
@@ -732,41 +741,10 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     return _mediaRow(items);
   }
 
-  Widget _rowSkeleton() {
-    return SizedBox(
-      height: 218,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          // Three 118px posters plus gaps overflow a 402px screen's
-          // 366px content width; size the skeletons to the row instead.
-          final w = (box.maxWidth - 26) / 3;
-          return Row(
-            children: [
-              for (var i = 0; i < 3; i++) ...[
-                if (i > 0) const SizedBox(width: 13),
-                SizedBox(
-                  width: w,
-                  child: const Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      AspectRatio(
-                        aspectRatio: 2 / 3,
-                        child: SkeletonBox(height: 177, radius: 18),
-                      ),
-                      SizedBox(height: 9),
-                      SkeletonBox(height: 12),
-                      SizedBox(height: 6),
-                      SkeletonBox(height: 10, width: 60),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          );
-        },
-      ),
-    );
-  }
+  /// A poster row still loading: the sakura in the row's own height,
+  /// so nothing moves when the posters land.
+  Widget _rowLoading() =>
+      const SakuraLoading(size: 64, minHeight: 218, petalCount: 14);
 
   /// أحدث الحلقات: the airing schedule, newest first. Tap opens that
   /// episode directly in the player (user 2026-12-15) — unlike every
@@ -780,7 +758,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             valueListenable: airedFeed.failed,
             builder: (_, failed, _) => failed
                 ? StatePanel.error(onRetry: () => unawaited(airedFeed.more()))
-                : _rowSkeleton(),
+                : _rowLoading(),
           );
         }
         return _airedCardsRow(items.take(_airedFirstPage).toList());
@@ -917,21 +895,10 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             if (busy && airedFeed.items.value.length >= _airedFirstPage) {
               return Padding(
                 padding: const EdgeInsets.only(top: 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'جارٍ تحميل حلقات أقدم…',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s13_5,
-                        fontWeight: FontWeight.w700,
-                        color: AnivioColour.muted,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    _rowSkeleton(),
-                  ],
+                child: const SakuraLoading(
+                  size: 56,
+                  minHeight: 218,
+                  label: 'جارٍ تحميل حلقات أقدم…',
                 ),
               );
             }
@@ -977,21 +944,10 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       else if (_tailBusy.contains(chip))
         Padding(
           padding: const EdgeInsets.only(top: 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'جارٍ تحميل المزيد…',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s13_5,
-                  fontWeight: FontWeight.w700,
-                  color: AnivioColour.muted,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _rowSkeleton(),
-            ],
+          child: const SakuraLoading(
+            size: 56,
+            minHeight: 218,
+            label: 'جارٍ تحميل المزيد…',
           ),
         )
       else if (_tailEnded.contains(chip) && items.isNotEmpty)

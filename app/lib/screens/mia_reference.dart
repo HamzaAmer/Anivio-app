@@ -45,6 +45,7 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/sakura_loading.dart';
 import 'nav_args.dart';
 
 class _Msg {
@@ -2154,7 +2155,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                   style: _ar(13, FontWeight.w700, AnivioColour.muted),
                 ),
                 const SizedBox(width: 9),
-                const _TypingDots(),
+                const SakuraLoading.inline(size: 24),
               ],
             ),
           ),
@@ -3278,66 +3279,6 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             ],
           ],
         ),
-      ],
-    );
-  }
-}
-
-/// Preview typing dots: 6px accent2, fading in sequence.
-class _TypingDots extends StatefulWidget {
-  const _TypingDots();
-
-  @override
-  State<_TypingDots> createState() => _TypingDotsState();
-}
-
-class _TypingDotsState extends State<_TypingDots>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1200),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      return _dots(const [0.6, 0.6, 0.6]);
-    }
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (_, _) {
-        double op(int i) {
-          final t = (_c.value - i * 0.15) % 1.0;
-          final v = t < 0.5 ? t * 2 : (1 - t) * 2;
-          return 0.22 + 0.73 * v;
-        }
-
-        return _dots([op(0), op(1), op(2)]);
-      },
-    );
-  }
-
-  Widget _dots(List<double> ops) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < ops.length; i++) ...[
-          if (i > 0) const SizedBox(width: 4),
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: AnivioColour.accent2.withValues(alpha: ops[i]),
-              shape: BoxShape.circle,
-            ),
-          ),
-        ],
       ],
     );
   }

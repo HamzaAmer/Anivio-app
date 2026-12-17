@@ -14,7 +14,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart'
     show
-        CircularProgressIndicator,
         InputBorder,
         InputDecoration,
         Material,
@@ -27,6 +26,7 @@ import '../data/subtitle_addons/subtitle_addons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/sakura_loading.dart';
 
 // Preview tokens (its :root), resolved mode-aware like the rest of
 // the settings screens.
@@ -768,14 +768,7 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: reviewing
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: _white,
-                      ),
-                    )
+                  ? const SakuraLoading.inline(size: 22)
                   : Text(
                       installed ? 'مثبّتة' : 'اختيار',
                       style: _t(
@@ -891,14 +884,7 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (_adding)
-                          const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: _white,
-                            ),
-                          )
+                          const SakuraLoading.inline(size: 22)
                         else
                           const _RefIcon(
                             _Ic.plus,
