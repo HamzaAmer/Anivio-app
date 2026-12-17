@@ -958,13 +958,10 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     // centre and the icon hangs on its right, where the reference puts it.
     const iconSize = 17.0;
     const gap = 7.0;
-    final shift = (iconSize + gap) / 2;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
+    // Icon+text block centred exactly in the pill (no shift).
     return AnivioPressable(
       onTap: onTap,
-      child: Transform.translate(
-        offset: Offset(rtl ? -shift : shift, 0),
-        child: Row(
+      child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             AnivioIcon(
@@ -996,7 +993,6 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
             ),
           ],
         ),
-      ),
     );
   }
 
@@ -2588,12 +2584,9 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
 
   Future<void> _socialSignIn(String provider) async {
     _socialProvider = provider;
-    if (provider != 'Google') {
-      // No Apple provider is wired (it needs the dashboard provider and the
-      // Apple entitlement); say so instead of faking a sign-in.
-      _showToast('تسجيل الدخول بـ Apple مش متاح توا');
-      return;
-    }
+    // Apple uses the same Supabase OAuth route as Google; it works once
+    // the Apple provider is configured in Supabase (needs an Apple
+    // Developer account: Services ID + secret key).
     if (!_auth.configured) {
       _showToast(authErrorMessageAr(AuthErrorKind.notConfigured));
       return;
@@ -2604,14 +2597,14 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     var opened = false;
     try {
       opened = await launchUrl(
-        _auth.googleAuthUrl(),
+        _auth.oauthUrl(provider.toLowerCase()),
         mode: LaunchMode.externalApplication,
       );
     } catch (_) {
       opened = false;
     }
     if (!mounted || opened) return;
-    _showToast('ما قدرناش نفتح المتصفح لتسجيل الدخول بـ Google');
+    _showToast('ما قدرناش نفتح المتصفح لتسجيل الدخول بـ $provider');
   }
 
   void _guest() {

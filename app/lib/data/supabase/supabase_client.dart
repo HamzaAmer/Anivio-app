@@ -379,12 +379,12 @@ class SupabaseClient {
   static const oauthRedirect = 'anivio://login-callback';
 
   /// Starts Google sign-in (PKCE). Returns the URL to open in the browser.
-  Uri googleAuthUrl() {
+  Uri oauthUrl(String provider) {
     final rnd = Random.secure();
     _verifier = base64Url.encode(List<int>.generate(48, (_) => rnd.nextInt(256))).replaceAll('=', '');
     final challenge = base64Url.encode(sha256.convert(utf8.encode(_verifier!)).bytes).replaceAll('=', '');
     return Uri.parse('$url/auth/v1/authorize').replace(queryParameters: {
-      'provider': 'google',
+      'provider': provider,
       'redirect_to': oauthRedirect,
       'code_challenge': challenge,
       'code_challenge_method': 's256',
