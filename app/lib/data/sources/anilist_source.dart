@@ -346,7 +346,7 @@ query ($now: Int, $page: Int, $per: Int) {
   Page(page: $page, perPage: $per) {
     airingSchedules(airingAt_lesser: $now, sort: TIME_DESC) {
       airingAt episode
-      media { id isAdult countryOfOrigin title { romaji english } averageScore seasonYear episodes genres format bannerImage coverImage { large medium } }
+      media { id idMal isAdult countryOfOrigin title { romaji english native } synonyms averageScore seasonYear episodes genres format bannerImage coverImage { large medium } }
     }
   }
 }''';

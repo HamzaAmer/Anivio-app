@@ -850,19 +850,6 @@ final openReader = ValueNotifier<Media?>(null);
 /// Which full page is open over the shell: settings, news, account.
 final openPage = ValueNotifier<String?>(null);
 
-/// AniList romaji title of the title being opened in the player, set by the
-/// detail screen just before it opens the player (null when the detail has
-/// no romaji title, or the title is not an anime). The player source tries
-/// it as an alternate backend search title when the display (English)
-/// title has no Arabic exact match. Read at player construction time.
-final playerAltTitle = ValueNotifier<String?>(null);
-
-/// Every AniList title variant (english/romaji/native/synonyms) for
-/// the title being opened in the player, set with [playerAltTitle].
-/// Matched against every hit; searched only when the display and
-/// romaji titles match no Arabic source.
-final playerAltTitles = ValueNotifier<List<String>>(const []);
-
 /// Bumped when remote data replaces the previous state.
 final dataTick = ValueNotifier<int>(0);
 

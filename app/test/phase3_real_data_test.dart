@@ -75,7 +75,6 @@ Future<void> _reset() async {
   lastEpisode.value = const {};
   lastSyncAt.value = null;
   themeModeN.value = ThemeMode.dark;
-  playerAltTitle.value = null;
   catalog.value = const CatalogState(LoadStatus.loading);
   for (final feed in [
     trendingFeed,
@@ -691,7 +690,7 @@ void main() {
     await _tapText(t, 'الحلقة 2');
     expect(player?.mediaId, 101);
     expect(player?.episode, 2);
-    expect(playerAltTitle.value, 'Romaji Detail');
+    // Variants travel in PlayerArgs; no global leak into next player.
 
     // Rows open oldest first, so the first eye is episode 1.
     await _tap(t, _icon('eye-off').first);

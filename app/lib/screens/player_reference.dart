@@ -202,12 +202,14 @@ class ReferencePlayerScreen extends StatefulWidget {
   final OpenReader? onOpenReader;
   final OpenDetails? onOpenDetails;
 
-  /// Romaji alt title for backend matching. Null reads the value the
-  /// details screen left in [playerAltTitle].
+  /// Romaji alt title for backend matching. Null derives it from
+  /// [PlayerArgs.altTitles] — never from global state, which leaked
+  /// the previous work's variants into the next player (Frieren
+  /// variants opened Frieren from Dark Summoner cards, 2026-12-17).
   final String? altTitle;
 
   /// Every AniList title variant for backend matching, merged with
-  /// [PlayerArgs.altTitles]. Null reads [playerAltTitles].
+  /// [PlayerArgs.altTitles] only.
   final List<String>? altTitles;
 
   /// Test seam for the subtitle-addon fallback. Null uses the shared
@@ -239,11 +241,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       widget.source ??
       ArabicFirstStreamSource(
         title: widget.args?.title ?? '',
-        altTitle: widget.altTitle ?? playerAltTitle.value,
+        altTitle: widget.altTitle ?? widget.args?.altTitles.firstOrNull,
         altTitles: [
           ...?widget.args?.altTitles,
           ...?widget.altTitles,
-          if (widget.altTitles == null) ...playerAltTitles.value,
         ],
         backend: backendClient,
       );

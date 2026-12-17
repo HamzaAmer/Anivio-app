@@ -1599,10 +1599,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       onTap: widget.onOpenPlayer == null
           ? null
           : () {
-              // The romaji alt title is what the Arabic backend usually
-              // lists the show under; the player tries it second.
-              playerAltTitle.value = d.altTitle;
-              playerAltTitles.value = d.titleVariants;
+              // Variants travel inside PlayerArgs only; global state
+              // leaked them into unrelated players.
               widget.onOpenPlayer!(
                 PlayerArgs(
                   mediaId: _mediaId,
