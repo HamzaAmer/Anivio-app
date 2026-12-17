@@ -32,6 +32,18 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Supabase auth return: Google OAuth and email links come back
+                 as anivio://login-callback (see oauthRedirect in
+                 supabase_client.dart; iOS declares the same scheme in
+                 Info.plist). Without this filter Android has no app for
+                 the link and the browser lands on Supabase's localhost
+                 fallback instead of returning here. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="anivio" android:host="login-callback"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
