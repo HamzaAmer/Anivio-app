@@ -6,7 +6,6 @@ for stale in [
     'app/ios/Flutter/ephemeral',
     'app/ios/Flutter/Generated.xcconfig',
     'app/ios/Flutter/flutter_export_environment.sh',
-    'app/.dart_tool',
 ]:
     p = pathlib.Path(stale)
     if p.is_dir():
