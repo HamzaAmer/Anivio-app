@@ -16,7 +16,14 @@ jobs:
       - run: chmod +x app/android/gradlew
       - run: flutter pub get
         working-directory: app
-      - run: flutter build apk --release --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
+      - name: Warn if import secrets are missing
+        env:
+          SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
+          WITCHER_FIREBASE_API_KEY: ${{ secrets.WITCHER_FIREBASE_API_KEY }}
+        run: |
+          if [ -z "$SLAYER_CLIENT_SECRET" ]; then echo "::warning::SLAYER_CLIENT_SECRET secret is missing or empty; Slayer import will be disabled."; fi
+          if [ -z "$WITCHER_FIREBASE_API_KEY" ]; then echo "::warning::WITCHER_FIREBASE_API_KEY secret is missing or empty; Witcher import will be disabled."; fi
+      - run: flutter build apk --release --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=SLAYER_CLIENT_SECRET="${{ secrets.SLAYER_CLIENT_SECRET }}" --dart-define=WITCHER_FIREBASE_API_KEY="${{ secrets.WITCHER_FIREBASE_API_KEY }}"
         working-directory: app
       - uses: actions/upload-artifact@v4
         with: {name: Anivio-apk, path: app/build/app/outputs/flutter-apk/app-release.apk}
@@ -29,7 +36,14 @@ jobs:
       - run: python3 tool/decode_assets.py
       - run: flutter pub get
         working-directory: app
-      - run: flutter build ios --release --no-codesign --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
+      - name: Warn if import secrets are missing
+        env:
+          SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
+          WITCHER_FIREBASE_API_KEY: ${{ secrets.WITCHER_FIREBASE_API_KEY }}
+        run: |
+          if [ -z "$SLAYER_CLIENT_SECRET" ]; then echo "::warning::SLAYER_CLIENT_SECRET secret is missing or empty; Slayer import will be disabled."; fi
+          if [ -z "$WITCHER_FIREBASE_API_KEY" ]; then echo "::warning::WITCHER_FIREBASE_API_KEY secret is missing or empty; Witcher import will be disabled."; fi
+      - run: flutter build ios --release --no-codesign --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=SLAYER_CLIENT_SECRET="${{ secrets.SLAYER_CLIENT_SECRET }}" --dart-define=WITCHER_FIREBASE_API_KEY="${{ secrets.WITCHER_FIREBASE_API_KEY }}"
         working-directory: app
       - name: Package IPA
         working-directory: app
