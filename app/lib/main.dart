@@ -39,6 +39,9 @@ Future<void> main() async {
   // Downloads: load the registry and resume what was interrupted.
   downloadEngine.start();
   loadCatalog();
+  // Registration is mandatory: restore the session before first frame
+  // so the shell gate knows signed-in vs login with no flash.
+  try { await supabase.restore().timeout(const Duration(seconds: 8)); } catch (_) {}
   runApp(AnivioApp());
   // Pre-warm the Render Free backend while the user browses, so it is
   // already waking (or warm) before any episode or chapter is opened.

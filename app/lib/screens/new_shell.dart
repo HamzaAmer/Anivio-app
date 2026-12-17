@@ -238,6 +238,7 @@ Map<String, WidgetBuilder> newRoutes(
       onDone: () {
         FirstRun.markDone();
         back('');
+        if (!authGateway.signedIn) push('login');
       },
     ),
     // His account screen is the app's sign-in path: login, sign-up and the
@@ -430,7 +431,11 @@ class _NewShellState extends State<NewShell> {
       // A new install opens on the walkthrough; every later launch goes
       // straight to the tabs. The flag was read before the app was built,
       // so the shell opens on the right screen with no flash of the other.
-      if (!FirstRun.done) _open('firstrun');
+      if (!FirstRun.done) {
+        _open('firstrun');
+      } else if (!authGateway.signedIn) {
+        _open('login'); // registration mandatory, no guest entry
+      }
     });
   }
 
