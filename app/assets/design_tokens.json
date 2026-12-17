@@ -1,0 +1,201 @@
+{
+  "$schema": "anivio-design-tokens",
+  "color": {
+    "accent": "#E11D48",
+    "accentSoft": "#FB7185",
+    "accentTranslucent": "#24E11D48",
+    "background": "#050505",
+    "border": "#26262E",
+    "burgundy": "#7F1D2D",
+    "cardSolid": "#141418",
+    "faint": "#6F6B75",
+    "gold": "#F5C518",
+    "ink": "#F5F3F4",
+    "light": {
+      "background": "#F6F3EE",
+      "card": "#FFFFFF",
+      "faint": "#948C96",
+      "grab": "#C9BFC6",
+      "ink": "#15151B",
+      "line": "#E3D8DE",
+      "muted": "#5D545F",
+      "selectedFill": "#FDECEF",
+      "sheet": "#FFFFFF",
+      "surface": "#FFFFFF",
+      "surfaceRaised": "#EFE9EC"
+    },
+    "line": "#232329",
+    "muted": "#A7A3AB",
+    "ok": "#34D399",
+    "pinkHighlight": "#F9A8C9",
+    "surface": "#101013",
+    "surfaceRaised": "#17171C"
+  },
+  "font": {
+    "arabic": "ThmanyahSans",
+    "latin": "Inter",
+    "size": {
+      "caption": 12,
+      "heading": 24,
+      "row": 15,
+      "secondary": 13,
+      "title": 20
+    },
+    "weight": {
+      "black": 900,
+      "bold": 700,
+      "extraBold": 700,
+      "medium": 500,
+      "regular": 400
+    }
+  },
+  "meta": {
+    "name": "Anivio Design Tokens",
+    "rule": "JSON is the single source of values only. Dart Design System (lib/design/anivio_design_system.dart) mirrors these values as constants; test/design_tokens_test.dart fails on drift. Flutter draws the UI."
+  },
+  "mia": {
+    "asset": "assets/mia/mia_character.webp",
+    "nameAr": "ميا",
+    "nameEn": "Mia",
+    "spoilerProtection": true,
+    "states": [
+      "idle",
+      "tapped",
+      "listening",
+      "thinking",
+      "speaking",
+      "success"
+    ]
+  },
+  "motion": {
+    "breathingMs": 3200,
+    "fadeMs": 220,
+    "rule": "Simple animation: subtle fades only. No button enlargement, pulse, repeat, or center flash. Mia's own state expressions are the exception.",
+    "stateTransitionMs": 700,
+    "switchCurve": [
+      0.3,
+      1.28,
+      0.5,
+      1
+    ],
+    "switchMs": 300
+  },
+  "opacity": {
+    "accentGlow": 0.22,
+    "disabled": 0.4,
+    "glassBar": 0.82
+  },
+  "radius": {
+    "button": 16,
+    "capsule": 26,
+    "card": 22,
+    "image": 12,
+    "row": 18,
+    "sheet": 28
+  },
+  "shadow": {
+    "capsule": {
+      "blur": 40,
+      "color": "#8C000000",
+      "offsetY": 18
+    },
+    "card": {
+      "blur": 24,
+      "color": "#59000000",
+      "offsetY": 8
+    }
+  },
+  "size": {
+    "buttonHeight": 52,
+    "capsuleBottomInset": 14,
+    "capsuleInlineInset": 16,
+    "capsuleLensWidth": 64,
+    "miaFloating": 56,
+    "miaHero": 160,
+    "posterAspect": 0.6667
+  },
+  "spacing": {
+    "lg": 16,
+    "md": 12,
+    "sm": 8,
+    "xl": 24,
+    "xs": 4,
+    "xxl": 32
+  },
+  "version": "1.0.0",
+  "capsule": {
+    "bottomInset": 14,
+    "inlineInset": 16,
+    "radius": 26,
+    "lensWidth": 64
+  },
+  "switch": {
+    "trackWidth": 51,
+    "trackHeight": 31,
+    "knob": 27,
+    "slide": 20,
+    "durationMs": 300,
+    "curve": [
+      0.3,
+      1.28,
+      0.5,
+      1
+    ]
+  },
+  "miaLogin": {
+    "medallion": 212,
+    "medallionTyping": 176,
+    "artScale": 1.1,
+    "artOffsetX": -0.075,
+    "artOffsetY": -0.04,
+    "breathMs": 4400,
+    "clipMs": 1833,
+    "fieldHeight": 56,
+    "buttonHeight": 56,
+    "titleSize": 29,
+    "subtitleSize": 15,
+    "states": [
+      "idle",
+      "user",
+      "cover",
+      "peek",
+      "error",
+      "success"
+    ],
+    "coverClip": "user video mia-cover-eyes-hq.mp4 960x960",
+    "uncoverClip": "user video mia-uncover-eyes-hq.mp4 960x960",
+    "rule": "Cover/uncover are the user's real video only. Drawn hands never. Reduced motion uses the clips' own still frames."
+  },
+  "opening": {
+    "referenceWidth": 392,
+    "logoWidth": 218,
+    "logoTopFraction": 0.205,
+    "logoAspect": 1.0166015625,
+    "orbInset": 58,
+    "heartX": 0.54,
+    "heartY": 0.38,
+    "revealFrom": -24,
+    "revealTo": 92,
+    "revealSoftEdge": 24,
+    "backPetals": 26,
+    "frontPetals": 14,
+    "motes": 18,
+    "ringSize": 224,
+    "welcomeBottom": 104,
+    "greetSize": 16,
+    "titleSize": 46,
+    "subSize": 15.5,
+    "exitStartMs": 2910,
+    "homeEnterMs": 2990,
+    "exitMs": 500,
+    "totalMs": 3410,
+    "reducedHoldMs": 950,
+    "reducedFadeMs": 350,
+    "petalDeep": "#BE123C",
+    "petalPale": "#FECDD3",
+    "petalPaleFrom": "#FDA4AF",
+    "petalPaleTo": "#FFF1F2",
+    "heartCore": "#FFF1F2",
+    "rule": "Approved anivio-app-opening-preview exactly: sakura eclipse reveal from the logo heart, three petal depth planes, welcome with no buttons, auto-enter home after playing in full (no tap-to-skip), capsule and Mia last. Reduced motion: static final logo and welcome, plain fade."
+  }
+}

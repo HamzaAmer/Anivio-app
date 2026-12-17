@@ -1,0 +1,6 @@
+**/build/
+.dart_tool/
+.flutter-plugins-dependencies
+app/android/local.properties
+*.env
+!.env.example
