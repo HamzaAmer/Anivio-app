@@ -6,6 +6,22 @@
 
 لا جدران مدفوعة، ولا ميزات مقفلة: المشاهدة والقراءة ومكتبتك وميا — مساعدتك الذكية التي ترشّح لك حسب ذوقك وتحميك من الحرق — كلها مجانية للجميع، اليوم وغداً ودائماً.
 
+## لقطات من التطبيق
+
+<p align="center">
+  <img src="docs/screenshots/home.svg" alt="الرئيسية" width="32%">
+  <img src="docs/screenshots/details.svg" alt="صفحة العمل" width="32%">
+  <img src="docs/screenshots/season.svg" alt="الموسم" width="32%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/library.svg" alt="مكتبتي" width="32%">
+  <img src="docs/screenshots/community.svg" alt="المجتمع" width="32%">
+  <img src="docs/screenshots/episode.svg" alt="الحلقة والتعليقات" width="32%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/player.svg" alt="المشغّل" width="98%">
+</p>
+
 ## المزايا
 
 - **مشاهدة بترجمة عربية** مع جودات حقيقية ومشغّل مصمم بعناية، وإضافات ترجمة تختارها بنفسك.
