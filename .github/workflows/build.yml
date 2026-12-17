@@ -1,0 +1,42 @@
+name: Build IPA and APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.2', channel: stable, cache: true}
+      - run: python3 tool/decode_assets.py
+      - run: chmod +x app/android/gradlew
+      - run: flutter pub get
+        working-directory: app
+      - run: flutter build apk --release --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        with: {name: Anivio-apk, path: app/build/app/outputs/flutter-apk/app-release.apk}
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.2', channel: stable, cache: true}
+      - run: python3 tool/decode_assets.py
+      - run: flutter pub get
+        working-directory: app
+      - run: flutter build ios --release --no-codesign --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}"
+        working-directory: app
+      - name: Package IPA (stored, no compression)
+        working-directory: app
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -0 -qry Anivio.ipa Payload
+          unzip -l Anivio.ipa | head
+      - uses: actions/upload-artifact@v4
+        with: {name: Anivio-ipa, path: app/Anivio.ipa}
