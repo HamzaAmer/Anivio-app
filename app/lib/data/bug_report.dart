@@ -18,8 +18,10 @@ import 'supabase/supabase_client.dart';
 /// The app version shown in About and (only with consent) attached to a
 /// bug report. Keep in sync with `version:` in app/pubspec.yaml — there
 /// is no package_info dependency to read it at runtime.
-const String anivioAppVersion = '1.0.1';
-const String anivioBuildNumber = '2';
+const String anivioAppVersion = String.fromEnvironment(
+  'ANIVIO_APP_VERSION', defaultValue: '0.1.17');
+const String anivioBuildNumber = String.fromEnvironment(
+  'ANIVIO_BUILD_NUMBER', defaultValue: '12');
 
 /// What the report is about; [code] is what the database stores.
 enum BugCategory {
@@ -162,7 +164,9 @@ class BugReportService {
   final BugReportSink _sink;
   final Map<String, dynamic> Function(String?) _techContext;
 
-  static const _queueKey = 'bug_report_queue_v1';
+  String get _queueKey => _sink.signedIn
+      ? 'u_${_sink.me}_bug_report_queue_v1'
+      : 'guest_bug_report_queue_v1';
 
   Map<String, dynamic> _row(BugReportDraft draft) => {
     'user_id': _sink.me,
@@ -176,8 +180,9 @@ class BugReportService {
   };
 
   Future<BugReportOutcome> submit(BugReportDraft draft) async {
+    final key = _queueKey;
     if (!_sink.signedIn) {
-      await _enqueue(draft);
+      await _enqueue(draft, key: key);
       return BugReportOutcome.queuedNeedsSignIn;
     }
     try {
@@ -186,7 +191,7 @@ class BugReportService {
     } catch (_) {
       // Offline, or migration 0008 not applied yet: keep the report on
       // the device and say so — never claim it was sent.
-      await _enqueue(draft);
+      await _enqueue(draft, key: key);
       return BugReportOutcome.queued;
     }
   }
@@ -195,11 +200,16 @@ class BugReportService {
   /// Anything still failing stays queued.
   Future<int> flushQueue() async {
     if (!_sink.signedIn) return 0;
-    final queued = await _readQueue();
+    final key = _queueKey;
+    final queued = await _readQueue(key: key);
     if (queued.isEmpty) return 0;
     final remaining = <BugReportDraft>[];
     var sent = 0;
     for (final draft in queued) {
+      if (key != _queueKey || !_sink.signedIn) {
+        remaining.add(draft);
+        continue;
+      }
       try {
         await _sink.insert(_row(draft));
         sent++;
@@ -207,22 +217,23 @@ class BugReportService {
         remaining.add(draft);
       }
     }
-    await _writeQueue(remaining);
+    await _writeQueue(remaining, key: key);
     return sent;
   }
 
   Future<int> queuedCount() async => (await _readQueue()).length;
 
-  Future<void> _enqueue(BugReportDraft draft) async {
-    final queued = await _readQueue();
+  Future<void> _enqueue(BugReportDraft draft, {required String key}) async {
+    final queued = await _readQueue(key: key);
     queued.add(draft);
-    await _writeQueue(queued);
+    await _writeQueue(queued, key: key);
   }
 
-  Future<List<BugReportDraft>> _readQueue() async {
+  Future<List<BugReportDraft>> _readQueue({String? key}) async {
+    key ??= _queueKey;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getStringList(_queueKey) ?? const [];
+      final raw = prefs.getStringList(key) ?? const [];
       return [
         for (final s in raw)
           ?BugReportDraft.fromJson(jsonDecode(s)),
@@ -232,10 +243,11 @@ class BugReportService {
     }
   }
 
-  Future<void> _writeQueue(List<BugReportDraft> queued) async {
+  Future<void> _writeQueue(List<BugReportDraft> queued, {String? key}) async {
+    key ??= _queueKey;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_queueKey, [
+      await prefs.setStringList(key, [
         for (final d in queued) jsonEncode(d.toJson()),
       ]);
     } catch (_) {}

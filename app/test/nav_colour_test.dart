@@ -54,7 +54,7 @@ void main() {
 
   test('the choice is remembered on the device', () async {
     await NavColourSetting.load();
-    expect(navColourN.value, NavColour.glass);
+    expect(navColourN.value, NavColour.black);
 
     await NavColourSetting.save(NavColour.crimson);
     expect(navColourN.value, NavColour.crimson);
@@ -116,7 +116,7 @@ void main() {
           commentsSource: FakeCommentsSource()..signedIn = false,
           communitySource: FakeCommunitySource()..signedIn = false,
           importer: FakeImporter(),
-          auth: FakeAuthGateway(),
+          auth: FakeAuthGateway()..signedIn = true,
           airedLoader: () async => const [],
         ),
       ),

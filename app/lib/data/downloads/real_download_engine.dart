@@ -24,21 +24,19 @@
 // answers an HTML page instead of the file fails with that reason,
 // and a failed/paused item frees its slot for the queue.
 //
-// Honest limits: the Wi-Fi-only switch is persisted but not enforced —
-// the app has no connectivity plugin, so it cannot tell Wi-Fi from
-// mobile data, and pretending otherwise would be a lie. Auto-download
-// of new episodes and completion notifications likewise have no
-// background/push infrastructure yet; their switches persist only.
+// Wi-Fi-only transfers wait for a Wi-Fi route and pause when it disappears.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:cryptography/cryptography.dart' as crypto;
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../device_storage.dart';
+import '../account_scope.dart';
 import '../typed_models.dart';
 import 'download_engine.dart';
 
@@ -51,6 +49,8 @@ class _Job {
   StreamSubscription<List<int>>? sub;
   IOSink? sink;
   bool cancelled = false;
+  http.Client? client;
+  Future<void>? task;
 
   /// Bumped by pause/cancel and by every new run. A superseded run
   /// (pause then immediate resume) sees a stale generation and stops
@@ -65,11 +65,16 @@ class _Job {
 
 class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   RealDownloadEngine({
-    Directory? rootOverride,
+    this._rootOverride,
+    this._accountNamespace,
+    Future<bool> Function()? wifiAvailable,
+    Stream<bool>? wifiChanges,
     http.Client? client,
     this.requestTimeout = const Duration(seconds: 30),
     this.stallTimeout = const Duration(seconds: 45),
-  }) : _rootOverride = rootOverride,
+  }) : _wifiAvailable = wifiAvailable ?? _deviceWifi,
+       _wifiChanges = wifiChanges ?? Connectivity().onConnectivityChanged.map(_isWifi),
+       _ownsClient = client == null,
        _client = client ?? http.Client();
 
   /// Bound on one request reaching its first byte (playlist, segment,
@@ -82,6 +87,48 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   static const int maxActive = 2;
   static const _mb = 1024 * 1024;
 
+  final Future<bool> Function() _wifiAvailable;
+  final Stream<bool> _wifiChanges;
+  final bool _ownsClient;
+  StreamSubscription<bool>? _networkSubscription;
+  bool _wifiAllowed = false;
+  final Set<int> _networkPaused = {};
+
+  static bool _isWifi(List<ConnectivityResult> results) =>
+      results.contains(ConnectivityResult.wifi) &&
+      !results.contains(ConnectivityResult.mobile);
+  static Future<bool> _deviceWifi() async =>
+      _isWifi(await Connectivity().checkConnectivity());
+
+  void _networkChanged(bool wifi) {
+    if (_disposed) return;
+    _wifiAllowed = wifi;
+    if (_settings.wifiOnly && !wifi) {
+      for (final item in _active.toList()) {
+        if (!item.paused) {
+          pause(item.id);
+          _networkPaused.add(item.id);
+        }
+      }
+    }
+    if (!_settings.wifiOnly || wifi) {
+      final pending = _networkPaused.toList();
+      _networkPaused.clear();
+      for (final id in pending) { resume(id); }
+    }
+    _fillSlots();
+    _changed();
+  }
+
+  Future<void> _checkNetwork() async {
+    try {
+      _networkChanged(await _wifiAvailable());
+    } catch (_) {
+      _networkChanged(false);
+    }
+  }
+
+  final String? _accountNamespace;
   final Directory? _rootOverride;
   final http.Client _client;
 
@@ -97,6 +144,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   Directory? _root;
   int _seq = 0;
   bool _started = false;
+  Future<void>? _loading;
   bool _disposed = false;
   double? _freeGB;
   double _otherMB = 0;
@@ -135,7 +183,8 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   Future<Directory> _dir() async {
     if (_root != null) return _root!;
     final base = _rootOverride ?? await getApplicationDocumentsDirectory();
-    final dir = Directory('${base.path}/downloads');
+    final suffix = _accountNamespace == null ? '' : '/${Uri.encodeComponent(_accountNamespace)}';
+    final dir = Directory('${base.path}/downloads$suffix');
     await dir.create(recursive: true);
     return _root = dir;
   }
@@ -146,15 +195,21 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   void start() {
     if (_started || _disposed) return;
     _started = true;
-    unawaited(_load());
+    _networkSubscription = _wifiChanges.listen(_networkChanged, onError: (_) => _networkChanged(false));
+    unawaited(_checkNetwork());
+    _loading = _load();
+    unawaited(_loading);
   }
 
   Future<void> _load() async {
     try {
       final dir = await _dir();
+      if (_disposed) return;
       final file = File('${dir.path}/registry.json');
       if (await file.exists()) {
-        final j = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        final contents = await file.readAsString();
+        if (_disposed) return;
+        final j = jsonDecode(contents) as Map<String, dynamic>;
         _seq = (j['seq'] as num?)?.toInt() ?? 0;
         final s = j['settings'] as Map<String, dynamic>? ?? const {};
         _settings = DownloadSettings(
@@ -253,7 +308,15 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     } catch (_) {}
   }
 
-  Future<void> _save() async {
+  Future<void> _registryWrites = Future<void>.value();
+
+  Future<void> _save() {
+    final pending = _registryWrites.then((_) => _writeRegistry());
+    _registryWrites = pending.catchError((Object _) {});
+    return pending;
+  }
+
+  Future<void> _writeRegistry() async {
     try {
       final dir = await _dir();
       Map<String, dynamic> encode(DownloadItem item, String state) {
@@ -296,7 +359,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
           for (final i in _completed) encode(i, 'completed'),
         ],
       };
-      await File('${dir.path}/registry.json').writeAsString(jsonEncode(j));
+      final temporary = File('${dir.path}/registry.json.tmp');
+      await temporary.writeAsString(jsonEncode(j), flush: true);
+      await temporary.rename('${dir.path}/registry.json');
     } catch (_) {}
   }
 
@@ -348,6 +413,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     Map<String, String> headers = const {},
     String? quality,
   }) async {
+    start();
+    await _loading;
+    if (_disposed) throw StateError('download account changed');
     if (url.trim().isEmpty) {
       throw const DownloadFailureException('لا يوجد رابط لتنزيل هذه الحلقة');
     }
@@ -384,6 +452,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     required num chapter,
     required List<ChapterPage> pages,
   }) async {
+    start();
+    await _loading;
+    if (_disposed) throw StateError('download account changed');
     final existing = _existing(DownloadKind.chapter, title, chapter);
     if (existing != null) return existing;
     final dir = await _dir();
@@ -423,6 +494,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       _active.where((i) => !i.paused && !i.failed).length;
 
   void _fillSlots() {
+    if (_disposed || (_settings.wifiOnly && !_wifiAllowed)) return;
     while (_running < maxActive && _queued.isNotEmpty) {
       final item = _queued.removeAt(0);
       item.paused = false;
@@ -436,9 +508,12 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
 
   @override
   void pause(int id) {
+    _networkPaused.remove(id);
     final job = _jobs[id];
     if (job == null || !_active.contains(job.item)) return;
     job.item.paused = true;
+    if (_ownsClient) job.client?.close();
+    job.client = null;
     job.generation++;
     job.item.speed = 0;
     if (job.interrupt != null && !job.interrupt!.isCompleted) {
@@ -446,8 +521,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     }
     unawaited(job.sub?.cancel());
     job.sub = null;
-    unawaited(job.sink?.close());
-    job.sink = null;
+    // The running transfer flushes and closes its sink before a queued resume.
     _fillSlots();
     _changed(save: true);
   }
@@ -571,6 +645,8 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   @override
   void setWifiOnly(bool value) {
     _settings = _settings.copyWith(wifiOnly: value);
+    _networkChanged(_wifiAllowed);
+    if (value) unawaited(_checkNetwork());
     _changed(save: true);
   }
 
@@ -600,11 +676,25 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
 
   // ------------------------------------------------------------------ run
 
-  Future<void> _run(_Job job) async {
+  Future<void> _run(_Job job) {
+    final previous = job.task ?? Future<void>.value();
+    final task = previous.catchError((Object _) {}).then((_) => _transfer(job));
+    job.task = task;
+    return task;
+  }
+
+  Future<void> _transfer(_Job job) async {
+    if (job.cancelled || job.item.paused || _disposed) return;
     final item = job.item;
     final generation = ++job.generation;
     bool stale() => generation != job.generation;
+    final transfer = _ownsClient ? http.Client() : _client;
+    job.client = transfer;
     try {
+      if (_settings.wifiOnly && !await _wifiAvailable()) {
+        throw const DownloadFailureException('التنزيل ينتظر اتصال Wi-Fi');
+      }
+      if (stale() || job.cancelled || item.paused || _disposed) return;
       if (item.kind == DownloadKind.episode) {
         await _downloadFile(job, generation);
       } else {
@@ -617,8 +707,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       item.downloadedMB = item.sizeMB;
       _completed.insert(0, item);
       _fillSlots();
-      _changed(save: true);
-      _events.add(DownloadCompleted(item));
+      _changed();
+      await _save();
+      if (!_disposed) _events.add(DownloadCompleted(item));
     } catch (e) {
       if (stale() || job.cancelled || item.paused || _disposed) return;
       item.failed = true;
@@ -628,6 +719,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       _fillSlots();
       _changed(save: true);
       _events.add(DownloadFailed(item, item.error!));
+    } finally {
+      if (_ownsClient) transfer.close();
+      if (identical(job.client, transfer)) job.client = null;
     }
   }
 
@@ -695,7 +789,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     final request = http.Request('GET', Uri.parse(url))
       ..headers.addAll(_headersFor(url, job.headers));
     if (existing > 0) request.headers['Range'] = 'bytes=$existing-';
-    final response = await _client.send(request).timeout(requestTimeout);
+    final response = await (job.client ?? _client).send(request).timeout(requestTimeout);
     if (_isPlaylist(response)) {
       // An HLS playlist behind a URL that does not end in .m3u8:
       // read it and download its segments instead of saving the
@@ -945,7 +1039,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   }
 
   Future<String> _fetchText(_Job job, String url) async {
-    final response = await _client
+    final response = await (job.client ?? _client)
         .get(Uri.parse(url), headers: _headersFor(url, job.headers))
         .timeout(requestTimeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -972,7 +1066,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     }
     // A segment can be several MB on a slow line: bound it by three
     // request timeouts, but bound it — never an endless wait.
-    final response = await _client
+    final response = await (job.client ?? _client)
         .get(Uri.parse(url), headers: headers)
         .timeout(requestTimeout * 3);
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -1035,7 +1129,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         item.pagesDone = i + 1;
         continue;
       }
-      final response = await _client
+      final response = await (job.client ?? _client)
           .get(Uri.parse(page.url), headers: page.headers)
           .timeout(requestTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -1059,14 +1153,33 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     item.sizeMB = item.downloadedMB;
   }
 
+  Future<void> eraseLocalData() async {
+    final dir = await _dir();
+    if (!_disposed) dispose();
+    await _registryWrites;
+    await Future.wait([
+      for (final job in _jobs.values)
+        if (job.task != null) job.task!,
+    ]);
+    if (await dir.exists()) await dir.delete(recursive: true);
+  }
+
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
+    unawaited(_networkSubscription?.cancel());
     for (final job in _jobs.values) {
       job.cancelled = true;
+      if (_ownsClient) job.client?.close();
+      job.generation++;
+      if (job.interrupt != null && !job.interrupt!.isCompleted) {
+        job.interrupt!.complete();
+      }
       unawaited(job.sub?.cancel());
       unawaited(job.sink?.close());
     }
+    if (_ownsClient) _client.close();
     _events.close();
     super.dispose();
   }
@@ -1074,7 +1187,18 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
 
 /// The shared engine. Started at app launch (main); screens listen to it
 /// and never dispose it.
-final RealDownloadEngine downloadEngine = RealDownloadEngine();
+RealDownloadEngine? _accountEngine;
+String? _engineScope;
+
+RealDownloadEngine get downloadEngine {
+  final scope = AccountScope.prefix;
+  if (_accountEngine == null || scope != _engineScope) {
+    _accountEngine?.dispose();
+    _engineScope = scope;
+    _accountEngine = RealDownloadEngine(accountNamespace: scope);
+  }
+  return _accountEngine!;
+}
 
 /// True when [url]'s path is an HLS playlist. Query strings (signed
 /// URLs) do not count.

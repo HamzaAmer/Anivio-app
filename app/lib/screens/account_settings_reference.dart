@@ -78,7 +78,7 @@ Color get _line => AnivioColour.line;
 Color get _panel => AnivioColour.panel;
 Color get _panel2 => AnivioColour.panel2;
 Color get _ok => AnivioColour.ok;
-Color get _navFaint => anivioTone(0xFF8F8B96);
+
 
 /// The reference's icon markup, exactly as its own ICONS table writes it.
 abstract final class _Ic {
@@ -144,22 +144,8 @@ abstract final class _Ic {
       '<line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>';
   static const circle = '<circle cx="12" cy="12" r="10"/>';
   // The approved bar's own five glyphs.
-  static const house =
-      '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
-      '<path d="M9 22V12h6v10"/>';
-  static const calendar =
-      '<rect x="3" y="4" width="18" height="18" rx="2"/>'
-      '<path d="M16 2v4M8 2v4M3 10h18"/>';
-  static const users =
-      '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>'
-      '<circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/>'
-      '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>';
-  static const bookmark =
-      '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>';
-  static const ellipsis =
-      '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>';
+
+
 }
 
 /// One of the three apps the sync sheet offers.

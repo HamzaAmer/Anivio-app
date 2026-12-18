@@ -16,7 +16,7 @@ class _FakeSink implements BugReportSink {
   bool fail;
   final List<Map<String, dynamic>> rows = [];
   @override
-  String get me => 'user-1';
+  String me = 'user-1';
   @override
   Future<void> insert(Map<String, dynamic> row) async {
     if (fail) throw Exception('relation "bug_reports" does not exist');
@@ -84,6 +84,20 @@ void main() {
       expect(await service.flushQueue(), 1);
       expect(await service.queuedCount(), 0);
       expect(sink.rows, hasLength(1));
+    });
+
+    test('another account cannot submit the first account queued report', () async {
+      final sink = _FakeSink(fail: true);
+      final service = BugReportService(sink);
+      await service.submit(_draft());
+      sink.me = 'user-2';
+      sink.fail = false;
+      expect(await service.queuedCount(), 0);
+      expect(await service.flushQueue(), 0);
+      expect(sink.rows, isEmpty);
+      sink.me = 'user-1';
+      expect(await service.flushQueue(), 1);
+      expect(sink.rows.single['user_id'], 'user-1');
     });
 
     test('signed out queues and asks for sign-in, never sends', () async {

@@ -86,8 +86,9 @@ class _GlassTabBarState extends State<GlassTabBar>
     if (old.index != widget.index &&
         !_dragging &&
         (_pos.value - widget.index).abs() > 0.02 &&
-        !_pos.isAnimating)
+        !_pos.isAnimating) {
       _settle(widget.index);
+    }
   }
 
   // Long trips use a firmer spring: with the soft one the orb overshot the bar's

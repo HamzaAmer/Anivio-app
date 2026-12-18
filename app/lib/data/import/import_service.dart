@@ -1,3 +1,4 @@
+import '../account_scope.dart';
 import '../app_state.dart' as app_state;
 import '../history_store.dart';
 import '../models.dart';
@@ -51,6 +52,7 @@ Future<void> _defaultApply(
   String? statusToSet, {
   Set<int> watchedEpisodes = const {},
 }) async {
+  final revision = AccountScope.revision;
   if (maxEpisode > 0) {
     // Imported history is not dated viewing in Anivio: no dated event
     // (it spiked the profile's month graph on import day), and the
@@ -66,10 +68,12 @@ Future<void> _defaultApply(
       position: '$maxEpisode',
       dated: false,
     );
+    if (revision != AccountScope.revision) return;
     if (media.id != null && watchedEpisodes.isNotEmpty) {
       await historyStore.markWatchedBulk(media.id!, watchedEpisodes);
     }
   }
+  if (revision != AccountScope.revision) return;
   if (statusToSet != null && media.id != null) {
     await myList.set(
       ListEntry(
@@ -184,6 +188,7 @@ class ImportService implements SyncImporter {
     required String login,
     required String password,
   }) async {
+    final store = _store.scoped();
     if (login.trim().isEmpty || password.isEmpty) {
       throw ImportException(
         'أدخل بيانات الدخول أولاً.',
@@ -193,10 +198,10 @@ class ImportService implements SyncImporter {
     switch (p) {
       case ImportProvider.animeCloud:
         final session = await _cloud.login(login, password);
-        await _store.write(p, 'email', login);
-        await _store.write(p, 'userid', session.userId);
-        await _store.write(p, 'uniqid', session.uniqId);
-        await _store.write(p, 'label', session.username ?? login);
+        await store.write(p, 'email', login);
+        await store.write(p, 'userid', session.userId);
+        await store.write(p, 'uniqid', session.uniqId);
+        await store.write(p, 'label', session.username ?? login);
       case ImportProvider.animeSlayer:
         if (!_slayer.isConfigured) {
           throw ImportException(
@@ -204,21 +209,23 @@ class ImportService implements SyncImporter {
             code: 'not-configured',
           );
         }
-        final storedDeviceId = await _store.read(p, 'device_id');
+        final storedDeviceId = await store.read(p, 'device_id');
         // Older builds stored a bare hex id; the official app sends
         // a UUID (advertising id). Replace anything else once.
         final deviceId = AnimeSlayerClient.isDeviceId(storedDeviceId)
             ? storedDeviceId!
             : AnimeSlayerClient.newDeviceId();
-        await _store.write(p, 'device_id', deviceId);
+        await store.write(p, 'device_id', deviceId);
         final session = await _slayer.login(login, password, deviceId);
-        await _store.write(p, 'username', login);
-        await _store.write(p, 'userid', session.userId);
-        if (session.accessToken != null)
-          await _store.write(p, 'access_token', session.accessToken!);
-        if (session.refreshToken != null)
-          await _store.write(p, 'refresh_token', session.refreshToken!);
-        await _store.write(p, 'label', login);
+        await store.write(p, 'username', login);
+        await store.write(p, 'userid', session.userId);
+        if (session.accessToken != null) {
+          await store.write(p, 'access_token', session.accessToken!);
+        }
+        if (session.refreshToken != null) {
+          await store.write(p, 'refresh_token', session.refreshToken!);
+        }
+        await store.write(p, 'label', login);
       case ImportProvider.animeWitcher:
         if (!_witcher.isConfigured) {
           throw ImportException(
@@ -227,14 +234,15 @@ class ImportService implements SyncImporter {
           );
         }
         final session = await _witcher.signIn(login, password);
-        await _store.write(p, 'email', login);
-        await _store.write(p, 'uid', session.uid);
-        await _store.write(p, 'id_token', session.idToken);
-        if (session.refreshToken != null)
-          await _store.write(p, 'refresh_token', session.refreshToken!);
-        await _store.write(p, 'label', login);
+        await store.write(p, 'email', login);
+        await store.write(p, 'uid', session.uid);
+        await store.write(p, 'id_token', session.idToken);
+        if (session.refreshToken != null) {
+          await store.write(p, 'refresh_token', session.refreshToken!);
+        }
+        await store.write(p, 'label', login);
     }
-    return _store.connection(p);
+    return store.connection(p);
   }
 
   /// Disconnects a provider: deletes every stored credential/token for it.
@@ -243,11 +251,12 @@ class ImportService implements SyncImporter {
 
   @override
   Future<ImportedHistory> fetchHistory(ImportProvider p) async {
+    final store = _store.scoped();
     switch (p) {
       case ImportProvider.animeCloud:
-        final userId = await _store.read(p, 'userid');
-        final uniqId = await _store.read(p, 'uniqid');
-        final email = await _store.read(p, 'email');
+        final userId = await store.read(p, 'userid');
+        final uniqId = await store.read(p, 'uniqid');
+        final email = await store.read(p, 'email');
         if (userId == null || uniqId == null) {
           throw ImportException('سجّل الدخول إلى انمي كلاود أولاً.');
         }
@@ -258,24 +267,24 @@ class ImportService implements SyncImporter {
           ),
         );
       case ImportProvider.animeSlayer:
-        final userId = await _store.read(p, 'userid');
+        final userId = await store.read(p, 'userid');
         if (userId == null) {
           throw ImportException('سجّل الدخول إلى انمي سلاير أولاً.');
         }
         return _slayer.fetchHistory(
           SlayerSession(
             userId: userId,
-            accessToken: await _store.read(p, 'access_token'),
-            refreshToken: await _store.read(p, 'refresh_token'),
+            accessToken: await store.read(p, 'access_token'),
+            refreshToken: await store.read(p, 'refresh_token'),
           ),
         );
       case ImportProvider.animeWitcher:
-        final uid = await _store.read(p, 'uid');
-        final idToken = await _store.read(p, 'id_token');
+        final uid = await store.read(p, 'uid');
+        final idToken = await store.read(p, 'id_token');
         if (uid == null || idToken == null) {
           throw ImportException('سجّل الدخول إلى انمي ويتشر أولاً.');
         }
-        final refreshToken = await _store.read(p, 'refresh_token');
+        final refreshToken = await store.read(p, 'refresh_token');
         final session = WitcherSession(
           uid: uid,
           idToken: idToken,
@@ -286,13 +295,14 @@ class ImportService implements SyncImporter {
         } on ImportException catch (e) {
           // An ID token lives ~1 hour. Refresh it once and retry instead
           // of forcing a full disconnect/reconnect on every later fetch.
-          if (e.code != 'auth' || refreshToken == null || refreshToken.isEmpty)
+          if (e.code != 'auth' || refreshToken == null || refreshToken.isEmpty) {
             rethrow;
+          }
           final refreshed = await _witcher.refreshSession(session);
           if (refreshed == null) rethrow;
-          await _store.write(p, 'id_token', refreshed.idToken);
+          await store.write(p, 'id_token', refreshed.idToken);
           if (refreshed.refreshToken != null) {
-            await _store.write(p, 'refresh_token', refreshed.refreshToken!);
+            await store.write(p, 'refresh_token', refreshed.refreshToken!);
           }
           return _witcher.fetchHistory(refreshed);
         }
@@ -343,6 +353,7 @@ class ImportService implements SyncImporter {
   Future<ImportApplyResult> applyConfirmed(
     List<MatchedImportItem> items,
   ) async {
+    final revision = AccountScope.revision;
     var appliedTitles = 0;
     var appliedEpisodes = 0;
     var skipped = 0;
@@ -350,6 +361,7 @@ class ImportService implements SyncImporter {
     final favorites = <String>[];
     final errors = <String>[];
     for (final item in items) {
+      if (revision != AccountScope.revision) throw StateError('account changed during import');
       final media = item.media;
       if (!item.confirmed || media == null || item.conflict) {
         skipped++;
@@ -365,6 +377,7 @@ class ImportService implements SyncImporter {
           statusToSet,
           watchedEpisodes: imported.watchedEpisodes,
         );
+        if (revision != AccountScope.revision) throw StateError('account changed during import');
         appliedTitles++;
         appliedEpisodes += imported.watchedEpisodes.length;
         if (imported.favorite) favorites.add(imported.displayTitle);
@@ -394,8 +407,9 @@ class ImportService implements SyncImporter {
     final source = imported.listStatus;
     if (current == null) {
       if (source != null) return source;
-      if (imported.favorite && imported.watchedEpisodes.isEmpty)
+      if (imported.favorite && imported.watchedEpisodes.isEmpty) {
         return 'planned';
+      }
       return null; // recordProgress sets 'watching' when episodes apply.
     }
     if (source == 'completed' &&

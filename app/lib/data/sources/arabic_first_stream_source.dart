@@ -44,8 +44,8 @@ class ArabicFirstStreamSource implements StreamSource {
     this.altTitles = const [],
     this.presetHits = const [],
     this.presetEpisodes = const [],
-    required BackendClient backend,
-  }) : _backend = backend;
+    required this._backend,
+  });
 
   /// Display title (AniList English title when one exists).
   final String title;

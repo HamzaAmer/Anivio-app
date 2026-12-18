@@ -310,16 +310,15 @@ class RoomsRepository implements RoomsSource {
 
   @override
   Future<Room> joinByCode(String code) => _guard(() async {
-    final rows = await _selectRooms(
-      'code=eq.${code.trim().toUpperCase()}&limit=1',
-    );
-    final room = rows.isEmpty ? null : _parse(rows.first);
-    if (room == null) {
-      throw ApiException(
-        'ما لقينا غرفة بهذا الرمز — تأكد منه وحاول مرة ثانية.',
-      );
+    final normalized = code.trim().toUpperCase();
+    if (!RegExp(r'^[A-Z0-9]{4,12}$').hasMatch(normalized)) {
+      throw ApiException('رمز الغرفة غير صحيح');
     }
-    await join(room);
+    final result = await _sb.rpc('join_room_by_code', {'room_code': normalized});
+    final room = result is List && result.isNotEmpty ? _parse(result.first) : null;
+    if (room == null) {
+      throw ApiException('ما لقينا غرفة بهذا الرمز — تأكد منه وحاول مرة ثانية.');
+    }
     return room.copyWith(joined: true);
   });
 
@@ -358,10 +357,10 @@ class RoomsRepository implements RoomsSource {
           'room_messages',
           query:
               'select=*&room_id=eq.$roomId&episode=eq.$episode'
-              '&order=created_at.asc&limit=200',
+              '&order=created_at.desc&limit=200',
         );
         return [
-          for (final r in rows)
+          for (final r in rows.reversed)
             if (r is Map && r['id'] is String && r['body'] is String)
               RoomMessage(
                 r['id'] as String,

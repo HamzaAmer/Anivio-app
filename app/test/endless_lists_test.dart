@@ -1,7 +1,6 @@
 // Endless-list guarantees: dedupe within/across pages, library
 // poster backfill persisted, synopsis source/streaming notes stripped.
 import 'package:anivio/data/app_state.dart';
-import 'package:anivio/data/models.dart';
 import 'package:anivio/data/my_list.dart';
 import 'package:anivio/data/sources/anilist_source.dart';
 import 'package:flutter_test/flutter_test.dart';

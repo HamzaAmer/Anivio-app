@@ -18,6 +18,7 @@
 /// "X 2nd Season". The base must still match exactly — "Black Clover"
 /// does not match "Mugyutto! Black Clover", and a specials/movie suffix
 /// stays part of the base, so it never matches the series.
+library;
 
 /// Lowercase, punctuation/space stripped (Arabic kept).
 String normTitle(String s) =>

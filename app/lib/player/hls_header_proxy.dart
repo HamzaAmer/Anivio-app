@@ -43,6 +43,7 @@ class HlsHeaderProxy {
     // segment delivery. Upstream is asked for identity encoding.
     ..autoUncompress = false;
   bool _closed = false;
+  Uri? _credentialOrigin;
 
   /// Rewritten VOD playlists by upstream URL (+ variant). A playlist
   /// with `#EXT-X-ENDLIST` never changes, so mpv playlist reloads
@@ -116,6 +117,7 @@ class HlsHeaderProxy {
 
   /// Loopback URL mpv should open for [upstreamUrl].
   String register(String upstreamUrl, {bool? isPlaylist}) {
+    _credentialOrigin ??= Uri.parse(upstreamUrl);
     final encoded = base64UrlEncode(utf8.encode(upstreamUrl));
     return 'http://127.0.0.1:${_server.port}/hls/'
         '${loopbackName(upstreamUrl, isPlaylist: isPlaylist)}'
@@ -125,6 +127,7 @@ class HlsHeaderProxy {
   /// Loopback URL for one video variant plus its separate audio
   /// rendition, rebuilt from [masterUrl] as a one-variant master.
   String registerVariant(String masterUrl, String variantUrl) {
+    _credentialOrigin ??= Uri.parse(masterUrl);
     final master = base64UrlEncode(utf8.encode(masterUrl));
     final variant = base64UrlEncode(utf8.encode(variantUrl));
     return 'http://127.0.0.1:${_server.port}/hls/master.m3u8'
@@ -229,23 +232,17 @@ class HlsHeaderProxy {
   }
 
   Future<List<int>?> _fetchPlaylistBytes(Uri upstream, Uri? variant) async {
-    final outgoing = await _client.openUrl('GET', upstream);
-    outgoing.followRedirects = true;
-    outgoing.maxRedirects = 8;
-    _headers.forEach(outgoing.headers.set);
-    outgoing.headers.set(HttpHeaders.acceptHeader, '*/*');
-    outgoing.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
-    outgoing.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    final response = await outgoing.close();
+    final fetched = await _fetchUpstream('GET', upstream);
+    final response = fetched.response;
     if (response.statusCode >= 400) {
       await response.drain<void>();
       return null;
     }
-    final body = await utf8.decodeStream(response);
+    final body = await _readPlaylist(response);
     if (!body.trimLeft().startsWith('#EXTM3U')) return null;
     return _processPlaylist(
       body,
-      _finalUri(upstream, response),
+      fetched.uri,
       upstream,
       variant,
     );
@@ -276,26 +273,11 @@ class HlsHeaderProxy {
         return;
       }
     }
-    final outgoing = await _client.openUrl(method, upstream);
-    outgoing.followRedirects = true;
-    outgoing.maxRedirects = 8;
-    _headers.forEach(outgoing.headers.set);
-    // Browser-shaped request: some CDNs reject Dart's default
-    // header set even with the right Referer/User-Agent.
-    outgoing.headers.set(HttpHeaders.acceptHeader, '*/*');
-    outgoing.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
-    outgoing.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    final range = request.headers.value(HttpHeaders.rangeHeader);
-    if (range != null && range.isNotEmpty) {
-      outgoing.headers.set(HttpHeaders.rangeHeader, range);
-    }
-    final ifRange = request.headers.value(HttpHeaders.ifRangeHeader);
-    if (ifRange != null && ifRange.isNotEmpty) {
-      outgoing.headers.set(HttpHeaders.ifRangeHeader, ifRange);
-    }
-
-    final response = await outgoing.close();
-    final finalUri = _finalUri(upstream, response);
+    final fetched = await _fetchUpstream(method, upstream,
+        range: request.headers.value(HttpHeaders.rangeHeader),
+        ifRange: request.headers.value(HttpHeaders.ifRangeHeader));
+    final response = fetched.response;
+    final finalUri = fetched.uri;
     final contentType = response.headers.contentType?.mimeType ?? '';
     final looksLikePlaylist =
         contentType.contains('mpegurl') ||
@@ -315,7 +297,7 @@ class HlsHeaderProxy {
     }
 
     if (looksLikePlaylist) {
-      final body = await utf8.decodeStream(response);
+      final body = await _readPlaylist(response);
       if (!body.trimLeft().startsWith('#EXTM3U')) {
         // A header-gated host answering HTML instead of a playlist:
         // surface it as a gateway failure, never as playable media.
@@ -333,12 +315,50 @@ class HlsHeaderProxy {
     await response.pipe(request.response);
   }
 
-  Uri _finalUri(Uri requested, HttpClientResponse response) {
-    var current = requested;
-    for (final redirect in response.redirects) {
-      current = current.resolveUri(redirect.location);
+  Future<({HttpClientResponse response, Uri uri})> _fetchUpstream(
+    String method, Uri uri, {String? range, String? ifRange}
+  ) async {
+    var current = uri;
+    for (var redirects = 0; redirects <= 8; redirects++) {
+      final outgoing = await _client.openUrl(method, current);
+      outgoing.followRedirects = false;
+      final sameOrigin = _credentialOrigin?.origin == current.origin;
+      _headers.forEach((name, value) {
+        final sensitive = {'cookie', 'authorization', 'proxy-authorization'}
+            .contains(name.toLowerCase());
+        if (!sensitive || (sameOrigin && current.scheme == 'https')) {
+          outgoing.headers.set(name, value);
+        }
+      });
+      outgoing.headers.set(HttpHeaders.acceptHeader, '*/*');
+      outgoing.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
+      outgoing.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      if (range != null) outgoing.headers.set(HttpHeaders.rangeHeader, range);
+      if (ifRange != null) outgoing.headers.set(HttpHeaders.ifRangeHeader, ifRange);
+      final response = await outgoing.close().timeout(const Duration(seconds: 30));
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      if (!response.isRedirect || location == null) {
+        return (response: response, uri: current);
+      }
+      final next = current.resolve(location);
+      await response.drain<void>().timeout(const Duration(seconds: 10));
+      if (next.scheme != 'http' && next.scheme != 'https') {
+        throw const FormatException('unsupported HLS redirect');
+      }
+      current = next;
     }
-    return current;
+    throw const FormatException('too many HLS redirects');
+  }
+
+  Future<String> _readPlaylist(HttpClientResponse response) async {
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+      if (bytes.length + chunk.length > 2 * 1024 * 1024) {
+        throw const FormatException('HLS playlist exceeds size limit');
+      }
+      bytes.addAll(chunk);
+    }
+    return utf8.decode(bytes);
   }
 
   void _copyResponseHeaders(

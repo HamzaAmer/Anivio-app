@@ -220,7 +220,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
     expect(find.text('يلا نبدوا'), findsOneWidget);
     expect(find.text('تعليق حلقة ثانية'), findsNothing);
-    expect(find.text('تعليقات الحلقة 3'), findsOneWidget);
+    expect(find.text('شات الغرفة · الحلقة 3'), findsOneWidget);
     await t.enterText(find.byType(TextField).last, 'جاهز');
     await t.pump();
     // Send icon is the last send affordance in the room sheet.

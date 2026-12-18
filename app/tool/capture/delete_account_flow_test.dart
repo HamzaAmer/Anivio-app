@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:anivio/screens/delete_account_reference.dart';
-import 'package:anivio/theme/thmanyah_fonts.dart';
 
 Future<void> _fonts() async {
   const families = {

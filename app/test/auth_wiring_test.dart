@@ -68,7 +68,7 @@ void main() {
           MockClient((req) async {
             seen = req;
             return http.Response(
-              jsonEncode({'id': 'u1', 'email': 'a@b.c', 'identities': []}),
+              jsonEncode({'id': 'u1', 'email': 'a@b.c', 'identities': [{'provider': 'email'}]}),
               200,
             );
           }),
@@ -261,10 +261,10 @@ void main() {
       expect(paths.where((p) => p.contains('rpc')), hasLength(1));
     });
 
-    test('an email-confirmation fragment link signs in; recovery does not', () {
-      final sb = _client(MockClient((_) async => http.Response('{}', 200)));
+    test('an email-confirmation fragment link signs in; recovery does not', () async {
+      final sb = _client(MockClient((_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200)));
       expect(
-        sb.completeFragmentSession(
+        await sb.completeFragmentSession(
           Uri.parse(
             'anivio://login-callback#access_token=A&refresh_token=R&type=signup',
           ),
@@ -272,9 +272,9 @@ void main() {
         isTrue,
       );
       expect(sb.signedIn, isTrue);
-      final sb2 = _client(MockClient((_) async => http.Response('{}', 200)));
+      final sb2 = _client(MockClient((_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200)));
       expect(
-        sb2.completeFragmentSession(
+        await sb2.completeFragmentSession(
           Uri.parse('anivio://login-callback#access_token=A&type=recovery'),
         ),
         isFalse,

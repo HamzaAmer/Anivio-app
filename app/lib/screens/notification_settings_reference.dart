@@ -20,6 +20,7 @@
 // The bottom bar is the brief's locked one, not this preview's capsule, and it
 // is drawn here as this page's own markup draws its shape: 64x58 lens centred
 // in its slot, 23px glyphs, 10.5/700 labels.
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -27,6 +28,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart'
     show Material, TimeOfDay, showTimePicker;
 
+import '../data/account_scope.dart';
+import '../data/notification_preferences.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
@@ -42,7 +45,7 @@ Color get _accent2 => AnivioColour.accent2;
 Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _grab => anivioTone(0xFF33333C);
 Color get _scrim => anivioTone(0x9E000000); // rgba(0,0,0,.62)
-Color get _navFaint => anivioTone(0xFF8F8B96);
+
 const Color _white = Color(0xFFFFFFFF);
 Color get _ink => AnivioColour.ink;
 
@@ -73,28 +76,13 @@ abstract final class _Ic {
   static const megaphone =
       '<path d="m3 11 18-5v12L3 14v-3z"/>'
       '<path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>';
-  static const moon = '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>';
+
   static const clock =
       '<circle cx="12" cy="12" r="10"/>'
       '<polyline points="12 6 12 12 16 14"/>';
   // The bar's five glyphs, from this page's own markup.
-  static const house =
-      '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/>'
-      '<path d="M3 10a2 2 0 0 1 .709-1.696l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 '
-      '21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>';
-  static const calendarDays =
-      '<path d="M8 2v4"/><path d="M16 2v4"/>'
-      '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>'
-      '<path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/>'
-      '<path d="M8 18h.01"/><path d="M12 18h.01"/>';
-  static const libraryBig =
-      '<rect width="18" height="18" x="3" y="3" rx="2"/>'
-      '<path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h4"/>'
-      '<path d="M3 16.5h4"/>';
-  static const ellipsis =
-      '<circle cx="12" cy="12" r="1" fill="currentColor"/>'
-      '<circle cx="19" cy="12" r="1" fill="currentColor"/>'
-      '<circle cx="5" cy="12" r="1" fill="currentColor"/>';
+
+
 }
 
 /// One per-type switch, exactly as the reference's state table lists it.
@@ -120,7 +108,6 @@ class ReferenceNotificationSettingsScreen extends StatefulWidget {
 class _ReferenceNotificationSettingsScreenState
     extends State<ReferenceNotificationSettingsScreen> {
   bool _master = true;
-  bool _dnd = false;
   String _start = '23:00';
   String _end = '07:00';
   // ignore: prefer_final_fields — the sheet writes them once it is saved.
@@ -129,7 +116,7 @@ class _ReferenceNotificationSettingsScreenState
   final List<_Type> _types = [
     _Type(_Ic.tv, 'حلقات جديدة لأعمال أتابعها', true),
     _Type(_Ic.messagesSquare, 'ردود وإعجاب في المجتمع', true),
-    _Type(_Ic.users, 'دعوات المشاهدة مع الأصدقاء', true),
+    _Type(_Ic.users, 'إشعارات النظام', true),
     _Type(_Ic.download, 'اكتمال التنزيل', true),
     _Type(_Ic.refreshCw, 'اكتمال المزامنة', true),
     _Type(_Ic.megaphone, 'أخبار وتحديثات التطبيق', false),
@@ -145,25 +132,46 @@ class _ReferenceNotificationSettingsScreenState
     return '$h12:${parts[1]} $suffix';
   }
 
-  /// The reference's fmtTime: 12-hour clock with an Arabic meridiem.
-  String _fmt(String v) {
-    final parts = v.split(':');
-    final h = int.parse(parts[0]);
-    final suffix = h < 12 ? 'ص' : 'م';
-    var h12 = h % 12;
-    if (h12 == 0) h12 = 12;
-    return '$h12:${parts[1]} $suffix';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadPreferences());
+  }
+
+  Future<void> _loadPreferences() async {
+    final revision = AccountScope.revision;
+    final value = await NotificationPreferences.load();
+    if (!mounted || revision != AccountScope.revision) return;
+    setState(() {
+      _master = value.enabled;
+      final flags = [value.episodes, value.community, value.system];
+      for (var i = 0; i < flags.length; i++) {
+        _types[i] = _Type(_types[i].icon, _types[i].label, flags[i]);
+      }
+    });
+  }
+
+  void _savePreferences() {
+    unawaited(NotificationPreferences(
+      enabled: _master,
+      episodes: _types[0].on,
+      community: _types[1].on,
+      system: _types[2].on,
+    ).save());
+  }
+
+  void _toggleMaster() {
+    setState(() => _master = !_master);
+    _savePreferences();
   }
 
   void _flip(int i) {
     final t = _types[i];
     setState(() => _types[i] = _Type(t.icon, t.label, !t.on));
+    _savePreferences();
   }
 
-  void _openSheet(String which) {
-    if (!_dnd) return;
-    setState(() => _editing = which);
-  }
 
   void _closeSheet() => setState(() => _editing = null);
 
@@ -224,7 +232,7 @@ class _ReferenceNotificationSettingsScreenState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _appHead(
-          title: 'إعدادات الإشعارات',
+          title: 'إشعارات داخل التطبيق',
           onBack: widget.onBack ?? () {},
         ),
         _menu([
@@ -233,55 +241,25 @@ class _ReferenceNotificationSettingsScreenState
             label: 'الإشعارات',
             trailing: _toggle(
               _master,
-              () => setState(() => _master = !_master),
+              _toggleMaster,
             ),
-            onTap: () => setState(() => _master = !_master),
+            onTap: _toggleMaster,
             last: true,
           ),
         ]),
         _dimmed(
           _menu([
-            for (var i = 0; i < _types.length; i++)
+            for (var i = 0; i < 3; i++)
               _row(
                 icon: _types[i].icon,
                 label: _types[i].label,
                 trailing: _toggle(_types[i].on, () => _flip(i)),
                 onTap: () => _flip(i),
-                last: i == _types.length - 1,
+                last: i == 2,
               ),
           ]),
         ),
-        _dimmed(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _secHead('عدم الإزعاج'),
-              _menu(top: 0, [
-                _row(
-                  icon: _Ic.moon,
-                  label: 'تفعيل عدم الإزعاج',
-                  trailing: _toggle(_dnd, () => setState(() => _dnd = !_dnd)),
-                  onTap: () => setState(() => _dnd = !_dnd),
-                ),
-                _row(
-                  icon: _Ic.clock,
-                  label: 'يبدأ',
-                  trailing: _timeVal(_fmt(_start)),
-                  off: !_dnd,
-                  onTap: () => _openSheet('start'),
-                ),
-                _row(
-                  icon: _Ic.clock,
-                  label: 'ينتهي',
-                  trailing: _timeVal(_fmt(_end)),
-                  off: !_dnd,
-                  onTap: () => _openSheet('end'),
-                  last: true,
-                ),
-              ]),
-            ],
-          ),
-        ),
+
       ],
     );
   }
@@ -357,25 +335,6 @@ class _ReferenceNotificationSettingsScreenState
     );
   }
 
-  /// .sec-head: a section title above its panel.
-  Widget _secHead(String title) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(0, 16, 0, 10),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          title,
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: 19,
-            fontWeight: FontWeight.w900,
-            height: 23 / 19,
-            color: _ink,
-          ),
-        ),
-      ),
-    );
-  }
 
   /// .menu .row: a 21px icon, its bold line and whatever trails it.
   Widget _row({
@@ -421,41 +380,6 @@ class _ReferenceNotificationSettingsScreenState
     return off ? Opacity(opacity: 0.42, child: tappable) : tappable;
   }
 
-  /// .time-val: the quiet pill that carries the row's time.
-  Widget _timeVal(String text) {
-    final parts = text.split(' ');
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(
-        color: AnivioColour.panel2,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: _line2),
-      ),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: parts.first,
-              style: const TextStyle(
-                fontFamily: AnivioType.latinFace,
-                fontWeight: FontWeight.w700,
-                height: 1.2,
-              ),
-            ),
-            TextSpan(text: ' ${parts.last}'),
-          ],
-        ),
-        textDirection: TextDirection.rtl,
-        style: TextStyle(
-          fontFamily: AnivioType.arabicFace,
-          fontSize: 13.5,
-          fontWeight: FontWeight.w800,
-          height: 1.2,
-          color: _ink,
-        ),
-      ),
-    );
-  }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
   Widget _toggle(bool on, VoidCallback onTap) {

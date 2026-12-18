@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
 
 import 'anivio_palette.dart' show anivioLightMode;

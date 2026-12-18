@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
-import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
@@ -34,18 +35,20 @@ Future<void> main() async {
   await FirstRun.load();
   await NavColourSetting.load();
   await LiquidGlassSetting.load();
+  await AccountScope.finishErasures();
   await AccountScope.purgeLegacy();
   await MiaLegacyCleanup.run();
   // Downloads: load the registry and resume what was interrupted.
-  downloadEngine.start();
   loadCatalog();
   // Registration is mandatory: restore the session before first frame
   // so the shell gate knows signed-in vs login with no flash.
   try { await supabase.restore().timeout(const Duration(seconds: 8)); } catch (_) {}
   AccountScope.userId = supabase.session?.userId;
+  downloadEngine.start();
   await myList.load();
   await historyStore.load();
   await loadLastEpisodes();
+  initializeLibrarySync();
   runApp(AnivioApp());
   // Pre-warm the Render Free backend while the user browses, so it is
   // already waking (or warm) before any episode or chapter is opened.
@@ -84,11 +87,17 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
   /// link + route push) and an OAuth code is single-use, so a repeat must
   /// not re-exchange it and overwrite a good session with an error.
   String? _handledAuthLink;
+  StreamSubscription<List<ConnectivityResult>>? _connectivity;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _connectivity = Connectivity().onConnectivityChanged.listen((results) {
+      if (results.any((r) => r != ConnectivityResult.none)) {
+        unawaited(refreshUser());
+      }
+    }, onError: (Object _) {});
     if (widget.forceTheme) {
       themeModeN.value = widget.initialDark ? ThemeMode.dark : ThemeMode.light;
     }
@@ -125,6 +134,11 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(refreshUser());
+  }
+
   void _onTheme() => setState(() {});
 
   void _onProfile() {
@@ -135,6 +149,7 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_connectivity?.cancel());
     themeModeN.removeListener(_onTheme);
     dataTick.removeListener(refreshUser);
     activeProfileId.removeListener(_onProfile);
@@ -155,11 +170,11 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     if (_handledAuthLink == key) return;
     _handledAuthLink = key;
     try {
-      if (supabase.completeRecovery(uri)) {
+      if (await supabase.completeRecovery(uri)) {
         openPage.value = 'newpass';
         return;
       }
-      if (supabase.completeFragmentSession(uri)) {
+      if (await supabase.completeFragmentSession(uri)) {
         // An email-confirmation (or email-change) link signed the user in.
         await supabase.refreshSession();
         await refreshAfterAuth();
@@ -273,7 +288,7 @@ ThemeData _withTransitions(ThemeData theme) => theme.copyWith(
 /// here already sets [authNotice] through SupabaseClient.onRefreshRejected.
 Future<void> _restoreSession() async {
   if (useMock || !supabase.configured) return;
-  if (await supabase.restore()) {
+  if (supabase.signedIn) {
     // Fresh profile on startup: updates the persisted display-name
     // cache before screens are told to re-read it (userTick below),
     // so a renamed account never shows the old name after a restart.

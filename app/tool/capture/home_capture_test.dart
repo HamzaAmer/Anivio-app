@@ -58,11 +58,11 @@ void main() {
 
     final imgs = find.byType(Image);
     for (final e in imgs.evaluate()) {
-      debugPrint('image size: ' + tester.getSize(find.byWidget(e.widget)).toString());
+      debugPrint('image size: ${tester.getSize(find.byWidget(e.widget))}');
     }
     final ar = find.byType(AspectRatio);
     if (ar.evaluate().isNotEmpty) {
-      debugPrint('hero box: ' + tester.getSize(ar.first).toString());
+      debugPrint('hero box: ${tester.getSize(ar.first)}');
     }
     final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
     await tester.runAsync(() async {

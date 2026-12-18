@@ -33,14 +33,26 @@ class LiveUserRepository implements UserRepository {
   @override
   List<Media> get library => const [];
 
+  void clear() {
+    _watching = const [];
+    _reading = null;
+  }
+
   Future<void> refresh() async {
     if (!_sync.available) {
       _watching = const [];
       _reading = null;
       return;
     }
+    final userId = _sync.userId;
     final rows = await _sync.library();
+    if (userId != _sync.userId) return;
     final prog = await _sync.progress();
+    if (userId != _sync.userId) return;
+    applySnapshot(rows, prog);
+  }
+
+  void applySnapshot(List<LibraryRow> rows, Map<int, String> prog) {
     Media toMedia(LibraryRow r) {
       final p = prog[r.mediaId];
       final label = p == null ? '' : (r.mediaType == 'MANGA' ? 'Ch $p' : 'Ep $p');

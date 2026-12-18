@@ -184,11 +184,11 @@ class MiaReply {
     text: (j['reply_text']?.toString() ?? '').trim(),
     cards: [
       for (final c in (j['cards'] as List? ?? const []))
-        if (MiaCard.fromJson(c) case final card?) card,
+        ?MiaCard.fromJson(c),
     ],
     actions: [
       for (final a in (j['actions'] as List? ?? const []))
-        if (MiaAction.fromJson(a) case final action?) action,
+        ?MiaAction.fromJson(a),
     ],
     spoiler: MiaSpoiler.fromJson(j['spoiler_state']),
     needsConfirmation: j['needs_confirmation'] == true,
@@ -433,12 +433,10 @@ bool miaAsksReveal(String message) =>
 class MiaRepository {
   MiaRepository(
     this._backend, {
-    required Future<String?> Function() tokenProvider,
-    required bool Function() signedIn,
-    Future<List<MiaProgress>> Function()? progressProvider,
-  }) : _tokenProvider = tokenProvider,
-       _signedIn = signedIn,
-       _progressProvider = progressProvider;
+    required this._tokenProvider,
+    required this._signedIn,
+    this._progressProvider,
+  });
 
   final BackendClient _backend;
   final Future<String?> Function() _tokenProvider;

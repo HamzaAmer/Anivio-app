@@ -61,7 +61,7 @@ class SubtitleAddonStore {
       if (decoded is! List) return const [];
       return [
         for (final item in decoded)
-          if (InstalledSubtitleAddon.fromJson(item) case final addon?) addon,
+          ?InstalledSubtitleAddon.fromJson(item),
       ];
     } catch (_) {
       return const [];

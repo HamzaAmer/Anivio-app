@@ -3,7 +3,7 @@
 // Reference: docs/design/settings/delete-account.html ("Anivio — حذف الحساب").
 // Its five screens: the warning, the double confirmation (the word «حذف» plus
 // the current password), the error after a dropped connection, the success with
-// the 30-day recovery deadline, and the sign-in screen the flow ends on.
+// immediate erasure, and the sign-in screen the flow ends on.
 // Tokens: app/lib/design/anivio_tokens.dart. Icons: the reference's own paths,
 // kept file-local because this flow's set is not the shared Lucide sheet.
 //
@@ -109,15 +109,8 @@ abstract final class _Ic {
       '-3.2 3.9M6.6 6.9A16.9 16.9 0 0 0 2 12s3.5 7 10 7c1.5 0 2.9-.4 4.1-1"/>'
       '<path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>';
   // The bar's five glyphs, from the app's own sheet.
-  static const house = '<path d="m3 10.5 9-7.5 9 7.5"/>'
-      '<path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>';
-  static const season = '<rect x="3" y="5" width="18" height="16" rx="2"/>'
-      '<path d="M3 10h18M8 3v4M16 3v4"/>';
-  static const bookmark =
-      '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1z"/>';
-  static const dots = '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>';
+
+
 }
 
 /// The word the reference asks the user to type.
@@ -182,8 +175,7 @@ class _ReferenceDeleteAccountScreenState
   bool _showPass = false;
   bool _busy = false;
 
-  /// The day the account is finally erased: 30 days after the confirmation.
-  DateTime? _deadline;
+  String? _deleteError;
 
   @override
   void initState() {
@@ -205,8 +197,7 @@ class _ReferenceDeleteAccountScreenState
   void _onType() => setState(() {});
 
   bool get _wordOk => _word.text.trim() == _confirmWord;
-  bool get _passOk => _pass.text.isNotEmpty;
-  bool get _canDelete => _wordOk && _passOk && !_busy;
+  bool get _canDelete => _wordOk && !_busy;
 
   /// .field-hint under the word field: three messages, as the reference's
   /// validate() writes them.
@@ -243,28 +234,19 @@ class _ReferenceDeleteAccountScreenState
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _deadline = DateTime.now().add(const Duration(days: 30));
         _state = DeleteAccountState.done;
       });
       widget.onDeleted?.call();
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
+        _deleteError = '$e'.contains('reauthentication_required')
+            ? 'سجّل خروجك وادخل من جديد، ثم ارجع لحذف الحساب خلال عشر دقائق.'
+            : 'تعذّر حذف الحساب. تأكد من اتصالك وصحة كلمة المرور وحاول مجددًا.';
         _state = DeleteAccountState.error;
       });
     }
-  }
-
-  /// The success screen's date, in the reference's own shape: the day, the
-  /// month's Arabic name and the year.
-  String get _deadlineText {
-    final d = _deadline ?? DateTime.now().add(const Duration(days: 30));
-    const months = [
-      'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-      'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
-    ];
-    return '${d.day} ${months[d.month - 1]} ${d.year}';
   }
 
   @override
@@ -327,7 +309,7 @@ class _ReferenceDeleteAccountScreenState
         _lead([
           TextSpan(text: 'قبل ما تكمل، شوف شنو بيصير بالظبط. الحذف '),
           TextSpan(text: 'ما يتراجعش عليه', style: TextStyle(color: _ink)),
-          TextSpan(text: ' بعد ما تفوت مهلة الاسترجاع.'),
+          TextSpan(text: ' بعد تأكيد الطلب ونجاح الحذف.'),
         ]),
         _card('يتحذف نهائياً', _accent2, const [
           ('user', 'الملف الشخصي', 'اسمك وصورتك ونبذتك والمستوى'),
@@ -336,19 +318,13 @@ class _ReferenceDeleteAccountScreenState
           ('chat', 'منشورات المجتمع', 'منشوراتك وتعليقاتك وغرف المشاهدة متاعك'),
           ('sync', 'المزامنة', 'ربط حساباتك الخارجية وتزامن أجهزتك'),
         ]),
-        _card('يبقى على هذا الجهاز', _ok, const [
+        _card('يتحذف من هذا الجهاز', _ok, const [
           ('download', 'التنزيلات',
-              'الحلقات والفصول المنزّلة تبقى على جهازك وتشتغل بدون حساب'),
+              'تُحذف تنزيلات هذا الحساب وبياناته المحلية'),
         ]),
-        _note([
-          TextSpan(text: 'مهلة استرجاع ', style: _noteBold),
-          TextSpan(text: '30', style: _noteNumBold),
-          TextSpan(text: ' يوماً:', style: _noteBold),
-          TextSpan(text: ' بعد تأكيد الحذف، حسابك يتعطّل طول وما يتحذفش نهائياً '
-              'إلا بعد '),
-          TextSpan(text: '30', style: _noteNum),
-          TextSpan(text: ' يوماً. لو سجّلت دخولك خلال المهلة، يتلغي الحذف '
-              'ويرجع كل شيء زي ما كان.'),
+        _note(const [
+          TextSpan(text: 'الحذف نهائي وفوري. يلزم دخول حديث للحساب. '
+              'لحساب Google يمكنك ترك كلمة المرور فارغة بعد تسجيل دخول جديد.'),
         ]),
         _button(
           'متابعة الحذف',
@@ -383,6 +359,7 @@ class _ReferenceDeleteAccountScreenState
           TextSpan(text: ' وكل بياناتك زي ما هي — جرّب مرة ثانية لما يرجع النت.'),
         ]),
         const SizedBox(height: 6),
+        if (_deleteError != null) _hint(_deleteError!, error: true),
         _button(
           'إعادة المحاولة',
           kind: _ButtonKind.danger,
@@ -794,7 +771,7 @@ class _ReferenceDeleteAccountScreenState
         _lead(
           const [
             TextSpan(text: 'التأكيد مزدوج باش ما يصيرش الحذف بالغلط: اكتب الكلمة، '
-                'وبعدها كلمة السر الحالية.'),
+                'وكلمة السر إن كنت تستخدم حساب بريد. حساب Google يحتاج دخولًا حديثًا.'),
           ],
           start: true,
         ),
@@ -816,7 +793,7 @@ class _ReferenceDeleteAccountScreenState
           ),
         ),
         _hint(_wordHint, error: _wordWrong),
-        _fieldLabel(const [TextSpan(text: 'كلمة السر الحالية')]),
+        _fieldLabel(const [TextSpan(text: 'كلمة السر الحالية (اختيارية لحساب Google)')]),
         _field(
           _pass,
           placeholder: '••••••••',
@@ -865,18 +842,8 @@ class _ReferenceDeleteAccountScreenState
       children: [
         _hero(_Ic.check, kind: _HeroKind.calm, marginTop: 64),
         _title('تم حذف حسابك'),
-        _lead([
-          TextSpan(text: 'شكراً على الوقت اللي قضيته معانا في Anivio. حسابك تعطّل '
-              'توا، وبياناتك تتحذف نهائياً بعد '),
-          TextSpan(text: '30', style: _leadNum),
-          TextSpan(text: ' يوماً.'),
-        ]),
-        _note([
-          const TextSpan(text: 'غيّرت رأيك؟ سجّل دخولك قبل '),
-          TextSpan(text: _deadlineText, style: _noteBold),
-          const TextSpan(text: ' ويتلغي الحذف ويرجع حسابك بكل بياناته. '
-              'تنزيلاتك على الجهاز ما تأثرتش.'),
-        ]),
+        _lead(const [TextSpan(text: 'تم حذف حسابك وبياناته المرتبطة نهائيًا.')]),
+        _note(const [TextSpan(text: 'لا يمكن استرجاع هذا الحساب بعد الحذف.')]),
         _button(
           'الرجوع لتسجيل الدخول',
           kind: _ButtonKind.dark,
@@ -1025,29 +992,6 @@ class _GlowPainter extends CustomPainter {
   bool shouldRepaint(_GlowPainter old) => false;
 }
 
-/// .num: Inter, left to right, inside the Arabic line. It takes the colour and
-/// the weight of the run it sits in, as the reference's span does.
-TextStyle get _leadNum => TextStyle(
-  fontFamily: AnivioType.latinFace,
-  fontSize: 14.5,
-  color: _muted,
-);
-TextStyle get _noteNum => TextStyle(
-  fontFamily: AnivioType.latinFace,
-  fontSize: 13.5,
-  color: _noteInk,
-);
-TextStyle get _noteNumBold => TextStyle(
-  fontFamily: AnivioType.latinFace,
-  fontSize: 13.5,
-  fontWeight: FontWeight.w700,
-  color: anivioWhiteInDark,
-);
-/// .note b: white and heavy.
-TextStyle get _noteBold => TextStyle(
-  fontWeight: FontWeight.w700,
-  color: anivioWhiteInDark,
-);
 
 enum _HeroKind { danger, calm, grey }
 

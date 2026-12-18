@@ -54,7 +54,7 @@ Color get _grab => anivioTone(0xFF3C3C45);
 Color get _toastFill => anivioTone(0xFF1D1D23);
 Color get _toastLine => anivioTone(0xFF2E2E37);
 Color get _scrim => anivioTone(0x99000000); // rgba(0,0,0,.6)
-Color get _navFaint => anivioTone(0xFF8F8B96);
+
 const Color _white = Color(0xFFFFFFFF);
 Color get _ink => AnivioColour.ink;
 Color get _muted => AnivioColour.muted;
@@ -93,22 +93,8 @@ abstract final class _Ic {
       '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 '
       '0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>';
   // The bar's five glyphs, from this page's own markup.
-  static const house =
-      '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
-      '<path d="M9 22V12h6v10"/>';
-  static const calendar =
-      '<rect x="3" y="4" width="18" height="18" rx="2"/>'
-      '<path d="M16 2v4M8 2v4M3 10h18"/>';
-  static const users =
-      '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>'
-      '<circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/>'
-      '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>';
-  static const bookmark =
-      '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>';
-  static const ellipsis =
-      '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>';
+
+
 }
 
 /// The reference's own seven items, in its own order, sizes in MB. Sample

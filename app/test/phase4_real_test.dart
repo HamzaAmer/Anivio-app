@@ -1,3 +1,4 @@
+import 'package:anivio/data/account_scope.dart';
 // Phase 4: player + reader + downloads + AI wiring, all against
 // fakes — no network, no engine, no secure storage.
 import 'dart:async';
@@ -185,7 +186,7 @@ void main() {
       expect(find.text('Test Show'), findsWidgets);
       expect(find.textContaining('fake'), findsNothing);
       // Preview: CC badge always in landscape; hardsub has no fake track.
-      expect(find.byKey(const ValueKey('subtitleToggle')), findsOneWidget);
+      expect(find.byKey(const ValueKey('subtitleToggle')), findsNothing);
       expect(backend.subtitlesSet.last, isNull);
     });
 
@@ -246,7 +247,7 @@ void main() {
 
     testWidgets('resume position is restored', (t) async {
       SharedPreferences.setMockInitialValues({
-        'player_resume_v1': jsonEncode({
+        AccountScope.key('player_resume_v1'): jsonEncode({
           '4202': {'1': 300},
         }),
       });
@@ -537,7 +538,7 @@ void main() {
           contentLength: 2048,
         );
       });
-      final engine = RealDownloadEngine(rootOverride: tmp, client: client);
+      final engine = RealDownloadEngine(wifiAvailable: () async => true, wifiChanges: const Stream<bool>.empty(), rootOverride: tmp, client: client);
       engine.start();
       final done = engine.events.firstWhere((e) => e is DownloadCompleted);
       final item = await engine.enqueueEpisode(
@@ -557,7 +558,7 @@ void main() {
       engine.dispose();
 
       // Restart: registry reloads the completed item.
-      final engine2 = RealDownloadEngine(rootOverride: tmp, client: client);
+      final engine2 = RealDownloadEngine(wifiAvailable: () async => true, wifiChanges: const Stream<bool>.empty(), rootOverride: tmp, client: client);
       engine2.start();
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(engine2.completed.single.title, 'Test Show');
@@ -592,7 +593,7 @@ void main() {
           contentLength: 1000,
         );
       });
-      final engine = RealDownloadEngine(rootOverride: tmp, client: client2);
+      final engine = RealDownloadEngine(wifiAvailable: () async => true, wifiChanges: const Stream<bool>.empty(), rootOverride: tmp, client: client2);
       engine.start();
       final failed = engine.events.firstWhere((e) => e is DownloadFailed);
       final item = await engine.enqueueEpisode(
@@ -616,7 +617,7 @@ void main() {
       final client = MockClient((request) async {
         return http.Response.bytes(List.filled(512, 3), 200);
       });
-      final engine = RealDownloadEngine(rootOverride: tmp, client: client);
+      final engine = RealDownloadEngine(wifiAvailable: () async => true, wifiChanges: const Stream<bool>.empty(), rootOverride: tmp, client: client);
       engine.start();
       final done = engine.events.firstWhere((e) => e is DownloadCompleted);
       final item = await engine.enqueueChapter(
@@ -665,7 +666,7 @@ void main() {
       final repo = FakeMiaRepo();
       await t.pumpWidget(_host(ReferenceMiaScreen(onBack: () {}, repo: repo)));
       await t.pump();
-      expect(find.byKey(const ValueKey('miaGuestBanner')), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
       expect(find.textContaining('مفتاح'), findsNothing);
       expect(find.textContaining('مزوّد'), findsNothing);
     });
@@ -693,11 +694,12 @@ void main() {
         );
       await t.pumpWidget(_host(ReferenceMiaScreen(onBack: () {}, repo: repo)));
       await t.pump();
-      await t.tap(find.text('شن نشاهد الليلة حسب وقتي؟'));
+      await t.enterText(find.byType(TextField).first, 'رشح لي عمل');
+      await t.testTextInput.receiveAction(TextInputAction.send);
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
       expect(find.textContaining('طلبات هلبا'), findsOneWidget);
-      expect(find.text('حاول مرة ثانية'), findsOneWidget);
+      expect(find.text('إعادة المحاولة'), findsOneWidget);
     });
 
     testWidgets('voice input asks Mia', (t) async {

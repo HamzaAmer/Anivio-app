@@ -70,6 +70,8 @@ class ListEntry {
 class MyList extends ChangeNotifier {
   MyList([SharedPreferences? prefs]) : _prefs = prefs;
   SharedPreferences? _prefs;
+  Future<void> Function(int id, ListEntry? entry)? onEdit;
+  int editRevision = 0;
   static String get _key => AccountScope.key('my_list_v1');
   final Map<int, ListEntry> _items = {};
 
@@ -83,10 +85,12 @@ class MyList extends ChangeNotifier {
   ];
 
   Future<void> load({bool force = false}) async {
+    final key = _key;
     if (force) _items.clear();
     try {
       final p = _prefs ??= await SharedPreferences.getInstance();
-      final raw = p.getString(_key);
+      if (key != _key) return;
+      final raw = p.getString(key);
       if (raw == null) return;
       for (final x in jsonDecode(raw) as List) {
         final e = ListEntry.fromJson(x as Map<String, dynamic>);
@@ -106,10 +110,13 @@ class MyList extends ChangeNotifier {
   ];
   int get count => _items.length;
 
-  Future<void> set(ListEntry e) async {
+  Future<void> set(ListEntry e, {bool sync = true}) async {
+    final revision = AccountScope.revision;
+    if (sync) editRevision++;
     _items[e.id] = e;
     notifyListeners();
     await _save();
+    if (sync && revision == AccountScope.revision) await onEdit?.call(e.id, e);
   }
 
   /// Fills in posters for rows that have none (imported rows whose
@@ -159,19 +166,24 @@ class MyList extends ChangeNotifier {
     }
   }
 
-  Future<void> remove(int id) async {
+  Future<void> remove(int id, {bool sync = true}) async {
+    final revision = AccountScope.revision;
     if (_items.remove(id) != null) {
+      if (sync) editRevision++;
       notifyListeners();
       await _save();
+      if (sync && revision == AccountScope.revision) await onEdit?.call(id, null);
     }
   }
 
   Future<void> _save() async {
+    final key = _key;
+    final contents = jsonEncode([for (final e in _items.values) e.toJson()]);
     try {
       final p = _prefs ??= await SharedPreferences.getInstance();
       await p.setString(
-        _key,
-        jsonEncode([for (final e in _items.values) e.toJson()]),
+        key,
+        contents,
       );
     } catch (_) {}
   }

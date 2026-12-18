@@ -373,8 +373,8 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
         }
       } catch (_) {}
       await _speech.listen(
-        localeId: locale,
         listenOptions: stt.SpeechListenOptions(
+          localeId: locale,
           onDevice: true,
           partialResults: true,
         ),
@@ -687,6 +687,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   /// search itself after 520ms: suggestions first, then the sakura loading and grid.
   void _onQueryChanged(String value) {
     _suggestTimer?.cancel();
+    _gen++;
     if (value.trim().isEmpty) {
       setState(() => _state = SearchScreenState.idle);
       return;
@@ -700,7 +701,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   @override
   Widget build(BuildContext context) {
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: Directionality.of(context),
       child: Material(
         color: AnivioColour.bg,
         child: Stack(

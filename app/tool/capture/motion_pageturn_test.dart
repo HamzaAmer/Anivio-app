@@ -1,6 +1,5 @@
 // Frame harness: the reader's page turn, 180ms, in the reading direction.
 //   flutter test tool/capture/motion_pageturn_test.dart
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
