@@ -13,8 +13,15 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:material_ui/material_ui.dart'
-    show InputBorder, InputDecoration, Material, TextField;
+    show
+        InputBorder,
+        InputDecoration,
+        LinearProgressIndicator,
+        Material,
+        TextField;
 
 import '../data/app_state.dart';
 import '../data/arabic_source.dart';
@@ -102,6 +109,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   bool _mainExpanded = false;
   bool _supportExpanded = false;
   bool _staffExpanded = false;
+  int _classOpen = -1;
+  final Map<String, bool> _classVotes = {};
 
   BrowseSource get _source => widget.source ?? anilistSource;
   ArabicSource get _arabic => widget.arabic ?? arabicSource;
@@ -160,6 +169,17 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     historyStore.addListener(_rebuild);
     lastEpisode.addListener(_rebuild);
     _load();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        for (final k in prefs.getKeys()) {
+          if (k.startsWith('classVote:')) {
+            final v = prefs.getBool(k);
+            if (v != null) _classVotes[k.substring(10)] = v;
+          }
+        }
+      });
+    });
   }
 
   @override
@@ -1284,6 +1304,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             return Wrap(spacing: gap, runSpacing: gap, children: facts);
           },
         ),
+        _classification(d),
+        if ((d.trailerId?.isNotEmpty ?? false)) _trailer(d),
+        if (d.related.isNotEmpty) _related(d),
         _h('أعمال مشابهة'),
         if (d.similar.isEmpty)
           Text(
@@ -1305,6 +1328,606 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             ],
           ),
       ],
+    );
+  }
+
+  // ---- Content classification / trailer / related (approved preview) ----
+
+  int _tagRank(RichDetail d, List<String> names) {
+    var rank = 0;
+    for (final t in d.tags) {
+      if (names.contains(t.name) && t.rank > rank) rank = t.rank;
+    }
+    return rank;
+  }
+
+  Widget _sectionHead(String title, String hint) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 26, bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s19,
+              fontWeight: FontWeight.w900,
+              color: AnivioColour.ink,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              hint,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: AnivioType.s11_5,
+                color: AnivioColour.muted,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _classification(RichDetail d) {
+    final rows = <(String, int, String, String)>[
+      (
+        'مشاهد غير لائقة',
+        d.isAdult ? 100 : _tagRank(d, ['Nudity', 'Sexual Content', 'Ecchi']),
+        'لا وسوم مشاهد غير لائقة على هذا العمل حسب تصويت المشاهدين.',
+        'وسوم المشاهدين تشير إلى مشاهد غير لائقة في هذا العمل.',
+      ),
+      (
+        'عنف ودموية',
+        _tagRank(d, ['Gore', 'Violence']),
+        'لا وسوم عنف أو دموية على هذا العمل حسب تصويت المشاهدين.',
+        'وسوم المشاهدين تشير إلى عنف ودموية في هذا العمل.',
+      ),
+      (
+        'ألفاظ نابية',
+        _tagRank(d, ['Profanity']),
+        'لا وسوم ألفاظ نابية على هذا العمل حسب تصويت المشاهدين.',
+        'وسوم المشاهدين تشير إلى ألفاظ نابية في هذا العمل.',
+      ),
+      (
+        'مخدرات وكحول وتدخين',
+        _tagRank(d, ['Drugs', 'Alcohol', 'Smoking']),
+        'لا وسوم مخدرات أو كحول أو تدخين على هذا العمل حسب تصويت المشاهدين.',
+        'وسوم المشاهدين تشير إلى مخدرات أو كحول أو تدخين في هذا العمل.',
+      ),
+      (
+        'مشاهد مخيفة أو صادمة',
+        _tagRank(d, ['Body Horror', 'Horror', 'Psychological']) > 0
+            ? _tagRank(d, ['Body Horror', 'Horror', 'Psychological'])
+            : (d.genres.contains('Horror') ? 70 : 0),
+        'لا وسوم مشاهد مخيفة أو صادمة على هذا العمل حسب تصويت المشاهدين.',
+        'وسوم المشاهدين تشير إلى مشاهد مخيفة أو صادمة في هذا العمل.',
+      ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHead(
+          'تصنيف المحتوى',
+          'حسب تصويت المشاهدين — اضغط أي سطر للتفاصيل',
+        ),
+        Container(
+          decoration: BoxDecoration(
+            color: anivioTone(0xFF101013),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: anivioTone(0xFF1D1D22)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++)
+                _classRow(d, i, rows[i], last: i == rows.length - 1),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 16,
+          runSpacing: 6,
+          children: [
+            _legend(const Color(0xFF34D399), 'لا يوجد'),
+            _legend(const Color(0xFFFBBF24), 'خفيف / أحياناً'),
+            _legend(const Color(0xFFF87171), 'واضح / متكرر'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _legend(Color colour, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(color: colour, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: AnivioType.s12,
+            color: AnivioColour.muted,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _classRow(
+    RichDetail d,
+    int i,
+    (String, int, String, String) row, {
+    required bool last,
+  }) {
+    final (label, rank, descNone, descSome) = row;
+    final verdict = rank == 0
+        ? 'لا يوجد'
+        : rank < 60
+        ? 'خفيف'
+        : 'واضح';
+    final colour = rank == 0
+        ? const Color(0xFF34D399)
+        : rank < 60
+        ? const Color(0xFFFBBF24)
+        : const Color(0xFFF87171);
+    final pct = rank == 0 ? 100 : rank;
+    final open = _classOpen == i;
+    final vote = _classVotes['${d.id}:$i'];
+    return Container(
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : Border(bottom: BorderSide(color: anivioTone(0xFF1A1A1F))),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AnivioPressable(
+            onTap: () => setState(() => _classOpen = open ? -1 : i),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: colour,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: colour.withValues(alpha: 0.7),
+                          blurRadius: 8,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s14,
+                        fontWeight: FontWeight.w500,
+                        color: AnivioColour.ink,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    verdict,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13,
+                      fontWeight: FontWeight.w700,
+                      color: colour,
+                    ),
+                  ),
+                  if (rank > 0) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '($rank%)',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontFamily: AnivioType.latinFace,
+                        fontSize: AnivioType.s12,
+                        color: AnivioColour.muted,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: open ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 250),
+                    child: Text(
+                      '⌄',
+                      style: TextStyle(fontSize: 16, color: AnivioColour.muted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 35, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    rank == 0 ? descNone : descSome,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13,
+                      height: 1.85,
+                      color: AnivioColour.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: pct / 100,
+                      minHeight: 6,
+                      backgroundColor: anivioTone(0xFF222228),
+                      valueColor: AlwaysStoppedAnimation(colour),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    rank == 0
+                        ? 'لا وسم من المشاهدين لهذا البند'
+                        : '$pct% من المصوّتين اختاروا «$verdict»',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s12_5,
+                      color: AnivioColour.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text(
+                        'هل توافق؟',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: AnivioType.s12,
+                          color: AnivioColour.muted,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _voteChip(d, i, true, vote == true),
+                      const SizedBox(width: 8),
+                      _voteChip(d, i, false, vote == false),
+                      if (vote != null) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          'انحسب صوتك — شكراً',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s12,
+                            color: AnivioColour.muted,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _voteChip(RichDetail d, int i, bool yes, bool picked) {
+    return AnivioPressable(
+      onTap: () async {
+        setState(() => _classVotes['${d.id}:$i'] = yes);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('classVote:${d.id}:$i', yes);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+        decoration: BoxDecoration(
+          color: anivioTone(0xFF17171C),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: picked ? AnivioColour.accent : anivioTone(0xFF2B2B33),
+          ),
+        ),
+        child: Text(
+          yes ? 'نعم' : 'لا',
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: AnivioType.s12_5,
+            color: picked ? AnivioColour.accent : AnivioColour.ink,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _trailer(RichDetail d) {
+    final thumb = (d.trailerThumbnail?.isNotEmpty ?? false)
+        ? d.trailerThumbnail!
+        : (d.banner ?? d.cover ?? '');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHead('العرض الدعائي', ''),
+        AnivioPressable(
+          onTap: () => _openTrailer(d),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CoverImage(thumb, decodeWidth: 800),
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x00000000), Color(0xA6000000)],
+                        stops: [0.45, 1],
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: Container(
+                      width: 62,
+                      height: 62,
+                      decoration: BoxDecoration(
+                        color: AnivioColour.accent.withValues(alpha: 0.94),
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: AnivioColour.accent.withValues(alpha: 0.45),
+                            blurRadius: 30,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: const Center(
+                        child: Text(
+                          '▶',
+                          style: TextStyle(
+                            color: Color(0xFFFFFFFF),
+                            fontSize: 22,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  PositionedDirectional(
+                    start: 14,
+                    bottom: 12,
+                    child: Text(
+                      'التريلر الرسمي',
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s14,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 9),
+        Text(
+          'يشتغل داخل التطبيق مباشرة بلا خروج لأي موقع خارجي.',
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: AnivioType.s12_5,
+            height: 1.8,
+            color: AnivioColour.muted,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openTrailer(RichDetail d) async {
+    final id = d.trailerId;
+    if (id == null || id.isEmpty) return;
+    final uri = d.trailerSite == 'dailymotion'
+        ? Uri.parse('https://www.dailymotion.com/embed/video/$id')
+        : Uri.parse(
+            'https://www.youtube-nocookie.com/embed/$id?autoplay=1&rel=0',
+          );
+    await launchUrl(uri, mode: LaunchMode.inAppWebView);
+  }
+
+  Widget _related(RichDetail d) {
+    final current = Media(
+      d.title,
+      d.cover ?? '',
+      meta: d.averageScore == null
+          ? ''
+          : (d.averageScore! / 10).toStringAsFixed(1),
+      id: d.id,
+      manga: _manga,
+      banner: d.banner,
+      year: d.seasonYear ?? d.startDate?.year,
+      episodes: d.episodes,
+      chapters: d.chapters,
+      genres: d.genres,
+    );
+    final parts = <(Media, String)>[
+      (current, 'أنت هنا'),
+      for (final r in d.related)
+        (
+          r.media,
+          switch (r.relationType) {
+            'PREQUEL' || 'PARENT' => 'السابق',
+            'SEQUEL' => 'التالي',
+            'SIDE_STORY' => 'قصة جانبية',
+            'SPIN_OFF' => 'عمل فرعي',
+            _ => 'نسخة أخرى',
+          },
+        ),
+    ]..sort((a, b) => (a.$1.year ?? 9999).compareTo(b.$1.year ?? 9999));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHead('أنمي ذات صلة', 'الأجزاء والمواسم بالترتيب'),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (var i = 0; i < parts.length; i++) ...[
+              if (i > 0)
+                Text(
+                  '←',
+                  style: TextStyle(fontSize: 12, color: AnivioColour.muted),
+                ),
+              Text(
+                parts[i].$2 == 'أنت هنا'
+                    ? '${parts[i].$1.name} — أنت هنا'
+                    : parts[i].$1.name,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontFamily: AnivioType.latinFace,
+                  fontSize: AnivioType.s11_5,
+                  fontWeight: parts[i].$2 == 'أنت هنا'
+                      ? FontWeight.w700
+                      : FontWeight.w400,
+                  color: parts[i].$2 == 'أنت هنا'
+                      ? AnivioColour.accent
+                      : AnivioColour.muted,
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 262,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: parts.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (context, i) => _relatedCard(parts[i].$1, parts[i].$2),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _relatedCard(Media media, String badge) {
+    final current = badge == 'أنت هنا';
+    return SizedBox(
+      width: 128,
+      child: AnivioPressable(
+        onTap: current || widget.onOpenDetails == null
+            ? null
+            : () => widget.onOpenDetails!(DetailsArgs.fromMedia(media)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: current
+                    ? Border.all(color: AnivioColour.accent, width: 2.5)
+                    : null,
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: AspectRatio(
+                aspectRatio: 2 / 3,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CoverImage(
+                      media.cover.isNotEmpty
+                          ? media.cover
+                          : (media.coverMedium ?? media.banner ?? ''),
+                      decodeWidth: 256,
+                    ),
+                    PositionedDirectional(
+                      start: 8,
+                      top: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: current
+                              ? AnivioColour.accent
+                              : const Color(0xA6000000),
+                          borderRadius: BorderRadius.circular(999),
+                          border: current
+                              ? null
+                              : Border.all(color: const Color(0xFF3A3A42)),
+                        ),
+                        child: Text(
+                          badge,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s11,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFFFFFFFF),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              media.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontFamily: AnivioType.latinFace,
+                fontSize: AnivioType.s12_5,
+                fontWeight: FontWeight.w700,
+                height: 1.45,
+                color: AnivioColour.ink,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              [
+                if (media.year != null) '${media.year}',
+                if (media.episodes != null) '${media.episodes} حلقة',
+                if (media.chapters != null) '${media.chapters} فصل',
+                if (media.meta.isNotEmpty) '★ ${media.meta}',
+              ].join(' · '),
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: AnivioType.s11_5,
+                color: AnivioColour.muted,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

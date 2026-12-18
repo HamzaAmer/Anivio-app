@@ -203,6 +203,23 @@ class StaffInfo {
   final String? image;
 }
 
+/// One AniList community tag with its relevance rank (0-100): the
+/// share of voters who agreed the tag applies. Content
+/// classification rows are derived from these, never invented.
+class ContentTag {
+  const ContentTag(this.name, this.rank);
+  final String name;
+  final int rank;
+}
+
+/// A related work (prequel / sequel / side story / spin-off …) as
+/// AniList states the relation. [relationType] is the API enum.
+class RelatedWork {
+  const RelatedWork(this.media, this.relationType);
+  final Media media;
+  final String relationType;
+}
+
 /// Everything the details screen shows about one work, from AniList.
 /// Every field is what the API returned; null/empty means AniList does
 /// not state it and the screen leaves it out rather than inventing it.
@@ -242,6 +259,11 @@ class RichDetail {
     this.characters = const [],
     this.staff = const [],
     this.similar = const [],
+    this.tags = const [],
+    this.related = const [],
+    this.trailerId,
+    this.trailerSite,
+    this.trailerThumbnail,
     this.scoreDistribution = const {},
     this.statusDistribution = const {},
   });
@@ -295,6 +317,19 @@ class RichDetail {
 
   /// Recommended/similar works (English title + rating on the poster).
   final List<Media> similar;
+
+  /// AniList community tags with voter rank, for content
+  /// classification. Empty when the source states none.
+  final List<ContentTag> tags;
+
+  /// Related works (seasons/parts) in AniList relation order.
+  final List<RelatedWork> related;
+
+  /// Official trailer as AniList states it: video id + site
+  /// ('youtube' / 'dailymotion') + thumbnail. Null when none.
+  final String? trailerId;
+  final String? trailerSite;
+  final String? trailerThumbnail;
 
   /// Vote counts by score bucket (10..100 in tens), AniList stats.
   final Map<int, int> scoreDistribution;

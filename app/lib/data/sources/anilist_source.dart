@@ -322,8 +322,8 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
       manga: manga,
       banner: m['bannerImage'] as String?,
       coverMedium: cover?['medium'] as String?,
-      year: m['seasonYear'] as int? ??
-          (m['startDate'] as Map?)?['year'] as int?,
+      year:
+          m['seasonYear'] as int? ?? (m['startDate'] as Map?)?['year'] as int?,
       episodes: m['episodes'] as int?,
       chapters: m['chapters'] as int?,
       country: m['countryOfOrigin'] as String?,
@@ -658,6 +658,18 @@ query ($id: Int) {
     staff(sort: [RELEVANCE], perPage: 18) {
       edges { role node { name { full } image { large } } }
     }
+    tags { name rank isMediaSpoiler }
+    trailer { id site thumbnail }
+    relations {
+      edges {
+        relationType
+        node {
+          id type title { romaji english } averageScore seasonYear
+          startDate { year } episodes chapters genres format
+          countryOfOrigin bannerImage coverImage { large medium }
+        }
+      }
+    }
     recommendations(sort: [RATING_DESC], perPage: 8) {
       nodes { mediaRecommendation {
         id type title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
@@ -758,6 +770,33 @@ query ($id: Int) {
       similar.add(_media(rec, manga: rec['type'] == 'MANGA'));
       if (similar.length >= 4) break;
     }
+    final tags = <ContentTag>[
+      for (final t in (m['tags'] as List? ?? const []))
+        if (t is Map && t['name'] is String && t['rank'] is num)
+          ContentTag(t['name'] as String, (t['rank'] as num).toInt()),
+    ];
+    const partRelations = {
+      'PREQUEL',
+      'SEQUEL',
+      'PARENT',
+      'SIDE_STORY',
+      'SPIN_OFF',
+      'ALTERNATIVE',
+    };
+    final related = <RelatedWork>[];
+    final relEdges = (m['relations'] as Map?)?['edges'] as List? ?? [];
+    for (final e in relEdges) {
+      if (e is! Map) continue;
+      final type = '${e['relationType'] ?? ''}';
+      final node = e['node'];
+      if (!partRelations.contains(type) || node is! Map || node['id'] == id) {
+        continue;
+      }
+      related.add(
+        RelatedWork(_media(node, manga: node['type'] == 'MANGA'), type),
+      );
+    }
+    final trailer = m['trailer'] as Map?;
     final stats = m['stats'] as Map?;
     // AniList score buckets are 10..100 in tens (labelled 1..10 in
     // the UI); anything outside that, or a non-positive amount, is
@@ -801,8 +840,8 @@ query ($id: Int) {
       synopsis: synopsis,
       genres: [for (final g in (m['genres'] as List? ?? [])) '$g'],
       episodes: m['episodes'] as int?,
-      nextAiringEpisode:
-          ((m['nextAiringEpisode'] as Map?)?['episode'] as num?)?.toInt(),
+      nextAiringEpisode: ((m['nextAiringEpisode'] as Map?)?['episode'] as num?)
+          ?.toInt(),
       chapters: m['chapters'] as int?,
       volumes: m['volumes'] as int?,
       duration: m['duration'] as int?,
@@ -827,6 +866,11 @@ query ($id: Int) {
       characters: chars,
       staff: staff,
       similar: similar,
+      tags: tags,
+      related: related,
+      trailerId: trailer?['id'] as String?,
+      trailerSite: trailer?['site'] as String?,
+      trailerThumbnail: trailer?['thumbnail'] as String?,
       scoreDistribution: scores,
       statusDistribution: statuses,
     );
