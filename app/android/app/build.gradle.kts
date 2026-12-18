@@ -29,11 +29,29 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("ANIVIO_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANIVIO_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANIVIO_KEY_ALIAS") ?: "anivio"
+                keyPassword = System.getenv("ANIVIO_KEYSTORE_PASSWORD")
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Stable release signing from CI secrets; debug fallback for local runs.
+            // Ephemeral CI debug keys changed signature every build and broke
+            // updates over an installed copy ("package appears invalid").
+            signingConfig = if (System.getenv("ANIVIO_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfigs.getByName("debug")
+            } else {
+                signingConfigs.getByName("release")
+            }
         }
     }
 }
