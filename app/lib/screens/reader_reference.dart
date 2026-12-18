@@ -188,11 +188,26 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       });
       return;
     }
-    await _loadPrefs();
+    // Prefs load beside the chapter work, never in front of it.
+    final prefsReady = _loadPrefs();
     try {
-      final chapters = widget.chaptersLoader != null
+      // Details already resolved this work's chapter list: open the
+      // tapped chapter's pages directly instead of re-searching the
+      // title and re-fetching the whole list (same fix as episodes).
+      // Only when the handed list really contains the tapped chapter;
+      // otherwise resolve by title as before.
+      final handed = widget.args?.resolvedChapters ?? const <Chapter>[];
+      final handedHasChapter = handed.any(
+        (c) =>
+            c.id == widget.args?.chapterId ||
+            num.tryParse(c.number) == widget.args?.chapter,
+      );
+      final chapters = handedHasChapter
+          ? handed
+          : widget.chaptersLoader != null
           ? await widget.chaptersLoader!(_title)
           : await arabicSource.chapters(_title);
+      await prefsReady;
       if (!mounted) return;
       if (chapters.isEmpty && widget.args?.localDir == null) {
         setState(() {

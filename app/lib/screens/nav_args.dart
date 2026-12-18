@@ -108,6 +108,7 @@ class ReaderArgs {
     this.chapterId,
     this.cover,
     this.localDir,
+    this.resolvedChapters = const [],
   });
 
   /// AniList media id, null for sample-data callers.
@@ -127,6 +128,12 @@ class ReaderArgs {
   /// Downloaded chapter directory on this device (page images inside).
   /// When set, the reader reads pages from disk instead of the backend.
   final String? localDir;
+
+  /// The chapter list the caller (details) already resolved for this
+  /// work. When it contains the tapped chapter, the reader opens its
+  /// pages directly — no title search, no list re-fetch. Empty means
+  /// "resolve by title" (home/library/downloads entry points).
+  final List<Chapter> resolvedChapters;
 }
 
 /// Opens the bug-report form. [screenContext] names where the report

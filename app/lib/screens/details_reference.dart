@@ -2306,6 +2306,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 title: _title,
                 chapter: n,
                 chapterId: c.id,
+                // Hand the reader the chapter list this page already
+                // resolved, so opening a chapter goes straight to its
+                // pages instead of re-searching the title and
+                // re-fetching the whole list (same fix as episodes).
+                resolvedChapters: _chapters,
               ),
             ),
       onComment: () => _openComments(c.number),

@@ -456,6 +456,40 @@ void main() {
       expect(find.byKey(const ValueKey('readerUnavailable')), findsOneWidget);
     });
 
+    testWidgets('handed chapter list opens pages with no re-search', (
+      t,
+    ) async {
+      var searches = 0;
+      _phone(t);
+      SharedPreferences.setMockInitialValues({'reader_hint_seen': true});
+      await t.pumpWidget(
+        _host(
+          ReferenceReaderScreen(
+            args: ReaderArgs(
+              mediaId: 4306,
+              title: 'Test Manga',
+              chapter: 1,
+              chapterId: 'fareeqx|ch1',
+              resolvedChapters: chapters(),
+            ),
+            onBack: () {},
+            chaptersLoader: (_) async {
+              searches++;
+              return const [];
+            },
+            pagesLoader: (c) async => [
+              for (var i = 0; i < 3; i++)
+                ChapterPage(index: i, url: 'https://x/${c.number}/$i.jpg'),
+            ],
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      expect(searches, 0);
+      expect(find.textContaining('/ 3'), findsOneWidget);
+    });
+
     testWidgets('resume restores the saved page', (t) async {
       SharedPreferences.setMockInitialValues({'reader_hint_seen': true});
       await readingProgress.save(
