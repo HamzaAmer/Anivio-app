@@ -15,7 +15,6 @@ class DetailsArgs {
     this.manga = false,
     this.cover,
     this.altTitles = const [],
-    this.roomCode,
   });
 
   factory DetailsArgs.fromMedia(Media m) => DetailsArgs(
@@ -56,6 +55,7 @@ class PlayerArgs {
     this.localFile,
     this.localQuality,
     this.altTitles = const [],
+    this.roomCode,
   });
 
   /// AniList media id, null for sample-data callers.
