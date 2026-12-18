@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'account_scope.dart';
 import 'arabic_source.dart';
 import 'history_store.dart';
 import 'my_list.dart';
@@ -276,6 +277,9 @@ Future<void> loadProfiles() async {
 /// (dataTick also drives refreshUser from main).
 Future<void> refreshAfterAuth() async {
   authNotice.value = null;
+  var uid = supabase.session?.userId ?? '';
+  if (uid.isEmpty) { try { uid = (await supabase.currentUser())?.id ?? ''; } catch (_) {} }
+  await switchAccountScope(uid.isEmpty ? null : uid);
   await loadProfiles();
   dataTick.value++;
   userTick.value++;
@@ -283,7 +287,18 @@ Future<void> refreshAfterAuth() async {
 
 /// After sign-out or account deletion: drop the account's profiles and tell
 /// listeners, so no screen keeps showing the previous user.
+Future<void> switchAccountScope(String? uid) async {
+  await AccountScope.purgeLegacy();
+  if (AccountScope.userId == uid) return;
+  AccountScope.userId = uid;
+  profiles.value = const []; activeProfileId.value = null;
+  lastEpisode.value = const {}; _lastEpLoaded = false;
+  await myList.load(force: true);
+  await historyStore.load(force: true);
+  await loadLastEpisodes();
+}
 void refreshAfterSignOut() {
+  unawaited(switchAccountScope(null));
   authNotice.value = null;
   profiles.value = const [];
   activeProfileId.value = null;
@@ -528,10 +543,11 @@ bool _lastEpLoaded = false;
 
 Future<void> loadLastEpisodes() async {
   if (_lastEpLoaded) return;
+  lastEpisode.value = const {};
   _lastEpLoaded = true;
   try {
     final p = await SharedPreferences.getInstance();
-    final raw = p.getString('last_episode_v1');
+    final raw = p.getString(AccountScope.key('last_episode_v1'));
     if (raw == null) return;
     final j = jsonDecode(raw) as Map<String, dynamic>;
     lastEpisode.value = {
@@ -544,7 +560,7 @@ Future<void> _saveLastEpisodes() async {
   try {
     final p = await SharedPreferences.getInstance();
     await p.setString(
-      'last_episode_v1',
+      AccountScope.key('last_episode_v1'),
       jsonEncode({
         for (final e in lastEpisode.value.entries) '${e.key}': e.value,
       }),

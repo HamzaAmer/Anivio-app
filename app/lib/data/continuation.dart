@@ -1,5 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'account_scope.dart';
 import 'models.dart';
 
 /// Anime → manga/manhwa continuation ("continue the story in the manga").
@@ -192,7 +193,7 @@ class ContinuationStore {
   SharedPreferences? _prefs;
   Future<SharedPreferences> get _p async => _prefs ??= await SharedPreferences.getInstance();
 
-  String _k(int animeId) => 'continue_choice_$animeId';
+  String _k(int animeId) => AccountScope.key('continue_choice_$animeId');
 
   Future<void> save(int animeId, String chapter) async => (await _p).setString(_k(animeId), chapter);
 

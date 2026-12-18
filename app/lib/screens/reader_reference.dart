@@ -22,6 +22,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/account_scope.dart';
 import '../data/app_state.dart';
 import '../data/downloads/download_engine.dart';
 import '../data/downloads/real_download_engine.dart';
@@ -256,7 +257,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   }
 
   String get _bookmarkKey =>
-      'reader_bookmarks_${_mediaId ?? _title}_$_chapterNumber';
+      AccountScope.key('reader_bookmarks_${_mediaId ?? _title}_$_chapterNumber');
 
   void _loadBookmarks() {
     _bookmarks.clear();

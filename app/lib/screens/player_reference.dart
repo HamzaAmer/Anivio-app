@@ -67,6 +67,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/account_scope.dart';
 import '../data/app_state.dart';
 import '../data/downloads/download_engine.dart';
 import '../data/downloads/real_download_engine.dart';
@@ -357,8 +358,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       _eps.isNotEmpty && _i < _eps.length ? _eps[_i].number : _startEpisode;
 
   static const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-  static const _kWatchedKey = 'player_watched_v1';
-  static const _kResumeKey = 'player_resume_v1';
+  static String get _kWatchedKey => AccountScope.key('player_watched_v1');
+  static String get _kResumeKey => AccountScope.key('player_resume_v1');
 
   String get _title => widget.args?.title ?? '';
   int get _startEpisode => widget.args?.episode ?? 1;

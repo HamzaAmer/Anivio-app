@@ -1,5 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../account_scope.dart';
 import 'import_models.dart';
 
 /// Where import credentials live (feature/import-sync).
@@ -106,7 +107,7 @@ class ImportStore {
     : _store = store ?? SecureCredentialStore();
   final CredentialStore _store;
 
-  static String _key(ImportProvider p, String name) => 'import_${p.id}_$name';
+  static String _key(ImportProvider p, String name) => AccountScope.key('import_${p.id}_$name');
 
   /// Keys holding secrets/tokens per provider. Disconnect deletes all of
   /// these (plus the display label and last-import stamp).

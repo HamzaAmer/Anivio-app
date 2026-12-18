@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'account_scope.dart';
 import 'mia_repository.dart';
 import 'supabase/supabase_client.dart';
 
@@ -98,7 +99,7 @@ class MiaStoredConversation {
 class MiaConversationStore {
   MiaConversationStore(this._supabase);
   final SupabaseClient _supabase;
-  static const _key = 'mia_conversations_v1';
+  static String get _key => AccountScope.key('mia_conversations_v1');
   static const _maxConversations = 50;
   static const _maxMessages = 200;
 

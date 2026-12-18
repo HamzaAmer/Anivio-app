@@ -31,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../data/app_state.dart' show anilistSource, backendClient, genreNames;
+import '../data/account_scope.dart';
 import '../data/arabic_source.dart';
 import '../data/models.dart';
 import '../data/search_merge.dart';
@@ -223,7 +224,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
 
   /// Recent searches live in the platform's own preference store, so they
   /// survive the session. Nothing leaves the device.
-  static const String _recentKey = 'anivio.search.recent';
+  static String get _recentKey => AccountScope.key('anivio.search.recent');
 
   /// The device answers whether it can recognise speech locally. Nothing else
   /// opens the microphone: a recogniser that would send the audio to a network

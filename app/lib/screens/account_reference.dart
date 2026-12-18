@@ -2599,7 +2599,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     try {
       opened = await launchUrl(
         await _auth.oauthUrl(provider.toLowerCase()),
-        mode: LaunchMode.externalApplication,
+        mode: LaunchMode.inAppBrowserView,
       );
     } catch (_) {
       opened = false;

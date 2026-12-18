@@ -31,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/app_state.dart'
     show airedFeed, communityRepo, lastEpisode, userTick;
+import '../data/account_scope.dart';
 import '../data/history_store.dart';
 import '../data/models.dart';
 import '../data/my_list.dart';
@@ -172,8 +173,8 @@ class ReferenceNotificationsScreen extends StatefulWidget {
 
 class _ReferenceNotificationsScreenState
     extends State<ReferenceNotificationsScreen> {
-  static const _dismissedKey = 'notifications_dismissed_v1';
-  static const _readKey = 'notifications_episode_read_v1';
+  static String get _dismissedKey => AccountScope.key('notifications_dismissed_v1');
+  static String get _readKey => AccountScope.key('notifications_episode_read_v1');
 
   CommunitySource get _source => widget.source ?? communityRepo;
 

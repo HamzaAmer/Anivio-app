@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'account_scope.dart';
+
 /// One title in the user's personal list.
 class ListEntry {
   const ListEntry({
@@ -68,7 +70,7 @@ class ListEntry {
 class MyList extends ChangeNotifier {
   MyList([SharedPreferences? prefs]) : _prefs = prefs;
   SharedPreferences? _prefs;
-  static const _key = 'my_list_v1';
+  static String get _key => AccountScope.key('my_list_v1');
   final Map<int, ListEntry> _items = {};
 
   /// The statuses a title can have. The first one is the "current" one for its kind.
@@ -80,7 +82,8 @@ class MyList extends ChangeNotifier {
     'dropped',
   ];
 
-  Future<void> load() async {
+  Future<void> load({bool force = false}) async {
+    if (force) _items.clear();
     try {
       final p = _prefs ??= await SharedPreferences.getInstance();
       final raw = p.getString(_key);

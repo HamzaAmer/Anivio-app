@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 
 import '../api/api_client.dart';
@@ -252,9 +253,20 @@ class SupabaseClient {
   Future<dynamic> _send(Future<http.Response> Function() call) async {
     if (!configured) throw ApiException('الخدمة مش مضبوطة في هذا الإصدار');
     try {
-      var res = await call().timeout(const Duration(seconds: 12));
+      http.Response res;
+      // Android on weak/mobile networks intermittently failed the first
+      // auth request (email signup showed a network error while the same
+      // account worked elsewhere). Retry transport failures only; HTTP
+      // answers below are never retried.
+      for (var attempt = 0;; attempt++) {
+        try { res = await call().timeout(const Duration(seconds: 20)); break; }
+        catch (e) {
+          if (attempt >= 2) rethrow;
+          await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+        }
+      }
       if (res.statusCode == 401 && _session != null && _session!.refreshToken.isNotEmpty) {
-        if (await refreshSession() && _session != null) res = await call().timeout(const Duration(seconds: 12));
+        if (await refreshSession() && _session != null) res = await call().timeout(const Duration(seconds: 20));
       }
       if (res.statusCode >= 400) {
         String msg = 'HTTP ${res.statusCode}';
@@ -301,6 +313,7 @@ class SupabaseClient {
     if (session != null) {
       _verifier = null;
       try { await _store.delete(key: _kVerifier); } catch (_) {}
+      try { await (await SharedPreferences.getInstance()).remove(_kVerifier); } catch (_) {}
       return true;
     }
     // GoTrue answers a repeat signup for a confirmed address with an
@@ -423,6 +436,7 @@ class SupabaseClient {
     // verifier must survive that or the returning code cannot be
     // exchanged and Google sign-in silently lands back on signup.
     try { await _store.write(key: _kVerifier, value: _verifier); } catch (_) {}
+    try { await (await SharedPreferences.getInstance()).setString(_kVerifier, _verifier!); } catch (_) {}
     final challenge = base64Url.encode(sha256.convert(utf8.encode(_verifier!)).bytes).replaceAll('=', '');
     return Uri.parse('$url/auth/v1/authorize').replace(queryParameters: {
       'provider': provider,
@@ -439,6 +453,7 @@ class SupabaseClient {
     var v = _verifier;
     if (v == null) {
       try { v = await _store.read(key: _kVerifier); } catch (_) {}
+      if (v == null) { try { v = (await SharedPreferences.getInstance()).getString(_kVerifier); } catch (_) {} }
     }
     if (code == null || v == null) return false;
     final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/token?grant_type=pkce'),
@@ -447,6 +462,7 @@ class SupabaseClient {
     if (session != null) {
       _verifier = null;
       try { await _store.delete(key: _kVerifier); } catch (_) {}
+      try { await (await SharedPreferences.getInstance()).remove(_kVerifier); } catch (_) {}
     }
     return session != null;
   }

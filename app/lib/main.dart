@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:media_kit/media_kit.dart' show MediaKit;
 
+import 'data/account_scope.dart';
 import 'data/analytics_ping.dart';
 import 'data/app_state.dart';
 import 'data/downloads/real_download_engine.dart';
@@ -33,9 +34,7 @@ Future<void> main() async {
   await FirstRun.load();
   await NavColourSetting.load();
   await LiquidGlassSetting.load();
-  await myList.load();
-  await historyStore.load();
-  await loadLastEpisodes();
+  await AccountScope.purgeLegacy();
   await MiaLegacyCleanup.run();
   // Downloads: load the registry and resume what was interrupted.
   downloadEngine.start();
@@ -43,6 +42,10 @@ Future<void> main() async {
   // Registration is mandatory: restore the session before first frame
   // so the shell gate knows signed-in vs login with no flash.
   try { await supabase.restore().timeout(const Duration(seconds: 8)); } catch (_) {}
+  AccountScope.userId = supabase.session?.userId;
+  await myList.load();
+  await historyStore.load();
+  await loadLastEpisodes();
   runApp(AnivioApp());
   // Pre-warm the Render Free backend while the user browses, so it is
   // already waking (or warm) before any episode or chapter is opened.

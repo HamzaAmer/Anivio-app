@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'account_scope.dart';
+
 /// One dated watch/read event: the user completed (reached the
 /// completion threshold of) or explicitly marked seen one episode
 /// or chapter on one day. Merely opening a unit never creates one. This is the record the profile graphs
@@ -61,13 +63,13 @@ class HistoryStore extends ChangeNotifier {
   HistoryStore([SharedPreferences? prefs]) : _prefs = prefs;
   SharedPreferences? _prefs;
 
-  static const _eventsKey = 'history_events_v1';
-  static const _watchedKey = 'watched_episodes_v1';
-  static const _unwatchedKey = 'unwatched_episodes_v1';
-  static const _readKey = 'read_chapters_v1';
-  static const _ratingsKey = 'user_ratings_v1';
-  static const _avatarKey = 'avatar_choice_v1';
-  static const _avatarUrlKey = 'avatar_url_v1';
+  static String get _eventsKey => AccountScope.key('history_events_v1');
+  static String get _watchedKey => AccountScope.key('watched_episodes_v1');
+  static String get _unwatchedKey => AccountScope.key('unwatched_episodes_v1');
+  static String get _readKey => AccountScope.key('read_chapters_v1');
+  static String get _ratingsKey => AccountScope.key('user_ratings_v1');
+  static String get _avatarKey => AccountScope.key('avatar_choice_v1');
+  static String get _avatarUrlKey => AccountScope.key('avatar_url_v1');
 
   /// Cap so the store cannot grow without bound; oldest events drop.
   static const _maxEvents = 4000;
@@ -95,8 +97,9 @@ class HistoryStore extends ChangeNotifier {
   Future<SharedPreferences> get _p async =>
       _prefs ??= await SharedPreferences.getInstance();
 
-  Future<void> load() async {
-    if (_loaded) return;
+  Future<void> load({bool force = false}) async {
+    if (_loaded && !force) return;
+    if (force) { _events.clear(); _watched.clear(); _unwatched.clear(); _read.clear(); _ratings.clear(); avatarIndex = null; avatarUrl = null; }
     _loaded = true;
     try {
       final p = await _p;
