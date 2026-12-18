@@ -14,7 +14,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:material_ui/material_ui.dart'
     show
         InputBorder,
@@ -40,6 +39,7 @@ import '../design/anivio_sheet.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'continue_manga_card.dart';
+import '../player/trailer_player.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
@@ -1732,16 +1732,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 9),
-        Text(
-          'يشتغل داخل التطبيق مباشرة بلا خروج لأي موقع خارجي.',
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: AnivioType.s12_5,
-            height: 1.8,
-            color: AnivioColour.muted,
-          ),
-        ),
       ],
     );
   }
@@ -1749,12 +1739,17 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   Future<void> _openTrailer(RichDetail d) async {
     final id = d.trailerId;
     if (id == null || id.isEmpty) return;
-    final uri = d.trailerSite == 'dailymotion'
-        ? Uri.parse('https://www.dailymotion.com/embed/video/$id')
-        : Uri.parse(
-            'https://www.youtube-nocookie.com/embed/$id?autoplay=1&rel=0',
-          );
-    await launchUrl(uri, mode: LaunchMode.inAppWebView);
+    // Anivio's own player only: resolve the direct stream and play it
+    // with media_kit. Never a YouTube/Dailymotion page or external app.
+    await Navigator.of(context).push(
+      AnivioPageRoute<void>(
+        builder: (_) => TrailerPlayerScreen(
+          title: d.title,
+          trailerId: id,
+          trailerSite: d.trailerSite,
+        ),
+      ),
+    );
   }
 
   Widget _related(RichDetail d) {
