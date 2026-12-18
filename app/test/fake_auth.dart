@@ -139,7 +139,7 @@ class FakeAuthGateway implements AuthGateway {
   }
 
   @override
-  Uri oauthUrl(String provider) {
+  Future<Uri> oauthUrl(String provider) async {
     calls.add('googleAuthUrl');
     return Uri.parse('https://example.test/auth/v1/authorize?provider=google');
   }

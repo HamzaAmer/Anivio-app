@@ -2597,7 +2597,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     var opened = false;
     try {
       opened = await launchUrl(
-        _auth.oauthUrl(provider.toLowerCase()),
+        await _auth.oauthUrl(provider.toLowerCase()),
         mode: LaunchMode.externalApplication,
       );
     } catch (_) {

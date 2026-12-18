@@ -84,6 +84,15 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     themeModeN.addListener(_onTheme);
     dataTick.addListener(refreshUser);
     activeProfileId.addListener(_onProfile);
+    // Cold start from the login-callback deep link: Android delivers it
+    // as the initial route, not through didPushRouteInformation.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final initial = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+      final uri = Uri.tryParse(initial);
+      if (uri != null && uri.scheme == 'anivio') {
+        didPushRouteInformation(RouteInformation(uri: uri));
+      }
+    });
   }
 
   void _onTheme() => setState(() {});

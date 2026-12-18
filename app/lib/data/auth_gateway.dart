@@ -68,7 +68,7 @@ abstract class AuthGateway {
   /// The Google sign-in URL to open in the browser (PKCE; the return link
   /// is anivio://login-callback). Needs the Google provider enabled in the
   /// Supabase dashboard; email/password works without it.
-  Uri oauthUrl(String provider);
+  Future<Uri> oauthUrl(String provider);
 
   /// The current username, or null when none is chosen (or signed out).
   Future<String?> username();
@@ -150,7 +150,7 @@ class SupabaseAuthGateway implements AuthGateway {
   }
 
   @override
-  Uri oauthUrl(String provider) => _sb.oauthUrl(provider);
+  Future<Uri> oauthUrl(String provider) => _sb.oauthUrl(provider);
 
   @override
   Future<String?> username() => _usernames.mine();

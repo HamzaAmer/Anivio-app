@@ -275,6 +275,10 @@ class SupabaseClient {
         headers: _headers(auth: false),
         body: jsonEncode({'email': email, 'password': password, if (displayName != null) 'data': {'display_name': displayName}})));
     session = _toSession(j);
+    if (session != null) {
+      _verifier = null;
+      try { await _store.delete(key: _kVerifier); } catch (_) {}
+    }
     return session != null;
   }
 
@@ -374,14 +378,19 @@ class SupabaseClient {
   }
 
   String? _verifier;
+  static const _kVerifier = 'anivio_pkce_verifier_v1';
 
   /// Redirect the browser returns to after Google. Must be in Supabase > Auth > URL Configuration.
   static const oauthRedirect = 'anivio://login-callback';
 
   /// Starts Google sign-in (PKCE). Returns the URL to open in the browser.
-  Uri oauthUrl(String provider) {
+  Future<Uri> oauthUrl(String provider) async {
     final rnd = Random.secure();
     _verifier = base64Url.encode(List<int>.generate(48, (_) => rnd.nextInt(256))).replaceAll('=', '');
+    // Android may kill the app while the browser is in front; the
+    // verifier must survive that or the returning code cannot be
+    // exchanged and Google sign-in silently lands back on signup.
+    try { await _store.write(key: _kVerifier, value: _verifier); } catch (_) {}
     final challenge = base64Url.encode(sha256.convert(utf8.encode(_verifier!)).bytes).replaceAll('=', '');
     return Uri.parse('$url/auth/v1/authorize').replace(queryParameters: {
       'provider': provider,
@@ -395,12 +404,18 @@ class SupabaseClient {
   Future<bool> completeOAuth(Uri link) async {
     if (link.scheme != 'anivio' || link.host != 'login-callback') return false;
     final code = link.queryParameters['code'];
-    final v = _verifier;
+    var v = _verifier;
+    if (v == null) {
+      try { v = await _store.read(key: _kVerifier); } catch (_) {}
+    }
     if (code == null || v == null) return false;
-    _verifier = null;
     final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/token?grant_type=pkce'),
         headers: _headers(auth: false), body: jsonEncode({'auth_code': code, 'code_verifier': v})));
     session = _toSession(j);
+    if (session != null) {
+      _verifier = null;
+      try { await _store.delete(key: _kVerifier); } catch (_) {}
+    }
     return session != null;
   }
 
