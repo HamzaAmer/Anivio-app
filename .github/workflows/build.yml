@@ -23,6 +23,24 @@ jobs:
         run: |
           if [ -z "$SLAYER_CLIENT_SECRET" ]; then echo "::warning::SLAYER_CLIENT_SECRET secret is missing or empty; Slayer import will be disabled."; fi
           if [ -z "$WITCHER_FIREBASE_API_KEY" ]; then echo "::warning::WITCHER_FIREBASE_API_KEY secret is missing or empty; Witcher import will be disabled."; fi
+      - name: Decode Android signing keystore
+        env:
+          ANIVIO_KEYSTORE_B64: ${{ secrets.ANIVIO_KEYSTORE_B64 }}
+          ANIVIO_KEYSTORE_PASSWORD: ${{ secrets.ANIVIO_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANIVIO_KEYSTORE_B64" ] || [ -z "$ANIVIO_KEYSTORE_PASSWORD" ]; then
+            echo "::error::ANIVIO_KEYSTORE_B64 and ANIVIO_KEYSTORE_PASSWORD secrets are required for Android signing."
+            exit 1
+          fi
+          printf '%s' "$ANIVIO_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/anivio.keystore"
+          if [ ! -s "$RUNNER_TEMP/anivio.keystore" ]; then
+            echo "::error::Decoded Android signing keystore is empty."
+            exit 1
+          fi
+          echo "ANIVIO_KEYSTORE_PATH=$RUNNER_TEMP/anivio.keystore" >> "$GITHUB_ENV"
+          echo "ANIVIO_KEYSTORE_PASSWORD=$ANIVIO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANIVIO_KEY_PASSWORD=$ANIVIO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANIVIO_KEY_ALIAS=anivio" >> "$GITHUB_ENV"
       - run: flutter build apk --release --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=SLAYER_CLIENT_SECRET="${{ secrets.SLAYER_CLIENT_SECRET }}" --dart-define=WITCHER_FIREBASE_API_KEY="${{ secrets.WITCHER_FIREBASE_API_KEY }}"
         working-directory: app
       - uses: actions/upload-artifact@v4
