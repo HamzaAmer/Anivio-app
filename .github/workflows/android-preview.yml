@@ -1,0 +1,93 @@
+name: Publish Android preview
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Android build run ID
+        required: true
+        type: string
+      tag:
+        description: New beta release tag
+        required: true
+        default: v0.1.12-beta.1
+        type: string
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: android-preview-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Verify build provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          build="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")"
+          test "$(jq -r .path <<< "$build")" = .github/workflows/build.yml
+          test "$(jq -r .event <<< "$build")" = push
+          test "$(jq -r .head_branch <<< "$build")" = main
+          test "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.name == "apk") | .conclusion')" = success
+          build_sha="$(jq -r .head_sha <<< "$build")"
+          [[ "$build_sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "BUILD_SHA=$build_sha" >> "$GITHUB_ENV"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release tag already exists'
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: Anivio-apk
+          path: current
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify APK and publish beta
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s current/app-release.apk
+          mkdir -p previous dist
+          gh release download v0.1.11 --pattern Anivio.apk --dir previous
+          tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -x "$tools_dir/apksigner"
+          certificate() {
+            "$tools_dir/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          previous_certificate="$(certificate previous/Anivio.apk)"
+          current_certificate="$(certificate current/app-release.apk)"
+          test -n "$previous_certificate"
+          test "$previous_certificate" = "$current_certificate"
+          "$tools_dir/aapt2" dump permissions current/app-release.apk > permissions.txt
+          grep -F "name='android.permission.INTERNET'" permissions.txt
+          "$tools_dir/aapt2" dump badging previous/Anivio.apk > previous-badging.txt
+          "$tools_dir/aapt2" dump badging current/app-release.apk > current-badging.txt
+          grep -F "name='com.anivio.anivio'" current-badging.txt
+          previous_code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" previous-badging.txt)"
+          current_code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" current-badging.txt)"
+          test "$current_code" -gt "$previous_code"
+          if grep -q '^application-debuggable' current-badging.txt; then
+            echo 'Expected a release APK'
+            exit 1
+          fi
+          cp current/app-release.apk dist/Anivio.apk
+          (cd dist && sha256sum Anivio.apk > SHA256SUMS.txt)
+          cat > notes.md <<'NOTES'
+          تحديث Android تجريبي لإصلاح اتصال التطبيق بالإنترنت.
+
+          يتضمن إذن الإنترنت في نسخة الإصدار لمعالجة فشل طلبات الحساب بالبريد وإكمال جلسة Google بعد الرجوع من المتصفح.
+
+          جرى التحقق من توقيع APK وتطابق شهادة الإصدار السابق ووجود إذن الإنترنت وزيادة رقم البناء. يلزم اختبار تسجيل الدخول على هواتف Android. فحوص الإطلاق العام ما زالت غير مكتملة.
+          NOTES
+          printf '\nرقم بناء Android هو %s.\n\nمصدر البناء هو الالتزام %s.\n' "$current_code" "$BUILD_SHA" >> notes.md
+          printf '\n[سجل البناء](https://github.com/%s/actions/runs/%s)\n' "$GH_REPO" "$RUN_ID" >> notes.md
+          cat dist/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          gh release create "$TAG" dist/Anivio.apk dist/SHA256SUMS.txt --target "$BUILD_SHA" --title "Anivio $TAG — Android" --notes-file notes.md --prerelease --latest=false
