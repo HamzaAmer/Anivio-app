@@ -54,18 +54,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s current/app-release.apk
+          trap 'echo "::error::APK verification stopped at shell line $LINENO"' ERR
+          fail() { echo "::error::$*"; exit 1; }
+          test -s current/app-release.apk || fail "Missing APK artifact: $(find current -type f -printf '%P ' )"
           mkdir -p previous dist
           gh release download v0.1.11 --pattern Anivio.apk --dir previous
           tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          test -x "$tools_dir/apksigner"
+          test -x "$tools_dir/apksigner" || fail "Android signing tool missing in $tools_dir"
           certificate() {
             "$tools_dir/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
           }
           previous_certificate="$(certificate previous/Anivio.apk)"
           current_certificate="$(certificate current/app-release.apk)"
           test -n "$previous_certificate"
-          test "$previous_certificate" = "$current_certificate"
+          test "$previous_certificate" = "$current_certificate" || fail "Android signing certificate changed: previous=$previous_certificate current=$current_certificate"
           "$tools_dir/aapt2" dump permissions current/app-release.apk > permissions.txt
           grep -F "name='android.permission.INTERNET'" permissions.txt
           "$tools_dir/aapt2" dump badging previous/Anivio.apk > previous-badging.txt
@@ -73,7 +75,7 @@ jobs:
           grep -F "name='com.anivio.anivio'" current-badging.txt
           previous_code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" previous-badging.txt)"
           current_code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" current-badging.txt)"
-          test "$current_code" -gt "$previous_code"
+          test "$current_code" -gt "$previous_code" || fail "Version code did not increase: previous=$previous_code current=$current_code"
           if grep -q '^application-debuggable' current-badging.txt; then
             echo 'Expected a release APK'
             exit 1
