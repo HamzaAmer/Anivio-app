@@ -35,6 +35,7 @@ import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_design_system.dart';
+import '../design/mia_character.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
@@ -1191,7 +1192,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
 
   String get _greeting {
     final hour = DateTime.now().hour;
-    final hello = hour < 12 ? 'صباح الخير' : 'مساء الخير';
+    final hello = hour < 5 ? 'سهرة سعيدة' : hour < 12 ? 'صباح الخير' : hour < 18 ? 'نهارك سعيد' : 'مساء الخير';
     final name = _name;
     return name == null || name.isEmpty ? '$hello 👋' : '$hello، $name 👋';
   }
@@ -1208,22 +1209,9 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
-            // .brand-icon: 46x46, radius 14, 1px #2b2b33 border.
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: anivioTone(0xFF2B2B33), width: 1),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(13),
-                child: Image.asset(
-                  'assets/home/brand_icon.jpg',
-                  fit: BoxFit.cover,
-                ),
-              ),
-            ),
+            // Mia herself heads the home screen (replacing the logo);
+            // tapping her opens her chat.
+            MiaCharacter(size: 52, onTap: widget.onOpenAi),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
