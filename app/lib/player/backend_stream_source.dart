@@ -52,6 +52,7 @@ class BackendStreamSource implements StreamSource {
     required BackendClient backend,
     this.matches,
     this.allowRaw = false,
+    this.presetEpisodes = const [],
   }) : _backend = backend;
 
   final String title;
@@ -65,6 +66,13 @@ class BackendStreamSource implements StreamSource {
 
   /// Opt in to raw-video streams for addon Arabic subtitles.
   final bool allowRaw;
+
+  /// Episode numbers the details listing already served for
+  /// [matches]. When present, [episodes] builds the list from
+  /// them with no listing request — details paid that fan-out
+  /// already. [streams] still races every match by number, so
+  /// which match served the listing does not matter.
+  final List<int> presetEpisodes;
 
   /// Provider and backend id of the title resolved by [episodes].
   String? _provider;
@@ -138,6 +146,18 @@ class BackendStreamSource implements StreamSource {
     if (matches.isEmpty)
       throw NoArabicSourceException('not found on backend: $title');
     _matches = matches;
+    if (preset != null && presetEpisodes.isNotEmpty) {
+      _provider = matches.first.$1;
+      _animeId = matches.first.$2;
+      return [
+        for (final n in presetEpisodes)
+          Episode(
+            id: '$_provider|$_animeId|$n',
+            number: n,
+            title: 'الحلقة $n',
+          ),
+      ];
+    }
     // Fail over across the matched sources, like the details screen's
     // episode list already does: the first match's provider being down
     // (or answering its honest 404 for that one listing) must not read
@@ -214,42 +234,14 @@ class BackendStreamSource implements StreamSource {
     // A provider that fails is skipped; it never fails the whole episode.
     var sawNotFound = false;
     var sawFailure = false;
-    final fetched = await Future.wait([
-      for (final match in wanted)
-        () async {
-          try {
-            return await _backend.animeEpisode(
-              match.$1,
-              match.$2,
-              episode.number,
-              animeTitle: match.$3,
-              allowRaw: allowRaw,
-            );
-          } on ApiException catch (e) {
-            if (e.status == 404) {
-              sawNotFound = true;
-            } else {
-              sawFailure = true;
-            }
-            return null;
-          } catch (_) {
-            sawFailure = true;
-            return null;
-          }
-        }(),
-    ]);
     // First-seen order of serving providers, for a stable sort tiebreak.
     final providerOrder = <String, int>{};
     final out = <PlayableStream>[];
     final seenUrls = <String>{};
-    for (final j in fetched) {
-      if (j == null) continue;
+
+    void addAnswer(Map<String, dynamic> j) {
       final serving = _servingSource(j);
       providerOrder.putIfAbsent(serving, () => providerOrder.length);
-      // Subtitle tracks are always kept, never stripped: a track in
-      // the answer is the Arabic evidence for a softsub source, and
-      // discarding it is what played Frieren raw. Tracks without a
-      // language or URL prove nothing and are dropped.
       final subtitles = <SubtitleTrack>[
         for (final s in (j['subtitles'] as List? ?? const []))
           if (s is Map &&
@@ -258,21 +250,12 @@ class BackendStreamSource implements StreamSource {
               '${s['url']}' != 'null')
             SubtitleTrack(
               lang: '${s['lang']}',
-              label: s['lang'] == 'ar' ? 'العربية' : '${s['lang']}',
+              label: 'العربية',
               loadSrt: () => _backend.fetchText('${s['url']}'),
             ),
       ];
-      // Hardsub only on real evidence, and never when an Arabic track
-      // is present: the track's presence means the video needs it
-      // (softsub), so the player must attach it instead of assuming
-      // burned-in text. An explicit `hardsub: false` also wins over
-      // the source-name heuristic.
       final hasArabicTrack = subtitles.any((t) => t.lang == 'ar');
       final rawEpisode = j['raw'] == true;
-      // Hardsub counts as Arabic only with Arabic evidence: backend
-      // arabic flag or a known Arabic-hardsub source. An English
-      // hardsub answer (hardsub true, arabic false, raw false) is
-      // neither Arabic nor raw and the wrapper drops it.
       final hardsub =
           !hasArabicTrack &&
           !rawEpisode &&
@@ -282,8 +265,6 @@ class BackendStreamSource implements StreamSource {
                       (j['arabic'] == null &&
                           j['provider'] == 'arabic_backend'))) ||
               _hardsubProviders.contains(serving));
-      // A provider answer without a sources list is a failed
-      // provider, not a crash that strands the player loading.
       final sources = (j['sources'] as List? ?? const [])
           .whereType<Map<String, dynamic>>();
       for (final s in sources) {
@@ -291,23 +272,14 @@ class BackendStreamSource implements StreamSource {
         if (url.isEmpty || url == 'null' || !seenUrls.add(url)) continue;
         out.add(
           PlayableStream(
-            // The backend does not label sub/dub per source; every stream is
-            // treated as sub. The player's Dub chip falls back to the first
-            // variant, i.e. the same (sub) stream.
             url: url,
             audio: AudioKind.sub,
             quality: '${s['quality']}',
-            // Flag from the backend, or the playlist extension when
-            // the flag is absent: download/playback must know an
-            // HLS playlist is not a plain file.
             isM3u8:
                 s['is_m3u8'] == true ||
                 (Uri.tryParse(url)?.path ?? url).toLowerCase().endsWith(
                   '.m3u8',
                 ),
-            // A per-source flag, when the backend ever sends one,
-            // overrides the episode-level evidence — except that an
-            // Arabic track still means softsub (see above).
             hardsub: hasArabicTrack
                 ? false
                 : (s['hardsub'] is bool ? s['hardsub'] as bool : hardsub),
@@ -322,6 +294,51 @@ class BackendStreamSource implements StreamSource {
         );
       }
     }
+
+    // Race providers and stop waiting once a usable Arabic (or raw
+    // addon-eligible) variant is in hand, plus a short grace window
+    // for a better tier from a near-simultaneous answer. Waiting for
+    // the slowest provider was the long dead time after tapping an
+    // episode: one hanging source held the watch button hostage
+    // even though another had already answered playably.
+    final done = Completer<void>();
+    var remaining = wanted.length;
+    Timer? grace;
+    void finish() {
+      grace?.cancel();
+      if (!done.isCompleted) done.complete();
+    }
+
+    for (final match in wanted) {
+      () async {
+        try {
+          final j = await _backend.animeEpisode(
+            match.$1,
+            match.$2,
+            episode.number,
+            animeTitle: match.$3,
+            allowRaw: allowRaw,
+          );
+          if (!done.isCompleted) {
+            addAnswer(j);
+            final usable = out.any((v) => v.isArabic || v.isAddonEligible);
+            if (usable && grace == null) {
+              grace = Timer(const Duration(milliseconds: 1200), finish);
+            }
+          }
+        } on ApiException catch (e) {
+          if (e.status == 404) {
+            sawNotFound = true;
+          } else {
+            sawFailure = true;
+          }
+        } catch (_) {
+          sawFailure = true;
+        }
+        if (--remaining == 0) finish();
+      }();
+    }
+    await done.future;
     if (out.isEmpty) {
       // Every provider answered the honest 404: unavailable, not broken.
       if (sawNotFound && !sawFailure) throw const NoArabicSourceException();

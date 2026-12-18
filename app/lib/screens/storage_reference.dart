@@ -580,7 +580,6 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
               _menuRow(
                 icon: _Ic.database,
                 label: 'مسح الذاكرة المؤقتة',
-                sub: 'صور مؤقتة وبيانات تصفح',
                 val: _fmt(_cacheMB),
                 enabled: _cacheMB > 0,
                 onTap: () => setState(() => _sheet = 'cache'),
@@ -588,7 +587,6 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
               _menuRow(
                 icon: _Ic.trash,
                 label: 'حذف كل التنزيلات',
-                sub: 'حلقات وفصول منزّلة على الجهاز',
                 danger: true,
                 enabled: _downloads.isNotEmpty,
                 onTap: () => setState(() => _sheet = 'deleteAll'),
@@ -596,7 +594,6 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
               _menuRow(
                 icon: _Ic.refreshCw,
                 label: 'الحذف التلقائي للحلقات المشاهدة',
-                sub: 'تُحذف الحلقة المنزّلة بعد مشاهدتها',
                 trailing: _toggle(_autoDelete, _toggleAutoDelete),
                 last: true,
               ),
@@ -683,11 +680,12 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
     );
   }
 
-  /// .menu .mrow: the 20px icon, the two lines and whatever trails them.
+  /// .menu .mrow: the 20px icon, the label (the downloads row keeps its
+  /// count line under it) and whatever trails them.
   Widget _menuRow({
     required String icon,
     required String label,
-    required String sub,
+    String? sub,
     String? val,
     Widget? trailing,
     bool chevron = false,
@@ -721,17 +719,19 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
                     color: danger ? _accent2 : _rowInk,
                   ),
                 ),
-                const SizedBox(height: 1),
-                Text(
-                  sub,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    height: 1.5,
-                    color: _muted,
+                if (sub != null) ...[
+                  const SizedBox(height: 1),
+                  Text(
+                    sub,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.5,
+                      color: _muted,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

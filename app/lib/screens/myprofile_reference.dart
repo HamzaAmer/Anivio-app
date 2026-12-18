@@ -246,8 +246,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   /// unknown, not zero viewing. Null once tracking covers 6 months.
   String? get _trackingNote {
     final since = historyStore.trackingSince;
-    if (since == null)
-      return 'لسا ما بدأ التتبع في أنيفيو — الرسم يبدأ من أول حلقة تشاهدها هنا.';
+    if (since == null) return null;
     final now = DateTime.now();
     final windowStart = DateTime(now.year, now.month - 5);
     if (!since.isAfter(windowStart)) return null;
@@ -362,15 +361,6 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                     fontWeight: FontWeight.w900,
                     height: 1.35,
                     color: _statInk,
-                  ),
-                ),
-                Text(
-                  'صورتك وإحصاءات مشاهدتك',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: AnivioColour.muted,
                   ),
                 ),
               ],
@@ -1009,18 +999,6 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                     fontWeight: FontWeight.w900,
                     height: 1.2,
                     color: _statInk,
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.only(top: 2),
-                  child: Text(
-                    'محسوبة من الحلقات اللي شاهدتها × 24 دقيقة للحلقة — تقدير تقريبي',
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AnivioColour.muted,
-                    ),
                   ),
                 ),
               ],

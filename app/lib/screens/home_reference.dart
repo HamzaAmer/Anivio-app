@@ -1093,16 +1093,6 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                     color: AnivioColour.ink,
                   ),
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  'أول عمل تشاهده أو تقراه بيظهر هنا عشان تكمل من نفس النقطة.',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: AnivioType.s13_5,
-                    height: 1.75,
-                    color: AnivioColour.muted,
-                  ),
-                ),
                 const SizedBox(height: 13),
                 AnivioPressable(
                   onTap: widget.onDiscover ?? widget.onSearch,

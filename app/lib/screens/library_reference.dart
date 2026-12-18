@@ -153,13 +153,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
                   const StatePanel(
                     icon: 'library',
                     title: 'مكتبتك فاضية بعد',
-                    body: 'أي عمل تضيفه لقائمتك أو تبدأ مشاهدته بيظهر هنا مع تقدمك.',
                   )
                 else if (shown.isEmpty)
                   const StatePanel(
                     icon: 'search-x',
                     title: 'لا أعمال في هذا القسم',
-                    body: 'جرّب قسمًا ثانيًا من الفلاتر فوق.',
                   )
                 else
                   for (final e in shown) _row(e),

@@ -1698,9 +1698,6 @@ class _ReferenceAccountSettingsScreenState
       children: [
         _grab(),
         _sheetHead('الحسابات والمزامنة'),
-        _note(
-          'اربط حسابك وAnivio يستورد الحلقات اللي شاهدتها وتقدمك، ويكمل معاك من نفس النقطة.',
-        ),
         for (final app in _syncApps) _syncCard(app),
       ],
     );

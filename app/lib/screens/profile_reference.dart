@@ -322,19 +322,18 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                 ),
               ),
             ),
-            Text(
-              _signedIn
-                  ? (_auth.email ?? 'مسجّل الدخول')
-                  : 'تقدمك ومكتبتك يتحفظوا في حسابك',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
-                height: 1.26,
-                color: AnivioColour.muted,
+            if (_signedIn)
+              Text(
+                _auth.email ?? 'مسجّل الدخول',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  height: 1.26,
+                  color: AnivioColour.muted,
+                ),
               ),
-            ),
             Padding(
               padding: const EdgeInsets.only(top: 11),
               child: Row(

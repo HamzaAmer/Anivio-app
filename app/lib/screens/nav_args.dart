@@ -6,6 +6,7 @@
 // when the caller has one (season grid, real catalog); sample-data callers
 // pass title only and the id stays null until their data is real.
 import '../data/models.dart';
+import '../data/title_match.dart' show TitleHit;
 
 /// Opens the details screen for one work.
 class DetailsArgs {
@@ -56,6 +57,8 @@ class PlayerArgs {
     this.localQuality,
     this.altTitles = const [],
     this.roomCode,
+    this.resolvedHits = const [],
+    this.resolvedEpisodes = const [],
   });
 
   /// AniList media id, null for sample-data callers.
@@ -82,6 +85,18 @@ class PlayerArgs {
   /// Watch-room code to join on open: the player joins the room,
   /// starts the host's episode and syncs to the host position.
   final String? roomCode;
+
+  /// Exact backend matches the details screen already resolved for
+  /// this work (Arabic first, then raw), when it has them. The
+  /// player skips its own title search with these; empty means
+  /// resolve from scratch (home/library/room entry points).
+  final List<TitleHit> resolvedHits;
+
+  /// Episode numbers from the details listing those hits served,
+  /// when the tapped episode is among them. The player builds its
+  /// episode list from these instead of re-fetching the listing;
+  /// empty means fetch it.
+  final List<int> resolvedEpisodes;
 }
 
 /// Opens the reader on one chapter of one manga/manhwa.

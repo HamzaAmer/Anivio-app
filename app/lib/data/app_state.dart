@@ -225,16 +225,16 @@ String miaGreetingLine({DateTime? now}) {
         // lastEpisode is the resume pointer: the episode to continue
         // from (the half-watched one, or the next after a completed
         // one). It is not "last watched", so no +1 here.
-        return 'ميا: كمّل ${e.title} من الحلقة $ep؟';
+        return 'كمّل ${e.title} من الحلقة $ep؟';
       }
     }
     if (e.status == 'reading' && e.manga) {
-      return 'ميا: كمّل قراءة ${e.title}؟';
+      return 'كمّل قراءة ${e.title}؟';
     }
   }
   return switch (hour) {
-    >= 5 && < 12 => 'ميا: شن بنشاهدوا اليوم؟',
-    >= 12 && < 18 => 'ميا: عندك وقت لحلقة؟',
+    >= 5 && < 12 => 'شن بنشاهدوا اليوم؟',
+    >= 12 && < 18 => 'عندك وقت لحلقة؟',
     _ => 'شن بنشاهدوا الليلة؟',
   };
 }

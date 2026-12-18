@@ -23,7 +23,7 @@ void main() {
     await t.pumpWidget(_app());
     await t.pump();
     expect(find.text('ابدأ'), findsOneWidget);
-    expect(find.text('الإعداد يأخذ أقل من دقيقة'), findsOneWidget);
+    expect(find.text('الإعداد يأخذ أقل من دقيقة'), findsNothing);
     await _tap(t, 'ابدأ');
     expect(find.text('التالي'), findsOneWidget);
     expect(find.text('تخطي'), findsOneWidget);

@@ -111,21 +111,17 @@ const Map<String, String> _qualityNotes = {
 
 /// One switch on the settings screen.
 class _Switch {
-  const _Switch(this.icon, this.label, this.sub, this.key);
+  const _Switch(this.icon, this.label, this.key);
   final String icon;
   final String label;
-  final String sub;
   final String key;
 }
 
 const List<_Switch> _switches = [
-  _Switch('wifi', 'التنزيل عبر Wi-Fi فقط', 'ما ينزّل شي على بيانات الهاتف', 'wifiOnly'),
-  _Switch('download', 'تنزيل الحلقات الجديدة تلقائيًا',
-      'لأعمال تتابعها، أول ما تنزل حلقة جديدة', 'autoNew'),
-  _Switch('trash', 'حذف الحلقة بعد مشاهدتها',
-      'تتحرر المساحة تلقائيًا بعد ما تكمّل الحلقة', 'deleteWatched'),
-  _Switch('bell', 'إشعار عند اكتمال التنزيل',
-      'ينبّهك أول ما تجهز الحلقة للمشاهدة بدون اتصال', 'notifyDone'),
+  _Switch('wifi', 'التنزيل عبر Wi-Fi فقط', 'wifiOnly'),
+  _Switch('download', 'تنزيل الحلقات الجديدة تلقائيًا', 'autoNew'),
+  _Switch('trash', 'حذف الحلقة بعد مشاهدتها', 'deleteWatched'),
+  _Switch('bell', 'إشعار عند اكتمال التنزيل', 'notifyDone'),
 ];
 
 class ReferenceDownloadsSettingsScreen extends StatefulWidget {
@@ -259,7 +255,6 @@ class _ReferenceDownloadsSettingsScreenState
       children: [
         _appHead(
           title: 'إعدادات التنزيلات',
-          sub: 'الجودة والتنزيل التلقائي والمساحة',
           onBack: widget.onBack ?? () {},
         ),
         _menu(
@@ -283,7 +278,6 @@ class _ReferenceDownloadsSettingsScreenState
               _row(
                 icon: _iconPath(s.icon),
                 label: s.label,
-                sub: s.sub,
                 trailing: _toggle(_on(s.key)),
                 onTap: () => _flip(s.key),
               ),
@@ -336,10 +330,11 @@ class _ReferenceDownloadsSettingsScreenState
 
   // ----------------------------------------------------------------- builders --
 
-  /// .app-head: a panel with the round back button, the name and its line.
+  /// .app-head: a panel with the round back button and the name; the
+  /// manager screen keeps its count line under the name.
   Widget _appHead({
     required String title,
-    required String sub,
+    String? sub,
     required VoidCallback onBack,
   }) {
     return Container(
@@ -383,17 +378,18 @@ class _ReferenceDownloadsSettingsScreenState
                     color: _ink,
                   ),
                 ),
-                // The reference stacks the name and its line with no gap.
-                Text(
-                  sub,
-                  // The reference's computed box for this 13px line is 16px.
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    height: 16 / 13,
-                    color: _muted,
+                if (sub != null)
+                  // The reference stacks the name and its line with no gap.
+                  Text(
+                    sub,
+                    // The reference's computed box for this 13px line is 16px.
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 13,
+                      height: 16 / 13,
+                      color: _muted,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -574,7 +570,7 @@ class _ReferenceDownloadsSettingsScreenState
       // in the reference, so the gap here is 9 in total, not 13.
       padding: const EdgeInsets.fromLTRB(16, 5, 16, 16),
       child: Text(
-        '${_qualityNotes[_quality]} تنطبق على التنزيلات الجديدة بس.',
+        _qualityNotes[_quality] ?? '',
         style: TextStyle(
           fontFamily: AnivioType.arabicFace,
           fontSize: 13,

@@ -245,6 +245,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         title: widget.args?.title ?? '',
         altTitle: widget.altTitle ?? widget.args?.altTitles.firstOrNull,
         altTitles: [...?widget.args?.altTitles, ...?widget.altTitles],
+        presetHits: widget.args?.resolvedHits ?? const [],
+        presetEpisodes: widget.args?.resolvedEpisodes ?? const [],
         backend: backendClient,
       );
   CommentsSource get _comments => widget.comments ?? commentsRepo;
@@ -444,8 +446,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       return;
     }
     try {
-      await _loadPersisted();
+      // Resume data loads beside the episode list, not before it:
+      // it is only needed when playback starts.
+      final persisted = _loadPersisted();
       if (widget.args?.localFile != null) {
+        await persisted;
         // Downloaded episode: play from disk first, fill the episode
         // list from the backend in the background when it answers.
         _eps = [Episode(id: 'local:$_startEpisode', number: _startEpisode)];
@@ -458,6 +463,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             .timeout(const Duration(seconds: 60));
         if (_eps.isEmpty) throw const NoArabicSourceException();
         _i = _indexOfEpisode(_startEpisode);
+        await persisted;
         await _loadEpisode(play: false);
       }
       _loadComments();
@@ -2369,6 +2375,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       required String icon,
       required bool primary,
       required VoidCallback? onTap,
+      bool loading = false,
     }) {
       return Expanded(
         child: GestureDetector(
@@ -2376,7 +2383,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           onTap: onTap,
           behavior: HitTestBehavior.opaque,
           child: Opacity(
-            opacity: onTap == null ? 0.4 : 1,
+            opacity: onTap == null && !loading ? 0.4 : 1,
             child: Container(
               height: 56,
               decoration: BoxDecoration(
@@ -2398,22 +2405,29 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  AnivioIcon(
-                    icon,
-                    size: 21,
-                    color: primary
-                        ? const Color(0xFFFFFFFF)
-                        : AnivioColour.accent2,
-                    filled: icon == 'play',
-                  ),
+                  if (loading)
+                    const SakuraLoading.inline(size: 26)
+                  else
+                    AnivioIcon(
+                      icon,
+                      size: 21,
+                      color: primary
+                          ? const Color(0xFFFFFFFF)
+                          : AnivioColour.accent2,
+                      filled: icon == 'play',
+                    ),
                   const SizedBox(width: 9),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontFamily: AnivioFonts.arabic,
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFFFFFFFF),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: AnivioFonts.arabic,
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFFFFFFFF),
+                      ),
                     ),
                   ),
                 ],
@@ -2623,9 +2637,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               children: [
                 gateBtn(
                   key: const ValueKey('watchButton'),
-                  label: 'مشاهدة الآن',
+                  label: preparing ? 'نجهّز الحلقة…' : 'مشاهدة الآن',
                   icon: 'play',
                   primary: true,
+                  loading: preparing,
                   onTap: preparing ? null : _watch,
                 ),
               ],
@@ -2638,9 +2653,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         children: [
           gateBtn(
             key: const ValueKey('watchButton'),
-            label: 'مشاهدة',
+            label: preparing ? 'نجهّز الحلقة…' : 'مشاهدة',
             icon: 'play',
             primary: true,
+            loading: preparing,
             onTap: preparing ? null : _watch,
           ),
           const SizedBox(width: 10),
@@ -2736,6 +2752,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                                   ),
                                 ),
                               ),
+                              if (preparing)
+                                const Center(
+                                  child: SakuraLoading(
+                                    size: 72,
+                                    petalCount: 22,
+                                    label: 'نجهّز الحلقة…',
+                                  ),
+                                ),
                               Positioned(
                                 left: 16,
                                 right: 16,
@@ -2795,13 +2819,6 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                               ),
                           ],
                         ),
-                        if (preparing) ...[
-                          const SizedBox(height: 14),
-                          const SakuraLoading.inline(
-                            size: 26,
-                            label: 'نجهّز الحلقة…',
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -4188,7 +4205,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           _menuRow(
             icon: 'captions',
             label: 'إظهار الترجمة',
-            sub: hardsub ? 'الترجمة مدمجة في الفيديو' : 'ترجمة بواسطة الإضافات',
+            sub: hardsub ? null : 'ترجمة بواسطة الإضافات',
             value: hardsub ? true : _subsOn,
             onChanged: (v) async {
               if (hardsub || cur == null) return;
@@ -4802,16 +4819,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if (room == null) {
       return [
         const Text('شاهدوا مع بعض', style: titleStyle),
-        const SizedBox(height: 9),
-        const Text(
-          'افتح غرفة لهذه الحلقة وشارك رمزها، أو انضم برمز غرفة '
-          'صديقك — المضيف يتحكم بالتشغيل والكل يمشي معاه.',
-          style: bodyStyle,
-        ),
         const SizedBox(height: 18),
         Row(
           children: [
-            for (final (label, value) in [('خاصة بالرمز', false), ('عامة', true)])
+            for (final (label, value) in [
+              ('خاصة بالرمز', false),
+              ('عامة', true),
+            ])
               Expanded(
                 child: Padding(
                   padding: EdgeInsetsDirectional.only(end: value ? 0 : 10),
@@ -4846,9 +4860,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          _partyPublic
-              ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.'
-              : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
+          _partyPublic ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.' : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
           style: bodyStyle,
         ),
         const SizedBox(height: 14),
@@ -4879,8 +4891,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       const Text('شات الغرفة', style: titleStyle),
       const SizedBox(height: 9),
       if (_partyMessages.isEmpty)
-        const Text('لا رسائل بعد — ابدأ الكلام مع اللي يشاهدوا معاك.',
-            style: bodyStyle),
+        const Text(
+          'لا رسائل بعد — ابدأ الكلام مع اللي يشاهدوا معاك.',
+          style: bodyStyle,
+        ),
       for (final m in _partyMessages) ...[
         Text(
           m.author,

@@ -54,7 +54,6 @@ Color get _pill => anivioTone(0xFF1D1D23);
 Color get _pillBorder => anivioTone(0xFF2E2E37);
 Color get _liveFill => anivioTone(0xFF1E1218);
 Color get _liveBorder => anivioTone(0x6BE11D48);
-Color get _liveBody => anivioTone(0xFFE6CDD4);
 Color get _postBody => anivioTone(0xFFE3DFE5);
 Color get _avatarRing => anivioTone(0x47FFFFFF);
 
@@ -734,19 +733,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                 ),
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.only(top: 7, bottom: 14),
-              child: Text(
-                'افتح غرفة لعمل وحلقة، وشارك رمزها مع أصدقائك — '
-                'المضيف يتحكم بالتشغيل والكل يمشي معاه، والدردشة داخل الغرفة.',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 13.5,
-                  height: 1.75,
-                  color: _liveBody,
-                ),
-              ),
-            ),
+            const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(

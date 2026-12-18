@@ -158,15 +158,6 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
                     color: AnivioColour.ink,
                   ),
                 ),
-                Text(
-                  'شنو هو التطبيق وشنو وراه',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    height: 16 / 13,
-                    color: AnivioColour.muted,
-                  ),
-                ),
               ],
             ),
           ),
@@ -195,18 +186,6 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
               fontWeight: FontWeight.w900,
               height: 1.25,
               color: AnivioColour.ink,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'تطبيق مجاني بالعربي أولاً للأنمي والمانغا والمانهوا: '
-            'شاهد واقرأ بترجمة عربية، وتابع تقدمك ومكتبتك في مكان واحد.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 14.5,
-              height: 1.6,
-              color: AnivioColour.muted,
             ),
           ),
         ],

@@ -357,20 +357,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _header(),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 10, 0, 20),
-                      child: Text(
-                        'اربط حسابك وAnivio يستورد الحلقات اللي شاهدتها وتقدمك، ويكمل معاك '
-                        'من نفس النقطة — بدون ما تعيد شيء من الصفر.',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w400,
-                          height: 1.85,
-                          color: AnivioColour.muted,
-                        ),
-                      ),
-                    ),
+                    const SizedBox(height: 20),
                     for (var i = 0; i < _services.length; i++)
                       AnivioReveal(
                         delay: Duration(milliseconds: 60 * i),
@@ -1117,16 +1104,6 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
                         fontSize: AnivioType.s18,
                         fontWeight: FontWeight.w900,
                         color: _headInk,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'راجع الأعمال وفعّل اللي تبي تستورده. الاستيراد ما يمسحش تقدمك الحالي في Anivio، ومواضع الإيقاف داخل الحلقة ما تنتقلش.',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 13.5,
-                        height: 1.75,
-                        color: AnivioColour.muted,
                       ),
                     ),
                     if (items.isNotEmpty) ...[

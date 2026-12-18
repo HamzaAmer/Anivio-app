@@ -23,9 +23,24 @@ class EpisodeListing {
     this.numbers, {
     required this.arabic,
     this.complete = true,
+    this.hits = const [],
   });
   final List<int> numbers;
   final bool arabic;
+
+  /// The exact backend matches this listing was resolved from
+  /// (Arabic hits first, then raw). Details hands them to the
+  /// player inside PlayerArgs so opening an episode does not
+  /// repeat the title search + listing fan-out details already
+  /// paid for (measured ~5s of the watch-button wait).
+  final List<TitleHit> hits;
+
+  EpisodeListing withHits(List<TitleHit> hits) => EpisodeListing(
+    numbers,
+    arabic: arabic,
+    complete: complete,
+    hits: hits,
+  );
 
   /// False while slower backend sources are still finishing behind
   /// this response (progressive listing): show these episodes now,
@@ -319,12 +334,17 @@ class BackendArabicSource implements ArabicSource {
       for (final h in hits)
         if (!h.arabic && h.raw) h,
     ];
+    final resolved = [...arabic, ...raw];
     final arabicListing = await _firstListing(
       arabic,
       forceRefresh: forceRefresh,
     );
-    if (arabicListing != null) return arabicListing;
-    return _firstListing(raw, forceRefresh: forceRefresh);
+    if (arabicListing != null) return arabicListing.withHits(resolved);
+    final rawListing = await _firstListing(
+      raw,
+      forceRefresh: forceRefresh,
+    );
+    return rawListing?.withHits(resolved);
   }
 
   /// First non-empty listing among [hits], all fetched in parallel.

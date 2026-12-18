@@ -45,7 +45,6 @@ Color get _scrim => anivioTone(0x9E000000); // rgba(0,0,0,.62)
 Color get _navFaint => anivioTone(0xFF8F8B96);
 const Color _white = Color(0xFFFFFFFF);
 Color get _ink => AnivioColour.ink;
-Color get _muted => AnivioColour.muted;
 
 /// The reference's icon markup, exactly as its own ICONS table writes it.
 abstract final class _Ic {
@@ -226,7 +225,6 @@ class _ReferenceNotificationSettingsScreenState
       children: [
         _appHead(
           title: 'إعدادات الإشعارات',
-          sub: 'تحكّم في التنبيهات اللي توصلك',
           onBack: widget.onBack ?? () {},
         ),
         _menu([
@@ -290,10 +288,9 @@ class _ReferenceNotificationSettingsScreenState
 
   // ---------------------------------------------------------------- builders --
 
-  /// .app-head: the round back button, the name and its line.
+  /// .app-head: the round back button and the name.
   Widget _appHead({
     required String title,
-    required String sub,
     required VoidCallback onBack,
   }) {
     // .app-head's 12px bottom margin collapses with .menu's 12px top margin
@@ -319,30 +316,15 @@ class _ReferenceNotificationSettingsScreenState
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                    height: 1.35,
-                    color: _ink,
-                  ),
-                ),
-                Text(
-                  sub,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    height: 16 / 13,
-                    color: _muted,
-                  ),
-                ),
-              ],
+            child: Text(
+              title,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+                height: 1.35,
+                color: _ink,
+              ),
             ),
           ),
         ],
@@ -554,18 +536,6 @@ class _ReferenceNotificationSettingsScreenState
                 fontWeight: FontWeight.w900,
                 height: 21 / 18,
                 color: _ink,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              isStart
-                  ? 'من هذا الوقت تتوقف التنبيهات حتى وقت النهاية.'
-                  : 'من هذا الوقت ترجع التنبيهات تشتغل من جديد.',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 13.5,
-                height: 1.7,
-                color: _muted,
               ),
             ),
             const SizedBox(height: 16),

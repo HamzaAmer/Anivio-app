@@ -1,8 +1,8 @@
 // The language settings screen, rebuilt from the design reference.
 //
 // Reference: docs/design/settings/language.html ("Anivio — اللغة"). One screen
-// in two languages: the interface language menu, the note about anime titles,
-// the preferred subtitle order and the manga content language, with the copy
+// in two languages: the interface language menu, the preferred subtitle
+// order and the manga content language, with the copy
 // and the page direction swapping between Arabic and English.
 // Tokens: app/lib/design/anivio_tokens.dart. Icons: the reference's own paths,
 // kept file-local because this page's set is not the shared Lucide sheet.
@@ -10,8 +10,7 @@
 // Values this file's CSS states that the token file does not carry are marked
 // "from the reference CSS" below and listed in the closeout report: the panel
 // border #26262e, the row rule #232329, the row text #e8e5ea, the selected
-// row's rgba(225,29,72,.14), the titles note's gradient and border, its copy
-// colour #e6cdd4, its example chip's fills, and the toast's #1d1d23 / #2e2e37.
+// row's rgba(225,29,72,.14), and the toast's #1d1d23 / #2e2e37.
 //
 // The three standing rules hold for the surfaces: flat fills, no dark outer
 // shadow, no crimson glow of their own. The page's three radial gradients are
@@ -36,10 +35,6 @@ Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
 Color get _selected => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
-Color get _noteInk => anivioTone(0xFFE6CDD4);
-Color get _noteLine => anivioTone(0x61E11D48); // rgba(225,29,72,.38)
-Color get _chipFill => anivioTone(0x57000000); // rgba(0,0,0,.34)
-Color get _chipLine => anivioTone(0x24FFFFFF); // rgba(255,255,255,.14)
 Color get _toastFill => anivioTone(0xFF1D1D23);
 Color get _toastLine => anivioTone(0xFF2E2E37);
 Color get _navFaint => anivioTone(0xFF8F8B96);
@@ -62,8 +57,6 @@ abstract final class _Ic {
   static const bookOpen = '<path d="M12 7v14"/>'
       '<path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 '
       '4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>';
-  static const info = '<circle cx="12" cy="12" r="10"/>'
-      '<path d="M12 16v-4"/><path d="M12 8h.01"/>';
   // The bar's five glyphs, from this page's own markup.
   static const house = '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
       '<path d="M9 22V12h6v10"/>';
@@ -84,21 +77,17 @@ class _Copy {
   const _Copy({
     required this.dir,
     required this.title,
-    required this.sub,
     required this.uiHead,
-    required this.uiNote,
     required this.arName,
     required this.arSub,
     required this.enName,
     required this.enSub,
-    required this.titlesNote,
     required this.subHead,
     required this.subNote,
     required this.first,
     required this.second,
     required this.promote,
     required this.contentHead,
-    required this.contentNote,
     required this.arContent,
     required this.enContent,
     required this.arLabel,
@@ -111,21 +100,17 @@ class _Copy {
 
   final TextDirection dir;
   final String title;
-  final String sub;
   final String uiHead;
-  final String uiNote;
   final String arName;
   final String arSub;
   final String enName;
   final String enSub;
-  final String titlesNote;
   final String subHead;
   final String subNote;
   final String first;
   final String second;
   final String promote;
   final String contentHead;
-  final String contentNote;
   final String arContent;
   final String enContent;
   final String arLabel;
@@ -140,14 +125,11 @@ class _Copy {
   static const ar = _Copy(
     dir: TextDirection.rtl,
     title: 'اللغة',
-    sub: 'لغة الواجهة والترجمة والمحتوى',
     uiHead: 'لغة الواجهة',
-    uiNote: 'تتغيّر لغة التطبيق واتجاهه فورًا.',
     arName: 'العربية',
     arSub: 'واجهة عربية — من اليمين لليسار',
     enName: 'English',
     enSub: 'English interface — left to right',
-    titlesNote: 'عناوين الأنمي تبقى بالإنجليزية دائمًا، مهما كانت لغة الواجهة.',
     subHead: 'لغة الترجمة المفضلة',
     subNote: 'تُعرض الترجمة بهذا الترتيب: الأولى متى توفّرت، وإلا اللي بعدها. '
         'اضغط لغة لرفعها للأولى.',
@@ -155,7 +137,6 @@ class _Copy {
     second: 'الثانية',
     promote: 'اجعلها الأولى',
     contentHead: 'لغة محتوى المانغا والمانهوا',
-    contentNote: 'الفصول تُعرض بهذه اللغة أولاً متى توفّرت.',
     arContent: 'فصول مترجمة للعربية',
     enContent: 'فصول مترجمة للإنجليزية',
     arLabel: 'العربية',
@@ -169,15 +150,11 @@ class _Copy {
   static const en = _Copy(
     dir: TextDirection.ltr,
     title: 'Language',
-    sub: 'Interface, subtitle and content language',
     uiHead: 'Interface language',
-    uiNote: 'The app language and direction change instantly.',
     arName: 'العربية',
     arSub: 'Arabic interface — right to left',
     enName: 'English',
     enSub: 'English interface — left to right',
-    titlesNote:
-        'Anime titles always stay in English, whatever the interface language.',
     subHead: 'Preferred subtitle language',
     subNote: 'Subtitles follow this order: the first when available, otherwise '
         'the next. Tap a language to make it first.',
@@ -185,7 +162,6 @@ class _Copy {
     second: 'Second',
     promote: 'Make first',
     contentHead: 'Manga & manhwa content language',
-    contentNote: 'Chapters are shown in this language first when available.',
     arContent: 'Chapters translated into Arabic',
     enContent: 'Chapters translated into English',
     arLabel: 'Arabic',
@@ -296,7 +272,6 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
           headIcon: _Ic.languages,
           head: t.uiHead,
           val: t.labelOf(_ui),
-          note: t.uiNote,
           opts: [
             _opt(t, selected: _ui == 'ar', name: t.arName, sub: t.arSub,
                 onTap: () => _setUi('ar')),
@@ -304,7 +279,6 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
                 onTap: () => _setUi('en')),
           ],
         ),
-        _titlesNote(t),
         _menu(
           t,
           headIcon: _Ic.captions,
@@ -326,7 +300,6 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
           headIcon: _Ic.bookOpen,
           head: t.contentHead,
           val: t.labelOf(_content),
-          note: t.contentNote,
           opts: [
             _opt(t, selected: _content == 'ar', name: t.arLabel, sub: t.arContent,
                 onTap: () => _setContent('ar')),
@@ -339,7 +312,7 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
   }
 
   /// .app-head: this page's head is a panel of its own, with the round back
-  /// button and the two lines beside it.
+  /// button and the title beside it.
   Widget _appHead(_Copy t) {
     return Container(
       margin: const EdgeInsets.fromLTRB(0, 8, 0, 16),
@@ -372,30 +345,15 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  t.title,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    height: 1.35,
-                    color: _ink,
-                  ),
-                ),
-                Text(
-                  t.sub,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    height: 16 / 13,
-                    color: _muted,
-                  ),
-                ),
-              ],
+            child: Text(
+              t.title,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+                height: 1.35,
+                color: _ink,
+              ),
             ),
           ),
         ],
@@ -409,7 +367,7 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
     required String headIcon,
     required String head,
     required String val,
-    required String note,
+    String? note,
     required List<Widget> opts,
     bool first = false,
   }) {
@@ -460,7 +418,7 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
           ),
           // .opt-list
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+            padding: EdgeInsets.fromLTRB(8, 6, 8, note == null ? 16 : 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -472,18 +430,19 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
             ),
           ),
           // .menu-note
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Text(
-              note,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 13,
-                height: 1.75,
-                color: _muted,
+          if (note != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Text(
+                note,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 13,
+                  height: 1.75,
+                  color: _muted,
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -629,80 +588,6 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  /// .titles-note: the crimson note that keeps anime titles in English.
-  Widget _titlesNote(_Copy t) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(2, 16, 2, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [anivioTone(0x29E11D48), anivioTone(0x0AE11D48)],
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _noteLine),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: _RefIcon(_Ic.info, size: 19, color: _accent2),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  t.titlesNote,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.75,
-                    color: _noteInk,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                // .ex: the example chip, its own 32px tall pill that hugs
-                // its text rather than filling the column.
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Container(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: _chipFill,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: _chipLine),
-                  ),
-                  child: Center(
-                    widthFactor: 1,
-                    child: Text(
-                      'Solo Leveling',
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        height: 1.2,
-                        color: anivioWhiteInDark,
-                      ),
-                    ),
-                  ),
-                ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 

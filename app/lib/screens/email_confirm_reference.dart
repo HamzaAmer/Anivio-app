@@ -65,7 +65,6 @@ Color get _amberWash => anivioTone(0x12FBBF24); // rgba(251,191,36,.07)
 Color get _amberBanner => anivioTone(0x52FBBF24); // rgba(251,191,36,.32)
 Color get _greenTint => anivioTone(0x1A34D399); // rgba(52,211,153,.10)
 Color get _greenLine => anivioTone(0x5234D399); // rgba(52,211,153,.32)
-Color get _greenTag => anivioTone(0x4D34D399); // rgba(52,211,153,.30)
 Color get _focusLine => anivioTone(0xA6FB7185); // rgba(251,113,133,.65)
 Color get _errLine => anivioTone(0xCCE11D48); // rgba(225,29,72,.8)
 Color get _okLine => anivioTone(0x8C34D399); // rgba(52,211,153,.55)
@@ -529,19 +528,6 @@ class _ReferenceEmailConfirmScreenState
         _profileCard(),
         const SizedBox(height: 16),
         _warnBanner(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(2, 24, 2, 10),
-          child: Text(
-            'شنو يشتغل وشنو مقيّد لين تأكد',
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 13,
-              fontWeight: FontWeight.w900,
-              color: AnivioColour.muted,
-            ),
-          ),
-        ),
-        _capabilityRows(),
       ],
     );
   }
@@ -1371,146 +1357,6 @@ class _ReferenceEmailConfirmScreenState
               ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  /// .rows: what works and what waits for the confirmation.
-  Widget _capabilityRows() {
-    Widget row({
-      required String icon,
-      required String title,
-      required String sub,
-      required bool locked,
-    }) {
-      return Container(
-        constraints: const BoxConstraints(minHeight: 62),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: _surface2,
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: _line),
-              ),
-              child: Center(
-                child: AnivioIcon(
-                  icon,
-                  size: 19,
-                  color: locked ? AnivioColour.faint : _rose,
-                ),
-              ),
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      color: locked ? AnivioColour.muted : AnivioColour.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    sub,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 12,
-                      height: 1.6,
-                      color: AnivioColour.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            if (locked)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _amberTint,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: _amberBanner),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AnivioIcon(
-                      'lock',
-                      size: 11,
-                      color: _amber,
-                      strokeWidth: 2.4,
-                    ),
-                    SizedBox(width: 4),
-                    Text(
-                      'مقيّد',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        color: _amber,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _greenTint,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: _greenTag),
-                ),
-                child: Text(
-                  'متاح',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    color: _green,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      );
-    }
-
-    const items = [
-      ('play', 'المشاهدة والقراءة', 'تابع الحلقات والفصول عادي', false),
-      ('bookmark', 'مكتبتك وقائمتك', 'الحفظ والتقدم يشتغلوا', false),
-      ('users', 'النشر والتعليق في المجتمع', 'يفتح بعد تأكيد البريد', true),
-      ('monitor-play', 'المشاهدة مع الأصدقاء', 'إنشاء الغرف والدعوات بعد التأكيد', true),
-    ];
-
-    return Container(
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) SizedBox(height: 1, child: ColoredBox(color: _line)),
-            row(
-              icon: items[i].$1,
-              title: items[i].$2,
-              sub: items[i].$3,
-              locked: items[i].$4,
-            ),
-          ],
         ],
       ),
     );

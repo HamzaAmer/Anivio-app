@@ -52,8 +52,6 @@ abstract final class _Ic {
       '<path d="M9 3v3M15 3v3M6 6h12v4a6 6 0 0 1-12 0V6z"/><path d="M12 16v5"/>';
   static const check = '<path d="m4 12.5 5 5L20 6.5"/>';
   static const plus = '<path d="M12 5v14M5 12h14"/>';
-  static const list =
-      '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>';
   static const up = '<path d="m6 14 6-6 6 6"/>';
   static const down = '<path d="m6 10 6 6 6-6"/>';
   static const trash =
@@ -547,7 +545,6 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
         _subHead(),
         for (final rec in SubtitleAddonEngine.recommended) _recRow(rec),
         _addByUrlCard(),
-        _prioNote(),
         if (_loaded && _addons.isEmpty)
           _emptyState()
         else
@@ -600,22 +597,6 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text.rich(
-          TextSpan(
-            children: [
-              const TextSpan(
-                text: 'للأعمال اللي ما عندهاش ترجمة عربية جاهزة: الإضافة تجيب ',
-              ),
-              TextSpan(
-                text: 'ترجمة عربية بس',
-                style: TextStyle(color: _ink, fontWeight: FontWeight.w700),
-              ),
-              const TextSpan(text: '.'),
-            ],
-          ),
-          style: _t(13.5, FontWeight.w400, _muted, height: 1.75),
-        ),
-        const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
           decoration: BoxDecoration(
@@ -653,15 +634,6 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: _t(15, FontWeight.w800, _ink),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            'اختر الإضافة قبل ما تثبّتها',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _t(12, FontWeight.w400, _faint),
           ),
         ),
       ],
@@ -919,26 +891,6 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
             ),
         ],
       ),
-    ),
-  );
-
-  Widget _prioNote() => Padding(
-    padding: const EdgeInsets.fromLTRB(2, 16, 2, 10),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: _RefIcon(_Ic.list, size: 15, color: _accent2),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            'الترتيب هو الأولوية: أول إضافة تلقى ترجمة عربية للحلقة هي اللي تُستعمل. حرّك بالأسهم لتغيير الترتيب.',
-            style: _t(12.5, FontWeight.w400, _muted, height: 1.65),
-          ),
-        ),
-      ],
     ),
   );
 

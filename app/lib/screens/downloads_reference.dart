@@ -364,16 +364,6 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                     color: AnivioColour.ink,
                   ),
                 ),
-                SizedBox(height: 4),
-                Text(
-                  'حلقات وفصول جاهزة للمشاهدة والقراءة بدون نت',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: AnivioType.s13,
-                    fontWeight: FontWeight.w500,
-                    color: AnivioColour.muted,
-                  ),
-                ),
               ],
             ),
           ),
@@ -1201,21 +1191,6 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
               color: AnivioColour.ink,
             ),
           ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: 260,
-            child: Text(
-              'نزّل حلقاتك وفصولك المفضلة وخلّيها جاهزة عندك للمشاهدة والقراءة في أي وقت، حتى بدون نت.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s13_5,
-                height: 1.85,
-                fontWeight: FontWeight.w500,
-                color: AnivioColour.muted,
-              ),
-            ),
-          ),
           const SizedBox(height: 20),
           AnivioPressable(
             onTap: () => (widget.onExplore ?? widget.onBack)?.call(),
@@ -1554,17 +1529,6 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
             fontSize: AnivioType.s18,
             fontWeight: FontWeight.w900,
             color: AnivioColour.ink,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'تنطبق على التنزيلات الجديدة. كل ما علت الجودة كبر الحجم وطال وقت التنزيل.',
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: AnivioType.s13_5,
-            height: 1.8,
-            fontWeight: FontWeight.w500,
-            color: AnivioColour.muted,
           ),
         ),
         const SizedBox(height: 16),

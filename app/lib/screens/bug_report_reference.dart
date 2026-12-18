@@ -162,15 +162,6 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
                     color: AnivioColour.ink,
                   ),
                 ),
-                Text(
-                  'قولنا شن صار، وبلاغك يساعدنا نصلّحوه',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    height: 16 / 13,
-                    color: AnivioColour.muted,
-                  ),
-                ),
               ],
             ),
           ),
@@ -364,18 +355,6 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                     color: _rowInk,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'إصدار التطبيق والشاشة اللي كنت فيها ونظام التشغيل بس، '
-                  'عشان نعاودوا نفس الخطأ. بدون أي معرّفات للجهاز أو الحساب. '
-                  'لو طفيتها، بلاغك يمشي بكلامك بس.',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    height: 1.5,
-                    color: AnivioColour.muted,
                   ),
                 ),
               ],

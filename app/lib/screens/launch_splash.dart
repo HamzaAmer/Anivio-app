@@ -1162,24 +1162,6 @@ class _Welcome extends StatelessWidget {
                   ),
                 ),
               ),
-              SizedBox(height: 10 * s),
-              _rise(
-                frame.subU,
-                18,
-                5,
-                Text(
-                  'أنمي ومانجا ومانهوا بترجمة عربية،\n'
-                  'ومكتبتك وتقدمك معك وين ما كنت.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: AnivioFonts.arabic,
-                    fontSize: AnivioOpening.subSize * s,
-                    fontWeight: FontWeight.w500,
-                    height: 1.75,
-                    color: AnivioColors.muted,
-                  ),
-                ),
-              ),
             ],
           ),
         ),

@@ -1160,8 +1160,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     );
   }
 
-  /// Preview .offline banner shape, carrying the guest notice.
+  /// Guest entry point: the login button only.
   Widget _guestBanner() {
+    if (widget.onOpenLogin == null) return const SizedBox.shrink();
     return Container(
       key: const ValueKey('miaGuestBanner'),
       margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
@@ -1173,44 +1174,28 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       ),
       child: Row(
         children: [
-          const AnivioIcon('lock', size: 17, color: _warn),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              'أنت ضيف توا: نقدر نرشح ونبحث، لكن مكتبتك وتقدمك وحماية الحرق يحتاجوا حساب.',
-              style: _ar(
-                13,
-                FontWeight.w700,
-                anivioTone(0xFFFCD9A0),
-                height: 1.6,
+          AnivioPressable(
+            onTap: widget.onOpenLogin,
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 34),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 7,
+              ),
+              decoration: BoxDecoration(
+                color: _panel2,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: _line),
+              ),
+              child: Center(
+                child: Text(
+                  'تسجيل الدخول',
+                  style: _ar(12.5, FontWeight.w700, AnivioColour.ink),
+                ),
               ),
             ),
           ),
-          if (widget.onOpenLogin != null) ...[
-            const SizedBox(width: 9),
-            AnivioPressable(
-              onTap: widget.onOpenLogin,
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 34),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: _panel2,
-                  borderRadius: BorderRadius.circular(11),
-                  border: Border.all(color: _line),
-                ),
-                child: Center(
-                  child: Text(
-                    'تسجيل الدخول',
-                    style: _ar(12.5, FontWeight.w700, AnivioColour.ink),
-                  ),
-                ),
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -1312,38 +1297,6 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     ? 'أهلاً، أنا ميا'
                     : 'أهلاً $name، أنا ميا',
                 style: _ar(23, FontWeight.w900, AnivioColour.ink, height: 1.35),
-              ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 320),
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(
-                        text: 'رفيقتك في الأنمي والمانجا والمانهوا. نجاوبك ',
-                      ),
-                      TextSpan(
-                        text: 'حسب تقدمك بالضبط',
-                        style: _ar(
-                          14.5,
-                          FontWeight.w700,
-                          AnivioColour.ink,
-                          height: 1.8,
-                        ),
-                      ),
-                      const TextSpan(
-                        text: '، بدون ما نحرق عليك أي شيء ما وصلتلاش.',
-                      ),
-                    ],
-                  ),
-                  // Preview .hello p: 14.5/400, lh 1.8, max-width 320.
-                  style: _ar(
-                    14.5,
-                    FontWeight.w400,
-                    AnivioColour.muted,
-                    height: 1.8,
-                  ),
-                ),
               ),
             ],
           ),
@@ -2902,9 +2855,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     Widget row(
       String icon,
       String title,
-      String sub,
       bool on,
       VoidCallback onTap, {
+      String? sub,
       Key? switchKey,
       bool last = false,
     }) {
@@ -2937,16 +2890,18 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     title,
                     style: _ar(14.5, FontWeight.w700, AnivioColour.ink),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    sub,
-                    style: _ar(
-                      12,
-                      FontWeight.w400,
-                      AnivioColour.muted,
-                      height: 1.6,
+                  if (sub != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      sub,
+                      style: _ar(
+                        12,
+                        FontWeight.w400,
+                        AnivioColour.muted,
+                        height: 1.6,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -2961,7 +2916,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       onDismiss: () => setState(() => _settingsOpen = false),
       children: [
         _sheetTitle('mia-sliders', 'إعدادات ميا'),
-        _sheetSub('تحكم في كيف تجاوبك ميا وكيف تحميك من الحرق.'),
+        const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 4),
           decoration: BoxDecoration(
@@ -2974,19 +2929,18 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               row(
                 'mia-shield',
                 'حماية الحرق',
-                _guest
-                    ? 'تحتاج حساب — إجاباتك بلا حماية وانت ضيف'
-                    : 'الإجابات تنحصر في آخر تقدم مسجل عندك',
                 !_guest,
                 () => _showToast(
                   _guest ? 'حماية الحرق تحتاج حساب — سجّل دخولك باش تفعّلها.' : 'حماية الحرق ثابتة ومفعّلة دائماً لحسابك، ما تنطفاش من هنا.',
                 ),
+                sub: _guest
+                    ? 'تحتاج حساب — إجاباتك بلا حماية وانت ضيف'
+                    : 'الإجابات تنحصر في آخر تقدم مسجل عندك',
                 switchKey: const ValueKey('miaSwitchSpoilerGuard'),
               ),
               row(
                 'mia-eye',
                 'كشف الحرق لكل إجابة',
-                'الكشف يكون لمرة واحدة، والحماية ترجع بعدها تلقائياً',
                 _settings.allowReveal,
                 () {
                   final next = !_settings.allowReveal;
@@ -3004,7 +2958,6 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               row(
                 'mia-book',
                 'استخدام المكتبة والتقدم',
-                'ميا تقرأ مكتبتك وتقدمك قبل ما تجاوب',
                 _settings.useLibrary,
                 () {
                   final next = !_settings.useLibrary;

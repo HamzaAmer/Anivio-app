@@ -5,6 +5,7 @@ import 'package:anivio/data/api/backend_client.dart';
 import 'package:anivio/data/sources/arabic_first_stream_source.dart';
 import 'package:anivio/data/sources/backend_chapter_source.dart';
 import 'package:anivio/data/sources/mangadex_source.dart';
+import 'package:anivio/data/title_match.dart' show TitleHit;
 import 'package:anivio/player/backend_stream_source.dart';
 import 'package:anivio/player/stream_source.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -824,6 +825,59 @@ void main() {
         expect(eps.first.id.startsWith('arabic_backend|'), isTrue);
         final streams = await s.streams(eps.first);
         expect(streams.first.hardsub, isTrue);
+      },
+    );
+
+    test(
+      'preset hits + episodes skip search and listing entirely',
+      () async {
+        // Details already searched and listed the work; opening the
+        // episode must go straight to the stream fetch.
+        var searches = 0;
+        var listings = 0;
+        var streamFetches = 0;
+        final b = BackendClient(
+          ApiClient(
+            client: MockClient((r) async {
+              final p = r.url.path;
+              if (p == '/anime/search') {
+                searches++;
+                return _json(_multiSearch);
+              }
+              if (p.endsWith('/episodes')) {
+                listings++;
+                return _json(_arabicEpisodes);
+              }
+              if (p.contains('/episode/')) {
+                streamFetches++;
+                return _json(_arabicEpisode);
+              }
+              return _json({}, 404);
+            }),
+          ),
+          baseUrlOverride: 'https://backend.example.com',
+        );
+        final s = ArabicFirstStreamSource(
+          title: 'Naruto',
+          backend: b,
+          presetHits: const [
+            TitleHit(
+              'arabic_backend',
+              'animeify:naruto',
+              'Naruto',
+              exact: true,
+              arabic: true,
+            ),
+          ],
+          presetEpisodes: const [1, 2, 3],
+        );
+        final eps = await s.episodes('999');
+        expect(eps.map((e) => e.number), [1, 2, 3]);
+        final streams = await s.streams(eps.first);
+        expect(streams.first.hardsub, isTrue);
+        expect(searches, 0);
+        expect(listings, 0);
+        expect(streamFetches, 1);
       },
     );
 

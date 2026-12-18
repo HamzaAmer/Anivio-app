@@ -163,19 +163,6 @@ class _ReferencePlaybackQualityScreenState
   double get _subSizePx =>
       _subSizes.firstWhere((e) => e.$1 == _subSize, orElse: () => ('', '', 16)).$3;
 
-  /// .glass-note under the quality segment.
-  String get _qualityNote {
-    if (_dataSaver) {
-      return 'وضع توفير البيانات مفعّل، فالجودة محدودة بـ 480p مهما كان اختيارك. '
-          'طفّيه من تحت عشان ترجع لاختيارك.';
-    }
-    if (_quality == 'auto') {
-      return 'تلقائي يختار أفضل جودة تناسب سرعة نتّك لحظة بلحظة.';
-    }
-    return 'كل حلقة تبدأ بجودة ${_qualityLabel(_quality)}، وتقدر تغيّرها من المشغّل '
-        'في أي وقت.';
-  }
-
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -209,7 +196,6 @@ class _ReferencePlaybackQualityScreenState
       children: [
         _appHead(
           title: 'التشغيل والجودة',
-          sub: 'الجودة والسرعة والترجمة لكل حلقة',
           onBack: widget.onBack ?? () {},
         ),
         _menu(
@@ -233,7 +219,13 @@ class _ReferencePlaybackQualityScreenState
                   ),
               ],
             ),
-            _note(_qualityNote),
+            if (_dataSaver)
+              _note(
+                'وضع توفير البيانات مفعّل، فالجودة محدودة بـ 480p مهما كان '
+                'اختيارك. طفّيه من تحت عشان ترجع لاختيارك.',
+              )
+            else
+              const SizedBox(height: 12),
           ],
         ),
         _menu(
@@ -255,24 +247,21 @@ class _ReferencePlaybackQualityScreenState
                   ),
               ],
             ),
-            _note('كل حلقة تبدأ بهذه السرعة، وتقدر تغيّرها من المشغّل في أي وقت.'),
+            const SizedBox(height: 12),
           ],
         ),
         _menu(
           children: [
-            _toggleRow('fastForward', 'تخطي المقدمة تلقائيًا',
-                'يتجاوز مقدمة الحلقة ويبدأ من المشهد الأول', 'skipIntro'),
-            _toggleRow('skipForward', 'التشغيل التلقائي للحلقة التالية',
-                'أول ما تخلص الحلقة تبدأ اللي بعدها بروحها', 'autoNext'),
-            _toggleRow('history', 'استئناف من حيث توقفت',
-                'يرجع بيك لنفس الثانية اللي وقفت عندها', 'resume'),
-            _toggleRow('leaf', 'وضع توفير البيانات', null, 'dataSaver'),
+            _toggleRow('fastForward', 'تخطي المقدمة تلقائيًا', 'skipIntro'),
+            _toggleRow(
+                'skipForward', 'التشغيل التلقائي للحلقة التالية', 'autoNext'),
+            _toggleRow('history', 'استئناف من حيث توقفت', 'resume'),
+            _toggleRow('leaf', 'وضع توفير البيانات', 'dataSaver'),
           ],
         ),
         _menu(
           children: [
-            _toggleRow('captions', 'إظهار الترجمة',
-                'الترجمة العربية تظهر فوق الحلقة أثناء التشغيل', 'subs'),
+            _toggleRow('captions', 'إظهار الترجمة', 'subs'),
             _head(
               icon: _Ic.type,
               label: 'حجم خط الترجمة',
@@ -320,10 +309,9 @@ class _ReferencePlaybackQualityScreenState
 
   // ----------------------------------------------------------------- builders --
 
-  /// .app-head: the panel with the round back button, the name and its line.
+  /// .app-head: the panel with the round back button and the name.
   Widget _appHead({
     required String title,
-    required String sub,
     required VoidCallback onBack,
   }) {
     return Container(
@@ -353,30 +341,15 @@ class _ReferencePlaybackQualityScreenState
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    height: 1.35,
-                    color: _ink,
-                  ),
-                ),
-                Text(
-                  sub,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    height: 16 / 13,
-                    color: _muted,
-                  ),
-                ),
-              ],
+            child: Text(
+              title,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+                height: 1.35,
+                color: _ink,
+              ),
             ),
           ),
         ],
@@ -440,18 +413,16 @@ class _ReferencePlaybackQualityScreenState
         style: num ? _valNumStyle : _valStyle,
       );
 
-  /// .menu > button: a 20px icon, a bold line with its explanation and a
-  /// switch, with the hairline under every row but the last.
-  Widget _toggleRow(String icon, String label, String? sub, String key) {
+  /// .menu > button: a 20px icon, a bold line and a switch, with the
+  /// hairline under every row but the last. Only the data saver keeps an
+  /// explanation line, carrying its 480p in the number face.
+  Widget _toggleRow(String icon, String label, String key) {
     final on = _on[key] ?? false;
-    // The data saver's explanation carries its 480p in the number face.
-    final subSpans = key == 'dataSaver'
-        ? TextSpan(children: [
-            const TextSpan(text: 'يحدّ الجودة بـ '),
-            TextSpan(text: '480p', style: _numStyle),
-            const TextSpan(text: ' عشان يقلل استهلاك النت'),
-          ])
-        : TextSpan(text: sub ?? '');
+    final subSpans = TextSpan(children: [
+      const TextSpan(text: 'يحدّ الجودة بـ '),
+      TextSpan(text: '480p', style: _numStyle),
+      const TextSpan(text: ' عشان يقلل استهلاك النت'),
+    ]);
     return GestureDetector(
       onTap: () => setState(() {
         _on[key] = !on;
@@ -483,18 +454,20 @@ class _ReferencePlaybackQualityScreenState
                       color: _rowInk,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text.rich(
-                    subSpans,
-                    textDirection: TextDirection.rtl,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.55,
-                      color: _muted,
+                  if (key == 'dataSaver') ...[
+                    const SizedBox(height: 2),
+                    Text.rich(
+                      subSpans,
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.55,
+                        color: _muted,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

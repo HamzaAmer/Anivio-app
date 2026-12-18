@@ -33,7 +33,7 @@ void main() {
     await _boot(t);
     expect(find.byType(MiaLoginMedallion), findsOneWidget);
     expect(find.text('مرحباً بعودتك'), findsOneWidget);
-    expect(find.text('ميا بانتظارك — سجّل دخولك وكمل المشاهدة'), findsOneWidget);
+    expect(find.text('ميا بانتظارك — سجّل دخولك وكمل المشاهدة'), findsNothing);
     expect(find.text('البريد الإلكتروني أو اسم المستخدم'), findsOneWidget);
     expect(find.text('كلمة السر'), findsOneWidget);
     expect(find.text('دخول'), findsOneWidget);

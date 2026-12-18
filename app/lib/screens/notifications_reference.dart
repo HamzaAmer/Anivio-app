@@ -1086,23 +1086,23 @@ class _ReferenceNotificationsScreenState
               color: AnivioColour.ink,
             ),
           ),
-          const SizedBox(height: 7),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 262),
-            child: Text(
-              allGone
-                  ? 'لما تنزل حلقة جديدة من أعمال تتابعها أو يردّ عليك أحد، بيوصلك هنا.'
-                  : 'ما عندك إشعارات في هذا القسم حالياً. جرّب قسماً ثانياً أو اعرض الكل.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s13_5,
-                height: 1.8,
-                fontWeight: FontWeight.w500,
-                color: AnivioColour.muted,
+          if (!allGone) ...[
+            const SizedBox(height: 7),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 262),
+              child: Text(
+                'ما عندك إشعارات في هذا القسم حالياً. جرّب قسماً ثانياً أو اعرض الكل.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s13_5,
+                  height: 1.8,
+                  fontWeight: FontWeight.w500,
+                  color: AnivioColour.muted,
+                ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 20),
           AnivioPressable(
             onTap: onAction,

@@ -97,7 +97,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
     );
   }
 
-  /// .app-head: the back button, the title and the line under it.
+  /// .app-head: the back button and the title.
   Widget _header() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -130,31 +130,15 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'المظهر',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    height: 1.35,
-                    color: AnivioColour.ink,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'الوضع وزجاج Liquid Glass وكل ما يخص شكل التطبيق',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w400,
-                    height: 1.45,
-                    color: AnivioColour.muted,
-                  ),
-                ),
-              ],
+            child: Text(
+              'المظهر',
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+                height: 1.35,
+                color: AnivioColour.ink,
+              ),
             ),
           ),
         ],
@@ -228,23 +212,6 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: row,
-    );
-  }
-
-  /// .glass-note: the line that explains a setting.
-  Widget _note(String text) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 9, 16, 16),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontFamily: AnivioType.arabicFace,
-          fontSize: 13,
-          fontWeight: FontWeight.w400,
-          height: 1.75,
-          color: AnivioColour.muted,
-        ),
-      ),
     );
   }
 
@@ -322,7 +289,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
     );
   }
 
-  /// The mode card: the label, the two-way segment and the note.
+  /// The mode card: the label and the two-way segment.
   Widget _themeCard() {
     return _card(
       children: [
@@ -354,15 +321,12 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
             ),
           ],
         ),
-        _note(
-          'الوضع المظلم هو هوية Anivio الأساسية. الوضع الفاتح يبدّل أسطح التطبيق '
-          'كلها، والمشغّل وأغلفة الأعمال تبقى كما هي.',
-        ),
+        const SizedBox(height: 12),
       ],
     );
   }
 
-  /// The Liquid Glass card: the toggle, the style segment and the note.
+  /// The Liquid Glass card: the toggle and the style segment.
   Widget _glassCard() {
     return _card(
       children: [
@@ -400,10 +364,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
             ],
           ),
         ),
-        _note(
-          'مطفأ افتراضيًا — المظهر الأصلي داكن بأسطح صلبة وبدون أي زجاج أو توهج. '
-          'شغّله إن حبّيت، والنمط يغيّر قوة الزجاج في التطبيق كله.',
-        ),
+        const SizedBox(height: 12),
       ],
     );
   }
@@ -441,7 +402,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
     );
   }
 
-  /// The bottom-bar colour card: the value row, the four swatches and the note.
+  /// The bottom-bar colour card: the value row and the four swatches.
   Widget _navColourCard() {
     return _card(
       children: [
@@ -461,10 +422,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
             ],
           ),
         ),
-        _note(
-          'الافتراضي أسود صلب معتم بلا شفافية. غيّره متى ما حبّيت — زجاجي، داكن، '
-          'أسود صلب، أو قرمزي Anivio — ويتغيّر في كل الصفحات فورًا.',
-        ),
+        const SizedBox(height: 12),
       ],
     );
   }

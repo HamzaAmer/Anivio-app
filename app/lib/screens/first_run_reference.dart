@@ -57,13 +57,13 @@ class _Slide {
 
 const List<_Slide> _slides = [
   _Slide('captions', 'أنمي مترجم عربي',
-      'حلقات جديدة بترجمة عربية وبجودات حقيقية تختار منها ما يناسب اتصالك.'),
+      ''),
   _Slide('book-open', 'قارئ مانغا ومانهوا',
-      'قارئ كامل بوضع الصفحات والتمرير العمودي، يحفظ موضع قراءتك ويرجع بك إليه.'),
+      ''),
   _Slide('refresh-cw', 'مزامنة حساباتك',
       'اربط حساباتك في Anime Cloud وAnime Slayer وAnime Witcher وانقل تاريخ مشاهدتك وتقدمك.'),
   _Slide('users', 'شاهد مع أصدقائك',
-      'غرف مشاهدة جماعية، مجتمع للنقاش، ومساعد ذكي يرشّح لك ما تشاهده بعد ذلك.'),
+      ''),
 ];
 
 final List<String> _genres = [for (final g in anivioGenres) g.$1];
@@ -390,36 +390,11 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: 300,
-                child: Text(
-                  'أنمي مترجم بالعربية، مانغا ومانهوا، وحساباتك كلها في مكان واحد.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: AnivioType.s14_5,
-                    height: 1.85,
-                    fontWeight: FontWeight.w500,
-                    color: AnivioColour.muted,
-                  ),
-                ),
-              ),
               const Spacer(),
               _primaryButton(
                 label: 'ابدأ',
                 trailingIcon: 'chevron-left',
                 onTap: () => _go(_Step.slides),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'الإعداد يأخذ أقل من دقيقة',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s12_5,
-                  fontWeight: FontWeight.w700,
-                  color: AnivioColour.faint,
-                ),
               ),
             ],
           ),
@@ -546,26 +521,28 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          _Enter(
-            active: active,
-            delay: 120,
-            duration: 500,
-            child: SizedBox(
-              width: 310,
-              child: Text(
-                slide.body,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s14_5,
-                  height: 1.85,
-                  fontWeight: FontWeight.w500,
-                  color: AnivioColour.muted,
+          if (slide.body.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            _Enter(
+              active: active,
+              delay: 120,
+              duration: 500,
+              child: SizedBox(
+                width: 310,
+                child: Text(
+                  slide.body,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s14_5,
+                    height: 1.85,
+                    fontWeight: FontWeight.w500,
+                    color: AnivioColour.muted,
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 24),
           _Enter(
             active: active,

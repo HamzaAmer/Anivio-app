@@ -1961,9 +1961,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
               if ((_vertical ? 'vertical' : 'paged') != v) _toggleMode();
             },
           ),
-          note: _vertical
-              ? 'صفحات متصلة بتمرير عمودي سلس — الأنسب للمانهوا والويب تون.'
-              : 'صفحة واحدة في كل مرة، اسحب للتنقل.',
         ),
         _group(
           'arrow-left',
@@ -1979,7 +1976,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
               _prefs?.setBool('reader_rtl', _rtl);
             },
           ),
-          note: 'يؤثر على اتجاه السحب وشريط التقدم.',
         ),
         _group('sun', 'خلفية القارئ', _swatches()),
         _group(
@@ -1987,7 +1983,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           'التكبير',
           _toggleRow(
             'النقر المزدوج للتكبير',
-            'انقر مرتين على الصفحة لتكبيرها، ومرتين للتصغير.',
             _doubleTapZoom,
             (v) {
               setState(() => _doubleTapZoom = v);
@@ -1999,7 +1994,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  Widget _group(String icon, String title, Widget body, {String? note}) {
+  Widget _group(String icon, String title, Widget body) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 22),
       child: Column(
@@ -2022,19 +2017,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           ),
           const SizedBox(height: 11),
           body,
-          if (note != null) ...[
-            const SizedBox(height: 9),
-            Text(
-              note,
-              style: const TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 12.5,
-                height: 1.65,
-                fontWeight: FontWeight.w500,
-                color: _C.faint,
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -2166,7 +2148,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   Widget _toggleRow(
     String title,
-    String note,
     bool on,
     ValueChanged<bool> onPick,
   ) {
@@ -2176,30 +2157,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: _C.txt,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  note,
-                  style: const TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 12.5,
-                    height: 1.55,
-                    fontWeight: FontWeight.w500,
-                    color: _C.muted,
-                  ),
-                ),
-              ],
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: _C.txt,
+              ),
             ),
           ),
           const SizedBox(width: 12),

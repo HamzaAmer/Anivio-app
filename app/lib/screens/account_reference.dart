@@ -442,17 +442,6 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                 color: AnivioColour.ink,
               ),
             ),
-            const SizedBox(height: 7),
-            Text(
-              'أنمي ومانجا بترجمة عربية،\nوتقدمك محفوظ وين ما كنت.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 14.5,
-                height: 1.8,
-                color: AnivioColour.muted,
-              ),
-            ),
             const SizedBox(height: 22),
           ],
           AnimatedBuilder(
@@ -487,7 +476,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
       _focus['loginPw']?.hasFocus == true;
 
   /// Approved Mia login header: large medallion, «مرحباً بعودتك»,
-  /// subtitle hides and Mia shrinks while typing (preview behaviour).
+  /// Mia shrinks while typing (preview behaviour).
   Widget _miaHeader() {
     final typing = _miaTyping && _state == AccountScreenState.login;
     return Column(
@@ -507,8 +496,8 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           ),
         ),
         // One cohesive 300ms transition for the whole header: the
-        // medallion already animates its size, so spacing, title size
-        // and the subtitle must animate with it — instant changes
+        // medallion already animates its size, so spacing and title size
+        // must animate with it — instant changes
         // against the keyboard inset made the text jump/overlap on
         // device (video 2026-12-15).
         AnimatedContainer(
@@ -527,29 +516,6 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
             color: AnivioColour.ink,
           ),
           child: const Text('مرحباً بعودتك', textAlign: TextAlign.center),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-          alignment: Alignment.topCenter,
-          child: typing
-              ? const SizedBox(width: double.infinity)
-              : Column(
-                  children: [
-                    const SizedBox(height: 7),
-                    Text(
-                      'ميا بانتظارك — سجّل دخولك وكمل المشاهدة',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioMiaLogin.subtitleSize,
-                        fontWeight: FontWeight.w500,
-                        height: 1.6,
-                        color: AnivioColour.muted,
-                      ),
-                    ),
-                  ],
-                ),
         ),
         const SizedBox(height: 22),
       ],

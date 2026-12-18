@@ -26,7 +26,7 @@ void main() {
         'أنمي ومانجا ومانهوا بترجمة عربية،\n'
         'ومكتبتك وتقدمك معك وين ما كنت.',
       ),
-      findsOneWidget,
+      findsNothing,
     );
     for (final letter in ['A', 'n', 'i', 'v', 'o']) {
       expect(find.text(letter), findsWidgets);

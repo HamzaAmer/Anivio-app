@@ -42,6 +42,8 @@ class ArabicFirstStreamSource implements StreamSource {
     required this.title,
     this.altTitle,
     this.altTitles = const [],
+    this.presetHits = const [],
+    this.presetEpisodes = const [],
     required BackendClient backend,
   }) : _backend = backend;
 
@@ -57,6 +59,15 @@ class ArabicFirstStreamSource implements StreamSource {
   /// when the display + romaji titles match nothing, so a work the
   /// Arabic catalogs carry under any name is found.
   final List<String> altTitles;
+
+  /// Exact matches + episode numbers the details screen already
+  /// resolved for this work (PlayerArgs.resolvedHits/Episodes).
+  /// With them, [episodes] skips the title search — and, when
+  /// [presetEpisodes] is present, the listing fetch too — that
+  /// details already paid for. A preset failure falls back to
+  /// the full resolution below, never to a dead end.
+  final List<TitleHit> presetHits;
+  final List<int> presetEpisodes;
 
   final BackendClient _backend;
 
@@ -173,18 +184,26 @@ class ArabicFirstStreamSource implements StreamSource {
     // before the honest unavailable is shown. A clean no-match (every
     // search answered, nothing matched) is not retried.
     for (var attempt = 0; attempt < 2; attempt++) {
-      final resolved = await _resolveTitles();
+      // Details already resolved this work: reuse its matches (and
+      // listing) instead of searching again. Only the first pass
+      // uses the preset — if it fails, the retry below resolves
+      // from scratch exactly as before.
+      final usePreset = attempt == 0 && presetHits.isNotEmpty;
+      final resolved = usePreset
+          ? (titles: const <String>[], hadHits: true, searchFailed: false)
+          : await _resolveTitles();
+      final hits = usePreset ? presetHits : _hits;
       // Try each resolved backend title until one serves episodes:
       // the first spelling's provider being down must not fail the
       // episode when the same work matched under another
       // spelling/source.
       final arabicHits = [
-        for (final h in _hits)
-          if (_isArabicHit(h)) h,
+        for (final h in hits)
+          if (h.arabic || _isArabicHit(h)) h,
       ];
       final rawHits = [
-        for (final h in _hits)
-          if (!_isArabicHit(h) && h.raw) h,
+        for (final h in hits)
+          if (!h.arabic && !_isArabicHit(h) && h.raw) h,
       ];
       final attempts = <BackendStreamSource>[
         if (arabicHits.isNotEmpty)
@@ -192,13 +211,24 @@ class ArabicFirstStreamSource implements StreamSource {
             title: arabicHits.first.title,
             backend: _backend,
             matches: arabicHits,
+            presetEpisodes: usePreset ? presetEpisodes : const [],
           ),
-        if (rawHits.isNotEmpty)
+        // With a preset Arabic listing in hand the Arabic source
+        // is the winner by construction; starting the raw listing
+        // too would only repeat a request details already made.
+        if (rawHits.isNotEmpty &&
+            !(usePreset && presetEpisodes.isNotEmpty && arabicHits.isNotEmpty))
           BackendStreamSource(
             title: rawHits.first.title,
             backend: _backend,
             matches: rawHits,
             allowRaw: true,
+            // The details listing is Arabic when an Arabic hit
+            // served it; only hand its numbers to the raw source
+            // when no Arabic hit exists (raw served the listing).
+            presetEpisodes: usePreset && arabicHits.isEmpty
+                ? presetEpisodes
+                : const [],
           ),
         if (arabicHits.isEmpty && rawHits.isEmpty)
           for (final useTitle in resolved.titles)
