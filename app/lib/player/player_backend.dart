@@ -280,9 +280,20 @@ class MediaKitBackend extends PlayerBackend {
       final previousProxy = _hlsProxy;
       _hlsProxy = null;
       if (previousProxy != null) unawaited(previousProxy.close());
-      if (s.isM3u8 &&
-          ((headers != null && headers.isNotEmpty) || s.masterUrl != null)) {
-        _hlsProxy = await HlsHeaderProxy.start(headers ?? const {});
+      // ALL HLS through loopback proxy: raw/addon streams often carry
+      // no headers in the payload yet their segment CDN still rejects
+      // mpv's cross-host requests (hardsub MP4 worked, addon HLS died
+      // as "انقطع الاتصال" on good internet).
+      if (s.isM3u8) {
+        final proxyHeaders = {...?headers};
+        if (!proxyHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+          proxyHeaders['User-Agent'] = _browserUa;
+        }
+        if (!proxyHeaders.keys.any((k) => k.toLowerCase() == 'referer')) {
+          final u = Uri.tryParse(s.url);
+          if (u != null) proxyHeaders['Referer'] = '${u.scheme}://${u.host}/';
+        }
+        _hlsProxy = await HlsHeaderProxy.start(proxyHeaders);
         _hlsProxy!.onVodDuration = (d) {
           if (d > _knownDuration) {
             _knownDuration = d;
