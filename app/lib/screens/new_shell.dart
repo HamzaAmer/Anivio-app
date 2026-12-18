@@ -709,6 +709,7 @@ class _NewShellState extends State<NewShell> {
               source: widget.communitySource,
               onOpenLogin: () => _open('login'),
               onOpenNotifications: () => _open('notifications'),
+              onOpenPlayer: (a) => _open('player', a),
             ),
             ReferenceLibraryScreen(
               onOpenSync: () => _open('sync'),

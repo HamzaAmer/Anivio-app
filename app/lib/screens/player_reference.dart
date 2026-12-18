@@ -344,6 +344,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   /// host broadcasts play/pause/seek; members poll and follow.
   Room? _partyRoom;
   bool _partyBusy = false;
+
+  /// Creator's choice for a new room; private (code-only) default.
+  bool _partyPublic = false;
   bool _partyNotReady = false;
   Timer? _partyPoll;
   bool _partySwitchingEpisode = false;
@@ -380,7 +383,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     _b.addListener(_changed);
     _downloads.addListener(_rebuild);
     unawaited(_initBrightness());
-    _init();
+    unawaited(_init().then((_) => _joinInitialRoom()));
   }
 
   Future<void> _initBrightness() async {
@@ -4559,6 +4562,37 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     }
   }
 
+  /// Opened from a room (join by code / room card): join it, start
+  /// the host's episode and sync to the host's live position.
+  Future<void> _joinInitialRoom() async {
+    final code = widget.args?.roomCode;
+    if (code == null || code.isEmpty || !mounted) return;
+    try {
+      final room = await _rooms.joinByCode(code);
+      if (!mounted) return;
+      setState(() {
+        _partyRoom = room;
+        _partyNotReady = false;
+      });
+      _partyStartPoll();
+      if (room.hostId != _rooms.me) {
+        // Seed the resume point with the host's live position so
+        // playback opens where the host is, not from the start.
+        _resumeSecs[room.episode] = room.livePositionSeconds;
+        _resumeBannerDismissed = true;
+      }
+      if (!_started && _variants.isNotEmpty) {
+        await _watch();
+      }
+      _partyFollow(room);
+      _showToast('انضممت لغرفة ${room.title}');
+    } on RoomsNotReadyException {
+      if (mounted) setState(() => _partyNotReady = true);
+    } catch (_) {
+      _showToast('ما تمّش الانضمام للغرفة، حاول مرة ثانية');
+    }
+  }
+
   Future<void> _partyCreate() async {
     if (_partyBusy) return;
     setState(() => _partyBusy = true);
@@ -4568,6 +4602,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         mediaId: _mediaId,
         mediaTitle: _title,
         episode: _currentEpisode,
+        isPublic: _partyPublic,
       );
       if (!mounted) return;
       setState(() {
@@ -4774,6 +4809,49 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           style: bodyStyle,
         ),
         const SizedBox(height: 18),
+        Row(
+          children: [
+            for (final (label, value) in [('خاصة بالرمز', false), ('عامة', true)])
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(end: value ? 0 : 10),
+                  child: GestureDetector(
+                    onTap: () => setState(() => _partyPublic = value),
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 46),
+                      decoration: BoxDecoration(
+                        color: _partyPublic == value
+                            ? AnivioColour.accent
+                            : AnivioColors.surfaceRaised,
+                        borderRadius: BorderRadius.circular(15),
+                        border: Border.all(color: const Color(0x1FFFFFFF)),
+                      ),
+                      child: Center(
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: AnivioColors.ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _partyPublic
+              ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.'
+              : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
+          style: bodyStyle,
+        ),
+        const SizedBox(height: 14),
         _partyButton(
           _partyBusy ? 'جارٍ فتح الغرفة…' : 'افتح غرفة لهذه الحلقة',
           _partyBusy ? null : _partyCreate,
@@ -4792,11 +4870,17 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       Text(
         'الرمز ${room.code} · ${room.memberCount} في الغرفة · '
         'الحلقة ${room.episode}'
+        ' · ${room.isPublic ? 'عامة' : 'خاصة'}'
         '${_partyHost ? ' · أنت المضيف، تشغيلك يمشي على الكل' : ' · أنت تتبع المضيف'}'
         '${room.episode != _currentEpisode ? '\nالغرفة على الحلقة ${room.episode} وأنت على $_currentEpisode — بدّل الحلقة عشان تتزامنوا.' : ''}',
         style: bodyStyle,
       ),
       const SizedBox(height: 18),
+      const Text('شات الغرفة', style: titleStyle),
+      const SizedBox(height: 9),
+      if (_partyMessages.isEmpty)
+        const Text('لا رسائل بعد — ابدأ الكلام مع اللي يشاهدوا معاك.',
+            style: bodyStyle),
       for (final m in _partyMessages) ...[
         Text(
           m.author,

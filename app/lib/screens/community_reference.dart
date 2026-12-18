@@ -44,6 +44,7 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
+import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
 /// The reference's own surfaces, read from its `glass-off` cascade.
@@ -64,6 +65,7 @@ class ReferenceCommunityScreen extends StatefulWidget {
     this.roomsSource,
     this.onOpenLogin,
     this.onOpenNotifications,
+    this.onOpenPlayer,
   });
 
   /// Community data. Null uses the Supabase repository; tests fake it.
@@ -77,6 +79,9 @@ class ReferenceCommunityScreen extends StatefulWidget {
 
   /// The header bell.
   final VoidCallback? onOpenNotifications;
+
+  /// Opens the player on a room's episode, joined and synced.
+  final OpenPlayer? onOpenPlayer;
 
   @override
   State<ReferenceCommunityScreen> createState() =>
@@ -133,6 +138,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   final TextEditingController _roomCode = TextEditingController();
   final TextEditingController _roomDraft = TextEditingController();
   bool _createRoomOpen = false;
+
+  /// Creator's choice; private (code-only) by default.
+  bool _roomPublic = false;
 
   @override
   void initState() {
@@ -504,6 +512,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         title: title,
         mediaTitle: work,
         episode: episode,
+        isPublic: _roomPublic,
       );
       if (!mounted) return;
       setState(() => _createRoomOpen = false);
@@ -533,7 +542,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
       final room = await _rooms.joinByCode(code);
       _roomCode.clear();
       await _loadRooms();
-      _openRoomSheet(room);
+      // Joining by code goes straight into the host's episode,
+      // synced to the host position — not a comments sheet.
+      if (!_openRoomInPlayer(room)) _openRoomSheet(room);
     } on RoomsNotReadyException {
       if (mounted) setState(() => _roomsNotReady = true);
       _showToast('الغرف تستنى تفعيل الخادم');
@@ -544,6 +555,24 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             : 'ما تمّش الانضمام، حاول مرة ثانية',
       );
     }
+  }
+
+  /// Open the room's episode in the player with the room joined;
+  /// the player syncs playback to the host. False when navigation
+  /// is unavailable (tests), so the caller falls back to the sheet.
+  bool _openRoomInPlayer(Room room) {
+    final open = widget.onOpenPlayer;
+    if (open == null || room.mediaTitle.trim().isEmpty) return false;
+    _closeRoomSheet();
+    open(
+      PlayerArgs(
+        mediaId: room.mediaId,
+        title: room.mediaTitle,
+        episode: room.episode,
+        roomCode: room.code,
+      ),
+    );
+    return true;
   }
 
   Future<void> _openRoomSheet(Room room) async {
@@ -882,7 +911,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
           Text(
             '${room.mediaTitle} · الحلقة ${room.episode} · '
             '${room.memberCount} في الغرفة · الرمز ${room.code}'
-            '${host ? ' · أنت المضيف' : ''}',
+            '${host ? ' · أنت المضيف' : ''} · ${room.isPublic ? 'عامة' : 'خاصة'}',
             maxLines: 2,
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
@@ -1048,6 +1077,59 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             if (!_creatingRoom) _createRoom();
           },
         ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            for (final (label, value) in [('خاصة بالرمز', false), ('عامة', true)])
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    end: value ? 0 : 10,
+                  ),
+                  child: AnivioPressable(
+                    onTap: () => setState(() => _roomPublic = value),
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 46),
+                      decoration: BoxDecoration(
+                        color: _roomPublic == value
+                            ? AnivioColour.accent
+                            : _pill,
+                        borderRadius:
+                            BorderRadius.circular(AnivioShape.r_btn),
+                        border: Border.all(color: _pillBorder),
+                      ),
+                      child: Center(
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: _roomPublic == value
+                                ? anivioTone(0xFFFFFFFF)
+                                : AnivioColour.ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _roomPublic
+              ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.'
+              : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: AnivioType.s13_5,
+            height: 1.7,
+            color: AnivioColour.muted,
+          ),
+        ),
         const SizedBox(height: 16),
         AnivioPressable(
           onTap: _creatingRoom ? null : _createRoom,
@@ -1140,7 +1222,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
           '${room.mediaTitle} · الحلقة ${room.episode} · '
           '${room.memberCount} في الغرفة${host ? ' · أنت المضيف' : ''}\n'
           '${room.playing ? 'المضيف يشغّل توا عند ${_clock(room.livePositionSeconds)}' : 'التشغيل واقف عند ${_clock(room.positionSeconds)}'}'
-          ' — افتح الحلقة من المشغل وزر «شاهد مع أصدقائك» يزامنك مع الغرفة.',
+          ' — افتح الحلقة وتتزامن مع المضيف على طول.',
           style: TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: AnivioType.s13_5,
@@ -1149,8 +1231,31 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        AnivioPressable(
+          onTap: () => _openRoomInPlayer(room),
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 50),
+            decoration: BoxDecoration(
+              color: AnivioColour.accent,
+              borderRadius: BorderRadius.circular(AnivioShape.r_btn),
+            ),
+            child: Center(
+              child: Text(
+                host ? 'افتح الحلقة وابدأ المشاهدة' : 'ادخل الحلقة مع المضيف',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  color: anivioTone(0xFFFFFFFF),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
         Text(
-          'تعليقات الحلقة ${room.episode}',
+          'شات الغرفة · الحلقة ${room.episode}',
           style: TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: AnivioType.s13_5,

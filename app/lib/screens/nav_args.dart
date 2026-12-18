@@ -15,6 +15,7 @@ class DetailsArgs {
     this.manga = false,
     this.cover,
     this.altTitles = const [],
+    this.roomCode,
   });
 
   factory DetailsArgs.fromMedia(Media m) => DetailsArgs(
@@ -77,6 +78,10 @@ class PlayerArgs {
   /// synonyms), when the caller knows them (details screen). Arabic
   /// resolution searches and matches by all of them.
   final List<String> altTitles;
+
+  /// Watch-room code to join on open: the player joins the room,
+  /// starts the host's episode and syncs to the host position.
+  final String? roomCode;
 }
 
 /// Opens the reader on one chapter of one manga/manhwa.

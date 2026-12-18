@@ -19,6 +19,7 @@ class Room {
     required this.createdAt,
     this.memberCount = 0,
     this.joined = false,
+    this.isPublic = true,
   });
 
   final String id, hostId, title, mediaTitle, code;
@@ -30,13 +31,18 @@ class Room {
   final int memberCount;
   final bool joined;
 
+  /// Creator's choice: public rooms are listed for everyone;
+  /// private rooms are reachable only by their code (host and
+  /// members still see them in their own list).
+  final bool isPublic;
+
   /// Where the host's playback should be right now: the broadcast
   /// position, advanced by wall-clock while playing.
   int get livePositionSeconds => playing
       ? positionSeconds + DateTime.now().difference(playbackUpdatedAt).inSeconds
       : positionSeconds;
 
-  Room copyWith({int? memberCount, bool? joined}) => Room(
+  Room copyWith({int? memberCount, bool? joined, bool? isPublic}) => Room(
     id: id,
     hostId: hostId,
     title: title,
@@ -50,6 +56,7 @@ class Room {
     createdAt: createdAt,
     memberCount: memberCount ?? this.memberCount,
     joined: joined ?? this.joined,
+    isPublic: isPublic ?? this.isPublic,
   );
 }
 
@@ -89,6 +96,7 @@ abstract interface class RoomsSource {
     int? mediaId,
     required String mediaTitle,
     required int episode,
+    bool isPublic = true,
   });
   Future<Room> joinByCode(String code);
   Future<void> join(Room room);
@@ -126,6 +134,13 @@ class RoomsRepository implements RoomsSource {
   }
 
   static const _cols =
+      'id,host_id,title,media_id,media_title,episode,code,playing,'
+      'position_seconds,playback_updated_at,created_at,is_public,'
+      'room_members(user_id)';
+
+  /// Before migration 0012 adds is_public, the same select without
+  /// it; privacy then rides on the PRV code prefix (see _newCode).
+  static const _colsNoPublic =
       'id,host_id,title,media_id,media_title,episode,code,playing,'
       'position_seconds,playback_updated_at,created_at,'
       'room_members(user_id)';
@@ -170,13 +185,22 @@ class RoomsRepository implements RoomsSource {
   /// Select rooms, retrying without the members embed when the
   /// relationship is missing from the schema cache (PGRST200).
   Future<List<dynamic>> _selectRooms(String suffix) async {
-    try {
-      return await _sb.select('rooms', query: 'select=$_cols&$suffix');
-    } on ApiException catch (e) {
-      final m = e.message.toLowerCase();
-      if (e.code != 'PGRST200' && !m.contains('relationship')) rethrow;
-      return _sb.select('rooms', query: 'select=$_colsPlain&$suffix');
+    // Degrade column set by column set: is_public (0012) and the
+    // members embed may each be missing on an older database.
+    for (final cols in [_cols, _colsNoPublic, _colsPlain]) {
+      try {
+        return await _sb.select('rooms', query: 'select=$cols&$suffix');
+      } on ApiException catch (e) {
+        final m = e.message.toLowerCase();
+        final schemaGap = e.code == 'PGRST200' ||
+            e.code == 'PGRST204' ||
+            e.code == '42703' ||
+            m.contains('relationship') ||
+            m.contains('is_public');
+        if (!schemaGap || cols == _colsPlain) rethrow;
+      }
     }
+    throw ApiException('rooms select failed');
   }
 
   Room? _parse(dynamic r) {
@@ -199,13 +223,22 @@ class RoomsRepository implements RoomsSource {
       createdAt: date(r['created_at']),
       memberCount: members.length,
       joined: members.any((m) => m is Map && m['user_id'] == me),
+      isPublic: r['is_public'] is bool
+          ? r['is_public'] as bool
+          : !'${r['code'] ?? ''}'.startsWith('PRV'),
     );
   }
 
   @override
   Future<List<Room>> rooms() => _guard(() async {
     final rows = await _selectRooms('order=created_at.desc&limit=30');
-    return [for (final r in rows) ?_parse(r)];
+    // Private rooms are never listed for outsiders: only the host
+    // and joined members see them; everyone else needs the code.
+    return [
+      for (final r in rows)
+        if (_parse(r) case final room?)
+          if (room.isPublic || room.hostId == me || room.joined) room,
+    ];
   });
 
   @override
@@ -214,11 +247,14 @@ class RoomsRepository implements RoomsSource {
     return rows.isEmpty ? null : _parse(rows.first);
   });
 
-  static String _newCode() {
+  static String _newCode({bool isPublic = true}) {
     const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
     final rnd = Random.secure();
-    return [for (var i = 0; i < 6; i++) chars[rnd.nextInt(chars.length)]]
+    final body = [for (var i = 0; i < 6; i++) chars[rnd.nextInt(chars.length)]]
         .join();
+    // Private rooms carry a PRV prefix so they stay unlisted even
+    // before migration 0012 adds the is_public column.
+    return isPublic ? body : 'PRV$body';
   }
 
   @override
@@ -227,12 +263,13 @@ class RoomsRepository implements RoomsSource {
     int? mediaId,
     required String mediaTitle,
     required int episode,
+    bool isPublic = true,
   }) => _guard(() async {
     // Code collisions are rare (31^6); one retry is plenty.
     for (var attempt = 0; attempt < 2; attempt++) {
-      final code = _newCode();
+      final code = _newCode(isPublic: isPublic);
       try {
-        await _sb.insert('rooms', {
+        final row = <String, dynamic>{
           'host_id': me,
           // rooms.title is capped at 80 chars by the migration; the
           // player builds "مشاهدة <title>", which a long work title
@@ -244,12 +281,25 @@ class RoomsRepository implements RoomsSource {
           'media_title': mediaTitle,
           'episode': episode,
           'code': code,
-        });
+          'is_public': isPublic,
+        };
+        try {
+          await _sb.insert('rooms', row);
+        } on ApiException catch (e) {
+          // is_public column not migrated yet (0012): the PRV code
+          // prefix still keeps a private room unlisted.
+          final m = e.message.toLowerCase();
+          if (e.code != 'PGRST204' && e.code != '42703' &&
+              !m.contains('is_public')) {
+            rethrow;
+          }
+          await _sb.insert('rooms', row..remove('is_public'));
+        }
         final rows = await _selectRooms('code=eq.$code&limit=1');
         final room = rows.isEmpty ? null : _parse(rows.first);
         if (room == null) throw ApiException('room create returned nothing');
         await join(room);
-        return room.copyWith(joined: true, memberCount: 1);
+        return room.copyWith(joined: true, memberCount: 1, isPublic: isPublic);
       } on ApiException catch (e) {
         if (attempt == 0 && e.status == 409) continue;
         rethrow;
