@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
     <!-- The search screen's voice layer records the query on the device. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Android 11+ package visibility: the recogniser is a separate service. -->
