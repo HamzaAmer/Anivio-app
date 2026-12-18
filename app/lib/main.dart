@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:media_kit/media_kit.dart' show MediaKit;
@@ -74,6 +75,13 @@ class AnivioApp extends StatefulWidget {
 class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
   late Locale _locale = widget.initialLocale;
 
+  static const _authLinkChannel = MethodChannel('anivio/auth_link');
+
+  /// Last auth link handled: the same return can surface twice (initial
+  /// link + route push) and an OAuth code is single-use, so a repeat must
+  /// not re-exchange it and overwrite a good session with an error.
+  String? _handledAuthLink;
+
   @override
   void initState() {
     super.initState();
@@ -84,9 +92,28 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     themeModeN.addListener(_onTheme);
     dataTick.addListener(refreshUser);
     activeProfileId.addListener(_onProfile);
-    // Cold start from the login-callback deep link: Android delivers it
-    // as the initial route, not through didPushRouteInformation.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // Android auth returns arrive with their full URI through
+    // MainActivity's anivio/auth_link channel (cold start via
+    // getInitialLink, warm via onLink): Flutter's built-in deep linking
+    // drops the ?code= / #access_token= part, which silently landed the
+    // user back on signup after Google/email confirmation.
+    _authLinkChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onLink' && call.arguments is String) {
+        final uri = Uri.tryParse(call.arguments as String);
+        if (uri != null) await _handleAuthLink(uri);
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final initial =
+            await _authLinkChannel.invokeMethod<String>('getInitialLink');
+        final uri = initial == null ? null : Uri.tryParse(initial);
+        if (uri != null) {
+          await _handleAuthLink(uri);
+          return;
+        }
+      } catch (_) {}
+      // iOS / other platforms: cold start from the login-callback link.
       final initial = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
       final uri = Uri.tryParse(initial);
       if (uri != null && uri.scheme == 'anivio') {
@@ -115,26 +142,38 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
   @override
   Future<bool> didPushRouteInformation(RouteInformation info) async {
     if (info.uri.scheme != 'anivio') return false;
+    await _handleAuthLink(info.uri);
+    return true;
+  }
+
+  Future<void> _handleAuthLink(Uri uri) async {
+    if (uri.scheme != 'anivio') return;
+    final key = uri.toString();
+    if (_handledAuthLink == key) return;
+    _handledAuthLink = key;
     try {
-      if (supabase.completeRecovery(info.uri)) {
+      if (supabase.completeRecovery(uri)) {
         openPage.value = 'newpass';
-        return true;
+        return;
       }
-      if (supabase.completeFragmentSession(info.uri)) {
+      if (supabase.completeFragmentSession(uri)) {
         // An email-confirmation (or email-change) link signed the user in.
         await supabase.refreshSession();
         await refreshAfterAuth();
         openPage.value = 'signedin';
-        return true;
+        return;
       }
-      if (await supabase.completeOAuth(info.uri)) {
+      if (await supabase.completeOAuth(uri)) {
         // The new build has no profile picker and no username step: the shell
         // is already behind this route, so the session just refreshes.
         await refreshAfterAuth();
         openPage.value = 'signedin';
       }
-    } catch (_) {}
-    return true;
+      if (!supabase.signedIn) openPage.value = 'autherror';
+    } catch (_) {
+      // A failed return must say so instead of silently showing signup.
+      if (!supabase.signedIn) openPage.value = 'autherror';
+    }
   }
 
   String get _font => _locale.languageCode == 'ar' ? 'ThmanyahSans' : 'Inter';

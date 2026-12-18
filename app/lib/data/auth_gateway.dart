@@ -176,6 +176,7 @@ String authErrorMessageAr(AuthErrorKind kind) => switch (kind) {
   AuthErrorKind.wrongCredentials =>
     'البريد أو كلمة المرور مش صحيحة، تأكد وحاول مرة ثانية',
   AuthErrorKind.alreadyRegistered => 'هذا البريد مسجّل من قبل — سجّل دخولك بيه',
+  AuthErrorKind.invalidEmail => 'البريد الإلكتروني مش صحيح، تأكد منه وحاول مرة ثانية',
   AuthErrorKind.weakPassword => 'كلمة المرور ضعيفة، جرّب وحدة أقوى',
   AuthErrorKind.rateLimited =>
     'محاولات هلبا في وقت قصير، استنى شوية وحاول مرة ثانية',

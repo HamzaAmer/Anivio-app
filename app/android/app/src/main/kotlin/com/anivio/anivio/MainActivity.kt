@@ -1,5 +1,6 @@
 package com.anivio.anivio
 
+import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
@@ -28,8 +29,40 @@ class MainActivity : FlutterActivity() {
      */
     private val storageChannel = "anivio/storage"
 
+    /**
+     * Full auth-return URI forwarding (anivio://login-callback?code=... for
+     * Google, ...#access_token=... for email links). Flutter's built-in deep
+     * linking delivers only the path on a cold start and MaterialApp turns a
+     * warm link into a "/" route push, so the code/token never reached Dart
+     * and the user silently landed back on signup (seen with Brave). The
+     * manifest disables that handler; this channel is the one path in.
+     */
+    private val authLinkChannel = "anivio/auth_link"
+    private var authLink: MethodChannel? = null
+    private var initialAuthLink: String? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = intent.dataString ?: return
+        if (link.startsWith("anivio://")) {
+            authLink?.invokeMethod("onLink", link)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        initialAuthLink = intent?.dataString?.takeIf { it.startsWith("anivio://") }
+        authLink = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, authLinkChannel)
+        authLink?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialLink" -> {
+                    result.success(initialAuthLink)
+                    initialAuthLink = null
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

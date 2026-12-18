@@ -2575,7 +2575,8 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
       onError: (kind) {
         setState(
           () => _setErr(
-            kind == AuthErrorKind.alreadyRegistered
+            kind == AuthErrorKind.alreadyRegistered ||
+                    kind == AuthErrorKind.invalidEmail
                 ? 'signupEmail'
                 : 'signupPw',
             authErrorMessageAr(kind),

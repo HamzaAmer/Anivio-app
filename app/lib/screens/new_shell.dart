@@ -509,6 +509,17 @@ class _NewShellState extends State<NewShell> {
         _open('login');
       case 'signedin':
         _nav?.popUntil((r) => r.isFirst);
+      case 'autherror':
+        // Google/email return reached the app but did not sign in: say so
+        // in plain Arabic instead of silently showing signup again.
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'ما كملش تسجيل الدخول، حاول مرة ثانية',
+              textDirection: TextDirection.rtl,
+            ),
+          ),
+        );
     }
   }
 

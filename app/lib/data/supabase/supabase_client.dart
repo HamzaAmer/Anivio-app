@@ -16,6 +16,7 @@ enum AuthErrorKind {
   emailNotConfirmed,
   wrongCredentials,
   alreadyRegistered,
+  invalidEmail,
   weakPassword,
   rateLimited,
   offline,
@@ -28,6 +29,28 @@ enum AuthErrorKind {
 AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
   if (!configured) return AuthErrorKind.notConfigured;
   final m = e is ApiException ? e.message : '$e';
+  // GoTrue's stable error_code (kept on ApiException.code by _send) decides
+  // first: message text alone misclassified e.g. email_address_invalid and
+  // over_email_send_rate_limit as a generic signup failure.
+  final code = e is ApiException ? (e.code ?? '') : '';
+  switch (code) {
+    case 'email_address_invalid':
+    case 'email_address_not_authorized':
+      return AuthErrorKind.invalidEmail;
+    case 'user_already_exists':
+    case 'email_exists':
+    case 'identity_already_exists':
+      return AuthErrorKind.alreadyRegistered;
+    case 'weak_password':
+      return AuthErrorKind.weakPassword;
+    case 'email_not_confirmed':
+      return AuthErrorKind.emailNotConfirmed;
+    case 'invalid_credentials':
+      return AuthErrorKind.wrongCredentials;
+    case 'over_email_send_rate_limit':
+    case 'over_request_rate_limit':
+      return AuthErrorKind.rateLimited;
+  }
   final lower = m.toLowerCase();
   if (lower.contains('socketexception') ||
       lower.contains('timeoutexception') ||
@@ -38,7 +61,7 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
       lower.contains('network is unreachable')) {
     return AuthErrorKind.offline;
   }
-  if (lower.contains('not confirmed')) return AuthErrorKind.emailNotConfirmed;
+  if (lower.contains('not confirmed') || lower.contains('email_not_confirmed')) return AuthErrorKind.emailNotConfirmed;
   if (lower.contains('not signed in') || lower.contains('no session')) return AuthErrorKind.notSignedIn;
   if (lower.contains('already registered') ||
       lower.contains('already exists') ||
@@ -278,8 +301,17 @@ class SupabaseClient {
     if (session != null) {
       _verifier = null;
       try { await _store.delete(key: _kVerifier); } catch (_) {}
+      return true;
     }
-    return session != null;
+    // GoTrue answers a repeat signup for a confirmed address with an
+    // obfuscated user whose identities list is empty and no session.
+    // That is "already registered", not "confirmation mail sent".
+    final identities = j is Map ? j['identities'] : null;
+    if (identities is List && identities.isEmpty) {
+      throw ApiException('User already registered',
+          status: 422, code: 'user_already_exists');
+    }
+    return false;
   }
 
   Future<void> signIn(String email, String password) async {
@@ -444,7 +476,7 @@ class SupabaseClient {
     if (link.scheme != 'anivio' || link.host != 'login-callback' || link.fragment.isEmpty) return false;
     final f = Uri.splitQueryString(link.fragment);
     final type = f['type'];
-    if (type != 'signup' && type != 'email_change' && type != 'magiclink') return false;
+    if (type != null && type != 'signup' && type != 'email_change' && type != 'magiclink') return false;
     if (f['access_token'] == null) return false;
     session = AuthSession(
         accessToken: f['access_token']!,

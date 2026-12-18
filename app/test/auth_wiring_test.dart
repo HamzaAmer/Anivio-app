@@ -282,6 +282,28 @@ void main() {
       expect(sb2.signedIn, isFalse);
     });
 
+    test('repeat signup with empty identities is already-registered', () async {
+      final sb = _client(
+        MockClient(
+          (_) async => http.Response(
+            '{"id":"u1","email":"a@b.c","identities":[]}',
+            200,
+          ),
+        ),
+      );
+      await expectLater(
+        sb.signUp('a@b.c', 'Password1'),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => classifyAuthError(e, configured: true),
+            'kind',
+            AuthErrorKind.alreadyRegistered,
+          ),
+        ),
+      );
+      expect(sb.signedIn, isFalse);
+    });
+
     test('new error kinds classify and every kind has an Arabic line', () {
       expect(
         classifyAuthError(
@@ -307,6 +329,23 @@ void main() {
       expect(
         classifyAuthError(ApiException('not signed in'), configured: true),
         AuthErrorKind.notSignedIn,
+      );
+      // GoTrue error_code decides even when the message is generic.
+      expect(
+        classifyAuthError(
+          ApiException('Email address is invalid',
+              status: 400, code: 'email_address_invalid'),
+          configured: true,
+        ),
+        AuthErrorKind.invalidEmail,
+      );
+      expect(
+        classifyAuthError(
+          ApiException('slow down',
+              status: 429, code: 'over_email_send_rate_limit'),
+          configured: true,
+        ),
+        AuthErrorKind.rateLimited,
       );
       for (final kind in AuthErrorKind.values) {
         expect(authErrorMessageAr(kind), isNotEmpty);
