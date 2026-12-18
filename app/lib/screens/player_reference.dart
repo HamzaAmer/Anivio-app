@@ -1007,10 +1007,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     _triedUrls.add(next.url);
     _openingUrl = next.url;
     _errorHandledFor = null;
+    // Seek issued right after open is dropped while the new stream
+    // buffers (quality switch restarted from 0). Park the position;
+    // _changed seeks once ready+duration are known.
+    if (pos > Duration.zero) _pendingResume = pos;
     try {
       await _b.open(next);
       await _applySub(next);
-      if (pos > Duration.zero) await _b.seekTo(pos);
       if (wasPlaying) await _b.play();
       if (mounted) setState(() => _failed = false);
     } catch (_) {
@@ -1025,9 +1028,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         _openingUrl = previous.url;
         _errorHandledFor = null;
         try {
+          if (pos > Duration.zero) _pendingResume = pos;
           await _b.open(previous);
           await _applySub(previous);
-          if (pos > Duration.zero) await _b.seekTo(pos);
           if (wasPlaying) await _b.play();
         } catch (_) {}
       }
