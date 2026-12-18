@@ -212,7 +212,7 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
       themeMode: themeModeN.value,
       theme: _withTransitions(AppTheme.light(_font)),
       darkTheme: _withTransitions(AppTheme.dark(_font)),
-      builder: (context, child) => ColoredBox(
+      builder: (context, child) => GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => FocusManager.instance.primaryFocus?.unfocus(), child: ColoredBox(
         color: anivioLightMode
             ? const Color(0xFFF6F3EE)
             : const Color(0xFF050505),
@@ -222,7 +222,7 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
               : TextDirection.ltr,
           child: child!,
         ),
-      ),
+      )),
       home: LaunchGate(
         // A returning user gets the splash and then the home; a new install
         // opens on the walkthrough instead, so no splash is put over it.
