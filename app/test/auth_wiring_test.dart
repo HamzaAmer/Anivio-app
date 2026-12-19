@@ -604,7 +604,11 @@ void main() {
       await t.tap(find.text('تسجيل الخروج').first);
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
-      await t.tap(find.text('تسجيل الخروج').last);
+      final hold = await t.startGesture(t.getCenter(find.text('تسجيل الخروج').last));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 2300));
+      await t.pump(const Duration(milliseconds: 1000));
+      await hold.up();
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       expect(auth.calls, contains('signOut'));
@@ -622,7 +626,11 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.enterText(find.byType(TextField).last, 'حذف');
       await t.pump();
-      await t.tap(find.text('حذف حسابي نهائياً'));
+      final hold = await t.startGesture(t.getCenter(find.text('حذف حسابي نهائياً')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 2300));
+      await t.pump(const Duration(milliseconds: 1000));
+      await hold.up();
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('ما تمّش الحذف'), findsOneWidget);

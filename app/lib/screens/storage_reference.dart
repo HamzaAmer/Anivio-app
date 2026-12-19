@@ -34,6 +34,7 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
+import '../design/hold_confirm.dart';
 
 // From the reference CSS.
 Color get _line => AnivioColour.line; // #232329
@@ -1084,10 +1085,9 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            _sheetButton(
+            HoldConfirmButton(
               label: isCache ? 'مسح الذاكرة المؤقتة' : 'حذف كل التنزيلات',
-              danger: true,
-              onTap: () {
+              onConfirmed: () {
                 final action = _sheet;
                 setState(() => _sheet = null);
                 if (action == 'cache') unawaited(_clearCache());

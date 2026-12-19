@@ -44,6 +44,7 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
+import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
 
 // From the reference CSS.
@@ -1421,11 +1422,11 @@ class _ReferenceAccountSettingsScreenState
           top: 4,
         ),
         const SizedBox(height: 18),
-        _button(
+        HoldConfirmButton(
           label: 'تسجيل الخروج',
-          primary: true,
           enabled: !_busy,
-          onTap: _logout,
+          busy: _busy,
+          onConfirmed: _logout,
         ),
         const SizedBox(height: 10),
         _button(label: 'إلغاء', primary: false, onTap: _closeSheet),
@@ -2159,12 +2160,12 @@ class _ReferenceAccountSettingsScreenState
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 18),
-        _button(
+        HoldConfirmButton(
           label: 'حذف حسابي نهائياً',
-          primary: true,
-          icon: _Ic.trash2,
           enabled: armed && !_busy,
-          onTap: _deleteAccount,
+          busy: _busy,
+          busyLabel: 'جارٍ حذف الحساب…',
+          onConfirmed: _deleteAccount,
         ),
         const SizedBox(height: 10),
         _button(label: 'إلغاء، بنخليه', primary: false, onTap: _closeSheet),

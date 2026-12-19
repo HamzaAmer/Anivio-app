@@ -38,6 +38,7 @@ import 'package:material_ui/material_ui.dart'
 
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
+import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
 
 // From the reference CSS.
@@ -76,10 +77,6 @@ abstract final class _Ic {
       '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/>'
       '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>'
       '<path d="M10 11v6M14 11v6"/>';
-  /// The confirm button's own trash: the lid and the body, no inner strokes.
-  static const trashPlain =
-      '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/>'
-      '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>';
   static const user =
       '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>';
   static const history = '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>'
@@ -815,14 +812,12 @@ class _ReferenceDeleteAccountScreenState
         ),
         _hint('نتأكدوا بيها إن صاحب الحساب هو اللي يطلب الحذف.'),
         const SizedBox(height: 26),
-        _button(
-          'حذف حسابي نهائياً',
-          kind: _ButtonKind.danger,
-          icon: _Ic.trashPlain,
+        HoldConfirmButton(
+          label: 'حذف حسابي نهائياً',
           enabled: _canDelete,
           busy: _busy,
           busyLabel: 'جارٍ حذف الحساب…',
-          onTap: _attemptDelete,
+          onConfirmed: _attemptDelete,
         ),
         const SizedBox(height: 11),
         _button(
