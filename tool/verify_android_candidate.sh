@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Verify actual APKs. No release, tag, or store publication is performed.
 set -euo pipefail
+trap 'echo "::error::APK verification failed at line $LINENO"' ERR
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 candidate="${1:?candidate APK required}"
 baseline="${2:?previous published APK required}"
 report="${3:?report directory required}"
@@ -9,9 +11,10 @@ test -x "$tools_dir/apksigner"
 test -s "$candidate"
 test -s "$baseline"
 mkdir -p "$report"
+basename "$tools_dir" > "$report/build-tools-version.txt"
 "$tools_dir/apksigner" verify --verbose --print-certs "$candidate" > "$report/candidate-signature.txt"
 "$tools_dir/apksigner" verify --print-certs "$baseline" > "$report/baseline-signature.txt"
-certificate() { sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$1"; }
+certificate() { python3 "$script_dir/android_certificate.py" "$1"; }
 candidate_cert="$(certificate "$report/candidate-signature.txt")"
 baseline_cert="$(certificate "$report/baseline-signature.txt")"
 test -n "$candidate_cert"

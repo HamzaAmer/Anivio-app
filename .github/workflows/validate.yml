@@ -44,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Android certificate output parsing
+        run: python3 -m unittest discover -s tool -p test_android_certificate.py
       - uses: subosito/flutter-action@v2
         with: {flutter-version: '3.50.2', channel: stable, cache: true}
       - run: python3 tool/decode_assets.py

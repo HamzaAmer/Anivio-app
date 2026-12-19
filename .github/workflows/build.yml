@@ -74,9 +74,11 @@ jobs:
           cat verification/result.txt >> "$GITHUB_STEP_SUMMARY"
           cat verification/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Anivio-apk-verification
           path: verification
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with: {name: Anivio-apk, path: app/build/app/outputs/flutter-apk/app-release.apk}
   ipa:
