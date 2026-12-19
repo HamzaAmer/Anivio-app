@@ -63,6 +63,10 @@ jobs:
           WITCHER_FIREBASE_API_KEY: ${{ secrets.WITCHER_FIREBASE_API_KEY }}
         run: flutter build apk --release --dart-define=ANIVIO_APP_VERSION="$ANIVIO_APP_VERSION" --dart-define=ANIVIO_BUILD_NUMBER="$ANIVIO_BUILD_NUMBER" --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" --dart-define=SLAYER_CLIENT_SECRET="$SLAYER_CLIENT_SECRET" --dart-define=WITCHER_FIREBASE_API_KEY="$WITCHER_FIREBASE_API_KEY"
         working-directory: app
+      # Retain the binary for diagnosis even when the subsequent gate fails.
+      # The release workflow still requires this complete run to succeed.
+      - uses: actions/upload-artifact@v4
+        with: {name: Anivio-apk, path: app/build/app/outputs/flutter-apk/app-release.apk}
       - name: Verify signing continuity and final APK permissions
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,8 +83,6 @@ jobs:
           name: Anivio-apk-verification
           path: verification
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with: {name: Anivio-apk, path: app/build/app/outputs/flutter-apk/app-release.apk}
   ipa:
     runs-on: macos-26
     steps:
