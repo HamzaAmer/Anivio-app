@@ -221,7 +221,7 @@ class _ReferenceDeleteAccountScreenState
   /// reports the dropped connection, the retry is the one that succeeds. Here
   /// the outcome is whatever [ReferenceDeleteAccountScreen.onDelete] says.
   Future<void> _attemptDelete() async {
-    if (_busy) return;
+    if (!_canDelete) return;
     setState(() => _busy = true);
     try {
       final send = widget.onDelete;

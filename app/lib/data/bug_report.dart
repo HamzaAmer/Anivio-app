@@ -19,9 +19,9 @@ import 'supabase/supabase_client.dart';
 /// bug report. Keep in sync with `version:` in app/pubspec.yaml — there
 /// is no package_info dependency to read it at runtime.
 const String anivioAppVersion = String.fromEnvironment(
-  'ANIVIO_APP_VERSION', defaultValue: '0.1.17');
+  'ANIVIO_APP_VERSION', defaultValue: '0.1.18');
 const String anivioBuildNumber = String.fromEnvironment(
-  'ANIVIO_BUILD_NUMBER', defaultValue: '12');
+  'ANIVIO_BUILD_NUMBER', defaultValue: '13');
 
 /// What the report is about; [code] is what the database stores.
 enum BugCategory {

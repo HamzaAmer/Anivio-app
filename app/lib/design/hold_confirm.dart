@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -17,6 +18,8 @@ import 'sakura_loading.dart';
 /// A destructive/important confirmation that only fires after a
 /// full 2.2-second press-and-hold, with the approved sakura flower
 /// fill and fountain (variant 2). A plain tap does nothing.
+/// Screen-reader and keyboard activation start a cancellable countdown
+/// instead; activating again or leaving focus cancels the countdown.
 class HoldConfirmButton extends StatefulWidget {
   const HoldConfirmButton({
     super.key,
@@ -43,10 +46,12 @@ class HoldConfirmButton extends StatefulWidget {
 
 class _HoldConfirmButtonState extends State<HoldConfirmButton>
     with TickerProviderStateMixin {
+  static const _holdDuration = Duration(milliseconds: 2200);
+
   /// Fill time, as approved.
   late final AnimationController _hold = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2200),
+    duration: _holdDuration,
     reverseDuration: const Duration(milliseconds: 650),
   );
 
@@ -57,21 +62,41 @@ class _HoldConfirmButtonState extends State<HoldConfirmButton>
   );
 
   bool _done = false;
+  bool _touchHolding = false;
+  bool _accessibleHolding = false;
+  bool _focused = false;
   Timer? _fireTimer;
+  Timer? _accessibleTimer;
 
   bool get _active => widget.enabled && !widget.busy && !_done;
 
   @override
-  void initState() {
-    super.initState();
-    _hold.addStatusListener((status) {
-      if (status == AnimationStatus.completed && !_done) _complete();
-    });
+  void didUpdateWidget(covariant HoldConfirmButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled ||
+        widget.busy ||
+        oldWidget.label != widget.label ||
+        (oldWidget.busy && !widget.busy)) {
+      _reset();
+    }
+  }
+
+  void _reset() {
+    _fireTimer?.cancel();
+    _fireTimer = null;
+    _accessibleTimer?.cancel();
+    _accessibleTimer = null;
+    _touchHolding = false;
+    _accessibleHolding = false;
+    _done = false;
+    _hold.reset();
+    _fountain.reset();
   }
 
   @override
   void dispose() {
     _fireTimer?.cancel();
+    _accessibleTimer?.cancel();
     _hold.dispose();
     _fountain.dispose();
     super.dispose();
@@ -80,16 +105,76 @@ class _HoldConfirmButtonState extends State<HoldConfirmButton>
   void _start() {
     if (!_active) return;
     HapticFeedback.selectionClick();
-    _hold.forward();
+    _hold.forward(from: 0);
+  }
+
+  void _startTouch() {
+    if (!_active) return;
+    _accessibleTimer?.cancel();
+    _accessibleTimer = null;
+    _accessibleHolding = false;
+    _touchHolding = true;
+    _start();
+  }
+
+  void _cancelTouch() {
+    if (!_touchHolding) return;
+    _touchHolding = false;
+    _stop();
+  }
+
+  void _completeTouch() {
+    if (_touchHolding) _complete();
+  }
+
+  // Assistive activation starts the same countdown. Activating again or
+  // moving accessibility focus away cancels it before confirmation.
+  void _toggleAccessible() {
+    if (!_active) return;
+    if (_accessibleHolding) {
+      _stop();
+      return;
+    }
+    _touchHolding = false;
+    setState(() => _accessibleHolding = true);
+    _start();
+    _accessibleTimer = Timer(_hold.duration!, _complete);
+  }
+
+  void _cancelAccessible() {
+    if (_accessibleHolding) _stop();
+  }
+
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (!_active || event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.space) {
+      _toggleAccessible();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape && _accessibleHolding) {
+      _stop();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _stop() {
     if (_done) return;
+    _accessibleTimer?.cancel();
+    _accessibleTimer = null;
+    if (_accessibleHolding) setState(() => _accessibleHolding = false);
     if (_hold.isAnimating || _hold.value > 0) _hold.reverse();
   }
 
   void _complete() {
+    if (!_active) return;
+    _accessibleTimer?.cancel();
+    _accessibleTimer = null;
+    _touchHolding = false;
+    _accessibleHolding = false;
     setState(() => _done = true);
+    _hold.value = 1;
     HapticFeedback.mediumImpact();
     if (!MediaQuery.disableAnimationsOf(context)) {
       _fountain.forward(from: 0);
@@ -100,7 +185,8 @@ class _HoldConfirmButtonState extends State<HoldConfirmButton>
         ? Duration.zero
         : const Duration(milliseconds: 950);
     _fireTimer = Timer(delay, () {
-      if (mounted) widget.onConfirmed();
+      _fireTimer = null;
+      if (mounted && widget.enabled && !widget.busy) widget.onConfirmed();
     });
   }
 
@@ -110,7 +196,16 @@ class _HoldConfirmButtonState extends State<HoldConfirmButton>
     return Semantics(
       button: true,
       enabled: _active,
-      label: 'اضغط مطوّلاً: ${widget.label}',
+      focusable: true,
+      focused: _focused,
+      excludeSemantics: true,
+      label: widget.label,
+      hint: _accessibleHolding
+          ? 'جارٍ التأكيد، فعّل مرة ثانية للإلغاء'
+          : 'فعّل لبدء التأكيد خلال ثانيتين تقريبًا، وفعّل مرة ثانية للإلغاء',
+      onTap: _active ? _toggleAccessible : null,
+      onLongPress: _active ? _toggleAccessible : null,
+      onDidLoseAccessibilityFocus: _cancelAccessible,
       child: Stack(
         clipBehavior: Clip.none,
         alignment: Alignment.topCenter,
@@ -169,6 +264,8 @@ class _HoldConfirmButtonState extends State<HoldConfirmButton>
                 builder: (_, _) => Text(
                   _done
                       ? 'تم التأكيد ✓'
+                      : _accessibleHolding
+                      ? 'جارٍ التأكيد… فعّل مرة ثانية للإلغاء'
                       : _hold.value > 0
                       ? 'كمّل ضاغط… ما تفلّتش'
                       : 'اضغط مطوّلاً للتأكيد — الفلتان يلغي',
@@ -182,82 +279,110 @@ class _HoldConfirmButtonState extends State<HoldConfirmButton>
                 ),
               ),
               const SizedBox(height: 10),
-              Listener(
-                behavior: HitTestBehavior.opaque,
-                onPointerDown: (_) => _start(),
-                onPointerUp: (_) => _stop(),
-                onPointerCancel: (_) => _stop(),
-                child: AnimatedBuilder(
-                  animation: _hold,
-                  builder: (_, _) {
-                    final p = _hold.value;
-                    return Container(
-                      constraints: const BoxConstraints(minHeight: 56),
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        color: widget.enabled
-                            ? const Color(0xFF2A1118)
-                            : const Color(0xFF3A1420),
-                        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                        border: Border.all(
-                          color: AnivioColour.accent2.withValues(alpha: 0.55),
+              Focus(
+                canRequestFocus: _active,
+                includeSemantics: false,
+                onKeyEvent: _onKey,
+                onFocusChange: (focused) {
+                  setState(() => _focused = focused);
+                  if (!focused) _cancelAccessible();
+                },
+                child: RawGestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  gestures: {
+                    LongPressGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                          LongPressGestureRecognizer
+                        >(
+                          () => LongPressGestureRecognizer(
+                            duration: _holdDuration,
+                          ),
+                          (recognizer) {
+                            recognizer.onLongPressDown = (_) => _startTouch();
+                            recognizer.onLongPressCancel = _cancelTouch;
+                            recognizer.onLongPress = _completeTouch;
+                            recognizer.onLongPressEnd = (_) => _cancelTouch();
+                          },
                         ),
-                      ),
-                      child: Stack(
-                        children: [
-                          // Button fill, from the start edge (right in RTL).
-                          Positioned.fill(
-                            child: Transform.scale(
-                              scaleX: _done ? 1 : p,
-                              alignment: AlignmentDirectional.centerStart,
-                              child: const DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      Color(0xFFBE123C),
-                                      AnivioColour.accent,
-                                      Color(0xFFFB7185),
-                                    ],
+                  },
+                  child: AnimatedBuilder(
+                    animation: _hold,
+                    builder: (_, _) {
+                      final p = _hold.value;
+                      return Container(
+                        constraints: const BoxConstraints(minHeight: 56),
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: widget.enabled
+                              ? const Color(0xFF2A1118)
+                              : const Color(0xFF3A1420),
+                          borderRadius: BorderRadius.circular(
+                            AnivioShape.r_btn,
+                          ),
+                          border: Border.all(
+                            color: AnivioColour.accent2.withValues(
+                              alpha: _focused ? 1 : 0.55,
+                            ),
+                            width: _focused ? 2 : 1,
+                          ),
+                        ),
+                        child: Stack(
+                          children: [
+                            // Button fill, from the start edge (right in RTL).
+                            Positioned.fill(
+                              child: Transform.scale(
+                                scaleX: _done ? 1 : p,
+                                alignment: AlignmentDirectional.centerStart,
+                                child: const DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        Color(0xFFBE123C),
+                                        AnivioColour.accent,
+                                        Color(0xFFFB7185),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                          Center(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 14,
+                            Center(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
+                                child: widget.busy
+                                    ? SakuraLoading.inline(
+                                        size: 20,
+                                        label: widget.busyLabel,
+                                        labelStyle: TextStyle(
+                                          fontFamily: AnivioType.arabicFace,
+                                          fontSize: AnivioType.s15,
+                                          fontWeight: FontWeight.w900,
+                                          color: const Color(0xFFFFFFFF),
+                                        ),
+                                      )
+                                    : Text(
+                                        _done ? 'تم التأكيد ✓' : widget.label,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: AnivioType.arabicFace,
+                                          fontSize: AnivioType.s15,
+                                          fontWeight: FontWeight.w900,
+                                          color: widget.enabled
+                                              ? const Color(0xFFFFFFFF)
+                                              : const Color(0xFF8A5A68),
+                                        ),
+                                      ),
                               ),
-                              child: widget.busy
-                                  ? SakuraLoading.inline(
-                                      size: 20,
-                                      label: widget.busyLabel,
-                                      labelStyle: TextStyle(
-                                        fontFamily: AnivioType.arabicFace,
-                                        fontSize: AnivioType.s15,
-                                        fontWeight: FontWeight.w900,
-                                        color: const Color(0xFFFFFFFF),
-                                      ),
-                                    )
-                                  : Text(
-                                      _done ? 'تم التأكيد ✓' : widget.label,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontFamily: AnivioType.arabicFace,
-                                        fontSize: AnivioType.s15,
-                                        fontWeight: FontWeight.w900,
-                                        color: widget.enabled
-                                            ? const Color(0xFFFFFFFF)
-                                            : const Color(0xFF8A5A68),
-                                      ),
-                                    ),
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ],
