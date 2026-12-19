@@ -1,6 +1,5 @@
 // Frame harness: press feedback on cards, chips and buttons (community).
 //   flutter test tool/capture/motion_press_test.dart
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 

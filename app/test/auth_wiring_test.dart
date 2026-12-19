@@ -68,7 +68,7 @@ void main() {
           MockClient((req) async {
             seen = req;
             return http.Response(
-              jsonEncode({'id': 'u1', 'email': 'a@b.c', 'identities': []}),
+              jsonEncode({'id': 'u1', 'email': 'a@b.c', 'identities': [{'provider': 'email'}]}),
               200,
             );
           }),
@@ -212,7 +212,7 @@ void main() {
         var rpcOk = false;
         final sb = _client(
           MockClient((req) async {
-            if (req.url.path.endsWith('/rpc/delete_account')) {
+            if (req.url.path.endsWith('/rpc/delete_account_now')) {
               rpcCalls++;
               return rpcOk
                   ? http.Response('null', 200)
@@ -261,10 +261,10 @@ void main() {
       expect(paths.where((p) => p.contains('rpc')), hasLength(1));
     });
 
-    test('an email-confirmation fragment link signs in; recovery does not', () {
-      final sb = _client(MockClient((_) async => http.Response('{}', 200)));
+    test('an email-confirmation fragment link signs in; recovery does not', () async {
+      final sb = _client(MockClient((_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200)));
       expect(
-        sb.completeFragmentSession(
+        await sb.completeFragmentSession(
           Uri.parse(
             'anivio://login-callback#access_token=A&refresh_token=R&type=signup',
           ),
@@ -272,9 +272,9 @@ void main() {
         isTrue,
       );
       expect(sb.signedIn, isTrue);
-      final sb2 = _client(MockClient((_) async => http.Response('{}', 200)));
+      final sb2 = _client(MockClient((_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200)));
       expect(
-        sb2.completeFragmentSession(
+        await sb2.completeFragmentSession(
           Uri.parse('anivio://login-callback#access_token=A&type=recovery'),
         ),
         isFalse,
@@ -604,7 +604,11 @@ void main() {
       await t.tap(find.text('تسجيل الخروج').first);
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
-      await t.tap(find.text('تسجيل الخروج').last);
+      final hold = await t.startGesture(t.getCenter(find.text('تسجيل الخروج').last));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 2300));
+      await t.pump(const Duration(milliseconds: 1000));
+      await hold.up();
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       expect(auth.calls, contains('signOut'));
@@ -622,7 +626,11 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.enterText(find.byType(TextField).last, 'حذف');
       await t.pump();
-      await t.tap(find.text('حذف حسابي نهائياً'));
+      final hold = await t.startGesture(t.getCenter(find.text('حذف حسابي نهائياً')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 2300));
+      await t.pump(const Duration(milliseconds: 1000));
+      await hold.up();
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('ما تمّش الحذف'), findsOneWidget);

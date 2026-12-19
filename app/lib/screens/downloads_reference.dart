@@ -42,6 +42,7 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
+import '../design/hold_confirm.dart';
 
 // From the reference CSS.
 Color get _panel => anivioTone(0xFF141418);
@@ -1632,61 +1633,36 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: AnivioPressable(
-                onTap: () {
-                  final action = _onConfirm;
-                  setState(() => _sheet = null);
-                  action?.call();
-                },
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 50),
-                  decoration: BoxDecoration(
-                    color: _accent,
-                    borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                  ),
-                  child: Center(
-                    child: Text(
-                      _confirmYes,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s15,
-                        fontWeight: FontWeight.w900,
-                        color: anivioTone(0xFFFFFFFF),
-                      ),
-                    ),
-                  ),
+        HoldConfirmButton(
+          label: _confirmYes,
+          onConfirmed: () {
+            final action = _onConfirm;
+            setState(() => _sheet = null);
+            action?.call();
+          },
+        ),
+        const SizedBox(height: 10),
+        AnivioPressable(
+          onTap: () => setState(() => _sheet = null),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 50),
+            decoration: BoxDecoration(
+              color: _panel2,
+              borderRadius: BorderRadius.circular(AnivioShape.r_btn),
+              border: Border.all(color: _line),
+            ),
+            child: Center(
+              child: Text(
+                'إلغاء',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s15,
+                  fontWeight: FontWeight.w900,
+                  color: AnivioColour.ink,
                 ),
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: AnivioPressable(
-                onTap: () => setState(() => _sheet = null),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 50),
-                  decoration: BoxDecoration(
-                    color: _panel2,
-                    borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                    border: Border.all(color: _line),
-                  ),
-                  child: Center(
-                    child: Text(
-                      'إلغاء',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s15,
-                        fontWeight: FontWeight.w900,
-                        color: AnivioColour.ink,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ],
     );

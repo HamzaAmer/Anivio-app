@@ -1,3 +1,5 @@
+import 'import/import_job.dart';
+import 'downloads/real_download_engine.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -260,8 +262,15 @@ Future<void> loadProfiles() async {
     return;
   }
   try {
-    profiles.value = await profileRepo.list();
+    final uid = supabase.session?.userId;
+    final loadedProfiles = await profileRepo.list();
+    if (uid != supabase.session?.userId) return;
+    profiles.value = loadedProfiles;
     profilesLoadFailed = false;
+    if (activeProfileId.value == null && loadedProfiles.isNotEmpty) {
+      activeProfileId.value = loadedProfiles.first.id;
+      syncRepo.profileId = activeProfileId.value;
+    }
     if (activeProfileId.value != null &&
         !profiles.value.any((p) => p.id == activeProfileId.value)) {
       activeProfileId.value = null;
@@ -288,13 +297,18 @@ Future<void> refreshAfterAuth() async {
 /// After sign-out or account deletion: drop the account's profiles and tell
 /// listeners, so no screen keeps showing the previous user.
 Future<void> switchAccountScope(String? uid) async {
-  await AccountScope.purgeLegacy();
   if (AccountScope.userId == uid) return;
   AccountScope.userId = uid;
+  sharedImportJob.resetForAccountChange();
+  final revision = AccountScope.revision;
+  _liveUser.clear();
+  downloadEngine.start();
   profiles.value = const []; activeProfileId.value = null;
   lastEpisode.value = const {}; _lastEpLoaded = false;
   await myList.load(force: true);
+  if (revision != AccountScope.revision) return;
   await historyStore.load(force: true);
+  if (revision != AccountScope.revision) return;
   await loadLastEpisodes();
 }
 void refreshAfterSignOut() {
@@ -322,20 +336,34 @@ final userTick = ValueNotifier<int>(0);
 
 Future<void> refreshUser() async {
   if (useMock) return;
+  final uid = supabase.session?.userId;
+  final scopeRevision = AccountScope.revision;
+  final listRevision = myList.editRevision;
+  bool current() => uid == supabase.session?.userId && uid == AccountScope.userId && scopeRevision == AccountScope.revision && listRevision == myList.editRevision;
   unawaited(loadLastEpisodes());
   try {
-    await _liveUser.refresh();
+    if (syncRepo.available && syncRepo.profileId == null) await loadProfiles();
+    if (!current()) return;
+    await syncRepo.flushPending();
+    if (!current()) return;
+    if (!syncRepo.available) _liveUser.clear();
     if (syncRepo.available) {
-      lastSyncAt.value = DateTime.now();
       // Merge the account's library into the on-device list so the
       // library/home/profile screens (which read myList) show the
-      // account's works on a fresh device too. Local entries keep
-      // their status/genres; server-only entries are added; progress
-      // only ever moves forward.
+      // account's works on a fresh device too. Pending local edits
+      // are replayed first; server statuses and deletions then reconcile.
       final rows = await syncRepo.library();
+      if (!current()) return;
+      final progressRows = await syncRepo.progressRows();
+      if (!current()) return;
+      _liveUser.applySnapshot(rows, {
+        for (final row in progressRows)
+          (row['media_id'] as num).toInt(): row['position'] as String,
+      });
       for (final r in rows) {
+        if (!current()) return;
         final local = myList.of(r.mediaId);
-        if (local == null) {
+        if (local == null || local.status != r.status || local.cover != r.coverUrl) {
           await myList.set(
             ListEntry(
               id: r.mediaId,
@@ -343,11 +371,42 @@ Future<void> refreshUser() async {
               title: r.title,
               cover: r.coverUrl ?? '',
               status: r.status,
+              genres: local?.genres ?? const [],
+              totalUnits: local?.totalUnits,
             ),
+            sync: false,
           );
         }
       }
-      final prog = await syncRepo.progress();
+      final syncedKey = AccountScope.key('synced_library_ids_v1');
+      final prefs = await SharedPreferences.getInstance();
+      if (!current()) return;
+      final remoteIds = rows.map((row) => row.mediaId).toSet();
+      final previousIds = prefs.getStringList(syncedKey) ?? [];
+      for (final id in previousIds.map(int.parse)) {
+        if (!current()) return;
+        if (!remoteIds.contains(id)) await myList.remove(id, sync: false);
+      }
+      await prefs.setStringList(syncedKey, remoteIds.map((id) => '$id').toList());
+      if (!current()) return;
+      final prog = <int, String>{};
+      for (final row in progressRows) {
+        if (!current()) return;
+        final id = (row['media_id'] as num).toInt();
+        final position = row['position'] as String;
+        if (row['kind'] == 'episode') {
+          prog[id] = position;
+        } else if (row['kind'] == 'chapter' && row['chapter_id'] is String) {
+          final localPosition = await readingProgress.load(id);
+          if (!current()) return;
+          if (localPosition?.chapterId != row['chapter_id']) {
+            await readingProgress.save(id, ReadingPosition(
+              row['chapter_id'] as String, position, 0));
+          }
+        }
+      }
+      if (!current()) return;
+      lastSyncAt.value = DateTime.now();
       var changed = false;
       final merged = {...lastEpisode.value};
       for (final e in prog.entries) {
@@ -392,6 +451,7 @@ Future<void> recordProgress(
   /// another app on unknown dates (it spiked the month graph).
   bool dated = true,
 }) async {
+  final revision = AccountScope.revision;
   final id = m.id;
   if (id != null) {
     // Dated record for the profile graphs and watched sets — completed
@@ -462,6 +522,7 @@ Future<void> recordProgress(
         manga ? 'reading' : 'watching',
       ),
     );
+    if (revision != AccountScope.revision) return;
     await syncRepo.saveProgress(
       id,
       manga ? 'chapter' : 'episode',
@@ -485,6 +546,7 @@ Future<void> markAnimeCompleted(
   Media m, {
   required int lastEpisodeNumber,
 }) async {
+  final revision = AccountScope.revision;
   final id = m.id;
   if (id == null) return;
   unawaited(
@@ -515,6 +577,7 @@ Future<void> markAnimeCompleted(
       ),
     );
   }
+  if (revision != AccountScope.revision) return;
   // Resume pointer, same bookkeeping as recordProgress. Kept here so
   // the caller does not also call recordProgress, whose server upsert
   // hardcodes 'watching' and would overwrite the 'completed' row just saved.
@@ -527,6 +590,7 @@ Future<void> markAnimeCompleted(
     await syncRepo.saveLibrary(
       LibraryRow(id, 'ANIME', m.name, m.cover, 'completed'),
     );
+    if (revision != AccountScope.revision) return;
     await syncRepo.saveProgress(id, 'episode', '$lastEpisodeNumber');
     dataTick.value++;
   } catch (_) {}
@@ -543,10 +607,12 @@ bool _lastEpLoaded = false;
 
 Future<void> loadLastEpisodes() async {
   if (_lastEpLoaded) return;
+  final revision = AccountScope.revision;
   lastEpisode.value = const {};
   _lastEpLoaded = true;
   try {
     final p = await SharedPreferences.getInstance();
+    if (revision != AccountScope.revision) return;
     final raw = p.getString(AccountScope.key('last_episode_v1'));
     if (raw == null) return;
     final j = jsonDecode(raw) as Map<String, dynamic>;
@@ -557,13 +623,12 @@ Future<void> loadLastEpisodes() async {
 }
 
 Future<void> _saveLastEpisodes() async {
+  final key = AccountScope.key('last_episode_v1');
+  final contents = jsonEncode({for (final e in lastEpisode.value.entries) '${e.key}': e.value});
   try {
     final p = await SharedPreferences.getInstance();
     await p.setString(
-      AccountScope.key('last_episode_v1'),
-      jsonEncode({
-        for (final e in lastEpisode.value.entries) '${e.key}': e.value,
-      }),
+      key, contents,
     );
   } catch (_) {}
 }
@@ -808,8 +873,9 @@ Future<void> _loadCatalog() async {
   }
   try {
     final snap = await catalogRepo.load();
-    if (snap.trending.isEmpty && snap.popular.isEmpty)
+    if (snap.trending.isEmpty && snap.popular.isEmpty) {
       throw StateError('empty catalog');
+    }
     if (!useMock && snap.source == CatalogSource.anilist) {
       Prefs.saveCatalogJson(
         jsonEncode({
@@ -827,8 +893,9 @@ Future<void> _loadCatalog() async {
     }
   } catch (e) {
     // Keep showing the cached titles if there are any; otherwise show the real error.
-    if (catalog.value.snapshot == null)
+    if (catalog.value.snapshot == null) {
       catalog.value = CatalogState(LoadStatus.error, error: '$e');
+    }
   }
   dataTick.value++;
 }
@@ -874,3 +941,30 @@ final goTab = ValueNotifier<int?>(null);
 
 /// Theme choice: dark, light or follow the device ("Auto").
 final themeModeN = ValueNotifier<ThemeMode>(ThemeMode.dark);
+
+void initializeLibrarySync() {
+  myList.onEdit = (id, entry) async {
+    if (!syncRepo.available) return;
+    if (entry == null) {
+      await syncRepo.removeLibrary(id);
+    } else {
+      await syncRepo.saveLibrary(LibraryRow(id,
+        entry.manga ? 'MANGA' : 'ANIME', entry.title, entry.cover, entry.status));
+    }
+  };
+}
+
+Future<void> deleteAccountAndLocalData(AuthGateway gateway, String password) async {
+  final uid = AccountScope.userId;
+  final engine = downloadEngine;
+  await gateway.deleteAccount(password: password);
+  if (uid == null) return;
+  try {
+    await AccountScope.scheduleErasure(uid);
+    await engine.eraseLocalData();
+    await AccountScope.finishErasures();
+  } catch (_) {
+    engine.dispose();
+    // The remote deletion succeeded. Pending cleanup retries at next startup.
+  }
+}

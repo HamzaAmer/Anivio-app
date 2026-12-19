@@ -34,7 +34,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_state.dart'
-    show anilistSource, authGateway, openPage, refreshAfterSignOut;
+    show anilistSource, authGateway, openPage, refreshAfterSignOut, deleteAccountAndLocalData;
 import '../data/arabic_source.dart';
 import '../data/auth_gateway.dart';
 import '../data/first_run.dart';
@@ -42,7 +42,6 @@ import '../data/import/import_service.dart';
 import '../data/models.dart';
 import '../data/repositories/comments_repository.dart';
 import '../data/repositories/community_repository.dart';
-import '../data/models.dart' show Chapter;
 import '../data/sources/anilist_source.dart' show BrowseSource, SeasonSource;
 import '../data/typed_models.dart' show ChapterPage;
 import '../player/player_backend.dart' show PlayerBackend;
@@ -197,9 +196,8 @@ Map<String, WidgetBuilder> newRoutes(
     ),
     // The delete flow is pushed from account settings, not a tab: it ends
     // on sign-in, which is the account route. onDelete verifies the
-    // password and calls the server's delete_account RPC; until that
-    // migration exists the call fails and the flow reports its error
-    // state rather than a false success.
+    // password when supplied and calls the versioned delete_account_now RPC.
+    // The server enforces a recently created session for every provider.
     'playbackquality': (_) =>
         ReferencePlaybackQualityScreen(onBack: () => back(null)),
     'notificationsettings': (_) =>
@@ -221,7 +219,7 @@ Map<String, WidgetBuilder> newRoutes(
         ReferenceDownloadsSettingsScreen(onBack: () => back(null)),
     'deleteaccount': (_) => ReferenceDeleteAccountScreen(
       onBack: () => back(null),
-      onDelete: (password) => authGateway.deleteAccount(password: password),
+      onDelete: (password) => deleteAccountAndLocalData(auth ?? authGateway, password),
       onDeleted: refreshAfterSignOut,
       onSignedIn: (_, _) => back('login'),
     ),
@@ -249,7 +247,7 @@ Map<String, WidgetBuilder> newRoutes(
       onExplore: () => push('search'),
     ),
     'emailconfirm': (_) => ReferenceEmailConfirmScreen(
-      email: confirmEmail ?? authGateway.email ?? 'hamza@example.com',
+      email: confirmEmail ?? (auth ?? authGateway).email ?? '',
       onBack: () => back('login'),
       onDone: () => back(''),
     ),
@@ -259,7 +257,7 @@ Map<String, WidgetBuilder> newRoutes(
       onDone: () {
         FirstRun.markDone();
         back('');
-        if (!authGateway.signedIn) push('login');
+        if (!(auth ?? authGateway).signedIn) push('login');
       },
     ),
     // His account screen is the app's sign-in path: login, sign-up and the
@@ -375,7 +373,6 @@ class _ShellObserver extends NavigatorObserver {
     onChanged();
   }
 
-  @override
   void _drop(Route<dynamic> route) {
     final at = names.lastIndexOf(route.settings.name);
     if (at >= 0) names.removeAt(at);
@@ -454,7 +451,7 @@ class _NewShellState extends State<NewShell> {
       // so the shell opens on the right screen with no flash of the other.
       if (!FirstRun.done) {
         _open('firstrun');
-      } else if (!authGateway.signedIn) {
+      } else if (!(widget.auth ?? authGateway).signedIn) {
         _open('login'); // registration mandatory, no guest entry
       }
     });

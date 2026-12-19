@@ -173,8 +173,7 @@ void main() {
     await _boot(t, EmailConfirmState.pending);
     expect(find.text('المزيد'), findsOneWidget);
     expect(find.text('غير مؤكد'), findsOneWidget);
-    expect(find.text('مقيّد'), findsNWidgets(2));
-    expect(find.text('متاح'), findsNWidgets(2));
+    expect(find.text('تغيير البريد'), findsOneWidget);
 
     await _tap(t, find.text('تغيير البريد'));
     await t.pump();

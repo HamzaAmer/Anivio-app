@@ -81,7 +81,7 @@ class MiaStoredConversation {
     final id = '${j['id'] ?? ''}';
     final messages = [
       for (final m in (j['messages'] as List? ?? const []))
-        if (MiaStoredMessage.fromJson(m) case final msg?) msg,
+        ?MiaStoredMessage.fromJson(m),
     ];
     if (id.isEmpty || messages.isEmpty) return null;
     return MiaStoredConversation(
@@ -110,13 +110,14 @@ class MiaConversationStore {
 
   Future<List<MiaStoredConversation>> _local() async {
     try {
+      final key = _key;
       final p = await SharedPreferences.getInstance();
-      final raw = p.getString(_key);
+      final raw = p.getString(key);
       if (raw == null || raw.isEmpty) return [];
       final list = jsonDecode(raw) as List;
       return [
         for (final j in list)
-          if (MiaStoredConversation.fromJson(j) case final c?) c,
+          ?MiaStoredConversation.fromJson(j),
       ];
     } catch (_) {
       return [];
@@ -125,11 +126,12 @@ class MiaConversationStore {
 
   Future<void> _saveLocal(List<MiaStoredConversation> all) async {
     try {
+      final key = _key;
       final p = await SharedPreferences.getInstance();
       final trimmed = [...all]
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       await p.setString(
-        _key,
+        key,
         jsonEncode([
           for (final c in trimmed.take(_maxConversations)) c.toJson(),
         ]),

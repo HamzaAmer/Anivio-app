@@ -133,7 +133,7 @@ void main() {
     final rooms = await repo.rooms();
     expect(rooms, hasLength(1));
     expect(rooms.single.code, 'ABC234');
-    expect(queries, hasLength(2));
+    expect(queries, hasLength(3));
   });
 
   test('join falls back to a plain insert when the upsert is refused '

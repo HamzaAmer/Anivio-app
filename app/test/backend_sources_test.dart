@@ -340,8 +340,9 @@ BackendClient _backend({
     client: MockClient((r) async {
       final p = r.url.path;
       if (p == '/anime/search') return _json(animeSearch ?? _animeSearch);
-      if (p.endsWith('/episodes'))
+      if (p.endsWith('/episodes')) {
         return _json(animeEpisodes ?? _animeEpisodes);
+      }
       if (p.contains('/episode/')) {
         if (animeEpisodeByProvider != null) {
           final provider = r.url.pathSegments.length > 1

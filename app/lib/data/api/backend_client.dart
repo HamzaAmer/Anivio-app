@@ -93,8 +93,9 @@ class BackendClient {
       attempt++;
       try {
         return await _api.getJson(url, timeout: timeout ?? _backendTimeout);
-      } on ApiException {
-        if (attempt >= (attempts ?? _maxAttempts)) rethrow;
+      } on ApiException catch (e) {
+        final retryable = e.status == null || e.status == 429 || (e.status ?? 0) >= 500;
+        if (!retryable || attempt >= (attempts ?? _maxAttempts)) rethrow;
         await Future.delayed(_retryDelay);
       }
     }
@@ -107,8 +108,9 @@ class BackendClient {
   bool get isConfigured => _baseUrl.isNotEmpty;
 
   String _url(String path) {
-    if (!isConfigured)
+    if (!isConfigured) {
       throw StateError('backend not configured: set ANIVIO_BACKEND_URL');
+    }
     return '$_baseUrl$path';
   }
 

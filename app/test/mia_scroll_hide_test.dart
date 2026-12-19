@@ -88,7 +88,7 @@ Future<void> _pumpShell(WidgetTester t) async {
         commentsSource: FakeCommentsSource()..signedIn = false,
         communitySource: FakeCommunitySource()..signedIn = false,
         importer: FakeImporter(),
-        auth: FakeAuthGateway(),
+        auth: FakeAuthGateway()..signedIn = true,
         airedLoader: () async => const [],
         playerSource: FakeStreamSource()
           ..episodeNumbers = const [1, 2]

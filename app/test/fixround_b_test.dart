@@ -144,7 +144,7 @@ void main() {
             return http.Response('nope', 404);
         }
       });
-      final engine = RealDownloadEngine(rootOverride: tmp, client: client);
+      final engine = RealDownloadEngine(wifiAvailable: () async => true, wifiChanges: const Stream<bool>.empty(), rootOverride: tmp, client: client);
       engine.start();
       final done = engine.events.firstWhere((e) => e is DownloadCompleted);
       final item = await engine.enqueueEpisode(
@@ -178,7 +178,7 @@ void main() {
           headers: {'content-type': 'video/mp4'},
         );
       });
-      final engine = RealDownloadEngine(rootOverride: tmp, client: client);
+      final engine = RealDownloadEngine(wifiAvailable: () async => true, wifiChanges: const Stream<bool>.empty(), rootOverride: tmp, client: client);
       engine.start();
       final events = <DownloadEvent>[];
       final allDone = Completer<void>();
@@ -220,7 +220,7 @@ void main() {
       final client = MockClient.streaming((request, body) async {
         return http.StreamedResponse(controller.stream, 200);
       });
-      final engine = RealDownloadEngine(
+      final engine = RealDownloadEngine(wifiAvailable: () async => true, wifiChanges: const Stream<bool>.empty(),
         rootOverride: tmp,
         client: client,
         requestTimeout: const Duration(milliseconds: 100),

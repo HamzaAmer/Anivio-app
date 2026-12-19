@@ -49,11 +49,11 @@ import 'stream_source.dart';
 class BackendStreamSource implements StreamSource {
   BackendStreamSource({
     required this.title,
-    required BackendClient backend,
+    required this._backend,
     this.matches,
     this.allowRaw = false,
     this.presetEpisodes = const [],
-  }) : _backend = backend;
+  });
 
   final String title;
   final BackendClient _backend;
@@ -143,8 +143,9 @@ class BackendStreamSource implements StreamSource {
         }
       }
     }
-    if (matches.isEmpty)
+    if (matches.isEmpty) {
       throw NoArabicSourceException('not found on backend: $title');
+    }
     _matches = matches;
     if (preset != null && presetEpisodes.isNotEmpty) {
       _provider = matches.first.$1;
@@ -225,8 +226,9 @@ class BackendStreamSource implements StreamSource {
   Future<List<PlayableStream>> streams(Episode episode) async {
     final provider = _provider;
     final animeId = _animeId;
-    if (provider == null || animeId == null)
+    if (provider == null || animeId == null) {
       throw StateError('episodes() must be called first');
+    }
     final wanted = _matches.isEmpty ? [(provider, animeId, title)] : _matches;
     // Providers are fetched in parallel, not one after another: with a
     // cold backend each call can take tens of seconds, and sequential

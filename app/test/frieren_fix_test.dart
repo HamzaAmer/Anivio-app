@@ -374,16 +374,18 @@ void main() {
         loadSrt: () async => throw Exception('vtt fetch failed'),
       );
       final backend = await pump(t, [
-        fakeVariant('1080p',
+        fakeVariant('720p',
             url: 'https://cdn.example/soft.m3u8',
             hardsub: false,
             isM3u8: true,
             subtitles: [broken]),
-        fakeVariant('720p', url: 'https://cdn.example/hard.mp4'),
+        fakeVariant('480p', url: 'https://cdn.example/working.mp4', hardsub: false,
+            subtitles: [SubtitleTrack(lang: 'ar', label: 'العربية',
+              loadSrt: () async => '1\n00:00:00,000 --> 00:00:02,000\nمرحبا')]),
       ]);
       expect(
         backend.opened.map((v) => v.url),
-        ['https://cdn.example/soft.m3u8', 'https://cdn.example/hard.mp4'],
+        ['https://cdn.example/soft.m3u8', 'https://cdn.example/working.mp4'],
       );
       expect(find.byKey(const ValueKey('playerError')), findsNothing);
     });

@@ -369,6 +369,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   String get _title => widget.args?.title ?? '';
   int get _startEpisode => widget.args?.episode ?? 1;
   int? get _mediaId => widget.args?.mediaId;
+  final int _accountRevision = AccountScope.revision;
+
   String get _animeKey => _mediaId != null ? '$_mediaId' : _title;
   Episode? get _ep => _eps.isEmpty ? null : _eps[_i];
   bool get _isLocal =>
@@ -460,7 +462,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       } else {
         _eps = await _source
             .episodes('${_mediaId ?? ''}')
-            .timeout(const Duration(seconds: 60));
+            .timeout(const Duration(seconds: 95));
         if (_eps.isEmpty) throw const NoArabicSourceException();
         _i = _indexOfEpisode(_startEpisode);
         await persisted;
@@ -490,7 +492,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     try {
       final eps = await _source
           .episodes('${_mediaId ?? ''}')
-          .timeout(const Duration(seconds: 60));
+          .timeout(const Duration(seconds: 95));
       if (!mounted || eps.isEmpty) return;
       setState(() {
         _eps = eps;
@@ -511,6 +513,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Future<void> _loadPersisted() async {
     try {
       _prefs = await SharedPreferences.getInstance();
+      if (_accountRevision != AccountScope.revision) return;
       final raw = _prefs!.getString(_kResumeKey);
       if (raw != null) {
         final all = jsonDecode(raw) as Map<String, dynamic>;
@@ -527,6 +530,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   }
 
   void _saveResume() {
+    if (_accountRevision != AccountScope.revision) return;
     final p = _prefs;
     if (p == null || _eps.isEmpty) return;
     try {
@@ -605,7 +609,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     } else {
       _variants = await _source
           .streams(_eps[_i])
-          .timeout(const Duration(seconds: 60));
+          .timeout(const Duration(seconds: 95));
       if (_variants.isEmpty) throw const NoArabicSourceException();
     }
     final start = playerDefaultVariant(_variants, dataSaver: Prefs.dataSaver);
@@ -633,6 +637,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     } catch (_) {}
   }
 
+  Future<void> _prepareArabicSubtitle(PlayableStream s) async {
+    if (_subsOn && !s.hardsub && !s.subtitles.any((t) => t.lang == 'ar')) {
+      if (await _addonArabicTrack() == null) throw const _SubtitleLoadException();
+    }
+  }
+
   Future<void> _play(PlayableStream s) async {
     // Raw video never opens before Arabic addon subtitles are in
     // hand: no Arabic track resolved = honest failure, no raw frames.
@@ -644,7 +654,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     _openingUrl = s.url;
     _errorHandledFor = null;
     await _b.open(s);
+    if (_b.error != null) throw StateError('stream open failed');
     await _applySub(s);
+    await _b.play();
     final resume = _resumeSecs.remove(_eps[_i].number);
     if (resume != null && resume > 30 && !_resumeBannerDismissed) {
       _resumeBannerSecs = resume;
@@ -762,20 +774,22 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       for (final v in _variants)
         if (v.url != start.url) v,
     ];
+    Object? lastError;
     for (final v in order) {
       _quality = v.qualityKey;
       _provider = v.provider.isEmpty ? null : v.provider;
       try {
         await _play(v);
         return;
-      } on _SubtitleLoadException {
+      } catch (e) {
+        lastError = e;
         try {
           await _b.pause();
         } catch (_) {}
         continue;
       }
     }
-    throw const _SubtitleLoadException();
+    throw lastError ?? const _SubtitleLoadException();
   }
 
   void _changed() {
@@ -799,6 +813,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // Engine failure on a fresh variant: silently try the next one.
     if (_b.error != null &&
         !_switching &&
+        !_loading &&
         !_autoFallbackBusy &&
         _variants.isNotEmpty &&
         _errorHandledFor != _openingUrl) {
@@ -1021,7 +1036,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // _changed seeks once ready+duration are known.
     if (pos > Duration.zero) _pendingResume = pos;
     try {
+      await _prepareArabicSubtitle(next);
       await _b.open(next);
+      if (_b.error != null) throw StateError('stream open failed');
       await _applySub(next);
       if (wasPlaying) await _b.play();
       if (mounted) setState(() => _failed = false);
@@ -1045,7 +1062,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       }
       _showToast('تعذّر تبديل الجودة');
     } finally {
-      if (mounted) setState(() => _switching = false);
+      if (mounted) {
+        setState(() => _switching = false);
+        if (_b.error != null) _changed();
+      }
     }
   }
 
@@ -1075,8 +1095,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           _triedUrls.add(candidate.url);
           _openingUrl = candidate.url;
           _errorHandledFor = null;
+          await _prepareArabicSubtitle(candidate);
           await _b.open(candidate);
+          if (_b.error != null) throw StateError('stream open failed');
           await _applySub(candidate);
+          await _b.play();
           if (pos > const Duration(seconds: 5)) {
             _pendingResume = pos;
           }
@@ -1090,8 +1113,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           } catch (_) {}
           continue;
         } catch (_) {
-          if (mounted) setState(() => _failed = true);
-          return false;
+          continue;
         }
       }
     } finally {

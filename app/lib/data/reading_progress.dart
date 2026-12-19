@@ -17,12 +17,15 @@ class ReadingProgressStore {
   String _k(int mediaId) => AccountScope.key('read_pos_$mediaId');
 
   Future<void> save(int mediaId, ReadingPosition pos) async {
+    final key = _k(mediaId);
     final f = pos.scrollFraction.isNaN ? 0.0 : pos.scrollFraction.clamp(0.0, 1.0);
-    await (await _p).setString(_k(mediaId), '${pos.chapterId}|${pos.chapterNumber}|$f');
+    await (await _p).setString(key, '${pos.chapterId}|${pos.chapterNumber}|$f');
   }
 
   Future<ReadingPosition?> load(int mediaId) async {
-    final s = (await _p).getString(_k(mediaId));
+    final key = _k(mediaId);
+    final s = (await _p).getString(key);
+    if (key != _k(mediaId)) return null;
     if (s == null) return null;
     // Chapter ids themselves contain '|' (provider|id), so split from
     // the right: fraction, then chapter number, then the id.
@@ -38,7 +41,10 @@ class ReadingProgressStore {
     );
   }
 
-  Future<void> clear(int mediaId) async => (await _p).remove(_k(mediaId));
+  Future<void> clear(int mediaId) async {
+    final key = _k(mediaId);
+    await (await _p).remove(key);
+  }
 }
 
 final readingProgress = ReadingProgressStore();

@@ -8,6 +8,7 @@
 /// exposes a position (Cloud's backup has no position column, Slayer's
 /// watched-history API has no position field, Witcher's last_watched has no
 /// episode number and no position), so the UI must say so honestly.
+library;
 
 import '../models.dart';
 

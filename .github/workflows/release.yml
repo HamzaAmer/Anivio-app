@@ -69,7 +69,26 @@ jobs:
               exit 1
               ;;
           esac
-          # An existing release for $TAG is replaced at publish time:
+          build="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+          test "$(jq -r .conclusion <<< "$build")" = success
+          test "$(jq -r .event <<< "$build")" = push
+          test "$(jq -r .head_branch <<< "$build")" = main
+          test "$(jq -r .path <<< "$build")" = .github/workflows/build.yml
+          build_sha="$(jq -r .head_sha <<< "$build")"
+          if [ -n "$TARGET" ] && [ "$TARGET" != "$build_sha" ]; then
+            echo "::error::Target must equal the full build commit SHA."
+            exit 1
+          fi
+          TARGET="$build_sha"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::An existing public release cannot be replaced."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+            test "$tag_sha" = "$build_sha"
+          fi
+          # Release assets belong to the verified build commit.
           # assets are clobbered, notes refreshed, marked latest.
 
           mkdir -p dist
@@ -135,12 +154,7 @@ jobs:
           if [ -n "$TARGET" ]; then
             args+=(--target "$TARGET")
           fi
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Anivio.apk dist/Anivio.ipa --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Anivio $TAG" --notes-file release-notes.md --latest
-          else
-            gh release create "$TAG" dist/Anivio.apk dist/Anivio.ipa "${args[@]}"
-          fi
+          gh release create "$TAG" dist/Anivio.apk dist/Anivio.ipa "${args[@]}"
 
           url="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
           echo "Published: $url"

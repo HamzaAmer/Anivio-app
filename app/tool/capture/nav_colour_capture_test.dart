@@ -1,3 +1,5 @@
+// Capture test harness using the preferences test fixture.
+// ignore_for_file: invalid_use_of_visible_for_testing_member
 // Proof: the one shared bar in each of Appearance's four colours.
 //   flutter test tool/capture/nav_colour_capture_test.dart
 import 'dart:io';

@@ -44,14 +44,8 @@ android {
 
     buildTypes {
         release {
-            // Stable release signing from CI secrets; debug fallback for local runs.
-            // Ephemeral CI debug keys changed signature every build and broke
-            // updates over an installed copy ("package appears invalid").
-            signingConfig = if (System.getenv("ANIVIO_KEYSTORE_PATH").isNullOrBlank()) {
-                signingConfigs.getByName("debug")
-            } else {
-                signingConfigs.getByName("release")
-            }
+            // Release builds require the stable keystore, including local builds.
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

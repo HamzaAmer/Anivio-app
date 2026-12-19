@@ -361,8 +361,9 @@ class AnimeSlayerClient {
     // Details envelope: the anime object carries an `episodes` list.
     for (final item in items) {
       final episodes = item['episodes'];
-      if (episodes is List)
+      if (episodes is List) {
         return episodes.whereType<Map<String, dynamic>>().toList();
+      }
     }
     // Or the response IS the episode list.
     if (items.every(
@@ -504,8 +505,9 @@ class AnimeSlayerClient {
     final uri = Uri.parse('$baseUrl$endpoint').replace(queryParameters: params);
     final headers = Map<String, String>.from(_headers);
     final token = session.accessToken;
-    if (token != null && token.isNotEmpty)
+    if (token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
+    }
     http.Response res;
     try {
       res = await _http.get(uri, headers: headers).timeout(timeout);
@@ -629,18 +631,21 @@ class AnimeSlayerClient {
       final response = body['response'];
       if (response is Map<String, dynamic>) {
         final data = response['data'];
-        if (data is List)
+        if (data is List) {
           return data.whereType<Map<String, dynamic>>().toList();
+        }
         if (data is Map<String, dynamic>) return [data];
       }
-      if (response is List)
+      if (response is List) {
         return response.whereType<Map<String, dynamic>>().toList();
+      }
       final data = body['data'];
       if (data is List) return data.whereType<Map<String, dynamic>>().toList();
       if (data is Map<String, dynamic>) return [data];
       // A bare anime object.
-      if (body.containsKey('anime_id') || body.containsKey('anime_name'))
+      if (body.containsKey('anime_id') || body.containsKey('anime_name')) {
         return [body];
+      }
     }
     return const [];
   }

@@ -1,3 +1,5 @@
+// Capture test harness using the preferences test fixture.
+// ignore_for_file: invalid_use_of_visible_for_testing_member
 // Routing harness: every screen in the new build mounts and renders.
 //   flutter test tool/capture/new_routes_test.dart
 import 'dart:io';
@@ -156,8 +158,8 @@ void main() {
     });
   }
 
-  for (final labels in [false, true])
-  testWidgets('shell mounts with its five tabs${labels ? ' and labels' : ''}', (
+  for (final labels in [false, true]) {
+    testWidgets('shell mounts with its five tabs${labels ? ' and labels' : ''}', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(402, 874);
@@ -217,6 +219,7 @@ void main() {
       image.dispose();
     });
   });
+  }
 
 
   testWidgets('المزيد opens the account screen', (tester) async {

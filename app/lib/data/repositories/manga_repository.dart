@@ -18,8 +18,7 @@ import '../typed_models.dart';
 /// two sources apart (backend ids are `provider|id`, direct ids are bare),
 /// so [pages] routes to the source that served the chapter.
 class MangaRepository {
-  MangaRepository(this._source, {ChapterSource? fallback})
-    : _fallback = fallback;
+  MangaRepository(this._source, {this._fallback});
   final ChapterSource _source;
   final ChapterSource? _fallback;
 

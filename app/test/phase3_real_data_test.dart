@@ -827,8 +827,8 @@ void main() {
     );
     await _tapText(t, 'الإحصائيات');
     expect(
-      find.text('المصدر ما عنده توزيع تقييمات لهذا العمل توا.'),
-      findsOneWidget,
+      find.text('لا أصوات بعد'),
+      findsNWidgets(2),
     );
     await _tapText(t, 'الشخصيات والطاقم');
     expect(find.text('لا بيانات شخصيات بعد'), findsOneWidget);

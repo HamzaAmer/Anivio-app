@@ -1,0 +1,62 @@
+name: Validate security migrations
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: anivio_test
+          POSTGRES_PASSWORD: isolated-ci-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGDATABASE: anivio_test
+      PGUSER: postgres
+      PGPASSWORD: isolated-ci-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply migrations to isolated test database
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
+          for migration in supabase/migrations/*.sql; do
+            psql -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/0013_room_access.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/0014_delete_account.sql
+      - name: Verify account deletion and private room access
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/release_access.sql
+
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Android certificate output parsing
+        run: python3 -m unittest discover -s tool -p test_android_certificate.py
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.2', channel: stable, cache: true}
+      - run: python3 tool/decode_assets.py
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter analyze
+        working-directory: app
+      - run: flutter test --no-pub --concurrency=4
+        working-directory: app
+      - name: Compile Android development target
+        run: |
+          chmod +x android/gradlew
+          flutter build apk --debug --no-pub --dart-define=USE_MOCK=true
+        working-directory: app

@@ -71,7 +71,11 @@ void main() {
     await t.pump();
     expect(find.textContaining('ستُحذف كل التنزيلات المكتملة'), findsOneWidget);
     await t.pump(const Duration(milliseconds: 350));
-    await t.tap(find.text('حذف الكل').last);
+    final hold = await t.startGesture(t.getCenter(find.text('حذف الكل').last));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 2300));
+      await t.pump(const Duration(milliseconds: 1000));
+      await hold.up();
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
     expect(find.text('المكتمل'), findsNothing);

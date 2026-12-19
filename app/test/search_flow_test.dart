@@ -1,3 +1,4 @@
+import 'package:anivio/data/account_scope.dart';
 // Search screen behaviour against fake AniList/Arabic sources: persisted
 // recents, real trending, debounced search, type filters, empty/error
 // states, the work sheet, and details navigation. No network.
@@ -104,7 +105,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({
-      'anivio.search.recent': ['Jujutsu Kaisen', 'Frieren'],
+      AccountScope.key('anivio.search.recent'): ['Jujutsu Kaisen', 'Frieren'],
     });
     await Prefs.load();
     for (final e in [...myList.entries]) {
@@ -142,7 +143,7 @@ void main() {
     expect(find.text('عمليات بحث أخيرة'), findsNothing);
     expect(find.text('رائج الآن'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('anivio.search.recent'), isEmpty);
+    expect(prefs.getStringList(AccountScope.key('anivio.search.recent')), isEmpty);
   });
 
   testWidgets('typing debounces into results; only submit remembers the query', (
@@ -162,11 +163,11 @@ void main() {
     expect(browse.lastQuery, 'Frieren');
     // Typing alone must not pollute recents with partial queries.
     var prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('anivio.search.recent')?.first, 'Jujutsu Kaisen');
+    expect(prefs.getStringList(AccountScope.key('anivio.search.recent'))?.first, 'Jujutsu Kaisen');
     await t.testTextInput.receiveAction(TextInputAction.search);
     await t.pump(const Duration(milliseconds: 100));
     prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('anivio.search.recent')?.first, 'Frieren');
+    expect(prefs.getStringList(AccountScope.key('anivio.search.recent'))?.first, 'Frieren');
   });
 
   testWidgets('a query with no match shows the empty view and keeps chips', (

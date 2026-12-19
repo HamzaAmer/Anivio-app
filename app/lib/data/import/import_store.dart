@@ -103,15 +103,17 @@ class ImportConnection {
 }
 
 class ImportStore {
-  ImportStore({CredentialStore? store})
+  ImportStore({CredentialStore? store, this.scopePrefix})
     : _store = store ?? SecureCredentialStore();
   final CredentialStore _store;
 
-  static String _key(ImportProvider p, String name) => AccountScope.key('import_${p.id}_$name');
+  final String? scopePrefix;
+  ImportStore scoped() => ImportStore(store: _store, scopePrefix: scopePrefix ?? AccountScope.prefix);
+  String _key(ImportProvider p, String name) => '${scopePrefix ?? AccountScope.prefix}_import_${p.id}_$name';
 
   /// Keys holding secrets/tokens per provider. Disconnect deletes all of
   /// these (plus the display label and last-import stamp).
-  static List<String> keysFor(ImportProvider p) => switch (p) {
+  List<String> keysFor(ImportProvider p) => switch (p) {
     ImportProvider.animeCloud => [
       _key(p, 'email'),
       _key(p, 'userid'),
@@ -156,6 +158,7 @@ class ImportStore {
   Future<void> disconnect(ImportProvider p) => _store.deleteKeys(keysFor(p));
 
   Future<ImportConnection> connection(ImportProvider p) async {
+    if (scopePrefix == null) return scoped().connection(p);
     final label = await read(p, 'label');
     final lastRaw = await read(p, 'last_import');
     final titlesRaw = await read(p, 'last_import_titles');
@@ -187,6 +190,7 @@ class ImportStore {
     int? titles,
     int? episodes,
   }) async {
+    if (scopePrefix == null) return scoped().setLastImport(p, when, titles: titles, episodes: episodes);
     await write(p, 'last_import', when.toIso8601String());
     if (titles != null) await write(p, 'last_import_titles', '$titles');
     if (episodes != null) {

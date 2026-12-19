@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:anivio/screens/playback_quality_reference.dart';
-import 'package:anivio/theme/thmanyah_fonts.dart';
 
 Future<void> _fonts() async {
   const families = {

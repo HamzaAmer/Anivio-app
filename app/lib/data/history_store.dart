@@ -102,7 +102,9 @@ class HistoryStore extends ChangeNotifier {
     if (force) { _events.clear(); _watched.clear(); _unwatched.clear(); _read.clear(); _ratings.clear(); avatarIndex = null; avatarUrl = null; }
     _loaded = true;
     try {
+      final revision = AccountScope.revision;
       final p = await _p;
+      if (revision != AccountScope.revision) return;
       final raw = p.getString(_eventsKey);
       if (raw != null) {
         for (final x in jsonDecode(raw) as List) {
@@ -359,7 +361,9 @@ class HistoryStore extends ChangeNotifier {
     }
     notifyListeners();
     try {
+      final revision = AccountScope.revision;
       final p = await _p;
+      if (revision != AccountScope.revision) return;
       await p.setString(
         _ratingsKey,
         jsonEncode({for (final e in _ratings.entries) '${e.key}': e.value}),
@@ -372,7 +376,9 @@ class HistoryStore extends ChangeNotifier {
     avatarUrl = (url == null || url.trim().isEmpty) ? null : url.trim();
     notifyListeners();
     try {
+      final revision = AccountScope.revision;
       final p = await _p;
+      if (revision != AccountScope.revision) return;
       if (index == null) {
         await p.remove(_avatarKey);
       } else {
@@ -454,7 +460,9 @@ class HistoryStore extends ChangeNotifier {
 
   Future<void> _saveEvents() async {
     try {
+      final revision = AccountScope.revision;
       final p = await _p;
+      if (revision != AccountScope.revision) return;
       await p.setString(
         _eventsKey,
         jsonEncode([for (final e in _events) e.toJson()]),
@@ -464,7 +472,9 @@ class HistoryStore extends ChangeNotifier {
 
   Future<void> _saveWatched() async {
     try {
+      final revision = AccountScope.revision;
       final p = await _p;
+      if (revision != AccountScope.revision) return;
       await p.setString(
         _watchedKey,
         jsonEncode({
@@ -477,7 +487,9 @@ class HistoryStore extends ChangeNotifier {
 
   Future<void> _saveSets() async {
     try {
+      final revision = AccountScope.revision;
       final p = await _p;
+      if (revision != AccountScope.revision) return;
       await p.setString(
         _unwatchedKey,
         jsonEncode({

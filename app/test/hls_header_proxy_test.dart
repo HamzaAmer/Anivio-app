@@ -110,6 +110,8 @@ void main() {
         seen['segment-referer'] = request.headers.value(
           HttpHeaders.refererHeader,
         );
+        seen['segment-cookie'] = request.headers.value(HttpHeaders.cookieHeader);
+        seen['segment-auth'] = request.headers.value(HttpHeaders.authorizationHeader);
         seen['segment-ua'] = request.headers.value(HttpHeaders.userAgentHeader);
         if (seen['segment-referer'] != 'https://player.example/') {
           request.response.statusCode = HttpStatus.forbidden;
@@ -127,6 +129,7 @@ void main() {
       );
       playlistServer.listen((request) async {
         playlistHits++;
+        seen['playlist-cookie'] = request.headers.value(HttpHeaders.cookieHeader);
         seen['playlist-referer'] = request.headers.value(
           HttpHeaders.refererHeader,
         );
@@ -155,6 +158,8 @@ void main() {
       final proxy = await HlsHeaderProxy.start({
         'Referer': 'https://player.example/',
         'User-Agent': 'AnivioTest/1.0',
+        'Cookie': 'session=private-test-value',
+        'Authorization': 'Bearer private-test-value',
       });
       final client = HttpClient();
       try {
@@ -193,6 +198,9 @@ void main() {
         expect(seen['playlist-referer'], 'https://player.example/');
         expect(seen['segment-referer'], 'https://player.example/');
         expect(seen['segment-ua'], 'AnivioTest/1.0');
+        expect(seen['segment-cookie'], isNull);
+        expect(seen['segment-auth'], isNull);
+        expect(seen['playlist-cookie'], isNull);
         // Final VOD playlist is cached: reloads never refetch
         // upstream (prime was the only upstream playlist hit).
         final reload = await (await client.getUrl(Uri.parse(playlistUrl)))

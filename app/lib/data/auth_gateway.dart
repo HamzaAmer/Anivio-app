@@ -141,7 +141,7 @@ class SupabaseAuthGateway implements AuthGateway {
   Future<void> deleteAccount({String? password}) async {
     if (!_sb.signedIn) throw ApiException('not signed in');
     final address = _sb.session?.email;
-    if (password != null) {
+    if (password != null && password.isNotEmpty) {
       if (address == null) throw ApiException('not signed in');
       // Re-authenticate: a wrong password throws here and nothing is deleted.
       await _sb.signIn(address, password);

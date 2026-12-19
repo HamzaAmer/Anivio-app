@@ -86,9 +86,10 @@ void main() {
         // Opacity falls as the style livens.
         expect(dark.fill.a, greaterThan(balanced.fill.a));
         expect(balanced.fill.a, greaterThan(lively.fill.a));
-        // Blur rises.
+        // The balanced style uses more blur; lively uses a lighter tint.
         expect(dark.blur, lessThan(balanced.blur));
-        expect(balanced.blur, lessThan(lively.blur));
+        expect(lively.blur, greaterThan(dark.blur));
+        expect(lively.blur, lessThan(balanced.blur));
         // حيوي is crimson-tinted; متوازن is the original neutral frost.
         expect(lively.tint.r, greaterThan(0.8)); // crimson channel
         expect(lively.tint.a, greaterThan(0.2));

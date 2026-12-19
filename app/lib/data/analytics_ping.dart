@@ -21,7 +21,7 @@ class AnalyticsPing {
   /// --dart-define=ANIVIO_APP_VERSION=x.y.z (pubspec version).
   static const appVersion = String.fromEnvironment(
     'ANIVIO_APP_VERSION',
-    defaultValue: '1.0.1',
+    defaultValue: '0.1.17',
   );
 
   static String get platform {

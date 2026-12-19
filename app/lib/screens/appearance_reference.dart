@@ -31,7 +31,6 @@ import '../data/nav_colour.dart';
 import '../glass/app_glass.dart'
     show LiquidGlassSetting, liquidGlassN, liquidGlassStyleN;
 import '../design/anivio_tokens.dart';
-import '../design/anivio_design_system.dart';
 
 Color get _surface => anivioTone(0xFF141418);
 Color get _surfaceBorder => anivioTone(0xFF26262E);

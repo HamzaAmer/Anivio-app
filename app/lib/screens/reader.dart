@@ -90,8 +90,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   DateTime _lastSave = DateTime(2000);
   void _saveSoon() {
-    if (DateTime.now().difference(_lastSave) > const Duration(seconds: 2))
+    if (DateTime.now().difference(_lastSave) > const Duration(seconds: 2)) {
       _save();
+    }
   }
 
   void _save() {
@@ -100,8 +101,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
         ch == null ||
         ch.isEmpty ||
         _pages == null ||
-        !_scroll.hasClients)
+        !_scroll.hasClients) {
       return;
+    }
     _lastSave = DateTime.now();
     final max = _scroll.position.maxScrollExtent;
     readingProgress.save(
@@ -214,8 +216,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
         _resume = 0;
         if (f > 0) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _scroll.hasClients)
+            if (mounted && _scroll.hasClients) {
               _scroll.jumpTo(_scroll.position.maxScrollExtent * f);
+            }
           });
         }
       }
@@ -304,7 +307,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 alignment: AlignmentDirectional.bottomStart,
                 child: ValueListenableBuilder<double>(
                   valueListenable: _progress,
-                  builder: (_, f, __) => FractionallySizedBox(
+                  builder: (_, f, _) => FractionallySizedBox(
                     widthFactor: f.clamp(0.0, 1.0),
                     child: Container(height: 3, color: AppColors.crimson),
                   ),
@@ -379,7 +382,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             // right so the page counter never swaps.
                             ValueListenableBuilder<int>(
                               valueListenable: _page,
-                              builder: (_, p, __) => Row(
+                              builder: (_, p, _) => Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Flexible(
@@ -460,7 +463,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         // "3 / 41" stays left to right so the numbers never swap.
                         ValueListenableBuilder<int>(
                           valueListenable: _page,
-                          builder: (_, p, __) => Directionality(
+                          builder: (_, p, _) => Directionality(
                             textDirection: TextDirection.ltr,
                             child: Text(
                               '$p / ${_pages!.length}',
@@ -476,7 +479,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         Expanded(
                           child: ValueListenableBuilder<double>(
                             valueListenable: _progress,
-                            builder: (_, f, __) => ClipRRect(
+                            builder: (_, f, _) => ClipRRect(
                               borderRadius: BorderRadius.circular(99),
                               child: LinearProgressIndicator(
                                 value: f.clamp(0.0, 1.0),
@@ -492,7 +495,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         const SizedBox(width: 12),
                         ValueListenableBuilder<double>(
                           valueListenable: _progress,
-                          builder: (_, f, __) => Text(
+                          builder: (_, f, _) => Text(
                             '${(f.clamp(0.0, 1.0) * 100).round()}%',
                             style: const TextStyle(
                               color: Color(0xB3FFFFFF),
@@ -649,9 +652,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
     // old 1..total ranges were empty for titles whose chapters start late
     // (One Piece Arabic starts at 682), so every chip showed "no
     // chapters". Ranges start at the lowest chapter number present.
-    final _minMax = _chapterNumberRange(_ch!);
-    final minNum = _minMax.$1;
-    final maxNum = _minMax.$2;
+    final minMax = _chapterNumberRange(_ch!);
+    final minNum = minMax.$1;
+    final maxNum = minMax.$2;
     final starts = <int>[];
     for (var st = minNum; st <= maxNum; st += 50) {
       starts.add(st);

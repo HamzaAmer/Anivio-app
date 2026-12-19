@@ -240,7 +240,7 @@ void main() {
 
   group('home greeting', () {
     test('time-based fallback, no invented weather', () {
-      expect(miaGreetingLine(now: DateTime(2026, 12, 16, 9)), contains('ميا'));
+      expect(miaGreetingLine(now: DateTime(2026, 12, 16, 9)), contains('شن بنشاهدوا'));
       expect(
         miaGreetingLine(now: DateTime(2026, 12, 16, 21)),
         isNot(contains('جو')),

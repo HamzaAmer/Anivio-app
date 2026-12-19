@@ -129,6 +129,8 @@ class SupabaseClient {
   final String url;
   final String anonKey;
   AuthSession? _session;
+  int _sessionRevision = 0;
+  Future<void> _sessionWrites = Future<void>.value();
   static const _kSession = 'anivio_session_v1';
 
   /// Called when a refresh token is rejected by the server and the user is
@@ -140,13 +142,14 @@ class SupabaseClient {
 
   /// Setting a session keeps it in the Keychain so the user stays signed in across launches.
   set session(AuthSession? s) {
+    _sessionRevision++;
     _session = s;
-    _saveSession();
+    _refreshing = null;
+    _sessionWrites = _sessionWrites.then((_) => _saveSession(s));
   }
 
-  Future<void> _saveSession() async {
+  Future<void> _saveSession(AuthSession? s) async {
     try {
-      final s = _session;
       if (s == null || !persist) {
         await _store.delete(key: _kSession);
       } else {
@@ -161,8 +164,11 @@ class SupabaseClient {
   /// A rejected refresh token signs out; a network failure keeps the saved session.
   Future<bool> restore() async {
     if (!configured || !persist) return false;
+    final revision = _sessionRevision;
     try {
+      await _sessionWrites;
       final raw = await _store.read(key: _kSession);
+      if (revision != _sessionRevision) return signedIn;
       if (raw == null) return false;
       final j = jsonDecode(raw) as Map;
       _session = AuthSession(
@@ -189,6 +195,7 @@ class SupabaseClient {
             .post(Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
                 headers: _headers(auth: false), body: jsonEncode({'refresh_token': s.refreshToken}))
             .timeout(const Duration(seconds: 12));
+        if (!identical(_session, s)) return false;
         if (res.statusCode == 400 || res.statusCode == 401 || res.statusCode == 403) {
           session = null;
           onRefreshRejected?.call();
@@ -207,7 +214,9 @@ class SupabaseClient {
       } catch (_) {
         return true; // offline: keep what we have
       }
-    }().then(c.complete, onError: (_) => c.complete(true)).whenComplete(() => _refreshing = null);
+    }().then(c.complete, onError: (_) => c.complete(true)).whenComplete(() {
+      if (identical(_refreshing, c)) _refreshing = null;
+    });
     return c.future;
   }
 
@@ -250,8 +259,15 @@ class SupabaseClient {
         'Authorization': 'Bearer ${auth && session != null ? session!.accessToken : anonKey}',
       };
 
-  Future<dynamic> _send(Future<http.Response> Function() call) async {
+  Future<dynamic> _send(Future<http.Response> Function() call,
+      {void Function(http.Response)? onResponse}) async {
     if (!configured) throw ApiException('الخدمة مش مضبوطة في هذا الإصدار');
+    final userId = session?.userId;
+    void checkAccount() {
+      if (userId != session?.userId) {
+        throw ApiException('account changed', code: 'account_changed');
+      }
+    }
     try {
       http.Response res;
       // Android on weak/mobile networks intermittently failed the first
@@ -259,14 +275,23 @@ class SupabaseClient {
       // account worked elsewhere). Retry transport failures only; HTTP
       // answers below are never retried.
       for (var attempt = 0;; attempt++) {
-        try { res = await call().timeout(const Duration(seconds: 20)); break; }
+        try {
+          checkAccount();
+          res = await call().timeout(const Duration(seconds: 20));
+          checkAccount();
+          break;
+        }
         catch (e) {
-          if (attempt >= 2) rethrow;
+          if (e is ApiException || attempt >= 2) rethrow;
           await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
         }
       }
       if (res.statusCode == 401 && _session != null && _session!.refreshToken.isNotEmpty) {
-        if (await refreshSession() && _session != null) res = await call().timeout(const Duration(seconds: 20));
+        if (await refreshSession() && _session != null) {
+          checkAccount();
+          res = await call().timeout(const Duration(seconds: 20));
+          checkAccount();
+        }
       }
       if (res.statusCode >= 400) {
         String msg = 'HTTP ${res.statusCode}';
@@ -283,6 +308,7 @@ class SupabaseClient {
         } catch (_) {}
         throw ApiException(msg, status: res.statusCode, code: code);
       }
+      onResponse?.call(res);
       return res.body.isEmpty ? null : jsonDecode(res.body);
     } on ApiException {
       rethrow;
@@ -356,13 +382,15 @@ class SupabaseClient {
   /// failure so callers do not mistake "could not check" for "signed out".
   Future<AuthUser?> currentUser() async {
     if (!signedIn) return null;
+    final expectedUser = _session?.userId;
     final j = await _send(() => _http.get(Uri.parse('$url/auth/v1/user'), headers: _headers()));
-    if (j is! Map) return null;
+    if (j is! Map || expectedUser != _session?.userId) return null;
     final meta = j['user_metadata'] as Map?;
     final freshName = meta?['display_name'] as String?;
     if (freshName != null && _session != null && _session!.displayName != freshName) {
-      _session!.displayName = freshName;
-      _saveSession();
+      final savedSession = _session!;
+      savedSession.displayName = freshName;
+      _sessionWrites = _sessionWrites.then((_) => _saveSession(savedSession));
     }
     return AuthUser(
       id: (j['id'] ?? '') as String,
@@ -393,33 +421,26 @@ class SupabaseClient {
   /// name the server reports back.
   Future<String?> updateDisplayName(String name) async {
     if (!signedIn) throw ApiException('not signed in');
+    final expectedUser = _session?.userId;
     final j = await _send(() => _http.put(Uri.parse('$url/auth/v1/user'),
         headers: _headers(), body: jsonEncode({'data': {'display_name': name}})));
     final meta = j is Map ? j['user_metadata'] as Map? : null;
     final saved = meta?['display_name'] as String? ?? name;
-    if (_session != null) {
-      _session!.displayName = saved;
-      _saveSession();
+    if (_session != null && expectedUser == _session?.userId) {
+      final savedSession = _session!;
+      savedSession.displayName = saved;
+      _sessionWrites = _sessionWrites.then((_) => _saveSession(savedSession));
     }
     return saved;
   }
 
-  /// Deletes the account through the `delete_account` RPC.
-  ///
-  /// BLOCKER: no migration defines that function yet (checked
-  /// supabase/migrations 0001-0006). The migration still needed is a
-  /// security-definer function `public.delete_account()` granted to
-  /// authenticated that deletes the caller's row from auth.users
-  /// (`delete from auth.users where id = auth.uid()`); every app table
-  /// already cascades from auth.users. Until it exists the server answers
-  /// 404 and this throws — the UI must report that, never a false success.
-  /// The design's 30-day recovery window is NOT what this does: as
-  /// documented here the delete is immediate, so either the RPC schedules
-  /// the erasure (plus a job that runs it) or the success copy changes.
+  /// Immediately deletes this account through migration 0014.
+  /// The server requires a recently created session for all providers.
   Future<void> deleteAccount() async {
     if (!signedIn) throw ApiException('not signed in');
-    await rpc('delete_account');
+    await rpc('delete_account_now');
     session = null;
+    await _sessionWrites;
   }
 
   String? _verifier;
@@ -435,8 +456,7 @@ class SupabaseClient {
     // Android may kill the app while the browser is in front; the
     // verifier must survive that or the returning code cannot be
     // exchanged and Google sign-in silently lands back on signup.
-    try { await _store.write(key: _kVerifier, value: _verifier); } catch (_) {}
-    try { await (await SharedPreferences.getInstance()).setString(_kVerifier, _verifier!); } catch (_) {}
+    await _store.write(key: _kVerifier, value: _verifier);
     final challenge = base64Url.encode(sha256.convert(utf8.encode(_verifier!)).bytes).replaceAll('=', '');
     return Uri.parse('$url/auth/v1/authorize').replace(queryParameters: {
       'provider': provider,
@@ -453,7 +473,7 @@ class SupabaseClient {
     var v = _verifier;
     if (v == null) {
       try { v = await _store.read(key: _kVerifier); } catch (_) {}
-      if (v == null) { try { v = (await SharedPreferences.getInstance()).getString(_kVerifier); } catch (_) {} }
+
     }
     if (code == null || v == null) return false;
     final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/token?grant_type=pkce'),
@@ -475,30 +495,39 @@ class SupabaseClient {
 
   /// Handles the recovery link (anivio://login-callback#access_token=...&type=recovery).
   /// Returns true if it was one; the temporary session then lets the user set a new password.
-  bool completeRecovery(Uri link) {
+  Future<bool> completeRecovery(Uri link) async {
     if (link.scheme != 'anivio' || link.host != 'login-callback' || link.fragment.isEmpty) return false;
-    final f = Uri.splitQueryString(link.fragment);
-    if (f['type'] != 'recovery' || f['access_token'] == null) return false;
-    _session = AuthSession(accessToken: f['access_token']!, refreshToken: '', userId: '', email: null);
-    return true;
+    final fragment = Uri.splitQueryString(link.fragment);
+    if (fragment['type'] != 'recovery') return false;
+    return _validateFragmentSession(fragment);
   }
 
-  /// Handles an email-link return that carries its session in the fragment
-  /// (anivio://login-callback#access_token=...&refresh_token=...&type=signup
-  /// or type=email_change). Returns true when it signed the user in.
-  /// Recovery links are [completeRecovery]'s, because they must land on the
-  /// new-password step instead of the shell.
-  bool completeFragmentSession(Uri link) {
+  /// Validate email-link credentials with Supabase before selecting local data.
+  Future<bool> completeFragmentSession(Uri link) async {
     if (link.scheme != 'anivio' || link.host != 'login-callback' || link.fragment.isEmpty) return false;
-    final f = Uri.splitQueryString(link.fragment);
-    final type = f['type'];
-    if (type != null && type != 'signup' && type != 'email_change' && type != 'magiclink') return false;
-    if (f['access_token'] == null) return false;
+    final fragment = Uri.splitQueryString(link.fragment);
+    if (!{'signup', 'email_change', 'magiclink'}.contains(fragment['type'])) return false;
+    return _validateFragmentSession(fragment);
+  }
+
+  Future<bool> _validateFragmentSession(Map<String, String> fragment) async {
+    final token = fragment['access_token'];
+    if (!configured || token == null || token.isEmpty) return false;
+    final revision = _sessionRevision;
+    final response = await _http.get(Uri.parse('$url/auth/v1/user'),
+      headers: {'apikey': anonKey, 'Authorization': 'Bearer $token'})
+      .timeout(const Duration(seconds: 20));
+    if (revision != _sessionRevision || response.statusCode != 200) return false;
+    final user = jsonDecode(response.body);
+    if (user is! Map || user['id'] is! String || (user['id'] as String).isEmpty) return false;
     session = AuthSession(
-        accessToken: f['access_token']!,
-        refreshToken: f['refresh_token'] ?? '',
-        userId: '',
-        email: null);
+      accessToken: token,
+      refreshToken: fragment['refresh_token'] ?? '',
+      userId: user['id'] as String,
+      email: user['email'] as String?,
+      displayName: (user['user_metadata'] as Map?)?['display_name'] as String?,
+    );
+    await _sessionWrites;
     return true;
   }
 
@@ -511,15 +540,58 @@ class SupabaseClient {
   Future<void> signOut() async {
     final s = session;
     session = null;
+    await _sessionWrites;
     if (s == null || !configured) return;
     try {
       await _http.post(Uri.parse('$url/auth/v1/logout'),
-          headers: {'apikey': anonKey, 'Authorization': 'Bearer ${s.accessToken}'});
+          headers: {'apikey': anonKey, 'Authorization': 'Bearer ${s.accessToken}'})
+          .timeout(const Duration(seconds: 12));
     } catch (_) {}
   }
 
   Future<List<dynamic>> select(String table, {String query = ''}) async =>
       (await _send(() => _http.get(Uri.parse('$url/rest/v1/$table?$query'), headers: _headers()))) as List<dynamic>;
+
+  /// Fetch a complete snapshot before reconciling local deletions. The query
+  /// must use a stable, unique order. A missing range/count or a failed later
+  /// page is an error, never evidence that local rows were deleted remotely.
+  Future<List<dynamic>> selectAll(String table, {required String query}) async {
+    final userId = session?.userId;
+    final rows = <dynamic>[];
+    int? total;
+    const pageSize = 500;
+    while (true) {
+      if (userId != session?.userId) {
+        throw ApiException('account changed', code: 'account_changed');
+      }
+      final offset = rows.length;
+      String? contentRange;
+      final page = await _send(
+        () => _http.get(
+          Uri.parse('$url/rest/v1/$table?$query&offset=$offset&limit=$pageSize'),
+          headers: {..._headers(), 'Prefer': 'count=exact'},
+        ),
+        onResponse: (response) => contentRange = response.headers['content-range'],
+      );
+      final range = RegExp(r'^(?:(\d+)-(\d+)|\*)/(\d+)$')
+          .firstMatch(contentRange ?? '');
+      if (page is! List || range == null) {
+        throw ApiException('incomplete server snapshot', code: 'incomplete_snapshot');
+      }
+      final pageTotal = int.parse(range[3]!);
+      total ??= pageTotal;
+      if (pageTotal != total ||
+          (page.isNotEmpty &&
+              (int.tryParse(range[1] ?? '') != offset ||
+                  int.tryParse(range[2] ?? '') != offset + page.length - 1)) ||
+          (page.isEmpty && offset != total) ||
+          offset + page.length > total) {
+        throw ApiException('server snapshot changed', code: 'incomplete_snapshot');
+      }
+      rows.addAll(page);
+      if (rows.length == total) return rows;
+    }
+  }
 
   /// Calls a Postgres function (security definer RPC) with the signed-in user's token.
   Future<dynamic> rpc(String fn, [Map<String, dynamic> args = const {}]) => _send(

@@ -62,7 +62,7 @@ void main() {
 
     final imgs = find.byType(Image);
     for (final e in imgs.evaluate()) {
-      debugPrint('image size: ' + tester.getSize(find.byWidget(e.widget)).toString());
+      debugPrint('image size: ${tester.getSize(find.byWidget(e.widget))}');
     }
     final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
     await tester.runAsync(() async {

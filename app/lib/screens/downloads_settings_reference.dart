@@ -86,19 +86,8 @@ abstract final class _Ic {
       '<path d="M20 20a2 2 0 0 0 2-2V8l-7-7H6a2 2 0 0 0-2 2v3"/>'
       '<path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M4 15v3a2 2 0 0 0 2 2h3"/>';
   // The bar's five glyphs, from this page's own reference markup.
-  static const house = '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
-      '<path d="M9 22V12h6v10"/>';
-  static const season = '<rect x="3" y="4" width="18" height="18" rx="2"/>'
-      '<path d="M16 2v4M8 2v4M3 10h18"/>';
-  static const community = '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>'
-      '<circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/>'
-      '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>';
-  static const bookmark =
-      '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>';
-  static const dots =
-      '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>'
-      '<circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>';
+
+
 }
 
 
@@ -119,9 +108,7 @@ class _Switch {
 
 const List<_Switch> _switches = [
   _Switch('wifi', 'التنزيل عبر Wi-Fi فقط', 'wifiOnly'),
-  _Switch('download', 'تنزيل الحلقات الجديدة تلقائيًا', 'autoNew'),
   _Switch('trash', 'حذف الحلقة بعد مشاهدتها', 'deleteWatched'),
-  _Switch('bell', 'إشعار عند اكتمال التنزيل', 'notifyDone'),
 ];
 
 class ReferenceDownloadsSettingsScreen extends StatefulWidget {

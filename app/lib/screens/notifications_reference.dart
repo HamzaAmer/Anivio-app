@@ -29,6 +29,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/notification_preferences.dart';
 import '../data/app_state.dart'
     show airedFeed, communityRepo, lastEpisode, userTick;
 import '../data/account_scope.dart';
@@ -231,6 +232,7 @@ class _ReferenceNotificationsScreenState
 
   Future<void> _load() async {
     final gen = ++_gen;
+    final scopeRevision = AccountScope.revision;
     if (mounted && _items.isEmpty) setState(() => _loading = true);
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -262,22 +264,24 @@ class _ReferenceNotificationsScreenState
         }
       }(),
     ]);
-    if (!mounted || gen != _gen) return;
+    if (!mounted || gen != _gen || scopeRevision != AccountScope.revision) return;
 
     final items = <_Notification>[
       for (final n in db) _fromDb(n),
       ..._episodeItems(aired),
     ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final filters = await NotificationPreferences.load();
+    if (!mounted || gen != _gen || scopeRevision != AccountScope.revision) return;
     final visible = [
       for (final item in items)
-        if (!_dismissed.contains(item.id)) item,
+        if (!_dismissed.contains(item.id) && filters.allows(item.category.name)) item,
     ];
     final dbErr = dbError;
     final airedErr = airedError;
     setState(() {
       _items = visible;
       _loading = false;
-      _failed = visible.isEmpty && dbErr != null && airedErr != null;
+      _failed = visible.isEmpty && (dbErr != null || airedErr != null);
       _partialFailed =
           visible.isNotEmpty && (dbErr != null || airedErr != null);
       _offline =

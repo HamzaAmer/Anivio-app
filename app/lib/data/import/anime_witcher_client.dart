@@ -433,7 +433,7 @@ class AnimeWitcherClient {
       final list = body['documents'];
       if (list is List) docs.addAll(list.whereType<Map<String, dynamic>>());
       pageToken = _string(body['nextPageToken']);
-    } while (pageToken != null && pageToken!.isNotEmpty);
+    } while (pageToken != null && pageToken.isNotEmpty);
     return docs;
   }
 

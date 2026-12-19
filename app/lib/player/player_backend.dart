@@ -320,7 +320,7 @@ class MediaKitBackend extends PlayerBackend {
       // Bounded: an open() that never returns must still resolve to
       // the error state (with retry), never an endless spinner.
       await _player
-          .open(mk.Media(playUrl, httpHeaders: playHeaders))
+          .open(mk.Media(playUrl, httpHeaders: playHeaders), play: false)
           .timeout(_stallAfter);
     } catch (e) {
       _error = '$e';
@@ -381,7 +381,6 @@ class MediaKitBackend extends PlayerBackend {
     }
   }
 
-  @override
   double _subSize = 15;
   double _subBg = 0.62;
   int _subPos = 0;
@@ -394,6 +393,7 @@ class MediaKitBackend extends PlayerBackend {
     notifyListeners();
   }
 
+  @override
   Widget videoSurface({BoxFit fit = BoxFit.contain}) {
     // Own subtitle overlay: media_kit's SubtitleView caches its
     // padding at init (position never moved) and scales the font by
