@@ -436,7 +436,7 @@ class SupabaseClient {
   /// The server requires a recently created session for all providers.
   Future<void> deleteAccount() async {
     if (!signedIn) throw ApiException('not signed in');
-    await rpc('delete_account');
+    await rpc('delete_account_now');
     session = null;
     await _sessionWrites;
   }

@@ -1,5 +1,11 @@
--- Run in a local migrated test database as its owner. All fixtures roll back.
+-- Run after bootstrap.sql and the migrations in an isolated test database.
+-- All fixtures roll back.
 begin;
+do $$begin
+ if public.delete_account() <> 'legacy-account-contract' then
+   raise exception 'Legacy account deletion contract was changed';
+ end if;
+end$$;
 insert into auth.users(id,email) values
  ('10000000-0000-0000-0000-000000000001','release-host@example.invalid'),
  ('10000000-0000-0000-0000-000000000002','release-guest@example.invalid');
@@ -41,13 +47,13 @@ set local role authenticated;
 select set_config('request.jwt.claims','{"session_id":"30000000-0000-0000-0000-000000000001"}',true);
 do $$begin
  begin
-   perform public.delete_account();
+   perform public.delete_account_now();
    raise exception 'Old session could delete account';
  exception when insufficient_privilege then null;
  end;
 end$$;
 select set_config('request.jwt.claims','{"session_id":"30000000-0000-0000-0000-000000000002"}',true);
-select public.delete_account();
+select public.delete_account_now();
 reset role;
 do $$begin
  if exists(select 1 from auth.users where id='10000000-0000-0000-0000-000000000002') then
@@ -63,7 +69,7 @@ end$$;
 set local role anon;
 do $$begin
  begin
-   perform public.delete_account();
+   perform public.delete_account_now();
    raise exception 'Anonymous caller could invoke account deletion';
  exception when insufficient_privilege then null;
  end;

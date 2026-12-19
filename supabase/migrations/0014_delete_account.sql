@@ -1,7 +1,8 @@
+-- Versioned endpoint preserves the deletion contract of installed older clients.
 -- Immediate self-deletion. Requires a session created in the last ten minutes.
 -- Refreshing an old access token does not satisfy this requirement.
 begin;
-create or replace function public.delete_account()
+create or replace function public.delete_account_now()
 returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -20,7 +21,7 @@ begin
   delete from auth.users where id = caller;
 end;
 $$;
-revoke all on function public.delete_account() from public, anon;
-grant execute on function public.delete_account() to authenticated;
+revoke all on function public.delete_account_now() from public, anon;
+grant execute on function public.delete_account_now() to authenticated;
 notify pgrst, 'reload schema';
 commit;

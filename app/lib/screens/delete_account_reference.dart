@@ -26,9 +26,8 @@
 //
 // The deletion itself goes through [ReferenceDeleteAccountScreen.onDelete]
 // (the shell wires it to the auth gateway: password re-verification, then
-// the server's delete_account RPC). While that RPC migration does not exist
-// the call fails and the flow reports the error state rather than claiming
-// a deletion that did not happen.
+// the server's delete_account_now RPC). Migration 0014 requires a recent
+// authenticated session and performs immediate deletion.
 import 'dart:async';
 import 'dart:ui' as ui;
 

@@ -196,9 +196,8 @@ Map<String, WidgetBuilder> newRoutes(
     ),
     // The delete flow is pushed from account settings, not a tab: it ends
     // on sign-in, which is the account route. onDelete verifies the
-    // password and calls the server's delete_account RPC; until that
-    // migration exists the call fails and the flow reports its error
-    // state rather than a false success.
+    // password when supplied and calls the versioned delete_account_now RPC.
+    // The server enforces a recently created session for every provider.
     'playbackquality': (_) =>
         ReferencePlaybackQualityScreen(onBack: () => back(null)),
     'notificationsettings': (_) =>

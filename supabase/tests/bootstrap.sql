@@ -21,3 +21,8 @@ create function auth.jwt() returns jsonb language sql stable as $$
 $$;
 grant usage on schema public, auth to authenticated, anon, service_role;
 grant execute on function auth.uid(), auth.jwt() to authenticated, anon, service_role;
+
+-- Simulate a pre-existing endpoint used by installed older clients.
+create function public.delete_account() returns text language sql as $$
+  select 'legacy-account-contract'
+$$;

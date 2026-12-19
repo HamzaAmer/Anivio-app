@@ -212,7 +212,7 @@ void main() {
         var rpcOk = false;
         final sb = _client(
           MockClient((req) async {
-            if (req.url.path.endsWith('/rpc/delete_account')) {
+            if (req.url.path.endsWith('/rpc/delete_account_now')) {
               rpcCalls++;
               return rpcOk
                   ? http.Response('null', 200)
