@@ -38,9 +38,9 @@ class SyncRepository {
       profileId == null ? 'user_id,media_id' : 'profile_id,media_id';
 
   Future<List<LibraryRow>> library() async {
-    final rows = await _sb.select(
+    final rows = await _sb.selectAll(
       'library_entries',
-      query: 'select=*&order=updated_at.desc$_pf',
+      query: 'select=*&order=media_id.asc$_pf',
     );
     return [
       for (final r in rows)
@@ -71,10 +71,10 @@ class SyncRepository {
 
   /// media_id -> last episode or chapter number.
   Future<Map<int, String>> progress({String? kind}) async {
-    final rows = await _sb.select(
+    final rows = await _sb.selectAll(
       'progress',
       query:
-          'select=media_id,position${kind == null ? '' : '&kind=eq.${Uri.encodeQueryComponent(kind)}'}$_pf',
+          'select=media_id,position&order=media_id.asc${kind == null ? '' : '&kind=eq.${Uri.encodeQueryComponent(kind)}'}$_pf',
     );
     return {
       for (final r in rows) r['media_id'] as int: r['position'] as String,
@@ -96,9 +96,9 @@ class SyncRepository {
   }, onConflict: _conflict);
 
   Future<List<Map<String, dynamic>>> progressRows() async {
-    final rows = await _sb.select(
+    final rows = await _sb.selectAll(
       'progress',
-      query: 'select=media_id,kind,position,chapter_id$_pf',
+      query: 'select=media_id,kind,position,chapter_id&order=media_id.asc$_pf',
     );
     return [for (final row in rows) Map<String, dynamic>.from(row as Map)];
   }

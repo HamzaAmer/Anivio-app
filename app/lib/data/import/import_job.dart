@@ -204,6 +204,7 @@ class ImportJob extends ChangeNotifier {
         titles: result.appliedTitles,
         episodes: result.appliedEpisodes,
       );
+      if (revision != AccountScope.revision) return;
       _result = result;
       _reviewItems = const [];
       _warnings = const [];

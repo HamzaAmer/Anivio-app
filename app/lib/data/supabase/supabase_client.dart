@@ -259,7 +259,8 @@ class SupabaseClient {
         'Authorization': 'Bearer ${auth && session != null ? session!.accessToken : anonKey}',
       };
 
-  Future<dynamic> _send(Future<http.Response> Function() call) async {
+  Future<dynamic> _send(Future<http.Response> Function() call,
+      {void Function(http.Response)? onResponse}) async {
     if (!configured) throw ApiException('الخدمة مش مضبوطة في هذا الإصدار');
     final userId = session?.userId;
     void checkAccount() {
@@ -307,6 +308,7 @@ class SupabaseClient {
         } catch (_) {}
         throw ApiException(msg, status: res.statusCode, code: code);
       }
+      onResponse?.call(res);
       return res.body.isEmpty ? null : jsonDecode(res.body);
     } on ApiException {
       rethrow;
@@ -549,6 +551,47 @@ class SupabaseClient {
 
   Future<List<dynamic>> select(String table, {String query = ''}) async =>
       (await _send(() => _http.get(Uri.parse('$url/rest/v1/$table?$query'), headers: _headers()))) as List<dynamic>;
+
+  /// Fetch a complete snapshot before reconciling local deletions. The query
+  /// must use a stable, unique order. A missing range/count or a failed later
+  /// page is an error, never evidence that local rows were deleted remotely.
+  Future<List<dynamic>> selectAll(String table, {required String query}) async {
+    final userId = session?.userId;
+    final rows = <dynamic>[];
+    int? total;
+    const pageSize = 500;
+    while (true) {
+      if (userId != session?.userId) {
+        throw ApiException('account changed', code: 'account_changed');
+      }
+      final offset = rows.length;
+      String? contentRange;
+      final page = await _send(
+        () => _http.get(
+          Uri.parse('$url/rest/v1/$table?$query&offset=$offset&limit=$pageSize'),
+          headers: {..._headers(), 'Prefer': 'count=exact'},
+        ),
+        onResponse: (response) => contentRange = response.headers['content-range'],
+      );
+      final range = RegExp(r'^(?:(\d+)-(\d+)|\*)/(\d+)$')
+          .firstMatch(contentRange ?? '');
+      if (page is! List || range == null) {
+        throw ApiException('incomplete server snapshot', code: 'incomplete_snapshot');
+      }
+      final pageTotal = int.parse(range[3]!);
+      total ??= pageTotal;
+      if (pageTotal != total ||
+          (page.isNotEmpty &&
+              (int.tryParse(range[1] ?? '') != offset ||
+                  int.tryParse(range[2] ?? '') != offset + page.length - 1)) ||
+          (page.isEmpty && offset != total) ||
+          offset + page.length > total) {
+        throw ApiException('server snapshot changed', code: 'incomplete_snapshot');
+      }
+      rows.addAll(page);
+      if (rows.length == total) return rows;
+    }
+  }
 
   /// Calls a Postgres function (security definer RPC) with the signed-in user's token.
   Future<dynamic> rpc(String fn, [Map<String, dynamic> args = const {}]) => _send(

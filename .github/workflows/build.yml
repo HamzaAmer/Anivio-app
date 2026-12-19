@@ -25,11 +25,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          test -n "$SUPABASE_URL" && test -n "$SUPABASE_ANON_KEY" || {
-            echo "::error::Supabase URL and anon key are required."
-            exit 1
-          }
+        run: python3 tool/check_supabase_config.py
       - name: Warn if import secrets are missing
         env:
           SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
@@ -59,8 +55,28 @@ jobs:
           echo "ANIVIO_KEYSTORE_PASSWORD=$ANIVIO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANIVIO_KEY_PASSWORD=$ANIVIO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANIVIO_KEY_ALIAS=anivio" >> "$GITHUB_ENV"
-      - run: flutter build apk --release --dart-define=ANIVIO_APP_VERSION="$ANIVIO_APP_VERSION" --dart-define=ANIVIO_BUILD_NUMBER="$ANIVIO_BUILD_NUMBER" --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=SLAYER_CLIENT_SECRET="${{ secrets.SLAYER_CLIENT_SECRET }}" --dart-define=WITCHER_FIREBASE_API_KEY="${{ secrets.WITCHER_FIREBASE_API_KEY }}"
+      - name: Build signed Android release
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
+          WITCHER_FIREBASE_API_KEY: ${{ secrets.WITCHER_FIREBASE_API_KEY }}
+        run: flutter build apk --release --dart-define=ANIVIO_APP_VERSION="$ANIVIO_APP_VERSION" --dart-define=ANIVIO_BUILD_NUMBER="$ANIVIO_BUILD_NUMBER" --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" --dart-define=SLAYER_CLIENT_SECRET="$SLAYER_CLIENT_SECRET" --dart-define=WITCHER_FIREBASE_API_KEY="$WITCHER_FIREBASE_API_KEY"
         working-directory: app
+      - name: Verify signing continuity and final APK permissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/anivio-baseline"
+          gh release download v0.1.16 --pattern Anivio.apk --dir "$RUNNER_TEMP/anivio-baseline"
+          bash tool/verify_android_candidate.sh app/build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/anivio-baseline/Anivio.apk" verification
+          cat verification/result.txt >> "$GITHUB_STEP_SUMMARY"
+          cat verification/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anivio-apk-verification
+          path: verification
       - uses: actions/upload-artifact@v4
         with: {name: Anivio-apk, path: app/build/app/outputs/flutter-apk/app-release.apk}
   ipa:
@@ -81,11 +97,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          test -n "$SUPABASE_URL" && test -n "$SUPABASE_ANON_KEY" || {
-            echo "::error::Supabase URL and anon key are required."
-            exit 1
-          }
+        run: python3 tool/check_supabase_config.py
       - name: Warn if import secrets are missing
         env:
           SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
@@ -93,7 +105,13 @@ jobs:
         run: |
           if [ -z "$SLAYER_CLIENT_SECRET" ]; then echo "::warning::SLAYER_CLIENT_SECRET secret is missing or empty; Slayer import will be disabled."; fi
           if [ -z "$WITCHER_FIREBASE_API_KEY" ]; then echo "::warning::WITCHER_FIREBASE_API_KEY secret is missing or empty; Witcher import will be disabled."; fi
-      - run: flutter build ios --release --no-codesign --dart-define=ANIVIO_APP_VERSION="$ANIVIO_APP_VERSION" --dart-define=ANIVIO_BUILD_NUMBER="$ANIVIO_BUILD_NUMBER" --dart-define=SUPABASE_URL="${{ vars.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=SLAYER_CLIENT_SECRET="${{ secrets.SLAYER_CLIENT_SECRET }}" --dart-define=WITCHER_FIREBASE_API_KEY="${{ secrets.WITCHER_FIREBASE_API_KEY }}"
+      - name: Build unsigned iOS release
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
+          WITCHER_FIREBASE_API_KEY: ${{ secrets.WITCHER_FIREBASE_API_KEY }}
+        run: flutter build ios --release --no-codesign --dart-define=ANIVIO_APP_VERSION="$ANIVIO_APP_VERSION" --dart-define=ANIVIO_BUILD_NUMBER="$ANIVIO_BUILD_NUMBER" --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" --dart-define=SLAYER_CLIENT_SECRET="$SLAYER_CLIENT_SECRET" --dart-define=WITCHER_FIREBASE_API_KEY="$WITCHER_FIREBASE_API_KEY"
         working-directory: app
       - name: Package IPA
         working-directory: app
