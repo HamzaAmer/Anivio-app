@@ -1625,6 +1625,7 @@ class _ReferenceAccountSettingsScreenState
   }
 
   void _deleteAccount() {
+    if (_busy || _deleteCtl.text.trim() != 'حذف') return;
     _attempt(
       () async {
         await _auth.deleteAccount();
