@@ -4,8 +4,9 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import '../data/subtitle_addons/subtitle_addons.dart';
+import '../design/anivio_icons.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
 import 'player_backend.dart';
@@ -17,34 +18,49 @@ const _trailerUa =
     'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 '
     'Mobile/15E148 Safari/604.1';
 
-/// Resolves an official trailer to a direct media stream for Anivio's own
-/// media_kit player. This deliberately never returns a watch/embed page:
-/// opening YouTube or Dailymotion UI is exactly what the trailer must not do.
+/// One way to resolve a trailer to a direct stream. Strategies are
+/// tried in order; a strategy that fails or whose stream will not
+/// open falls through to the next instead of ending the attempt.
+typedef TrailerStrategy = Future<PlayableStream> Function();
+
+/// Ordered resolution strategies for a trailer. YouTube: the iOS
+/// InnerTube client, then the Android (sdkless) client, then public
+/// Piped instances as a last resort. Dailymotion: its player
+/// metadata HLS. Every strategy is individually time-bounded by the
+/// caller, so the whole chain fails honestly in seconds, not after
+/// the old ~45s of racing clients retrying five times each.
+List<TrailerStrategy> trailerStrategies({
+  required String id,
+  required String? site,
+  http.Client? client,
+}) {
+  if (site == 'dailymotion') {
+    return [() => _resolveDailymotion(id, client: client)];
+  }
+  return [
+    () => _resolveYoutube(id, _iosClient, client: client),
+    () => _resolveYoutube(id, _androidClient, client: client),
+    () => _resolvePiped(id, client: client),
+  ];
+}
+
+/// Resolves an official trailer to a direct media stream for
+/// Anivio's own media_kit player. This deliberately never returns a
+/// watch/embed page: opening YouTube or Dailymotion UI is exactly
+/// what the trailer must not do.
 Future<PlayableStream> resolveTrailerStream({
   required String id,
   required String? site,
 }) async {
-  if (site == 'dailymotion') return _resolveDailymotion(id);
-  return _resolveYoutube(id);
-}
-
-Future<PlayableStream> _resolveYoutube(String id) async {
-  // Race several InnerTube clients: YouTube blocks some clients/IPs
-  // (datacenter addresses especially) while others answer. First
-  // playable manifest wins; all failing falls through to Piped.
-  final clients = [
-    YoutubeApiClient.ios,
-    YoutubeApiClient.androidVr,
-    YoutubeApiClient.safari,
-    YoutubeApiClient.tv,
-  ];
-  try {
-    return await _firstSuccess([
-      for (final c in clients) _youtubeManifest(id, c),
-    ]).timeout(const Duration(seconds: 25));
-  } catch (_) {
-    return _resolvePiped(id);
+  Object? lastError;
+  for (final strategy in trailerStrategies(id: id, site: site)) {
+    try {
+      return await strategy().timeout(const Duration(seconds: 12));
+    } catch (e) {
+      lastError = e;
+    }
   }
+  throw lastError ?? StateError('no playable trailer stream');
 }
 
 Future<T> _firstSuccess<T>(List<Future<T>> futures) {
@@ -67,82 +83,214 @@ Future<T> _firstSuccess<T>(List<Future<T>> futures) {
   return completer.future;
 }
 
-Future<PlayableStream> _youtubeManifest(
-  String id,
-  YoutubeApiClient client,
-) async {
-  final yt = YoutubeExplode();
-  try {
-    final manifest = await yt.videos.streams
-        .getManifest(id, ytClients: [client])
-        .timeout(const Duration(seconds: 20));
-
-    // Prefer a muxed HLS variant (audio + video in one playlist) at most
-    // 720p: real quality, no separate-audio merge, and media_kit plays it
-    // through the same loopback HLS proxy as episodes.
-    final hls = manifest.hls.whereType<HlsMuxedStreamInfo>().toList()
-      ..sort((a, b) {
-        final ah = a.videoResolution.height;
-        final bh = b.videoResolution.height;
-        final aScore = ah <= 720 ? ah : 720 - (ah - 720);
-        final bScore = bh <= 720 ? bh : 720 - (bh - 720);
-        final byHeight = bScore.compareTo(aScore);
-        return byHeight != 0 ? byHeight : b.bitrate.compareTo(a.bitrate);
-      });
-    if (hls.isNotEmpty) {
-      final s = hls.first;
-      return PlayableStream(
-        url: s.url.toString(),
-        audio: AudioKind.sub,
-        quality: '${s.videoResolution.height}p',
-        isM3u8: true,
-        headers: const {
-          'User-Agent': _trailerUa,
-          'Referer': 'https://www.youtube.com/',
-        },
-      );
-    }
-
-    final muxed = manifest.muxed.toList()
-      ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
-    if (muxed.isEmpty) {
-      throw StateError('no playable trailer stream');
-    }
-    final s = muxed.first;
-    return PlayableStream(
-      url: s.url.toString(),
-      audio: AudioKind.sub,
-      quality: s.qualityLabel,
-      headers: const {
-        'User-Agent': _trailerUa,
-        'Referer': 'https://www.youtube.com/',
-      },
-    );
-  } finally {
-    yt.close();
-  }
+/// InnerTube client identities that still answer without a PO token
+/// or signature deciphering. Verified live 2026-12-20 against real
+/// trailers (Frieren, Jujutsu Kaisen, Solo Leveling, Chainsaw Man):
+/// both return `playabilityStatus: OK` in ~1s — but with adaptive
+/// (split video/audio) formats only: no muxed format and no HLS
+/// manifest. The old code asked youtube_explode_dart for HLS/muxed
+/// from ios/androidVr/safari/tv clients; androidVr/tv answer
+/// LOGIN_REQUIRED (bot check), safari needs a JS signature solver
+/// the app does not ship, and the library then HEAD-validated the
+/// first googlevideo URL — which answers 403/hangs — retrying the
+/// whole extraction five times per client. That chain is why every
+/// trailer loaded for a very long time and then failed.
+class _InnerTubeClient {
+  const _InnerTubeClient(this.userAgent, this.context);
+  final String userAgent;
+  final Map<String, Object?> context;
 }
 
-/// Last resort when YouTube refuses every direct client from this
+const _iosClient = _InnerTubeClient(
+  'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 '
+  'like Mac OS X;)',
+  {
+    'clientName': 'IOS',
+    'clientVersion': '20.10.4',
+    'deviceMake': 'Apple',
+    'deviceModel': 'iPhone16,2',
+    'userAgent':
+        'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS '
+        '18_3_2 like Mac OS X;)',
+    'hl': 'en',
+    'platform': 'MOBILE',
+    'osName': 'IOS',
+    'osVersion': '18.1.0.22B83',
+    'gl': 'US',
+  },
+);
+
+const _androidClient = _InnerTubeClient(
+  'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+  {
+    'clientName': 'ANDROID',
+    'clientVersion': '20.10.38',
+    'userAgent':
+        'com.google.android.youtube/20.10.38 (Linux; U; Android 11) '
+        'gzip',
+    'hl': 'en',
+    'osName': 'Android',
+    'osVersion': '11',
+  },
+);
+
+Future<PlayableStream> _resolveYoutube(
+  String id,
+  _InnerTubeClient identity, {
+  http.Client? client,
+}) async {
+  final post = client?.post ?? http.post;
+  final response = await post(
+    Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': identity.userAgent,
+    },
+    body: jsonEncode({
+      'context': {'client': identity.context},
+      'videoId': id,
+      'contentCheckOk': true,
+      'racyCheckOk': true,
+    }),
+  ).timeout(const Duration(seconds: 8));
+  if (response.statusCode != 200) {
+    throw StateError('trailer player ${response.statusCode}');
+  }
+  final stream = youtubeTrailerStream(
+    jsonDecode(response.body),
+    userAgent: identity.userAgent,
+  );
+  if (stream == null) throw StateError('no playable trailer stream');
+  return stream;
+}
+
+/// Direct stream from an InnerTube `/player` payload, or null when
+/// the video is not playable for this client (bot check, region,
+/// age gate — the caller tries the next strategy and ultimately
+/// fails honestly; no watch page is ever substituted).
+///
+/// Preference: HLS manifest when offered, else a muxed format, else
+/// the adaptive pair — best AVC MP4 video at most 720p plus the
+/// highest-bitrate MP4 audio as [PlayableStream.externalAudioUrl],
+/// which the backend attaches as an external audio track. AVC is
+/// preferred over AV1/VP9 for phone decoder compatibility. Formats
+/// carrying only a `signatureCipher` (no plain `url`) are skipped:
+/// deciphering them needs a JS solver the app does not ship.
+PlayableStream? youtubeTrailerStream(
+  Object? payload, {
+  String userAgent = _trailerUa,
+}) {
+  if (payload is! Map) return null;
+  final status = payload['playabilityStatus'];
+  if (status is Map && status['status'] != 'OK') return null;
+  final streaming = payload['streamingData'];
+  if (streaming is! Map) return null;
+  final headers = {'User-Agent': userAgent};
+
+  final hls = streaming['hlsManifestUrl'];
+  if (hls is String && hls.isNotEmpty) {
+    return PlayableStream(
+      url: hls,
+      audio: AudioKind.sub,
+      quality: 'auto',
+      isM3u8: true,
+      headers: headers,
+    );
+  }
+
+  List<Map> formatsOf(String key) => [
+    for (final f in (streaming[key] as List? ?? const []))
+      if (f is Map && f['url'] is String && (f['url'] as String).isNotEmpty) f,
+  ];
+  int heightOf(Map f) => (f['height'] as num?)?.toInt() ?? 0;
+  int bitrateOf(Map f) => (f['bitrate'] as num?)?.toInt() ?? 0;
+  String mimeOf(Map f) => (f['mimeType'] as String? ?? '').toLowerCase();
+  String qualityOf(Map f) {
+    final label = f['qualityLabel'];
+    if (label is String && label.isNotEmpty) return label;
+    final h = heightOf(f);
+    return h > 0 ? '${h}p' : 'auto';
+  }
+
+  // Muxed (audio+video in one file), at most 720p, MP4 first.
+  final muxed = formatsOf('formats').where((f) => heightOf(f) <= 720).toList()
+    ..sort((a, b) {
+      final byMime = (mimeOf(b).startsWith('video/mp4') ? 1 : 0).compareTo(
+        mimeOf(a).startsWith('video/mp4') ? 1 : 0,
+      );
+      if (byMime != 0) return byMime;
+      final byHeight = heightOf(b).compareTo(heightOf(a));
+      return byHeight != 0 ? byHeight : bitrateOf(b).compareTo(bitrateOf(a));
+    });
+  if (muxed.isNotEmpty) {
+    final f = muxed.first;
+    return PlayableStream(
+      url: f['url'] as String,
+      audio: AudioKind.sub,
+      quality: qualityOf(f),
+      headers: headers,
+    );
+  }
+
+  // Adaptive pair: split video + audio, played together by mpv.
+  final adaptive = formatsOf('adaptiveFormats');
+  final videos =
+      adaptive
+          .where((f) => mimeOf(f).startsWith('video/') && heightOf(f) <= 720)
+          .toList()
+        ..sort((a, b) {
+          int score(Map f) =>
+              (mimeOf(f).contains('avc1') ? 4 : 0) +
+              (mimeOf(f).startsWith('video/mp4') ? 2 : 0);
+          final byScore = score(b).compareTo(score(a));
+          if (byScore != 0) return byScore;
+          final byHeight = heightOf(b).compareTo(heightOf(a));
+          return byHeight != 0
+              ? byHeight
+              : bitrateOf(b).compareTo(bitrateOf(a));
+        });
+  final audios = adaptive.where((f) => mimeOf(f).startsWith('audio/')).toList()
+    ..sort((a, b) {
+      final byMime = (mimeOf(b).startsWith('audio/mp4') ? 1 : 0).compareTo(
+        mimeOf(a).startsWith('audio/mp4') ? 1 : 0,
+      );
+      return byMime != 0 ? byMime : bitrateOf(b).compareTo(bitrateOf(a));
+    });
+  if (videos.isEmpty || audios.isEmpty) return null;
+  final video = videos.first;
+  return PlayableStream(
+    url: video['url'] as String,
+    audio: AudioKind.sub,
+    quality: qualityOf(video),
+    headers: headers,
+    externalAudioUrl: audios.first['url'] as String,
+  );
+}
+
+/// Last resort when YouTube refuses both direct clients from this
 /// device's address: public Piped instances resolve the same direct
 /// stream server-side. Playback still happens in Anivio's player;
-/// no Piped/YouTube interface is ever shown.
-Future<PlayableStream> _resolvePiped(String id) async {
+/// no Piped/YouTube interface is ever shown. (Verified 2026-12-20:
+/// two of these instances answer, but their IPs are currently
+/// bot-blocked for uncached videos — hence last resort, bounded.)
+Future<PlayableStream> _resolvePiped(String id, {http.Client? client}) async {
   const bases = [
-    'https://pipedapi.kavin.rocks',
     'https://pipedapi.ducks.party',
     'https://api.piped.private.coffee',
+    'https://pipedapi.kavin.rocks',
     'https://api.piped.privacy.com.de',
   ];
   return _firstSuccess([
     for (final base in bases)
       () async {
-        final response = await http
-            .get(
-              Uri.parse('$base/streams/$id'),
-              headers: const {'User-Agent': _trailerUa},
-            )
-            .timeout(const Duration(seconds: 15));
+        final uri = Uri.parse('$base/streams/$id');
+        final response =
+            await (client?.get(
+                      uri,
+                      headers: const {'User-Agent': _trailerUa},
+                    ) ??
+                    http.get(uri, headers: const {'User-Agent': _trailerUa}))
+                .timeout(const Duration(seconds: 8));
         if (response.statusCode != 200) {
           throw StateError('piped ${response.statusCode}');
         }
@@ -150,11 +298,12 @@ Future<PlayableStream> _resolvePiped(String id) async {
         if (stream == null) throw StateError('no piped stream');
         return stream;
       }(),
-  ]).timeout(const Duration(seconds: 20));
+  ]).timeout(const Duration(seconds: 10));
 }
 
 /// Direct stream from a Piped `/streams/:id` payload: HLS when
-/// present, else the best muxed (audio+video) MP4 at most 720p.
+/// present, else the best muxed (audio+video) stream at most 720p,
+/// else a video-only stream paired with the best audio stream.
 PlayableStream? pipedTrailerStream(Object? payload) {
   if (payload is! Map) return null;
   final hls = payload['hls'];
@@ -167,38 +316,87 @@ PlayableStream? pipedTrailerStream(Object? payload) {
       headers: const {'User-Agent': _trailerUa},
     );
   }
+  int heightOf(String quality) =>
+      int.tryParse(RegExp(r'(\d+)p').firstMatch(quality)?.group(1) ?? '') ?? 0;
   final streams = payload['videoStreams'];
-  if (streams is! List) return null;
-  final muxed = <(int, String, String)>[];
-  for (final entry in streams) {
-    if (entry is! Map || entry['videoOnly'] == true) continue;
-    final url = entry['url'];
-    final quality = entry['quality'];
-    if (url is! String || url.isEmpty || quality is! String) continue;
-    final height =
-        int.tryParse(RegExp(r'(\d+)p').firstMatch(quality)?.group(1) ?? '') ??
-        0;
-    if (height > 720) continue;
-    muxed.add((height, quality, url));
+  if (streams is List) {
+    final muxed = <(int, String, String)>[];
+    final videoOnly = <(int, String, String)>[];
+    for (final entry in streams) {
+      if (entry is! Map) continue;
+      final url = entry['url'];
+      final quality = entry['quality'];
+      if (url is! String || url.isEmpty || quality is! String) continue;
+      final height = heightOf(quality);
+      if (height > 720) continue;
+      (entry['videoOnly'] == true ? videoOnly : muxed).add((
+        height,
+        quality,
+        url,
+      ));
+    }
+    muxed.sort((a, b) => b.$1.compareTo(a.$1));
+    if (muxed.isNotEmpty && muxed.first.$1 > 0) {
+      return PlayableStream(
+        url: muxed.first.$3,
+        audio: AudioKind.sub,
+        quality: muxed.first.$2,
+        headers: const {'User-Agent': _trailerUa},
+      );
+    }
+    // No usable muxed stream: pair video-only with separate audio.
+    String? audioUrl;
+    var audioBitrate = -1;
+    final audioStreams = payload['audioStreams'];
+    if (audioStreams is List) {
+      for (final entry in audioStreams) {
+        if (entry is! Map) continue;
+        final url = entry['url'];
+        if (url is! String || url.isEmpty) continue;
+        final bitrate = (entry['bitrate'] as num?)?.toInt() ?? 0;
+        if (bitrate > audioBitrate) {
+          audioBitrate = bitrate;
+          audioUrl = url;
+        }
+      }
+    }
+    videoOnly.sort((a, b) => b.$1.compareTo(a.$1));
+    if (videoOnly.isNotEmpty && audioUrl != null) {
+      return PlayableStream(
+        url: videoOnly.first.$3,
+        audio: AudioKind.sub,
+        quality: videoOnly.first.$2,
+        headers: const {'User-Agent': _trailerUa},
+        externalAudioUrl: audioUrl,
+      );
+    }
+    if (muxed.isNotEmpty) {
+      // Unlabelled muxed stream (e.g. an LBRY mirror): playable,
+      // quality honestly unknown.
+      return PlayableStream(
+        url: muxed.first.$3,
+        audio: AudioKind.sub,
+        quality: 'auto',
+        headers: const {'User-Agent': _trailerUa},
+      );
+    }
   }
-  if (muxed.isEmpty) return null;
-  muxed.sort((a, b) => b.$1.compareTo(a.$1));
-  return PlayableStream(
-    url: muxed.first.$3,
-    audio: AudioKind.sub,
-    quality: muxed.first.$2,
-    headers: const {'User-Agent': _trailerUa},
-  );
+  return null;
 }
 
-Future<PlayableStream> _resolveDailymotion(String id) async {
+Future<PlayableStream> _resolveDailymotion(
+  String id, {
+  http.Client? client,
+}) async {
   final embed = 'https://www.dailymotion.com/embed/video/$id';
-  final response = await http
-      .get(
-        Uri.parse('https://www.dailymotion.com/player/metadata/video/$id'),
-        headers: {'User-Agent': _trailerUa, 'Referer': embed},
-      )
-      .timeout(const Duration(seconds: 20));
+  final uri = Uri.parse(
+    'https://www.dailymotion.com/player/metadata/video/$id',
+  );
+  final headers = {'User-Agent': _trailerUa, 'Referer': embed};
+  final response =
+      await (client?.get(uri, headers: headers) ??
+              http.get(uri, headers: headers))
+          .timeout(const Duration(seconds: 10));
   if (response.statusCode != 200) {
     throw StateError('trailer metadata ${response.statusCode}');
   }
@@ -209,7 +407,7 @@ Future<PlayableStream> _resolveDailymotion(String id) async {
     audio: AudioKind.sub,
     quality: 'auto',
     isM3u8: true,
-    headers: {'User-Agent': _trailerUa, 'Referer': embed},
+    headers: headers,
   );
 }
 
@@ -232,23 +430,47 @@ String? dailymotionHlsUrl(Object? metadata) {
 /// Full-screen trailer playback in Anivio's own player (media_kit +
 /// the approved player chrome). No WebView, no external app, no
 /// YouTube/Dailymotion interface.
+///
+/// Subtitles are an optional enhancement here, by Hamza's explicit
+/// trailer-only exception («ولو مفيش ترجمة للتريلر اعرضه عادي»):
+/// the CC button (same shape as the episode player's) searches the
+/// user's subtitle addons for the work, Arabic files render over
+/// the trailer, English files only via auto-translate when enabled,
+/// and no subtitle ever blocks or stops the trailer itself.
 class TrailerPlayerScreen extends StatefulWidget {
   const TrailerPlayerScreen({
     super.key,
     required this.title,
     required this.trailerId,
     required this.trailerSite,
+    this.anilistId,
+    this.subtitleEngine,
+    this.subtitleIdsLoader,
     this.backend,
     this.resolver,
+    this.strategies,
   });
 
   final String title;
   final String trailerId;
   final String? trailerSite;
 
+  /// AniList id of the work, for the addon subtitle search.
+  final int? anilistId;
+
+  /// The shared subtitle-addon engine (same one the episode player
+  /// uses). Null in tests that do not exercise CC search.
+  final SubtitleAddonEngine? subtitleEngine;
+
+  /// External-id mapping for the addon search (backend
+  /// `/subtitles/ids/{anilistId}`), injected by the details screen
+  /// so this file stays free of app-state wiring.
+  final Future<Map<String, dynamic>> Function(int anilistId)? subtitleIdsLoader;
+
   /// Test seams.
   final PlayerBackend? backend;
   final Future<PlayableStream> Function()? resolver;
+  final List<TrailerStrategy>? strategies;
 
   @override
   State<TrailerPlayerScreen> createState() => _TrailerPlayerScreenState();
@@ -260,7 +482,29 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   bool _failed = false;
   bool _controls = true;
   bool _landscape = false;
+  bool _started = false;
   Timer? _hideTimer;
+  Timer? _watchdog;
+  int _attempt = 0;
+
+  // CC / addon subtitle state. The trailer plays regardless; this
+  // only ever adds or removes a subtitle track over it.
+  bool _ccSheetOpen = false;
+  bool _ccSearching = false;
+  bool _ccSearched = false;
+  bool _ccNoAddons = false;
+  bool _ccAutoTranslate = false;
+  List<SubtitleEntry> _ccEntries = const [];
+  SubtitleQuery? _ccQuery;
+  String? _ccSelectedUrl;
+  String? _ccLoadingUrl;
+  String? _ccMessage;
+
+  List<TrailerStrategy> get _strategies =>
+      widget.strategies ??
+      (widget.resolver != null
+          ? [widget.resolver!]
+          : trailerStrategies(id: widget.trailerId, site: widget.trailerSite));
 
   @override
   void initState() {
@@ -271,44 +515,92 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
 
   void _rebuild() {
     if (!mounted) return;
-    if (_backend.error != null && !_loading) _failed = true;
+    // A stream that errors before it ever played gets the next
+    // strategy; an error after real playback is the honest failure.
+    if (_backend.error != null && !_loading && !_started) {
+      _tryNextStrategy();
+      return;
+    }
+    if (_backend.playing || _backend.position > Duration.zero) {
+      _started = true;
+      _watchdog?.cancel();
+    }
+    if (_backend.error != null && _started) _failed = true;
     setState(() {});
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _failed = false;
-    });
+    _attempt = 0;
+    _started = false;
+    await _tryNextStrategy();
+  }
+
+  Future<void> _tryNextStrategy() async {
+    final strategies = _strategies;
+    if (_attempt >= strategies.length) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
+      return;
+    }
+    final strategy = strategies[_attempt++];
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+    }
     try {
-      final stream =
-          await (widget.resolver?.call() ??
-              resolveTrailerStream(
-                id: widget.trailerId,
-                site: widget.trailerSite,
-              ));
+      final stream = await strategy().timeout(const Duration(seconds: 12));
       if (!mounted) return;
-      await _backend.open(stream);
+      await _backend.open(stream).timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      if (_backend.error != null) throw StateError('stream open failed');
+      // The bug behind "loading forever": open() loads paused
+      // (play: false) and the old trailer screen never pressed
+      // play. The episode player always calls play() after open().
+      await _backend.play();
       if (!mounted) return;
       setState(() => _loading = false);
       _armHide();
+      _armWatchdog();
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _failed = true;
-      });
+      // Fast honest chain: next strategy now, failure UI only when
+      // every strategy is exhausted.
+      await _tryNextStrategy();
     }
+  }
+
+  /// A stream that neither plays nor errors within 12s is a stall:
+  /// move to the next strategy (or the failure UI) instead of
+  /// spinning forever.
+  void _armWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 12), () {
+      if (!mounted || _started || _backend.completed) return;
+      if (_backend.ready && _backend.duration > Duration.zero) {
+        _started = true;
+        return;
+      }
+      _tryNextStrategy();
+    });
   }
 
   void _armHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && _backend.playing) setState(() => _controls = false);
+      if (mounted && _backend.playing && !_ccSheetOpen) {
+        setState(() => _controls = false);
+      }
     });
   }
 
   void _toggleControls() {
+    if (_ccSheetOpen) return;
     setState(() => _controls = !_controls);
     if (_controls) _armHide();
   }
@@ -339,9 +631,420 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     return '$m:$s';
   }
 
+  // ---------------------------------------------------------- CC sheet
+
+  Future<void> _openCcSheet() async {
+    setState(() {
+      _ccSheetOpen = true;
+      _controls = true;
+      _ccMessage = null;
+    });
+    _hideTimer?.cancel();
+    if (!_ccSearched && !_ccSearching) await _searchAddonSubtitles();
+  }
+
+  /// Searches the user's enabled subtitle addons for the work (not
+  /// an episode — see [SubtitleQuery.trailer]). Arabic entries are
+  /// listed; English entries only when auto-translate is enabled,
+  /// and only ever as auto-translate input. Any failure leaves the
+  /// trailer playing untouched with the honest no-subtitle state.
+  Future<void> _searchAddonSubtitles() async {
+    setState(() => _ccSearching = true);
+    try {
+      final engine = widget.subtitleEngine;
+      if (engine == null) {
+        _ccNoAddons = true;
+        return;
+      }
+      final installed = await engine.installed();
+      if (!installed.any((a) => a.enabled)) {
+        _ccNoAddons = true;
+        return;
+      }
+      String? imdbId;
+      int? kitsuId;
+      int? malId;
+      final anilistId = widget.anilistId;
+      final loader = widget.subtitleIdsLoader;
+      if (anilistId != null && loader != null) {
+        try {
+          final ids = await loader(anilistId)
+              .timeout(const Duration(seconds: 15));
+          imdbId = ids['imdb_id'] as String?;
+          kitsuId = (ids['kitsu_id'] as num?)?.toInt();
+          malId = (ids['mal_id'] as num?)?.toInt();
+        } catch (_) {
+          // Mapping unavailable: addons accepting an AniList id can
+          // still answer; the rest are skipped honestly.
+        }
+      }
+      _ccAutoTranslate = await engine.store.autoTranslateEnabled();
+      final queries = [
+        SubtitleQuery.trailer(
+          imdbId: imdbId,
+          kitsuId: kitsuId,
+          malId: malId,
+          anilistId: anilistId,
+        ),
+        SubtitleQuery.trailer(
+          type: 'series',
+          imdbId: imdbId,
+          kitsuId: kitsuId,
+          malId: malId,
+          anilistId: anilistId,
+        ),
+      ];
+      final entries = <SubtitleEntry>[];
+      final seen = <String>{};
+      for (final query in queries) {
+        if (query.candidateIds.isEmpty) continue;
+        final result = await engine
+            .findSubtitles(query)
+            .timeout(
+              const Duration(seconds: 25),
+              onTimeout: () => const SubtitleSearchResult(
+                arabic: [],
+                englishFallback: [],
+                addonsAsked: 0,
+              ),
+            );
+        _ccQuery ??= query;
+        for (final entry in [
+          ...result.arabic,
+          if (_ccAutoTranslate) ...result.englishFallback,
+        ]) {
+          if (seen.add(entry.url)) entries.add(entry);
+        }
+        if (entries.isNotEmpty) break;
+      }
+      _ccEntries = entries;
+    } catch (_) {
+      _ccEntries = const [];
+    } finally {
+      if (mounted) {
+        setState(() {
+          _ccSearching = false;
+          _ccSearched = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _selectCcEntry(SubtitleEntry entry) async {
+    final engine = widget.subtitleEngine;
+    final query = _ccQuery;
+    if (engine == null || query == null) return;
+    final track = engine.trackForEntry(
+      entry,
+      query,
+      autoTranslate: _ccAutoTranslate,
+    );
+    if (track == null) return;
+    setState(() {
+      _ccLoadingUrl = entry.url;
+      _ccMessage = null;
+    });
+    try {
+      await _backend.setSubtitle(track).timeout(const Duration(seconds: 30));
+      if (!mounted) return;
+      setState(() {
+        _ccSelectedUrl = entry.url;
+        _ccLoadingUrl = null;
+        _ccSheetOpen = false;
+      });
+      _armHide();
+    } catch (_) {
+      if (!mounted) return;
+      // The subtitle file failed; the trailer itself keeps playing.
+      setState(() {
+        _ccLoadingUrl = null;
+        _ccMessage = 'تعذّر تحميل هذه الترجمة. التريلر يكمل عادي.';
+      });
+    }
+  }
+
+  Future<void> _clearCc() async {
+    try {
+      await _backend.setSubtitle(null);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _ccSelectedUrl = null;
+      _ccSheetOpen = false;
+    });
+    _armHide();
+  }
+
+  /// The episode player's CC badge, same shape exactly: bordered
+  /// rounded rect, 1.8 border, white when subtitles are on, grey
+  /// when off.
+  Widget _ccButton() {
+    final on = _ccSelectedUrl != null;
+    return GestureDetector(
+      key: const ValueKey('trailerSubtitleToggle'),
+      onTap: _openCcSheet,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        height: 42,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: on ? const Color(0xFFFFFFFF) : const Color(0xFF9B97A1),
+                  width: 1.8,
+                ),
+              ),
+              child: Text(
+                'CC',
+                style: TextStyle(
+                  fontFamily: AnivioType.latinFace,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  height: 1.25,
+                  color: on ? const Color(0xFFFFFFFF) : const Color(0xFF9B97A1),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ccSheet() {
+    Widget row({
+      required String label,
+      String? sub,
+      bool selected = false,
+      bool loading = false,
+      VoidCallback? onTap,
+    }) {
+      return GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 54),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0x24E11D48) : null,
+            borderRadius: BorderRadius.circular(15),
+          ),
+          child: Row(
+            children: [
+              AnivioIcon('captions', size: 20, color: AnivioColour.accent2),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: AnivioColour.ink,
+                      ),
+                    ),
+                    if (sub != null)
+                      Text(
+                        sub,
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 12.5,
+                          color: AnivioColour.muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (loading)
+                const SakuraLoading.inline(size: 18)
+              else if (selected)
+                AnivioIcon('check', size: 18, color: AnivioColour.accent2),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    final inset = landscape
+        ? ((MediaQuery.of(context).size.width - 580) / 2).clamp(0.0, 400.0)
+        : 0.0;
+    return Positioned(
+      left: inset,
+      right: inset,
+      bottom: landscape ? 10 : 0,
+      child: Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.78,
+        ),
+        decoration: BoxDecoration(
+          color: const Color(0xF018181E),
+          borderRadius: landscape
+              ? BorderRadius.circular(28)
+              : const BorderRadius.vertical(top: Radius.circular(28)),
+          border: Border.all(color: const Color(0x1AFFFFFF)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
+              child: SizedBox(
+                width: 44,
+                height: 5,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0xFF3C3C45),
+                    borderRadius: BorderRadius.all(Radius.circular(99)),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'ترجمة التريلر',
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColour.ink,
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      setState(() => _ccSheetOpen = false);
+                      _armHide();
+                    },
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF23232B),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0x1FFFFFFF)),
+                      ),
+                      child: Center(
+                        child: AnivioIcon(
+                          'x',
+                          size: 16,
+                          color: AnivioColour.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_ccSearching)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        child: Text(
+                          'جارٍ البحث في إضافات الترجمة…',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s14,
+                            color: AnivioColour.muted,
+                          ),
+                        ),
+                      )
+                    else if (_ccEntries.isEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Text(
+                          'لا ترجمة متاحة للتريلر',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s14,
+                            fontWeight: FontWeight.w800,
+                            color: AnivioColour.ink,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _ccNoAddons
+                            ? 'ثبّت إضافة ترجمة من الإعدادات ← المشغّل ← '
+                                  'إضافات الترجمة، وستظهر هنا إن توفرت. '
+                                  'التريلر يشتغل عادي بدونها.'
+                            : 'إضافات الترجمة ما لقت ملفاً لهذا العمل. '
+                                  'التريلر يشتغل عادي بدونها.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 12.5,
+                          height: 1.7,
+                          color: AnivioColour.muted,
+                        ),
+                      ),
+                    ] else ...[
+                      if (_ccSelectedUrl != null)
+                        row(
+                          label: 'بدون ترجمة',
+                          sub: 'التريلر يكمل عادي',
+                          onTap: _clearCc,
+                        ),
+                      for (final entry in _ccEntries)
+                        row(
+                          label: entry.isArabic
+                              ? 'العربية'
+                              : 'الإنجليزية — تُترجم تلقائياً للعربية',
+                          sub: 'ترجمة بواسطة الإضافات',
+                          selected: _ccSelectedUrl == entry.url,
+                          loading: _ccLoadingUrl == entry.url,
+                          onTap: _ccLoadingUrl == null
+                              ? () => _selectCcEntry(entry)
+                              : null,
+                        ),
+                    ],
+                    if (_ccMessage != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          _ccMessage!,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 12.5,
+                            color: AnivioColour.muted,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _watchdog?.cancel();
     _backend.removeListener(_rebuild);
     _backend.dispose();
     SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
@@ -501,23 +1204,38 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                         buffered: _backend.buffered,
                         onSeek: _backend.seekTo,
                       ),
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Text(
-                            '${_fmt(_backend.position)} / ${_fmt(_backend.duration)}',
-                            style: const TextStyle(
-                              color: kPlayerDim,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+                      Row(
+                        children: [
+                          Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              '${_fmt(_backend.position)} / ${_fmt(_backend.duration)}',
+                              style: const TextStyle(
+                                color: kPlayerDim,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
+                          const Spacer(),
+                          _ccButton(),
+                        ],
                       ),
                     ],
                   ),
                 ),
+            ],
+            if (_ccSheetOpen) ...[
+              Positioned.fill(
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() => _ccSheetOpen = false);
+                    _armHide();
+                  },
+                  child: const ColoredBox(color: Color(0x8C000000)),
+                ),
+              ),
+              _ccSheet(),
             ],
           ],
         ),

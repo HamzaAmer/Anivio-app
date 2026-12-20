@@ -2,6 +2,12 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- The search screen's voice layer records the query on the device. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Streak-at-risk local reminder (flutter_local_notifications):
+         POST_NOTIFICATIONS is requested in context from the Library /
+         notification settings, never at cold start. No exact-alarm
+         permission: the reminder schedules inexactly around 20:00. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- Android 11+ package visibility: the recogniser is a separate service. -->
     <queries>
         <intent>
@@ -53,6 +59,16 @@
                 <data android:scheme="anivio" android:host="login-callback"/>
             </intent-filter>
         </activity>
+        <!-- flutter_local_notifications scheduled-notification receivers -->
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

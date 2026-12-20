@@ -41,6 +41,7 @@ import '../data/models.dart' show Media;
 import '../data/my_list.dart';
 import '../design/anivio_icons.dart';
 import '../design/mia_character.dart';
+import '../design/mia_writing.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
@@ -55,6 +56,7 @@ class _Msg {
     this.error = false,
     this.reply,
     this.retryText,
+    this.animate = false,
   });
   final String text;
   final bool mine;
@@ -65,6 +67,9 @@ class _Msg {
 
   /// Original question, for the retry button on an error bubble.
   final String? retryText;
+
+  /// Newest reply only: Mia writes it word by word (Sumi-e).
+  final bool animate;
 }
 
 /// One archived conversation for the history drawer, persisted
@@ -286,7 +291,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       _messages = [
         ..._messages,
         if (echo) _Msg(text, mine: true),
-        _Msg(replyAr),
+        _Msg(replyAr, animate: true),
       ];
     });
     _persistCurrent();
@@ -471,7 +476,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           _cap = reply.spoiler.cap;
           _capMedium = reply.spoiler.medium ?? context?.medium;
         }
-        _messages = [..._messages, _Msg(reply.text, reply: reply)];
+        _messages = [..._messages, _Msg(reply.text, reply: reply, animate: true)];
         if (reply.spoiler.askFirst && !_guest) _askProgressOpen = true;
       });
     } on MiaFailure catch (f) {
@@ -1703,13 +1708,12 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Preview .bubble-mia: 15/400, lh 1.75; <p> gap 8.
-          for (var i = 0; i < m.text.split(RegExp(r'\n\s*\n')).length; i++) ...[
-            if (i > 0) const SizedBox(height: 8),
-            Text(
-              m.text.split(RegExp(r'\n\s*\n'))[i],
-              style: _ar(15, FontWeight.w400, AnivioColour.ink, height: 1.75),
-            ),
-          ],
+          // Newest reply: Mia writes it word by word (Sumi-e).
+          MiaWritingText(
+            text: m.text,
+            style: _ar(15, FontWeight.w400, AnivioColour.ink, height: 1.75),
+            animate: m.animate,
+          ),
           if (m.reply != null) _tags(m.reply!),
         ],
       ),

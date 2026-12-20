@@ -19,6 +19,7 @@ import '../data/app_state.dart' show anilistSource, lastEpisode, lastSyncAt;
 import '../data/history_store.dart';
 import '../data/my_list.dart';
 import '../data/reading_progress.dart';
+import '../data/streak_reminder.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
@@ -67,6 +68,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     // Rows stored without a poster get one from AniList by id and
     // keep it (persisted); placeholder only when none exists.
     myList.backfillCovers(anilistSource.coversByIds);
+    // Keep the streak reminder schedule in sync; permission is
+    // requested only from Settings when the user opts in.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => StreakReminder.instance.refresh(),
+    );
   }
 
   @override
@@ -405,7 +411,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
               borderRadius: BorderRadius.circular(11),
               child: Container(
                 width: 52,
-                height: 72,
+                height: 78, // true 2:3 poster (was 72: cropped top/bottom)
                 decoration: BoxDecoration(
                   border: Border.all(color: anivioTone(0x29FFFFFF)),
                   borderRadius: BorderRadius.circular(11),

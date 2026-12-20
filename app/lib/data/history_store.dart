@@ -402,8 +402,7 @@ class HistoryStore extends ChangeNotifier {
       for (var i = days - 1; i >= 0; i--)
         _events
             .where(
-              (e) =>
-                  !e.manga && _day(e.at) == today.subtract(Duration(days: i)),
+              (e) => !e.manga && _day(e.at) == _addDays(today, -i),
             )
             .length,
     ];
@@ -426,20 +425,32 @@ class HistoryStore extends ChangeNotifier {
     ];
   }
 
-  /// Consecutive days with at least one event, ending today (or
-  /// yesterday, so an evening streak is not broken at midnight).
+  /// True when a completed/marked episode or chapter was recorded
+  /// on [day]'s local calendar day — the streak's activity unit.
+  bool hasActivityOn(DateTime day) {
+    final d = _day(day);
+    return _events.any((e) => _day(e.at) == d);
+  }
+
+  /// Consecutive local days with at least one event, ending today —
+  /// or yesterday when today has no activity yet, so the fire stays
+  /// alive until today actually ends (Snapchat rule, Hamza
+  /// 2026-12-20). One full missed day breaks it: last activity two
+  /// or more days ago means 0, and the next activity starts at 1.
+  /// Same-day repeats are one day by construction (a set of days).
+  /// Imported history has no dated events, so it never inflates it.
   int streakDays({DateTime? now}) {
     if (_events.isEmpty) return 0;
     final days = {for (final e in _events) _day(e.at)};
     var cursor = _day(now ?? DateTime.now());
     if (!days.contains(cursor)) {
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = _addDays(cursor, -1);
       if (!days.contains(cursor)) return 0;
     }
     var streak = 0;
     while (days.contains(cursor)) {
       streak++;
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = _addDays(cursor, -1);
     }
     return streak;
   }
@@ -457,6 +468,12 @@ class HistoryStore extends ChangeNotifier {
   HistoryEvent? get latest => _events.isEmpty ? null : _events.last;
 
   static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Calendar-day arithmetic: subtracting a 24h Duration from local
+  /// midnight lands at 23:00/01:00 across a DST change and would
+  /// silently break the streak twice a year.
+  static DateTime _addDays(DateTime d, int days) =>
+      DateTime(d.year, d.month, d.day + days);
 
   Future<void> _saveEvents() async {
     try {

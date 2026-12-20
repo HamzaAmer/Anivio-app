@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -70,6 +71,7 @@ class AnimeSlayerClient {
   AnimeSlayerClient({
     http.Client? client,
     this.timeout = const Duration(seconds: 30),
+    this.loginTimeout = const Duration(seconds: 15),
     String? clientId,
     String? clientSecret,
   }) : _http = client ?? http.Client(),
@@ -102,6 +104,10 @@ class AnimeSlayerClient {
   final String clientSecret;
   final http.Client _http;
   final Duration timeout;
+
+  /// Per-host login cap: two hosts are tried, so 15s each keeps the
+  /// worst case at 30s instead of a minute of spinner.
+  final Duration loginTimeout;
 
   Map<String, String> get _headers => {
     'Client-Id': clientId,
@@ -146,15 +152,38 @@ class AnimeSlayerClient {
     try {
       body = await _postForm('oauth/login', fields, isLogin: true);
     } on ImportException catch (e) {
-      if (e.code != 'server' && e.code != 'network') rethrow;
+      if (e.code != 'server' &&
+          e.code != 'network' &&
+          e.code != 'timeout' &&
+          e.code != 'forbidden') {
+        rethrow;
+      }
       // Backup domain, same contract. Its answer (success or a
-      // precise refusal) replaces the first host's fault.
-      body = await _postForm(
-        'oauth/login',
-        fields,
-        isLogin: true,
-        base: fallbackBaseUrl,
-      );
+      // precise refusal) replaces the first host's fault. A network/
+      // timeout fault on BOTH hosts is reported as what it is —
+      // unreachable or too slow — never as wrong credentials.
+      try {
+        body = await _postForm(
+          'oauth/login',
+          fields,
+          isLogin: true,
+          base: fallbackBaseUrl,
+        );
+      } on ImportException catch (fallbackError) {
+        if (fallbackError.code == 'timeout' || e.code == 'timeout') {
+          throw ImportException(
+            'طوّل خادم انمي سلاير في الرد وما تمّش الدخول. تحقق من الاتصال وجرّب مرة ثانية.',
+            code: 'timeout',
+          );
+        }
+        if (fallbackError.code == 'network') {
+          throw ImportException(
+            'تعذّر الوصول لخادم انمي سلاير. تحقق من الاتصال أو جرّب اتصالاً آخر.',
+            code: 'network',
+          );
+        }
+        rethrow;
+      }
     }
     final userId = _findString(body, const ['user_id', 'userid', 'userId']);
     if (userId == null || userId.isEmpty) {
@@ -204,7 +233,7 @@ class AnimeSlayerClient {
     // 1. Watched-history pages.
     const pageSize = 100;
     var offset = 0;
-    var detailBudget = 100; // details calls are one per anime; cap them.
+    const detailBudget = 100; // details calls are one per anime; cap them.
     while (true) {
       final payload = jsonEncode({
         'list_type': 'watched_history',
@@ -241,22 +270,34 @@ class AnimeSlayerClient {
     final needDetails = byAnime.values
         .where((a) => a.watchedEpisodes.isEmpty && a.note == 'needs-details')
         .toList();
-    for (final anime in needDetails) {
-      if (detailBudget-- <= 0) {
-        warnings.add('details-budget');
-        break;
-      }
-      try {
-        final numbers = await _watchedEpisodesForAnime(current, anime.sourceId);
-        if (numbers != null) {
-          byAnime[anime.sourceId] = anime.copyWith(
-            watchedEpisodes: numbers,
-            note: numbers.isEmpty ? 'no-watched-episodes' : null,
-          );
-        }
-      } catch (_) {
-        warnings.add('details-failed:${anime.sourceId}');
-      }
+    // Details calls are independent: run them in small parallel
+    // batches instead of one-by-one (a large library used to mean
+    // up to 100 sequential round trips).
+    final capped = needDetails.take(detailBudget).toList();
+    if (needDetails.length > capped.length) {
+      warnings.add('details-budget');
+    }
+    const batchSize = 6;
+    for (var i = 0; i < capped.length; i += batchSize) {
+      final batch = capped.skip(i).take(batchSize);
+      await Future.wait(
+        batch.map((anime) async {
+          try {
+            final numbers = await _watchedEpisodesForAnime(
+              current,
+              anime.sourceId,
+            );
+            if (numbers != null) {
+              byAnime[anime.sourceId] = anime.copyWith(
+                watchedEpisodes: numbers,
+                note: numbers.isEmpty ? 'no-watched-episodes' : null,
+              );
+            }
+          } catch (_) {
+            warnings.add('details-failed:${anime.sourceId}');
+          }
+        }),
+      );
     }
 
     // 3. User lists (statuses). Best effort only.
@@ -497,12 +538,30 @@ class AnimeSlayerClient {
     }
   }
 
+  /// GETs are idempotent: on a network/timeout/server fault on the
+  /// main host, retry once on the backup domain before failing.
   Future<dynamic> _get(
     SlayerSession session,
     String endpoint,
     Map<String, String> params,
   ) async {
-    final uri = Uri.parse('$baseUrl$endpoint').replace(queryParameters: params);
+    try {
+      return await _getFrom(session, endpoint, params, baseUrl);
+    } on ImportException catch (e) {
+      if (e.code != 'network' && e.code != 'timeout' && e.code != 'server') {
+        rethrow;
+      }
+      return _getFrom(session, endpoint, params, fallbackBaseUrl);
+    }
+  }
+
+  Future<dynamic> _getFrom(
+    SlayerSession session,
+    String endpoint,
+    Map<String, String> params,
+    String base,
+  ) async {
+    final uri = Uri.parse('$base$endpoint').replace(queryParameters: params);
     final headers = Map<String, String>.from(_headers);
     final token = session.accessToken;
     if (token != null && token.isNotEmpty) {
@@ -511,6 +570,11 @@ class AnimeSlayerClient {
     http.Response res;
     try {
       res = await _http.get(uri, headers: headers).timeout(timeout);
+    } on TimeoutException {
+      throw ImportException(
+        'طوّل خادم انمي سلاير في الرد. تحقق من الاتصال وجرّب مرة ثانية.',
+        code: 'timeout',
+      );
     } catch (_) {
       throw ImportException(
         'تعذّر الاتصال بخادم انمي سلاير. تحقق من الاتصال وجرّب مرة ثانية.',
@@ -526,6 +590,12 @@ class AnimeSlayerClient {
       throw ImportException(
         'رفض خادم انمي سلاير الطلب (محظور). جرّب لاحقاً أو من اتصال آخر.',
         code: 'forbidden',
+      );
+    }
+    if (res.statusCode >= 500) {
+      throw ImportException(
+        'خادم انمي سلاير رجّع خطأ من عنده، جرّب لاحقاً.',
+        code: 'server',
       );
     }
     if (res.statusCode != 200) {
@@ -557,9 +627,20 @@ class AnimeSlayerClient {
             },
             body: fields,
           )
-          .timeout(timeout);
+          .timeout(isLogin ? loginTimeout : timeout);
+    } on TimeoutException {
+      // Coded, so login falls through to the backup domain instead
+      // of ending here (the uncoded throw was the 2026-12-20 bug:
+      // long load, then a bare connection error, fallback unused).
+      throw ImportException(
+        'طوّل خادم انمي سلاير في الرد. تحقق من الاتصال وجرّب مرة ثانية.',
+        code: 'timeout',
+      );
     } catch (_) {
-      throw ImportException('تعذّر الاتصال بخادم انمي سلاير. تحقق من الاتصال.');
+      throw ImportException(
+        'تعذّر الاتصال بخادم انمي سلاير. تحقق من الاتصال.',
+        code: 'network',
+      );
     }
     // 401 and 403 mean different things, and login is not a session:
     // a failed login must say the credentials are wrong, never that a

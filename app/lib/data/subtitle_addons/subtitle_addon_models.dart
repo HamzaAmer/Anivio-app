@@ -305,6 +305,32 @@ class SubtitleQuery {
       ],
     );
   }
+
+  /// Work-level query for a trailer: the work itself, not an episode.
+  /// Episode ids are deliberately never offered here — an episode's
+  /// subtitle file does not match the trailer's timing or content,
+  /// and presenting it as the trailer's subtitle would be wrong.
+  /// [type] is 'movie' (the Stremio work-level form most addons
+  /// declare) or 'series' with bare work ids, for addons that only
+  /// declare series; the trailer search asks both forms and merges.
+  factory SubtitleQuery.trailer({
+    String type = 'movie',
+    String? imdbId,
+    int? kitsuId,
+    int? malId,
+    int? anilistId,
+  }) {
+    return SubtitleQuery(
+      type: type,
+      anilistId: anilistId,
+      candidateIds: [
+        if (imdbId != null && imdbId.isNotEmpty) imdbId,
+        if (kitsuId != null) 'kitsu:$kitsuId',
+        if (malId != null) 'mal:$malId',
+        if (anilistId != null) 'anilist:$anilistId',
+      ],
+    );
+  }
 }
 
 /// Normalizes an addon-reported language tag to 'ar', 'en', or the

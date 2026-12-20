@@ -122,6 +122,60 @@ class _CoverImageState extends State<CoverImage> {
   }
 }
 
+/// The one poster frame every grid/row shares: a true 2:3 aspect
+/// with the artwork cover-filled edge to edge, centred. Source
+/// covers are not 2:3 (AniList `large` is ~230x325, wider than the
+/// frame), so `BoxFit.contain` left bands above/below the artwork —
+/// white bands in light mode, where the panel behind it turns
+/// white (Hamza, 2026-12-20). Cover-crop centred is the rule: the
+/// frame is always full, and the small excess is trimmed evenly
+/// from the sides instead of the artwork shrinking inside a band.
+/// [overlay] (the rating pill) sits over the artwork.
+class PosterImage extends StatelessWidget {
+  const PosterImage(
+    this.source, {
+    super.key,
+    this.decodeWidth = 160,
+    this.radius = AnivioRadius.row,
+    this.borderColor,
+    this.overlay,
+  });
+  final String source;
+  final double decodeWidth;
+  final double radius;
+  final Color? borderColor;
+  final Widget? overlay;
+
+  @override
+  Widget build(BuildContext context) {
+    return AspectRatio(
+      aspectRatio: 2 / 3,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(radius),
+          border: borderColor == null
+              ? null
+              : Border.all(color: borderColor!),
+        ),
+        child: ClipRRect(
+          // One pixel inside the border's radius so the artwork
+          // never pokes past the border at the corners.
+          borderRadius: BorderRadius.circular(
+            borderColor == null ? radius : radius - 1,
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CoverImage(source, decodeWidth: decodeWidth),
+              ?overlay,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Hero/backdrop artwork shown whole, never zoom-cropped onto one
 /// character (user 2026-12-15: «خلفية الانمي دير صورة كاملة مش مكبرة
 /// علي شي واحد»). The full artwork (wide banner when there is one,
@@ -345,60 +399,48 @@ class PosterCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        AspectRatio(
-          aspectRatio: 2 / 3,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AnivioRadius.row),
-              border: Border.all(color: anivioTone(0x24FFFFFF)),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(17),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  CoverImage(media.cover, decodeWidth: width ?? 160),
-                  if (media.meta.isNotEmpty)
-                    PositionedDirectional(
-                      top: 8,
-                      start: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: anivioTone(0xD1000000),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const AnivioIcon(
-                              'star',
-                              size: 11,
-                              color: AnivioColour.gold,
-                              filled: true,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              media.meta,
-                              textDirection: TextDirection.ltr,
-                              style: TextStyle(
-                                fontFamily: AnivioType.latinFace,
-                                fontSize: AnivioType.s11_5,
-                                fontWeight: FontWeight.w800,
-                                color: anivioTone(0xFFFFFFFF),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+        PosterImage(
+          media.cover,
+          decodeWidth: width ?? 160,
+          borderColor: anivioTone(0x24FFFFFF),
+          overlay: media.meta.isEmpty
+              ? null
+              : PositionedDirectional(
+                  top: 8,
+                  start: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
                     ),
-                ],
-              ),
-            ),
-          ),
+                    decoration: BoxDecoration(
+                      color: anivioTone(0xD1000000),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const AnivioIcon(
+                          'star',
+                          size: 11,
+                          color: AnivioColour.gold,
+                          filled: true,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          media.meta,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            fontFamily: AnivioType.latinFace,
+                            fontSize: AnivioType.s11_5,
+                            fontWeight: FontWeight.w800,
+                            color: anivioTone(0xFFFFFFFF),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
         ),
         Padding(
           padding: const EdgeInsets.only(top: 6, left: 2, right: 2),

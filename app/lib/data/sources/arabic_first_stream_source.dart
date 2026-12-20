@@ -234,19 +234,42 @@ class ArabicFirstStreamSource implements StreamSource {
           for (final useTitle in resolved.titles)
             BackendStreamSource(title: useTitle, backend: _backend),
       ];
-      // Arabic and raw listings start together. Arabic keeps
-      // priority: a raw answer that lands first waits up to 3s for
-      // the Arabic listing before winning, so a slow Arabic source
-      // no longer blocks the episode list for its full timeout, and
-      // a fast Arabic source still always wins.
+      // Arabic listing starts at once; the raw listing is delayed:
+      // starting both together meant raw usually landed first and
+      // then sat out a grace wait for Arabic anyway, while its
+      // fan-out competed with the Arabic listing on the backend
+      // (measured player re-list raw-first 0.8-2.3s vs Arabic
+      // 0.07-0.2s cached, 2026-12-20). Raw now starts only if
+      // Arabic has not answered within 1.5s (or failed), and a raw
+      // winner still yields to an Arabic answer within 1.5s.
       Object? lastError;
+      final arabicDone = Completer<bool>();
+      final rawIndex = (arabicHits.isNotEmpty && rawHits.isNotEmpty)
+          ? 1
+          : -1;
       final futures = <Future<(BackendStreamSource, List<Episode>)?>>[
-        for (final inner in attempts)
+        for (var i = 0; i < attempts.length; i++)
           () async {
+            final inner = attempts[i];
+            if (i == rawIndex) {
+              final arabicWon = await Future.any([
+                Future<void>.delayed(
+                  const Duration(milliseconds: 1500),
+                ).then((_) => false),
+                arabicDone.future,
+              ]);
+              if (arabicWon) return null;
+            }
             try {
               final eps = await inner.episodes(animeId);
+              if (i == 0 && !arabicDone.isCompleted) {
+                arabicDone.complete(eps.isNotEmpty);
+              }
               return eps.isEmpty ? null : (inner, eps);
             } catch (e) {
+              if (i == 0 && !arabicDone.isCompleted) {
+                arabicDone.complete(false);
+              }
               lastError = e;
               return null;
             }
@@ -263,7 +286,7 @@ class ArabicFirstStreamSource implements StreamSource {
           winner = first;
         } else if (first != null) {
           winner = await futures.first
-              .timeout(const Duration(seconds: 3), onTimeout: () => null)
+              .timeout(const Duration(milliseconds: 1500), onTimeout: () => null)
               .then((arabic) => arabic ?? first);
         } else {
           for (final f in futures.skip(1)) {

@@ -26,6 +26,7 @@ enum MiaCharacterState {
   sad,
   sleep,
   cover,
+  writing,
 }
 
 class MiaCharacter extends StatefulWidget {
@@ -309,6 +310,27 @@ class _MiaPainter extends CustomPainter {
         flowerDim: .3,
       ),
       MiaCharacterState.cover => _coverPose(),
+      // Writing (Sumi-e variant, Hamza's choice 2026-12-20): face
+      // turned down toward the brush tip and current word, never at
+      // the viewer; brush hand raised, sakura swaying with strokes.
+      MiaCharacterState.writing => _Pose(
+        tilt: -4,
+        dy: 2,
+        eyeDx: -11,
+        eyeDy: 13,
+        eyeScale: .96,
+        handL: const Offset(6, -10),
+        handLRot: 6,
+        handR: Offset(
+          -34,
+          reduced ? -34 : -34 + math.sin(_t * math.pi * 2 / .55) * 7,
+        ),
+        handRRot: -22,
+        antennaRot: sway,
+        flowerRot: flowerSway,
+        petalScale: petalPulse,
+        blush: .5,
+      ),
     };
   }
 

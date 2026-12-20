@@ -309,6 +309,7 @@ Future<void> switchAccountScope(String? uid) async {
   if (revision != AccountScope.revision) return;
   await historyStore.load(force: true);
   if (revision != AccountScope.revision) return;
+  await repairImportedCompletedStatuses();
   await loadLastEpisodes();
 }
 void refreshAfterSignOut() {
@@ -594,6 +595,27 @@ Future<void> markAnimeCompleted(
     await syncRepo.saveProgress(id, 'episode', '$lastEpisodeNumber');
     dataTick.value++;
   } catch (_) {}
+}
+
+/// Repairs titles imported before completion was derived (Anime
+/// Cloud carries no list status, so finished titles were stored as
+/// 'watching' and the «مكتمل» filter showed nothing — device report
+/// 2026-12-20). Everything needed is already on device: the entry's
+/// totalUnits and the watched set's highest episode. Same rule as
+/// [markAnimeCompleted]: last episode watched => completed.
+/// Explicit statuses (onhold/dropped/planned/completed) are untouched.
+/// Returns how many entries were repaired.
+Future<int> repairImportedCompletedStatuses() async {
+  var repaired = 0;
+  for (final e in myList.entries) {
+    if (e.manga || e.status != 'watching') continue;
+    final total = e.totalUnits;
+    if (total == null || total <= 0) continue;
+    if (historyStore.highestWatched(e.id) < total) continue;
+    await myList.set(e.copyWith(status: 'completed'));
+    repaired++;
+  }
+  return repaired;
 }
 
 /// Resume pointer per title id: the episode to continue from (the

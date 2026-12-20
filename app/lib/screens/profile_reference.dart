@@ -38,8 +38,9 @@ import 'real_data_widgets.dart';
 
 /// One row of a menu; values are filled from real state where shown.
 class _Row {
-  const _Row(this.label, {this.icon, this.value, this.route});
+  const _Row(this.label, {this.icon, this.value, this.route, this.subtitle});
   final String label;
+  final String? subtitle;
   final String? icon;
   final String? value;
 
@@ -262,6 +263,16 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _accountCard(),
+              // Support sits first, right below the profile card
+              // (owner 2026-12-20: «خلي خيارات الدعم فوق»).
+              _menu(const [
+                _Row(
+                  'خيارات الدعم',
+                  icon: 'heart',
+                  subtitle: 'Anivio مجاني — الدعم اختياري',
+                  route: 'support',
+                ),
+              ], index: 3),
               _menu(_accountRows, index: 0),
               _menu(_settingsRows, index: 1),
               _menu([
@@ -403,14 +414,32 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                       const SizedBox(width: 13),
                     ],
                     Expanded(
-                      child: Text(
-                        rows[i].label,
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: _rowInk,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            rows[i].label,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: _rowInk,
+                            ),
+                          ),
+                          if (rows[i].subtitle != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              rows[i].subtitle!,
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                color: AnivioColour.muted,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                     if (rows[i].value == null && rows[i].route != null)

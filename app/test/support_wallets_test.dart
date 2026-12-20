@@ -1,11 +1,11 @@
-// Crypto support in About: the four wallets are the owner's own
+// Crypto support (top of Settings since 2026-12-20): the four wallets are the owner's own
 // Binance deposit addresses, each verified on 2026-12-16 by decoding
 // the QR in his screenshot and matching it to the printed address
 // character for character. These tests pin the addresses, networks
 // and QR matrix shape so a stray edit cannot silently redirect
 // support, and drive the picker / copy / warning in the real screen.
 import 'package:anivio/data/support_wallets.dart';
-import 'package:anivio/screens/about_reference.dart';
+import 'package:anivio/screens/support_reference.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show MaterialApp;
@@ -54,13 +54,15 @@ void main() {
     });
   });
 
-  group('about screen', () {
+  group('support screen (top of Settings, moved from About 2026-12-20)', () {
     setUp(() => SharedPreferences.setMockInitialValues({}));
 
     testWidgets('no «قريباً»: picker, QR wallet, network warning', (
       tester,
     ) async {
-      await tester.pumpWidget(const MaterialApp(home: ReferenceAboutScreen()));
+      await tester.pumpWidget(
+        const MaterialApp(home: ReferenceSupportScreen()),
+      );
       await tester.pump();
       expect(find.text('قريباً'), findsNothing);
       expect(find.text('اختياري'), findsOneWidget);
@@ -84,7 +86,9 @@ void main() {
     testWidgets('each coin chip swaps address, network and warning', (
       tester,
     ) async {
-      await tester.pumpWidget(const MaterialApp(home: ReferenceAboutScreen()));
+      await tester.pumpWidget(
+        const MaterialApp(home: ReferenceSupportScreen()),
+      );
       await tester.pump();
       await tester.ensureVisible(find.text('الدعم بالعملات الرقمية'));
       await tester.pump();
@@ -126,7 +130,9 @@ void main() {
           null,
         ),
       );
-      await tester.pumpWidget(const MaterialApp(home: ReferenceAboutScreen()));
+      await tester.pumpWidget(
+        const MaterialApp(home: ReferenceSupportScreen()),
+      );
       await tester.pump();
       await tester.ensureVisible(find.text('انسخ العنوان'));
       await tester.pump();

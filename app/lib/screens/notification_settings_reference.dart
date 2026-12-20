@@ -29,7 +29,10 @@ import 'package:material_ui/material_ui.dart'
     show Material, TimeOfDay, showTimePicker;
 
 import '../data/account_scope.dart';
+import 'package:app_settings/app_settings.dart';
+
 import '../data/notification_preferences.dart';
+import '../data/streak_reminder.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
@@ -108,6 +111,11 @@ class ReferenceNotificationSettingsScreen extends StatefulWidget {
 class _ReferenceNotificationSettingsScreenState
     extends State<ReferenceNotificationSettingsScreen> {
   bool _master = true;
+
+  /// «تذكير السلسلة» phone-notification opt-in (default off) and
+  /// whether the OS denied the permission after opting in.
+  bool _streakReminder = false;
+  bool _streakDenied = false;
   String _start = '23:00';
   String _end = '07:00';
   // ignore: prefer_final_fields — the sheet writes them once it is saved.
@@ -143,8 +151,14 @@ class _ReferenceNotificationSettingsScreenState
     final revision = AccountScope.revision;
     final value = await NotificationPreferences.load();
     if (!mounted || revision != AccountScope.revision) return;
+    final granted = value.streakReminder
+        ? await StreakReminder.instance.permissionGranted()
+        : false;
+    if (!mounted || revision != AccountScope.revision) return;
     setState(() {
       _master = value.enabled;
+      _streakReminder = value.streakReminder;
+      _streakDenied = value.streakReminder && !granted;
       final flags = [value.episodes, value.community, value.system];
       for (var i = 0; i < flags.length; i++) {
         _types[i] = _Type(_types[i].icon, _types[i].label, flags[i]);
@@ -158,12 +172,40 @@ class _ReferenceNotificationSettingsScreenState
       episodes: _types[0].on,
       community: _types[1].on,
       system: _types[2].on,
+      streakReminder: _streakReminder,
     ).save());
   }
 
   void _toggleMaster() {
     setState(() => _master = !_master);
     _savePreferences();
+    // The streak reminder follows this switch too; off cancels it.
+    if (_master) {
+      unawaited(StreakReminder.instance.refresh());
+    } else {
+      unawaited(StreakReminder.instance.cancel());
+    }
+  }
+
+  /// «تذكير السلسلة» opt-in: ON requests the OS notification
+  /// permission (this is what makes Anivio appear in the system
+  /// notification settings on iPhone/Android); OFF cancels the
+  /// scheduled reminder. A denial is shown honestly with a button
+  /// into the system settings.
+  Future<void> _toggleStreakReminder() async {
+    final on = !_streakReminder;
+    setState(() {
+      _streakReminder = on;
+      _streakDenied = false;
+    });
+    _savePreferences();
+    if (!on) {
+      await StreakReminder.instance.cancel();
+      return;
+    }
+    final granted = await StreakReminder.instance.optIn();
+    if (!mounted) return;
+    setState(() => _streakDenied = !granted);
   }
 
   void _flip(int i) {
@@ -247,6 +289,53 @@ class _ReferenceNotificationSettingsScreenState
             last: true,
           ),
         ]),
+        _menu([
+          _row(
+            icon: _Ic.bell,
+            label: 'تذكير السلسلة 🔥',
+            trailing: _toggle(_streakReminder, () {
+              unawaited(_toggleStreakReminder());
+            }),
+            onTap: () => unawaited(_toggleStreakReminder()),
+            last: !_streakDenied,
+          ),
+          if (_streakDenied)
+            _row(
+              icon: _Ic.bell,
+              label: 'الإشعارات مرفوضة من النظام',
+              trailing: GestureDetector(
+                onTap: () => unawaited(
+                  AppSettings.openAppSettings(
+                    type: AppSettingsType.notification,
+                  ),
+                ),
+                behavior: HitTestBehavior.opaque,
+                child: Text(
+                  'افتح إعدادات النظام',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: _accent2,
+                  ),
+                ),
+              ),
+              last: true,
+            ),
+        ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          child: Text(
+            'تنبيه على هاتفك الساعة 8 مساءً قبل ما تضيع سلسلة أيامك المتتالية. يشتغل بس بعد ما تفعّله وتوافق على إذن النظام.',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              height: 1.6,
+              color: AnivioColour.muted,
+            ),
+          ),
+        ),
         _dimmed(
           _menu([
             for (var i = 0; i < 3; i++)

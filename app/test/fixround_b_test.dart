@@ -297,6 +297,22 @@ void main() {
       expect(find.byKey(const ValueKey('episode2')), findsOneWidget);
     });
 
+    testWidgets('locked unlock pill sits top, clear of subtitles',
+        (t) async {
+      await pumpPlayer(t, landscape: true);
+      await t.tap(find.byKey(const ValueKey('lockPlayer')));
+      await t.pump();
+      final unlock = find.byKey(const ValueKey('unlockButton'));
+      expect(unlock, findsOneWidget);
+      final rect = t.getRect(unlock);
+      // Top corner, nowhere near the bottom subtitle zone.
+      expect(rect.top, lessThan(80));
+      expect(rect.bottom, lessThan(120));
+      await t.tap(unlock);
+      await t.pump();
+      expect(unlock, findsNothing);
+    });
+
     testWidgets('double-tap left seeks -10 without chrome delay', (t) async {
       final backend = await pumpPlayer(t, landscape: true);
       backend.setPosition(const Duration(minutes: 5));

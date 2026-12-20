@@ -414,7 +414,7 @@ void main() {
       height: 2200,
     );
     expect(find.text('لسا ما بديت شيء'), findsOneWidget);
-    await _tap(t, _icon('x').first);
+    await _tap(t, find.byKey(const ValueKey('homeHintDismiss')));
     expect(find.text('لسا ما بديت شيء'), findsNothing);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('home_hint_dismissed'), isTrue);

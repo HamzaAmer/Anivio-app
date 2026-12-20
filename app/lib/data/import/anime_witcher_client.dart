@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -61,6 +62,7 @@ class AnimeWitcherClient {
   AnimeWitcherClient({
     http.Client? client,
     this.timeout = const Duration(seconds: 30),
+    this.loginTimeout = const Duration(seconds: 15),
     String? projectId,
     String? apiKey,
   })  : _http = client ?? http.Client(),
@@ -92,6 +94,9 @@ class AnimeWitcherClient {
   final http.Client _http;
   final Duration timeout;
 
+  /// Per-attempt sign-in cap (one retry on network/timeout).
+  final Duration loginTimeout;
+
   void _requireConfigured() {
     if (!isConfigured) {
       throw ImportException(
@@ -105,26 +110,69 @@ class AnimeWitcherClient {
     _requireConfigured();
     final uri = Uri.parse('$_identityBase/accounts:signInWithPassword?key=$apiKey');
     http.Response res;
-    try {
-      res = await _http
-          .post(uri,
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({'email': email, 'password': password, 'returnSecureToken': true}))
-          .timeout(timeout);
-    } catch (_) {
-      throw ImportException('تعذّر الاتصال بخادم انمي ويتشر. تحقق من الاتصال.');
+    // One retry on a network/timeout fault: a single dropped
+    // connection must not end the connect. Coded faults keep
+    // timeout («طوّل») distinct from unreachable and from wrong
+    // credentials.
+    for (var attempt = 0;; attempt++) {
+      try {
+        res = await _http
+            .post(uri,
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({'email': email, 'password': password, 'returnSecureToken': true}))
+            .timeout(loginTimeout);
+        break;
+      } on TimeoutException {
+        if (attempt > 0) {
+          throw ImportException(
+            'طوّل خادم انمي ويتشر في الرد وما تمّش الدخول. تحقق من الاتصال وجرّب مرة ثانية.',
+            code: 'timeout',
+          );
+        }
+      } catch (_) {
+        if (attempt > 0) {
+          throw ImportException(
+            'تعذّر الوصول لخادم انمي ويتشر. تحقق من الاتصال أو جرّب اتصالاً آخر.',
+            code: 'network',
+          );
+        }
+      }
     }
     final body = _decodeJson(res);
     if (res.statusCode != 200) {
       final message = _errorMessage(body);
-      if (message.contains('INVALID_PASSWORD') || message.contains('EMAIL_NOT_FOUND')) {
-        throw ImportException('البريد أو كلمة المرور غير صحيحة لحساب انمي ويتشر.');
+      // INVALID_LOGIN_CREDENTIALS is Firebase's current spelling;
+      // the older pair still appears on some projects.
+      if (message.contains('INVALID_LOGIN_CREDENTIALS') ||
+          message.contains('INVALID_PASSWORD') ||
+          message.contains('EMAIL_NOT_FOUND')) {
+        throw ImportException(
+          'البريد أو كلمة المرور غير صحيحة لحساب انمي ويتشر.',
+          code: 'invalid-credentials',
+        );
+      }
+      if (message.contains('INVALID_EMAIL')) {
+        throw ImportException(
+          'اكتب بريد حسابك في انمي ويتشر بصيغة صحيحة.',
+          code: 'invalid-email',
+        );
       }
       if (message.contains('USER_DISABLED')) {
-        throw ImportException('حساب انمي ويتشر هذا موقوف.');
+        throw ImportException('حساب انمي ويتشر هذا موقوف.', code: 'disabled');
       }
       if (message.contains('TOO_MANY_ATTEMPTS')) {
-        throw ImportException('محاولات كثيرة فاشلة. انتظر قليلاً ثم حاول مجدداً.');
+        throw ImportException(
+          'محاولات كثيرة فاشلة. انتظر قليلاً ثم حاول مجدداً.',
+          code: 'too-many-attempts',
+        );
+      }
+      if (message.contains('OPERATION_NOT_ALLOWED') ||
+          message.contains('API_KEY_INVALID') ||
+          message.contains('API key not valid')) {
+        throw ImportException(
+          'الاتصال بانمي ويتشر مش مضبوط في هذا الإصدار.',
+          code: 'not-configured',
+        );
       }
       throw ImportException('تعذّر تسجيل الدخول إلى انمي ويتشر.');
     }
@@ -309,24 +357,31 @@ class AnimeWitcherClient {
     }
 
     // 5. Anime docs for titles + mal_id (strong matching key).
-    for (final anime in byAnime.values.toList()) {
-      try {
-        final doc = await _getDocument(session, 'anime_list/${anime.sourceId}');
-        if (doc == null) continue;
-        final fields = _fields(doc);
-        final titleAr = _string(_decodeValue(fields['name'])) ?? '';
-        final titleEn = _string(_decodeValue(fields['english_name'] ?? fields['name_en'])) ?? '';
-        final malId = _asInt(_decodeValue(fields['mal_id'] ?? fields['malId']));
-        final year = _yearFromDetails(fields['details']);
-        byAnime[anime.sourceId] = anime.copyWith(
-          titleAr: titleAr.isNotEmpty ? titleAr : anime.titleAr,
-          titleEn: titleEn.isNotEmpty ? titleEn : anime.titleEn,
-          malId: malId ?? anime.malId,
-          year: year ?? anime.year,
-        );
-      } catch (_) {
-        warnings.add('anime-doc-failed:${anime.sourceId}');
-      }
+    // Independent reads: small parallel batches, not one-by-one
+    // (a large library meant hundreds of sequential round trips).
+    final animeList = byAnime.values.toList();
+    const batchSize = 6;
+    for (var i = 0; i < animeList.length; i += batchSize) {
+      await Future.wait(animeList.skip(i).take(batchSize).map((anime) async {
+        try {
+          final doc = await _getDocument(session, 'anime_list/${anime.sourceId}');
+          if (doc == null) return;
+          final fields = _fields(doc);
+          final titleAr = _string(_decodeValue(fields['name'])) ?? '';
+          final titleEn = _string(_decodeValue(fields['english_name'] ?? fields['name_en'])) ?? '';
+          final malId = _asInt(_decodeValue(fields['mal_id'] ?? fields['malId']));
+          final year = _yearFromDetails(fields['details']);
+          final current = byAnime[anime.sourceId] ?? anime;
+          byAnime[anime.sourceId] = current.copyWith(
+            titleAr: titleAr.isNotEmpty ? titleAr : current.titleAr,
+            titleEn: titleEn.isNotEmpty ? titleEn : current.titleEn,
+            malId: malId ?? current.malId,
+            year: year ?? current.year,
+          );
+        } catch (_) {
+          warnings.add('anime-doc-failed:${anime.sourceId}');
+        }
+      }));
     }
 
     return ImportedHistory(
@@ -457,14 +512,32 @@ class AnimeWitcherClient {
     return body is Map<String, dynamic> ? body : null;
   }
 
+  /// GETs are idempotent: retry once on a network/timeout fault or
+  /// a 5xx before failing, with timeout coded apart from network.
   Future<http.Response> _authorizedGet(WitcherSession session, Uri uri) async {
-    try {
-      return await _http.get(uri, headers: {
-        'Authorization': 'Bearer ${session.idToken}',
-        'Accept': 'application/json',
-      }).timeout(timeout);
-    } catch (_) {
-      throw ImportException('تعذّر الاتصال بخادم انمي ويتشر. تحقق من الاتصال.');
+    for (var attempt = 0;; attempt++) {
+      try {
+        final res = await _http.get(uri, headers: {
+          'Authorization': 'Bearer ${session.idToken}',
+          'Accept': 'application/json',
+        }).timeout(timeout);
+        if (res.statusCode >= 500 && attempt == 0) continue;
+        return res;
+      } on TimeoutException {
+        if (attempt > 0) {
+          throw ImportException(
+            'طوّل خادم انمي ويتشر في الرد. تحقق من الاتصال وجرّب مرة ثانية.',
+            code: 'timeout',
+          );
+        }
+      } catch (_) {
+        if (attempt > 0) {
+          throw ImportException(
+            'تعذّر الاتصال بخادم انمي ويتشر. تحقق من الاتصال وجرّب مرة ثانية.',
+            code: 'network',
+          );
+        }
+      }
     }
   }
 

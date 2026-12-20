@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -258,8 +259,7 @@ void main() {
   });
 
   group('AnimeSlayerClient', () {
-    test('login 5xx on main host retries backup domain, okhttp UA',
-        () async {
+    test('login 5xx on main host retries backup domain, okhttp UA', () async {
       final hosts = <String>[];
       String? ua;
       final client = AnimeSlayerClient(
@@ -288,6 +288,128 @@ void main() {
       expect(session.userId, '42');
       expect(hosts, ['anslayer.com', 'a-reslayer.com']);
       expect(ua, 'okhttp/4.12.0');
+    });
+
+    // 2026-12-20 device bug: long load then «تعذّر الاتصال بخادم
+    // انمي سلاير. تحقق من الاتصال.» — the network/timeout throw in
+    // _postForm carried no code, so the backup-domain retry that
+    // login already had never ran for exactly those faults.
+    test('login network fault on main host retries backup domain', () async {
+      final hosts = <String>[];
+      final client = AnimeSlayerClient(
+        clientSecret: 'test-secret',
+        client: MockClient((request) async {
+          hosts.add(request.url.host);
+          if (request.url.host == 'anslayer.com') {
+            throw http.ClientException('connection reset');
+          }
+          return http.Response(
+            jsonEncode({
+              'response': {
+                'data': {'user_id': 42, 'access_token': 'tok'},
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      final session = await client.login(
+        'u@example.com',
+        'pw',
+        AnimeSlayerClient.newDeviceId(),
+      );
+      expect(session.userId, '42');
+      expect(hosts, ['anslayer.com', 'a-reslayer.com']);
+    });
+
+    test('login timeout on main host retries backup domain', () async {
+      final hosts = <String>[];
+      final client = AnimeSlayerClient(
+        clientSecret: 'test-secret',
+        client: MockClient((request) async {
+          hosts.add(request.url.host);
+          if (request.url.host == 'anslayer.com') {
+            throw TimeoutException('slow');
+          }
+          return http.Response(
+            jsonEncode({
+              'response': {
+                'data': {'user_id': 42},
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      final session = await client.login('u@example.com', 'pw', 'd');
+      expect(session.userId, '42');
+      expect(hosts, ['anslayer.com', 'a-reslayer.com']);
+    });
+
+    test('login timeout on both hosts says too slow, not wrong password',
+        () async {
+      final client = AnimeSlayerClient(
+        clientSecret: 'test-secret',
+        client: MockClient((_) async => throw TimeoutException('slow')),
+      );
+      await expectLater(
+        client.login('u@example.com', 'pw', 'd'),
+        throwsA(
+          isA<ImportException>()
+              .having((e) => e.code, 'code', 'timeout')
+              .having((e) => e.message, 'message', contains('طوّل'))
+              .having(
+                (e) => e.message,
+                'message',
+                isNot(contains('كلمة المرور غير صحيحة')),
+              ),
+        ),
+      );
+    });
+
+    test('login unreachable on both hosts says unreachable', () async {
+      final client = AnimeSlayerClient(
+        clientSecret: 'test-secret',
+        client: MockClient(
+          (_) async => throw http.ClientException('no route'),
+        ),
+      );
+      await expectLater(
+        client.login('u@example.com', 'pw', 'd'),
+        throwsA(
+          isA<ImportException>()
+              .having((e) => e.code, 'code', 'network')
+              .having((e) => e.message, 'message', contains('تعذّر الوصول')),
+        ),
+      );
+    });
+
+    test('history GET network fault retries backup domain', () async {
+      final hosts = <String>[];
+      final client = AnimeSlayerClient(
+        clientSecret: 'test-secret',
+        client: MockClient((request) async {
+          hosts.add(request.url.host);
+          if (request.url.host == 'anslayer.com') {
+            throw http.ClientException('reset');
+          }
+          if (request.url.path.endsWith('animes/get-published-animes')) {
+            return http.Response(
+              jsonEncode({
+                'response': {'data': []},
+              }),
+              200,
+            );
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+      final history = await client.fetchHistory(
+        const SlayerSession(userId: '42', accessToken: 'tok'),
+      );
+      expect(history.items, isEmpty);
+      expect(hosts.first, 'anslayer.com');
+      expect(hosts, contains('a-reslayer.com'));
     });
 
     test('fetchHistory reads watched flags from details', () async {
@@ -692,6 +814,88 @@ void main() {
     });
   });
 
+    // Same audit pass as Slayer (2026-12-20): coded timeout/network,
+    // one retry, Firebase's current credential error spelling.
+    test('signIn network fault retries once then succeeds', () async {
+      var calls = 0;
+      final client = AnimeWitcherClient(
+        apiKey: 'test-key',
+        client: MockClient((_) async {
+          calls++;
+          if (calls == 1) throw http.ClientException('reset');
+          return http.Response(
+            jsonEncode({'localId': 'uid1', 'idToken': 'tok1'}),
+            200,
+          );
+        }),
+      );
+      final session = await client.signIn('u@example.com', 'pw');
+      expect(session.uid, 'uid1');
+      expect(calls, 2);
+    });
+
+    test('signIn timeout on both attempts says too slow', () async {
+      final client = AnimeWitcherClient(
+        apiKey: 'test-key',
+        client: MockClient((_) async => throw TimeoutException('slow')),
+      );
+      await expectLater(
+        client.signIn('u@example.com', 'pw'),
+        throwsA(
+          isA<ImportException>()
+              .having((e) => e.code, 'code', 'timeout')
+              .having((e) => e.message, 'message', contains('طوّل')),
+        ),
+      );
+    });
+
+    test('INVALID_LOGIN_CREDENTIALS maps to invalid credentials', () async {
+      final client = AnimeWitcherClient(
+        apiKey: 'test-key',
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'error': {'message': 'INVALID_LOGIN_CREDENTIALS'},
+            }),
+            400,
+          ),
+        ),
+      );
+      await expectLater(
+        client.signIn('u@example.com', 'wrong'),
+        throwsA(
+          isA<ImportException>()
+              .having((e) => e.code, 'code', 'invalid-credentials')
+              .having(
+                (e) => e.message,
+                'message',
+                isNot(contains('INVALID')),
+              ),
+        ),
+      );
+    });
+
+    test('history GET 5xx retries once', () async {
+      var watchedCalls = 0;
+      final client = AnimeWitcherClient(
+        apiKey: 'test-key',
+        client: MockClient((request) async {
+          final url = request.url.toString();
+          if (url.contains('/episodes_watched')) {
+            watchedCalls++;
+            if (watchedCalls == 1) return http.Response('err', 503);
+            return http.Response(jsonEncode({'documents': []}), 200);
+          }
+          return http.Response(jsonEncode({'documents': []}), 200);
+        }),
+      );
+      final history = await client.fetchHistory(
+        const WitcherSession(uid: 'uid1', idToken: 'tok'),
+      );
+      expect(history.items, isEmpty);
+      expect(watchedCalls, 2);
+    });
+
   group('ImportService.fetchHistory Witcher refresh', () {
     test('refreshes an expired id token once and retries', () async {
       var watchedCalls = 0;
@@ -996,6 +1200,44 @@ void main() {
         expect(result.favoriteTitles, ['One Piece']);
       },
     );
+    test('Cloud title with no list status but last episode watched '
+        'imports as completed (مكتمل filter regression 2026-12-20)', () async {
+      final calls = <String?>[];
+      final service = ImportService(
+        store: ImportStore(store: MemoryCredentialStore()),
+        apply: (media, maxEpisode, status, {watchedEpisodes = const {}}) async {
+          calls.add(status);
+        },
+      );
+      await service.applyConfirmed([
+        MatchedImportItem(
+          imported: const ImportedAnime(
+            sourceId: '9',
+            titleAr: '',
+            titleEn: 'Finished Show',
+            // Anime Cloud backup: Seen only, listStatus always null.
+            watchedEpisodes: {1, 2, 12},
+          ),
+          confidence: MatchConfidence.idMatch,
+          media: Media('Finished Show', '', id: 30, episodes: 12),
+          confirmed: true,
+        ),
+        MatchedImportItem(
+          imported: const ImportedAnime(
+            sourceId: '10',
+            titleAr: '',
+            titleEn: 'Ongoing Show',
+            watchedEpisodes: {1, 2, 3},
+          ),
+          confidence: MatchConfidence.idMatch,
+          media: Media('Ongoing Show', '', id: 31, episodes: 24),
+          confirmed: true,
+        ),
+      ]);
+      // Finished => completed, so it appears under «مكتمل»;
+      // unfinished keeps no forced status (recordProgress: watching).
+      expect(calls, ['completed', null]);
+    });
   });
 
   group('ImportStore', () {

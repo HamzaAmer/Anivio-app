@@ -958,7 +958,7 @@ class _ReferenceNotificationsScreenState
           borderRadius: BorderRadius.circular(11 * scale),
           child: SizedBox(
             width: 52 * scale,
-            height: 72 * scale,
+            height: 78 * scale, // true 2:3 poster (was 72)
             child: CoverImage(item.poster ?? '', decodeWidth: 120),
           ),
         );
@@ -1007,7 +1007,7 @@ class _ReferenceNotificationsScreenState
     if (item.thumb == _Thumb.avatar) return inner;
     return SizedBox(
       width: 52 * scale,
-      height: 72 * scale,
+      height: 78 * scale, // true 2:3 poster (was 72)
       child: Stack(
         clipBehavior: Clip.none,
         children: [

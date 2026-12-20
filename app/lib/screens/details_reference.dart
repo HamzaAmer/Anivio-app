@@ -1554,6 +1554,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           title: d.title,
           trailerId: id,
           trailerSite: d.trailerSite,
+          // CC search reuses the episode player's addon engine and
+          // the backend external-id mapping; subtitles are optional
+          // for a trailer and never block it.
+          anilistId: d.id,
+          subtitleEngine: subtitleAddonEngine,
+          subtitleIdsLoader: backendClient.isConfigured
+              ? backendClient.subtitleIds
+              : null,
         ),
       ),
     );
@@ -1592,41 +1600,17 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionHead('أنمي ذات صلة', 'الأجزاء والمواسم بالترتيب'),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            for (var i = 0; i < parts.length; i++) ...[
-              if (i > 0)
-                Text(
-                  '←',
-                  style: TextStyle(fontSize: 12, color: AnivioColour.muted),
-                ),
-              Text(
-                parts[i].$2 == 'أنت هنا'
-                    ? '${parts[i].$1.name} — أنت هنا'
-                    : parts[i].$1.name,
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  fontFamily: AnivioType.latinFace,
-                  fontSize: AnivioType.s11_5,
-                  fontWeight: parts[i].$2 == 'أنت هنا'
-                      ? FontWeight.w700
-                      : FontWeight.w400,
-                  color: parts[i].$2 == 'أنت هنا'
-                      ? AnivioColour.accent
-                      : AnivioColour.muted,
-                ),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 12),
+        // No name chain above the posters (Hamza, 2026-12-20): the
+        // long titles crowded the section; badges + one-line poster
+        // titles identify each part.
         SizedBox(
-          height: 262,
+          // +6 for the list padding below: the current item's frame
+          // sits at the viewport edge, and without padding the
+          // scroll clip cuts its top/start sides (Hamza, 2026-12-20).
+          height: 250,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(3),
             itemCount: parts.length,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
             itemBuilder: (context, i) => _relatedCard(parts[i].$1, parts[i].$2),
@@ -1647,14 +1631,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                border: current
-                    ? Border.all(color: AnivioColour.accent, width: 2.5)
-                    : null,
-              ),
-              clipBehavior: Clip.antiAlias,
+            // The current frame is an overlay inside the poster's own
+            // bounds (same radius), not a Container border: a border
+            // insets and shrinks the poster, so the current card came
+            // out smaller with uneven corners (Hamza, 2026-12-20).
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
               child: AspectRatio(
                 aspectRatio: 2 / 3,
                 child: Stack(
@@ -1666,6 +1648,20 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                           : (media.coverMedium ?? media.banner ?? ''),
                       decodeWidth: 256,
                     ),
+                    if (current)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: AnivioColour.accent,
+                                width: 2.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     PositionedDirectional(
                       start: 8,
                       top: 8,
@@ -1701,7 +1697,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             const SizedBox(height: 8),
             Text(
               media.name,
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textDirection: TextDirection.ltr,
               textAlign: TextAlign.right,
@@ -1721,6 +1717,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 if (media.chapters != null) '${media.chapters} فصل',
                 if (media.meta.isNotEmpty) '★ ${media.meta}',
               ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
                 fontSize: AnivioType.s11_5,

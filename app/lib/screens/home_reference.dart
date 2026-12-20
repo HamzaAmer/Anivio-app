@@ -53,6 +53,7 @@ class ReferenceHomeScreen extends StatefulWidget {
     this.onOpenPlayer,
     this.onOpenReader,
     this.onOpenAi,
+    this.onOpenSupport,
     this.source,
     this.auth,
     this.communitySource,
@@ -102,6 +103,10 @@ class ReferenceHomeScreen extends StatefulWidget {
   /// Mia's greeting line opens her chat.
   final VoidCallback? onOpenAi;
 
+  /// The one-time support card's button opens خيارات الدعم at the
+  /// top of Settings (owner 2026-12-20).
+  final VoidCallback? onOpenSupport;
+
   @override
   State<ReferenceHomeScreen> createState() => _ReferenceHomeScreenState();
 }
@@ -117,6 +122,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   String? _name;
   bool _bellDot = false;
   bool _hintDismissed = true; // until prefs answer; no flash of the hint
+  bool _supportCardDismissed = true; // same: never flash it at a returning user
   final Map<int, ReadingPosition?> _readPos = {};
 
   /// Browse-backed rows by key: null = loading, [] = loaded empty,
@@ -225,9 +231,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (mounted) {
-        setState(
-          () => _hintDismissed = prefs.getBool('home_hint_dismissed') ?? false,
-        );
+        setState(() {
+          _hintDismissed = prefs.getBool('home_hint_dismissed') ?? false;
+          _supportCardDismissed =
+              prefs.getBool('support_card_dismissed_v1') ?? false;
+        });
       }
     } catch (_) {
       if (mounted) setState(() => _hintDismissed = false);
@@ -240,6 +248,115 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('home_hint_dismissed', true);
     } catch (_) {}
+  }
+
+  /// The support card shows once: dismissing it, or tapping through
+  /// to خيارات الدعم, retires it for good (local pref, like the hint).
+  Future<void> _retireSupportCard() async {
+    setState(() => _supportCardDismissed = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('support_card_dismissed_v1', true);
+    } catch (_) {}
+  }
+
+  void _openSupport() {
+    _retireSupportCard();
+    widget.onOpenSupport?.call();
+  }
+
+  Widget _supportCard() {
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
+        color: rdSurface,
+        borderRadius: BorderRadius.circular(AnivioRadius.card),
+        border: Border.all(color: rdSurfaceBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AnivioColour.accent_soft,
+              shape: BoxShape.circle,
+            ),
+            child: AnivioIcon('heart', size: 21, color: AnivioColour.accent2),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Anivio مجاني للجميع',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s16,
+                    fontWeight: FontWeight.w900,
+                    color: AnivioColour.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'لو حبيت تدعم تطويره، خيارات الدعم موجودة هنا',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 13.5,
+                    height: 1.5,
+                    color: AnivioColour.muted,
+                  ),
+                ),
+                const SizedBox(height: 13),
+                AnivioPressable(
+                  onTap: _openSupport,
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    decoration: BoxDecoration(
+                      color: AnivioColour.accent,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      child: Text(
+                        'خيارات الدعم',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: AnivioType.s15,
+                          fontWeight: FontWeight.w900,
+                          color: anivioTone(0xFFFFFFFF),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: 'إخفاء بطاقة الدعم',
+            child: AnivioPressable(
+              onTap: _retireSupportCard,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                width: 36,
+                height: 36,
+                child: Center(
+                  child: AnivioIcon('x', size: 17, color: AnivioColour.faint),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// The bell dot: unread community notifications when signed in. New
@@ -590,6 +707,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                         ),
                       ),
                     ),
+                  if (!_supportCardDismissed) _supportCard(),
                   if (cont.isNotEmpty) ...[
                     _sectionHead(
                       'أكمل المشاهدة',
@@ -1122,6 +1240,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             ),
           ),
           AnivioPressable(
+            key: const ValueKey('homeHintDismiss'),
             onTap: _dismissHint,
             behavior: HitTestBehavior.opaque,
             child: SizedBox(
@@ -1182,7 +1301,13 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
 
   String get _greeting {
     final hour = DateTime.now().hour;
-    final hello = hour < 5 ? 'سهرة سعيدة' : hour < 12 ? 'صباح الخير' : hour < 18 ? 'نهارك سعيد' : 'مساء الخير';
+    final hello = hour < 5
+        ? 'سهرة سعيدة'
+        : hour < 12
+        ? 'صباح الخير'
+        : hour < 18
+        ? 'نهارك سعيد'
+        : 'مساء الخير';
     final name = _name;
     return name == null || name.isEmpty ? '$hello 👋' : '$hello، $name 👋';
   }

@@ -86,19 +86,22 @@ void main() {
       expect(sink.rows, hasLength(1));
     });
 
-    test('another account cannot submit the first account queued report', () async {
-      final sink = _FakeSink(fail: true);
-      final service = BugReportService(sink);
-      await service.submit(_draft());
-      sink.me = 'user-2';
-      sink.fail = false;
-      expect(await service.queuedCount(), 0);
-      expect(await service.flushQueue(), 0);
-      expect(sink.rows, isEmpty);
-      sink.me = 'user-1';
-      expect(await service.flushQueue(), 1);
-      expect(sink.rows.single['user_id'], 'user-1');
-    });
+    test(
+      'another account cannot submit the first account queued report',
+      () async {
+        final sink = _FakeSink(fail: true);
+        final service = BugReportService(sink);
+        await service.submit(_draft());
+        sink.me = 'user-2';
+        sink.fail = false;
+        expect(await service.queuedCount(), 0);
+        expect(await service.flushQueue(), 0);
+        expect(sink.rows, isEmpty);
+        sink.me = 'user-1';
+        expect(await service.flushQueue(), 1);
+        expect(sink.rows.single['user_id'], 'user-1');
+      },
+    );
 
     test('signed out queues and asks for sign-in, never sends', () async {
       final sink = _FakeSink(signedIn: false);
@@ -115,30 +118,31 @@ void main() {
   group('screens', () {
     setUp(() => SharedPreferences.setMockInitialValues({}));
 
-    testWidgets('about renders identity, owner support copy, no report row', (
-      tester,
-    ) async {
-      await tester.pumpWidget(const MaterialApp(home: ReferenceAboutScreen()));
-      await tester.pump();
-      expect(find.text('حول أنيفيو'), findsOneWidget);
-      expect(find.text('دعم أنيفيو'), findsOneWidget);
-      // Crypto support replaced the «قريباً» placeholder (2026-12-16);
-      // the wallets themselves are pinned in support_wallets_test.dart.
-      expect(find.text('قريباً'), findsNothing);
-      expect(find.text('اختياري'), findsOneWidget);
-      expect(find.textContaining('لا قفل على ميزة'), findsOneWidget);
-      expect(find.textContaining('شكراً لأنك جزء من الحكاية'), findsOneWidget);
-      // «الإبلاغ عن خطأ» lives outside About (المزيد / account settings).
-      expect(find.text('الإبلاغ عن خطأ'), findsNothing);
-      expect(find.text('صنع بكل حب من حمزة'), findsOneWidget);
-      expect(
-        find.text('$anivioAppVersion ($anivioBuildNumber)'),
-        findsOneWidget,
-      );
-      // Source/provider names are never shown to the user.
-      expect(find.text('AniList'), findsNothing);
-      expect(find.text('بيانات الأعمال'), findsNothing);
-    });
+    testWidgets(
+      'about renders identity, no support (moved to Settings), no report row',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(home: ReferenceAboutScreen()),
+        );
+        await tester.pump();
+        expect(find.text('حول أنيفيو'), findsOneWidget);
+        // Support moved to the top of Settings (owner 2026-12-20);
+        // the wallets themselves are pinned in support_wallets_test.dart.
+        expect(find.text('دعم أنيفيو'), findsNothing);
+        expect(find.text('خيارات الدعم'), findsNothing);
+        expect(find.text('قريباً'), findsNothing);
+        // «الإبلاغ عن خطأ» lives outside About (المزيد / account settings).
+        expect(find.text('الإبلاغ عن خطأ'), findsNothing);
+        expect(find.text('صنع بكل حب من حمزة'), findsOneWidget);
+        expect(
+          find.text('$anivioAppVersion ($anivioBuildNumber)'),
+          findsOneWidget,
+        );
+        // Source/provider names are never shown to the user.
+        expect(find.text('AniList'), findsNothing);
+        expect(find.text('بيانات الأعمال'), findsNothing);
+      },
+    );
 
     testWidgets('form blocks an empty submit with an Arabic reason', (
       tester,

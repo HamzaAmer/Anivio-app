@@ -82,6 +82,8 @@ Future<void> _defaultApply(
         title: media.name,
         cover: media.cover,
         status: statusToSet,
+        genres: media.genres,
+        totalUnits: media.episodes,
       ),
     );
   }
@@ -295,7 +297,9 @@ class ImportService implements SyncImporter {
         } on ImportException catch (e) {
           // An ID token lives ~1 hour. Refresh it once and retry instead
           // of forcing a full disconnect/reconnect on every later fetch.
-          if (e.code != 'auth' || refreshToken == null || refreshToken.isEmpty) {
+          if (e.code != 'auth' ||
+              refreshToken == null ||
+              refreshToken.isEmpty) {
             rethrow;
           }
           final refreshed = await _witcher.refreshSession(session);
@@ -361,7 +365,9 @@ class ImportService implements SyncImporter {
     final favorites = <String>[];
     final errors = <String>[];
     for (final item in items) {
-      if (revision != AccountScope.revision) throw StateError('account changed during import');
+      if (revision != AccountScope.revision) {
+        throw StateError('account changed during import');
+      }
       final media = item.media;
       if (!item.confirmed || media == null || item.conflict) {
         skipped++;
@@ -370,14 +376,16 @@ class ImportService implements SyncImporter {
       }
       try {
         final imported = item.imported;
-        final statusToSet = _statusToSet(item.anivioStatus, imported);
+        final statusToSet = _statusToSet(item.anivioStatus, imported, media);
         await _apply(
           media,
           imported.maxWatchedEpisode,
           statusToSet,
           watchedEpisodes: imported.watchedEpisodes,
         );
-        if (revision != AccountScope.revision) throw StateError('account changed during import');
+        if (revision != AccountScope.revision) {
+          throw StateError('account changed during import');
+        }
         appliedTitles++;
         appliedEpisodes += imported.watchedEpisodes.length;
         if (imported.favorite) favorites.add(imported.displayTitle);
@@ -402,9 +410,24 @@ class ImportService implements SyncImporter {
   /// watching/planned -> completed. A favorite-only title (no episodes,
   /// no source status) with no Anivio status yet becomes 'planned' so it
   /// is not lost; titles with episodes get 'watching' from recordProgress.
-  static String? _statusToSet(String? current, ImportedAnime imported) {
+  ///
+  /// Anime Cloud's backup carries no list status at all (Seen/Favor
+  /// only), so a finished Cloud title used to land as 'watching' and
+  /// never appear under «مكتمل» (device report 2026-12-20: 306 works,
+  /// completed filter empty). Completion is therefore also derived
+  /// the same way the app itself derives it (markAnimeCompleted):
+  /// the last episode watched => 'completed', when the matched
+  /// work's episode total is known. Unknown total => no guess.
+  static String? _statusToSet(
+    String? current,
+    ImportedAnime imported,
+    Media media,
+  ) {
     if (current == 'completed') return null;
-    final source = imported.listStatus;
+    final total = media.episodes;
+    final derivedCompleted =
+        total != null && total > 0 && imported.maxWatchedEpisode >= total;
+    final source = derivedCompleted ? 'completed' : imported.listStatus;
     if (current == null) {
       if (source != null) return source;
       if (imported.favorite && imported.watchedEpisodes.isEmpty) {

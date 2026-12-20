@@ -35,6 +35,29 @@ void main() {
     expect(refreshCalls, 1);
   });
 
+  test('restoreLocal loads the saved session with no network (startup gate)', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    var calls = 0;
+    final client = MockClient((req) async {
+      calls++;
+      if (req.url.query.contains('refresh_token')) return http.Response(_tok('A2', 'R2'), 200);
+      return http.Response(_tok('A1', 'R1'), 200);
+    });
+    final a = SupabaseClient(client: client, url: 'https://x.test', anonKey: 'k');
+    await a.signIn('a@b.c', 'pw');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final b = SupabaseClient(client: client, url: 'https://x.test', anonKey: 'k');
+    calls = 0;
+    expect(await b.restoreLocal(), isTrue);
+    expect(b.signedIn, isTrue);
+    expect(b.session!.userId, 'u1');
+    expect(b.session!.accessToken, 'A1'); // not yet renewed
+    expect(calls, 0);
+    await b.refreshSession();
+    expect(b.session!.accessToken, 'A2');
+    expect(calls, 1);
+  });
+
   test('login errors are classified: not confirmed, wrong credentials, offline, not configured', () {
     expect(classifyAuthError(ApiException('Email not confirmed', status: 400), configured: true),
         AuthErrorKind.emailNotConfirmed);

@@ -400,7 +400,9 @@ class _ReferenceDiscoverScreenState extends State<ReferenceDiscoverScreen> {
     );
   }
 
-  /// .poster: .ph radius 17, aspect 2/2.9, line border, cover image, and a
+  /// .poster: .ph radius 17, true 2:3 aspect (the reference's 2/2.9 frame
+  /// cover-cropped the artwork's top/bottom — Hamza, 2026-12-20), line
+  /// border, cover image, and a
   /// .rate pill at top 8 inset-inline-start 8; h4 14 w800, p faint 12.
   Widget _poster(Media work) {
     return RepaintBoundary(
@@ -418,7 +420,7 @@ class _ReferenceDiscoverScreenState extends State<ReferenceDiscoverScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           AspectRatio(
-            aspectRatio: 2 / 2.9,
+            aspectRatio: 2 / 3,
             // .poster .ph: radius 18, a rgba(255,255,255,.24) border, the two inner
             // strokes and a 0 20 46 shadow over the cover.
             child: AnivioSurface(

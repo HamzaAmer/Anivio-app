@@ -324,8 +324,15 @@ class BackendStreamSource implements StreamSource {
           if (!done.isCompleted) {
             addAnswer(j);
             final usable = out.any((v) => v.isArabic || v.isAddonEligible);
+            // Short 450ms window for a better tier / another
+            // variant from a near-simultaneous answer — the old
+            // flat 1.2s was mostly dead time before the watch
+            // button (measured 2026-12-20: first usable source
+            // ~0.7-1.5s, then +1.2s of nothing). Finishing with
+            // zero grace on a 1080p answer dropped later variants
+            // (softsub track, fallback source) from the menu.
             if (usable && grace == null) {
-              grace = Timer(const Duration(milliseconds: 1200), finish);
+              grace = Timer(const Duration(milliseconds: 450), finish);
             }
           }
         } on ApiException catch (e) {

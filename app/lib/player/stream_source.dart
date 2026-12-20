@@ -25,6 +25,7 @@ class PlayableStream {
     this.rawVideo = false,
     this.provider = '',
     this.masterUrl,
+    this.externalAudioUrl,
   });
   final String url; // HLS (.m3u8) or MP4
   final AudioKind audio;
@@ -59,6 +60,13 @@ class PlayableStream {
   /// Master playlist when [url] is a video-only variant whose audio
   /// is a separate rendition; opening [url] alone would be silent.
   final String? masterUrl;
+
+  /// Separate audio file for a video-only [url] (adaptive trailer
+  /// streams: YouTube's iOS/Android clients no longer offer a muxed
+  /// or HLS variant, only split video/audio). The backend attaches
+  /// it as an external audio track; null for ordinary streams whose
+  /// audio is already inside [url].
+  final String? externalAudioUrl;
 
   /// True for a single adaptive HLS playlist: one URL, no fixed resolution.
   /// Such a stream is labelled "auto (adaptive)" and never split into

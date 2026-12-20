@@ -317,11 +317,37 @@ class MediaKitBackend extends PlayerBackend {
           _knownDuration = _hlsProxy!.vodDuration;
         }
       }
+      // Split adaptive stream (trailer): the external audio track
+      // is fetched by mpv itself without Media.httpHeaders, and the
+      // CDN answers 403 to some default user agents (verified live:
+      // Lavf UA 403, client UA 206). Pin mpv's user-agent to the
+      // stream's own so video and audio requests match the client
+      // the URLs were issued for.
+      final externalAudioUa = s.externalAudioUrl == null
+          ? null
+          : headers?.entries
+                .where((e) => e.key.toLowerCase() == 'user-agent')
+                .firstOrNull
+                ?.value;
+      if (externalAudioUa != null) {
+        final platform = _player.platform;
+        if (platform is mk.NativePlayer) {
+          await platform.setProperty('user-agent', externalAudioUa);
+        }
+      }
       // Bounded: an open() that never returns must still resolve to
       // the error state (with retry), never an endless spinner.
       await _player
           .open(mk.Media(playUrl, httpHeaders: playHeaders), play: false)
           .timeout(_stallAfter);
+      // Split adaptive stream (trailer): the video file carries no
+      // audio, so attach the separate audio file as an external
+      // track before the caller presses play. mpv syncs it to the
+      // video timeline; both files share the same origin/duration.
+      final externalAudio = s.externalAudioUrl;
+      if (externalAudio != null && externalAudio.isNotEmpty) {
+        await _player.setAudioTrack(mk.AudioTrack.uri(externalAudio));
+      }
     } catch (e) {
       _error = '$e';
       _buffering = false;

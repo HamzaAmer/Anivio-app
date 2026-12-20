@@ -18,8 +18,9 @@ import 'data/history_store.dart';
 import 'data/nav_colour.dart';
 import 'data/my_list.dart';
 import 'data/prefs.dart';
+import 'data/streak_reminder.dart';
 import 'design/anivio_palette.dart' show anivioLightMode;
-import 'glass/app_glass.dart' show LiquidGlassSetting;
+import 'glass/app_glass.dart' show LiquidGlassSetting, liquidGlassN;
 import 'screens/launch_splash.dart';
 import 'screens/new_shell.dart';
 import 'theme/app_theme.dart';
@@ -27,29 +28,50 @@ import 'theme/thmanyah_fonts.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Arabic face, embedded as base64 (no binary assets on the push route).
-  await loadThmanyahSans();
-  MediaKit.ensureInitialized();
-  await LiquidGlass.precache();
-  await Prefs.load();
-  await FirstRun.load();
-  await NavColourSetting.load();
-  await LiquidGlassSetting.load();
-  await AccountScope.finishErasures();
-  await AccountScope.purgeLegacy();
-  await MiaLegacyCleanup.run();
-  // Downloads: load the registry and resume what was interrupted.
-  loadCatalog();
-  // Registration is mandatory: restore the session before first frame
-  // so the shell gate knows signed-in vs login with no flash.
-  try { await supabase.restore().timeout(const Duration(seconds: 8)); } catch (_) {}
+  // Only what the first frame needs blocks it, all in parallel: the
+  // Arabic face (embedded as base64, no binary assets on the push
+  // route), the small settings, pending account erasures, and the
+  // saved session read from secure storage. Registration is
+  // mandatory, so the shell gate must know signed-in vs login and the
+  // account scope must be set before the first frame — but that is
+  // the local read only. The token's network refresh used to be
+  // awaited here too (up to 8s), which held the launch screen for
+  // seconds before the opening; it now runs after runApp (see
+  // _refreshRestoredSession).
+  await Future.wait([
+    loadThmanyahSans(),
+    Prefs.load(),
+    FirstRun.load(),
+    NavColourSetting.load(),
+    LiquidGlassSetting.load(),
+    AccountScope.finishErasures(),
+    supabase.restoreLocal(),
+  ]);
   AccountScope.userId = supabase.session?.userId;
+  // Downloads: load the registry and resume what was interrupted
+  // (start() itself is sync; the registry load runs unawaited inside).
   downloadEngine.start();
-  await myList.load();
-  await historyStore.load();
-  await loadLastEpisodes();
+  await Future.wait([myList.load(), historyStore.load(), loadLastEpisodes()]);
+  await repairImportedCompletedStatuses();
+  // Streak-at-risk local reminder: schedule sync only, permission is
+  // requested in context (Library / notification settings), never here.
+  StreakReminder.instance.attach();
   initializeLibrarySync();
   runApp(AnivioApp());
+  // After the first frame, while the opening plays: the player engine
+  // (nothing can open the player before this runs) and the glass
+  // shaders — only when Liquid Glass is actually on; it is off by
+  // default and precaching it blocked every cold start.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    MediaKit.ensureInitialized();
+    if (liquidGlassN.value) unawaited(LiquidGlass.precache());
+  });
+  unawaited(loadCatalog());
+  // Legacy-key purges: nothing in the app reads those keys any more
+  // (Prefs already read what it needs above), so their ~90 sequential
+  // secure-storage deletes no longer hold the first frame.
+  unawaited(AccountScope.purgeLegacy());
+  unawaited(MiaLegacyCleanup.run());
   // Pre-warm the Render Free backend while the user browses, so it is
   // already waking (or warm) before any episode or chapter is opened.
   // Fire-and-forget and silent by design: [BackendClient.warmUp] never
@@ -58,7 +80,26 @@ Future<void> main() async {
   // Aggregate-only user count (platform + version, once a day).
   unawaited(AnalyticsPing.maybeSend(backendClient));
   unawaited(loadGenres());
-  _restoreSession();
+  unawaited(_refreshRestoredSession());
+}
+
+/// Renews the restored session's token after the first frame (the
+/// local read already set the gate and the account scope), then loads
+/// the user's data. A rejected refresh token signs out exactly as the
+/// old pre-frame restore did — scope dropped, notice kept, login
+/// opened — it just no longer holds the launch screen while the
+/// network answers. A network failure keeps the saved session.
+Future<void> _refreshRestoredSession() async {
+  if (supabase.signedIn) {
+    await supabase.refreshSession();
+    if (!supabase.signedIn) {
+      refreshAfterSignOut();
+      authNotice.value = 'refreshSignedOut';
+      openPage.value = 'login';
+      return;
+    }
+  }
+  await _restoreSession();
 }
 
 class AnivioApp extends StatefulWidget {

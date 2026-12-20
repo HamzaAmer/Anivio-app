@@ -160,15 +160,19 @@ class SupabaseClient {
     } catch (_) {}
   }
 
-  /// Loads the saved session and renews it. Returns true when signed in afterwards.
-  /// A rejected refresh token signs out; a network failure keeps the saved session.
-  Future<bool> restore() async {
+  /// Loads the saved session from secure storage only — no network.
+  /// Returns true when a saved session was loaded and still needs its
+  /// token renewed via [refreshSession]. Startup awaits this before the
+  /// first frame so the auth gate and the account scope are right with
+  /// no flash, then renews in the background: the network refresh used
+  /// to block `runApp` for seconds on the launch screen.
+  Future<bool> restoreLocal() async {
     if (!configured || !persist) return false;
     final revision = _sessionRevision;
     try {
       await _sessionWrites;
       final raw = await _store.read(key: _kSession);
-      if (revision != _sessionRevision) return signedIn;
+      if (revision != _sessionRevision) return false;
       if (raw == null) return false;
       final j = jsonDecode(raw) as Map;
       _session = AuthSession(
@@ -176,7 +180,13 @@ class SupabaseClient {
     } catch (_) {
       return false;
     }
-    await refreshSession();
+    return true;
+  }
+
+  /// Loads the saved session and renews it. Returns true when signed in afterwards.
+  /// A rejected refresh token signs out; a network failure keeps the saved session.
+  Future<bool> restore() async {
+    if (await restoreLocal()) await refreshSession();
     return signedIn;
   }
 

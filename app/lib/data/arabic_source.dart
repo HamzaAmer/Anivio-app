@@ -167,23 +167,38 @@ class BackendArabicSource implements ArabicSource {
     bool includeRaw = false,
     bool forceRefresh = false,
   }) {
-    final key =
-        '${includeRaw ? 'raw' : 'ar'}|${_candidates(title, altTitle, altTitles).map(normTitle).join('|')}';
+    // One superset resolution per work serves both flavours:
+    // details opens with a raw-inclusive listing resolve AND an
+    // Arabic-only synopsis resolve at the same moment, and keying
+    // by flavour ran the whole backend search fan-out twice in
+    // parallel (measured details-open searches 5-8s, 2026-12-20).
+    // Arabic-only callers get the superset filtered to Arabic hits.
+    final key = _candidates(
+      title,
+      altTitle,
+      altTitles,
+    ).map(normTitle).join('|');
+    List<TitleHit> view(List<TitleHit> hits) => includeRaw
+        ? hits
+        : [
+            for (final h in hits)
+              if (h.arabic) h,
+          ];
     if (!forceRefresh) {
       final cached = _resolveCache[key];
       if (cached != null &&
           DateTime.now().difference(cached.$1) < _listingTtl) {
-        return Future.value(cached.$2);
+        return Future.value(view(cached.$2));
       }
       final inFlight = _resolveInFlight[key];
-      if (inFlight != null) return inFlight;
+      if (inFlight != null) return inFlight.then(view);
     }
     final future =
         _resolveAnimeFresh(
           title,
           altTitle,
           altTitles,
-          includeRaw: includeRaw,
+          includeRaw: true,
         ).then((hits) {
           // Empty answers stay uncached: they may be a transient
           // upstream hiccup, and honest-empty must stay fresh.
@@ -199,7 +214,7 @@ class BackendArabicSource implements ArabicSource {
         _resolveInFlight.remove(key);
       },
     );
-    return future;
+    return future.then(view);
   }
 
   Future<List<TitleHit>> _resolveAnimeFresh(

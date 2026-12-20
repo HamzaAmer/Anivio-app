@@ -25,11 +25,11 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_tokens.dart';
-import '../design/anivio_design_system.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
-import 'real_data_widgets.dart' show CoverImage, genreAr, showPosterStatusSheet;
+import 'real_data_widgets.dart'
+    show PosterImage, genreAr, showPosterStatusSheet;
 
 Color get _surface => anivioTone(0xFF141418);
 Color get _surfaceBorder => anivioTone(0xFF26262E);
@@ -713,54 +713,46 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              AspectRatio(
-                aspectRatio: 2 / 3,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(AnivioRadius.row),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      _cover(work.cover),
-                      if (work.meta.isNotEmpty)
-                        Positioned(
-                          top: 8,
-                          right: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: anivioTone(0xD1000000),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const AnivioIcon(
-                                  'star',
-                                  size: 11,
-                                  color: AnivioColour.gold,
-                                  filled: true,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  work.meta,
-                                  textDirection: TextDirection.ltr,
-                                  style: TextStyle(
-                                    fontFamily: AnivioType.latinFace,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: anivioTone(0xFFFFFFFF),
-                                  ),
-                                ),
-                              ],
+              PosterImage(
+                work.cover,
+                decodeWidth: 140,
+                overlay: work.meta.isEmpty ? null :
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: anivioTone(0xD1000000),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const AnivioIcon(
+                            'star',
+                            size: 11,
+                            color: AnivioColour.gold,
+                            filled: true,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            work.meta,
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              fontFamily: AnivioType.latinFace,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: anivioTone(0xFFFFFFFF),
                             ),
                           ),
-                        ),
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
-                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -796,15 +788,6 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
       ),
     );
   }
-
-  /// Full artwork, never zoom-cropped (user 2026-12-15, as the home
-  /// hero and details): contain over the panel, so a cover whose
-  /// aspect differs from the 2:3 frame shows whole instead of
-  /// losing its edges.
-  Widget _cover(String url) => ColoredBox(
-    color: _surface,
-    child: CoverImage(url, fit: BoxFit.contain, decodeWidth: 140),
-  );
 
   /// Empty / error / offline panel with an optional retry button.
   Widget _notice(
@@ -996,12 +979,12 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
           ),
           child: Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(11),
-                child: SizedBox(
-                  width: 52,
-                  height: 72,
-                  child: _cover(work.cover),
+              SizedBox(
+                width: 52,
+                child: PosterImage(
+                  work.cover,
+                  decodeWidth: 120,
+                  radius: 11,
                 ),
               ),
               const SizedBox(width: 13),

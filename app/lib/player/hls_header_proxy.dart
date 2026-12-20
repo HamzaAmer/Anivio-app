@@ -50,6 +50,13 @@ class HlsHeaderProxy {
   /// and seeks are answered locally instead of refetching upstream.
   final Map<String, List<int>> _playlistCache = {};
 
+  /// In-flight playlist fetches by cache key. A slow playlist host
+  /// (measured 20s for one raw master playlist, 2026-12-20) must
+  /// be fetched once: prime() starts it, the caller's prime bound
+  /// expires, and mpv's own playlist request then joins the same
+  /// fetch instead of starting a second 20s wait from zero.
+  final Map<String, Future<List<int>?>> _playlistInFlight = {};
+
   /// Total duration of the VOD media playlist, summed from its
   /// `#EXTINF` entries once a playlist with `#EXT-X-ENDLIST` has
   /// been seen. Zero until then. The player uses it as the known
@@ -128,6 +135,12 @@ class HlsHeaderProxy {
   /// rendition, rebuilt from [masterUrl] as a one-variant master.
   String registerVariant(String masterUrl, String variantUrl) {
     _credentialOrigin ??= Uri.parse(masterUrl);
+    // Warm the rebuilt one-variant master behind the caller's
+    // prime(): mpv's first request is this master, and fetching it
+    // only then stacked a second playlist RTT before the variant
+    // playlist prime() had already warmed.
+    unawaited(_fetchPlaylistBytes(Uri.parse(masterUrl), Uri.parse(variantUrl))
+        .catchError((_) => null));
     final master = base64UrlEncode(utf8.encode(masterUrl));
     final variant = base64UrlEncode(utf8.encode(variantUrl));
     return 'http://127.0.0.1:${_server.port}/hls/master.m3u8'
@@ -231,21 +244,29 @@ class HlsHeaderProxy {
     return bytes;
   }
 
-  Future<List<int>?> _fetchPlaylistBytes(Uri upstream, Uri? variant) async {
-    final fetched = await _fetchUpstream('GET', upstream);
-    final response = fetched.response;
-    if (response.statusCode >= 400) {
-      await response.drain<void>();
-      return null;
-    }
-    final body = await _readPlaylist(response);
-    if (!body.trimLeft().startsWith('#EXTM3U')) return null;
-    return _processPlaylist(
-      body,
-      fetched.uri,
-      upstream,
-      variant,
-    );
+  Future<List<int>?> _fetchPlaylistBytes(Uri upstream, Uri? variant) {
+    final key = _cacheKey(upstream, variant);
+    final cached = _playlistCache[key];
+    if (cached != null) return Future.value(cached);
+    final inFlight = _playlistInFlight[key];
+    if (inFlight != null) return inFlight;
+    final future = () async {
+      try {
+        final fetched = await _fetchUpstream('GET', upstream);
+        final response = fetched.response;
+        if (response.statusCode >= 400) {
+          await response.drain<void>();
+          return null;
+        }
+        final body = await _readPlaylist(response);
+        if (!body.trimLeft().startsWith('#EXTM3U')) return null;
+        return _processPlaylist(body, fetched.uri, upstream, variant);
+      } finally {
+        _playlistInFlight.remove(key);
+      }
+    }();
+    _playlistInFlight[key] = future;
+    return future;
   }
 
   Future<void> _servePlaylistBytes(HttpRequest request, List<int> bytes) async {
@@ -272,6 +293,19 @@ class HlsHeaderProxy {
         await _servePlaylistBytes(request, cached);
         return;
       }
+      // Join (or start) the one coalesced playlist fetch: prime()
+      // may already have it in flight, and a second fetch of a
+      // slow playlist host would restart its whole latency.
+      final bytes = await _fetchPlaylistBytes(upstream, variant);
+      if (bytes == null) {
+        request.response.statusCode = HttpStatus.badGateway;
+        request.response.headers.contentType = ContentType.text;
+        request.response.write('upstream did not return an HLS playlist');
+        await request.response.close();
+        return;
+      }
+      await _servePlaylistBytes(request, bytes);
+      return;
     }
     final fetched = await _fetchUpstream(method, upstream,
         range: request.headers.value(HttpHeaders.rangeHeader),

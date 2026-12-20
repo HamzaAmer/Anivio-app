@@ -184,15 +184,37 @@ class SubtitleAddonEngine {
   }) async {
     final result = await findSubtitles(query);
     if (result.hasArabic) {
-      final entry = result.arabic.first;
+      return trackForEntry(result.arabic.first, query, autoTranslate: false);
+    }
+    if (autoTranslate && result.englishFallback.isNotEmpty) {
+      return trackForEntry(
+        result.englishFallback.first,
+        query,
+        autoTranslate: true,
+      );
+    }
+    return null;
+  }
+
+  /// An Arabic [SubtitleTrack] for one specific [entry] the user
+  /// picked (the trailer CC sheet lists search results for choice,
+  /// unlike the episode path which takes the first). Arabic entries
+  /// load as-is after verification; an English entry is only ever
+  /// auto-translate input and yields null when [autoTranslate] is
+  /// off — English text itself never reaches the player.
+  SubtitleTrack? trackForEntry(
+    SubtitleEntry entry,
+    SubtitleQuery query, {
+    required bool autoTranslate,
+  }) {
+    if (entry.isArabic) {
       return SubtitleTrack(
         lang: 'ar',
         label: 'العربية',
         loadSrt: () => _arabicSrt(entry),
       );
     }
-    if (autoTranslate && result.englishFallback.isNotEmpty) {
-      final entry = result.englishFallback.first;
+    if (entry.isEnglish && autoTranslate) {
       return SubtitleTrack(
         lang: 'ar',
         label: 'العربية',

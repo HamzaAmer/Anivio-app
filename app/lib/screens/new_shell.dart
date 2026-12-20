@@ -34,7 +34,12 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_state.dart'
-    show anilistSource, authGateway, openPage, refreshAfterSignOut, deleteAccountAndLocalData;
+    show
+        anilistSource,
+        authGateway,
+        openPage,
+        refreshAfterSignOut,
+        deleteAccountAndLocalData;
 import '../data/arabic_source.dart';
 import '../data/auth_gateway.dart';
 import '../data/first_run.dart';
@@ -56,6 +61,7 @@ import '../design/mia_assistant_icon.dart';
 import '../glass/app_glass.dart';
 import '../glass/glass_tab_bar.dart';
 import 'about_reference.dart';
+import 'support_reference.dart';
 import 'account_reference.dart';
 import 'bug_report_reference.dart';
 import 'category_reference.dart';
@@ -124,6 +130,7 @@ const Map<String, int> _routeLens = {
   'downloadssettings': 4,
   'bugreport': 4,
   'about': 4,
+  'support': 4,
 };
 
 /// Every screen the new build has that is not a tab, by route name.
@@ -215,11 +222,13 @@ Map<String, WidgetBuilder> newRoutes(
       screenContext: args is BugReportArgs ? args.screenContext : 'المزيد',
     ),
     'about': (_) => ReferenceAboutScreen(onBack: () => back(null)),
+    'support': (_) => ReferenceSupportScreen(onBack: () => back(null)),
     'downloadssettings': (_) =>
         ReferenceDownloadsSettingsScreen(onBack: () => back(null)),
     'deleteaccount': (_) => ReferenceDeleteAccountScreen(
       onBack: () => back(null),
-      onDelete: (password) => deleteAccountAndLocalData(auth ?? authGateway, password),
+      onDelete: (password) =>
+          deleteAccountAndLocalData(auth ?? authGateway, password),
       onDeleted: refreshAfterSignOut,
       onSignedIn: (_, _) => back('login'),
     ),
@@ -688,6 +697,7 @@ class _NewShellState extends State<NewShell> {
               onOpenCategory: (a) => _open('category', a),
               onOpenLibrary: () => _onTab(3),
               onNotifications: () => _open('notifications'),
+              onOpenSupport: () => _open('support'),
               onOpenDetails: (a) => _open('details', a),
               onOpenPlayer: (a) => _open('player', a),
               onOpenReader: (a) => _open('reader', a),

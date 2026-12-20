@@ -3297,18 +3297,24 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Widget _lockOverlay() {
     final landscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
+    final safe = MediaQuery.paddingOf(context);
     return Positioned.fill(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {},
         child: Stack(
           children: [
+            // Unlock sits in the top corner where the lock button was,
+            // never bottom-centre: that is the subtitle zone, and the
+            // pill covered the Arabic line while locked (Hamza's
+            // screenshots, 2026-12-20).
             Positioned(
-              left: 0,
-              right: 0,
-              bottom: landscape ? 28 : 44,
-              child: Center(
-                child: GestureDetector(
+              top: safe.top + (landscape ? 12 : 8),
+              right: safe.right + (landscape ? 18 : 12) + 44,
+              child: Semantics(
+                  button: true,
+                  label: 'فتح القفل',
+                  child: GestureDetector(
                   key: const ValueKey('unlockButton'),
                   onTap: () {
                     setState(() => _locked = false);
@@ -3317,10 +3323,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   },
                   behavior: HitTestBehavior.opaque,
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 46),
+                    constraints: const BoxConstraints(minHeight: 40),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 11,
+                      horizontal: 14,
+                      vertical: 8,
                     ),
                     decoration: BoxDecoration(
                       color: const Color(0xC7101013),
