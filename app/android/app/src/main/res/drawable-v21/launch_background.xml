@@ -2,5 +2,9 @@
 <!-- Cold-start splash: Anivio near-black #050505, matching the opening
      sequence's first frame so there is no white flash before it. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="#FF050505" />
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#FF050505" />
+        </shape>
+    </item>
 </layer-list>
