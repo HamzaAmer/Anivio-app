@@ -182,6 +182,25 @@ void main() {
     await _pumpShell(t);
     _expectChrome(t, hidden: false);
 
+    // Home's sections are a lazy sliver list (lag fix): the first
+    // poster row sits below the hero, so no PosterCard is built until
+    // the page scrolls toward it. Scroll home until one builds, then
+    // bring it fully into view for the long-press.
+    await t.scrollUntilVisible(
+      find.byType(PosterCard),
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byWidgetPredicate(
+              (w) =>
+                  w is CustomScrollView && w.scrollDirection == Axis.vertical,
+            ),
+            matching: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
+          )
+          .first,
+    );
     final poster = find.byType(PosterCard).first;
     await t.ensureVisible(poster);
     await t.pump();
