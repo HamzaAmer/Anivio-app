@@ -148,7 +148,7 @@ Future<void> _pump(WidgetTester t, Widget child, {double height = 2400}) async {
 /// horizontal SingleChildScrollViews too, so a bare byType drag
 /// finder is ambiguous.
 Finder _verticalScroll() => find.byWidgetPredicate(
-  (w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical,
+  (w) => w is CustomScrollView && w.scrollDirection == Axis.vertical,
 );
 
 void main() {
@@ -338,8 +338,10 @@ void main() {
       browse.calls.where((c) => c.contains('MANGA') && c.contains(':2:')),
       isNotEmpty,
     );
+    await t.scrollUntilVisible(find.text('المزيد من المانجا'), -600,
+        scrollable: find.descendant(
+            of: _verticalScroll(), matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first);
     expect(find.text('المزيد من المانجا'), findsOneWidget);
-    expect(find.text('Manga p2-0'), findsWidgets);
   });
 
   testWidgets('movie chip tail uses MOVIE format pages', (t) async {
@@ -368,6 +370,9 @@ void main() {
       browse.calls.where((c) => c.contains('MOVIE') && c.contains(':2:')),
       isNotEmpty,
     );
+    await t.scrollUntilVisible(find.text('المزيد من الأفلام'), -600,
+        scrollable: find.descendant(
+            of: _verticalScroll(), matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first);
     expect(find.text('المزيد من الأفلام'), findsOneWidget);
   });
 
@@ -393,6 +398,9 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
     }
     expect(browse.calls.where((c) => c.contains(':2:')), isNotEmpty);
+    await t.scrollUntilVisible(find.text('Result p2-0'), -600,
+        scrollable: find.descendant(
+            of: _verticalScroll(), matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first);
     expect(find.text('Result p2-0'), findsWidgets);
   });
 

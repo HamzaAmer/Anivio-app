@@ -56,7 +56,7 @@ class MiaCharacter extends StatefulWidget {
 }
 
 class _MiaCharacterState extends State<MiaCharacter>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _clock = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 60),
@@ -70,11 +70,46 @@ class _MiaCharacterState extends State<MiaCharacter>
       MediaQuery.maybeDisableAnimationsOf(context) ??
       false;
 
+  /// True while the app is not in the foreground: her clock stops
+  /// instead of ticking unseen (resumed on return, same pose math —
+  /// it is wall-clock based, so she picks up exactly where time is).
+  bool _appPaused = false;
+
   @override
   void initState() {
     super.initState();
     _from = widget.state;
-    _clock.repeat();
+    WidgetsBinding.instance.addObserver(this);
+    // The clock starts in didChangeDependencies, the first point
+    // TickerMode / reduced-motion are readable.
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncClock();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused = state != AppLifecycleState.resumed;
+    if (paused == _appPaused) return;
+    _appPaused = paused;
+    if (mounted) _syncClock();
+  }
+
+  /// Her visible animation is unchanged; the ticker simply does not
+  /// run when she cannot be seen or must not move: TickerMode off
+  /// (hidden tab / covered route), app backgrounded, or reduced
+  /// motion (where every frame painted the identical still pose).
+  void _syncClock() {
+    final shouldRun =
+        !_reduced && !_appPaused && TickerMode.valuesOf(context).enabled;
+    if (shouldRun && !_clock.isAnimating) {
+      _clock.repeat();
+    } else if (!shouldRun && _clock.isAnimating) {
+      _clock.stop();
+    }
   }
 
   @override
@@ -84,10 +119,12 @@ class _MiaCharacterState extends State<MiaCharacter>
       _from = old.state;
       _stateSince = DateTime.now();
     }
+    if (old.reducedMotion != widget.reducedMotion) _syncClock();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clock.dispose();
     super.dispose();
   }

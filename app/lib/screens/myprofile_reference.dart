@@ -113,6 +113,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   void _onScroll() => setState(() {});
 
   void _rebuild() {
+    _statsCache = null;
     if (mounted) setState(() {});
   }
 
@@ -146,44 +147,62 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   // --- Real counters from the watched sets and library. ---
+  //
+  // Computed once and cached: every getter used to rescan the
+  // library/history on each access (episodes-watched alone ran
+  // three times per build), and scrolling rebuilds this screen on
+  // every pixel for the chart reveals — so each scroll frame paid
+  // several full scans. The cache is dropped only when the data
+  // notifies (library / history / resume pointer), the day rolls
+  // over (week/month windows), or the appearance flips (segment
+  // colours). Values and formulas are exactly as before.
 
-  /// Distinct episodes known watched: exactly the watched sets
-  /// (completed/eye-marked/imported). The resume pointer never
-  /// counts, so a half-watched episode adds nothing here.
-  int get _episodesWatched {
-    final ids = <int>{
-      ...lastEpisode.value.keys,
-      for (final e in myList.entries)
-        if (!e.manga) e.id,
-      for (final e in historyStore.events)
-        if (!e.manga) e.mediaId,
-    };
-    var total = 0;
-    for (final id in ids) {
-      total += historyStore.seenEpisodeCount(id);
-    }
-    return total;
+  _ProfileStats? _statsCache;
+  String? _statsCacheKey;
+
+  _ProfileStats get _profileStats {
+    final now = DateTime.now();
+    final key = '${now.year}-${now.month}-${now.day}-$anivioLightMode';
+    final cached = _statsCache;
+    if (cached != null && _statsCacheKey == key) return cached;
+    final computed = _computeStats(now);
+    _statsCache = computed;
+    _statsCacheKey = key;
+    return computed;
   }
 
-  double get _hoursEstimate => _episodesWatched * 24 / 60;
+  _ProfileStats _computeStats(DateTime now) {
+    // One snapshot of the library (entries allocates a fresh list
+    // per access) and one pass over it for every library-derived
+    // counter; one pass over history events for the watched ids.
+    final entries = myList.entries;
+    var completed = 0;
+    var inProgress = 0;
+    final genreCounts = <String, int>{};
+    final ids = <int>{...lastEpisode.value.keys};
+    for (final e in entries) {
+      if (e.status == 'completed') completed++;
+      if (e.status == 'watching' || e.status == 'reading') inProgress++;
+      if (!e.manga) ids.add(e.id);
+      for (final g in e.genres) {
+        genreCounts[genreAr(g)] = (genreCounts[genreAr(g)] ?? 0) + 1;
+      }
+    }
+    for (final e in historyStore.events) {
+      if (!e.manga) ids.add(e.mediaId);
+    }
+    // Distinct episodes known watched: exactly the watched sets
+    // (completed/eye-marked/imported). The resume pointer never
+    // counts, so a half-watched episode adds nothing here.
+    var episodesWatched = 0;
+    for (final id in ids) {
+      episodesWatched += historyStore.seenEpisodeCount(id);
+    }
+    final hoursEstimate = episodesWatched * 24 / 60;
 
-  String _hoursLabel(double hours) => hours == hours.roundToDouble()
-      ? '${hours.round()}'
-      : hours.toStringAsFixed(1);
-
-  int get _completed =>
-      myList.entries.where((e) => e.status == 'completed').length;
-
-  List<(String, String)> get _stats => [
-    ('≈ ${_hoursLabel(_hoursEstimate)}', 'ساعة مشاهدة (تقدير)'),
-    ('${historyStore.chaptersRead}', 'فصل قرأته'),
-    ('$_completed', 'أعمال مكتملة'),
-  ];
-
-  /// Last seven days, oldest first; today is the last bar.
-  List<(String, int, int, bool)> get _week {
-    final values = historyStore.episodesPerDay();
-    final maxValue = values.fold(0, (a, b) => b > a ? b : a);
+    // Last seven days, oldest first; today is the last bar.
+    final dayValues = historyStore.episodesPerDay();
+    final dayMax = dayValues.fold(0, (a, b) => b > a ? b : a);
     const weekdays = [
       'الاثنين',
       'الثلاثاء',
@@ -193,26 +212,23 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       'السبت',
       'الأحد',
     ];
-    final now = DateTime.now();
-    return [
-      for (var i = 0; i < values.length; i++)
+    final week = <(String, int, int, bool)>[
+      for (var i = 0; i < dayValues.length; i++)
         (
-          i == values.length - 1
+          i == dayValues.length - 1
               ? 'اليوم'
               : weekdays[now
-                        .subtract(Duration(days: values.length - 1 - i))
+                        .subtract(Duration(days: dayValues.length - 1 - i))
                         .weekday -
                     1],
-          values[i],
-          maxValue == 0 ? 0 : (values[i] * 100 / maxValue).round(),
-          i == values.length - 1,
+          dayValues[i],
+          dayMax == 0 ? 0 : (dayValues[i] * 100 / dayMax).round(),
+          i == dayValues.length - 1,
         ),
     ];
-  }
 
-  /// Last six months, oldest first: (Arabic month, estimated hours).
-  List<(String, double)> get _months {
-    const names = [
+    // Last six months, oldest first: (Arabic month, estimated hours).
+    const monthNames = [
       'يناير',
       'فبراير',
       'مارس',
@@ -226,70 +242,80 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       'نوفمبر',
       'ديسمبر',
     ];
-    final episodes = historyStore.episodesPerMonth();
-    final now = DateTime.now();
-    return [
-      for (var i = 0; i < episodes.length; i++)
+    final monthEpisodes = historyStore.episodesPerMonth();
+    final months = <(String, double)>[
+      for (var i = 0; i < monthEpisodes.length; i++)
         (
-          names[DateTime(
+          monthNames[DateTime(
                 now.year,
-                now.month - (episodes.length - 1 - i),
+                now.month - (monthEpisodes.length - 1 - i),
               ).month -
               1],
-          episodes[i] * 24 / 60,
+          monthEpisodes[i] * 24 / 60,
         ),
     ];
-  }
 
-  /// "Since tracking began" note for the dated graphs, when tracking
-  /// started inside the shown window — the months before it are
-  /// unknown, not zero viewing. Null once tracking covers 6 months.
-  String? get _trackingNote {
+    // "Since tracking began" note for the dated graphs, when tracking
+    // started inside the shown window — the months before it are
+    // unknown, not zero viewing. Null once tracking covers 6 months.
+    String? trackingNote;
     final since = historyStore.trackingSince;
-    if (since == null) return null;
-    final now = DateTime.now();
-    final windowStart = DateTime(now.year, now.month - 5);
-    if (!since.isAfter(windowStart)) return null;
-    return 'منذ بدء التتبع في أنيفيو (${since.day}/${since.month}/${since.year}) — ما قبلها غير مسجّل، مو صفر مشاهدة.';
-  }
-
-  /// Genre distribution across the library, top five by tag count,
-  /// each as a percent of all genre tags. Empty until entries carry
-  /// genres.
-  List<(String, int, Color)> get _segments {
-    final counts = <String, int>{};
-    for (final e in myList.entries) {
-      for (final g in e.genres) {
-        counts[genreAr(g)] = (counts[genreAr(g)] ?? 0) + 1;
+    if (since != null) {
+      final windowStart = DateTime(now.year, now.month - 5);
+      if (since.isAfter(windowStart)) {
+        trackingNote =
+            'منذ بدء التتبع في أنيفيو (${since.day}/${since.month}/${since.year}) — ما قبلها غير مسجّل، مو صفر مشاهدة.';
       }
     }
-    if (counts.isEmpty) return const [];
-    final ranked = counts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    final top = ranked.take(5).toList();
-    // Percent of ALL genre tags in the library, not renormalized over
-    // the top five (that presented five genres as the whole library).
-    final total = counts.values.fold(0, (a, b) => a + b);
-    final percents = [for (final e in top) (e.value * 100 / total).round()];
-    return [
-      for (var i = 0; i < top.length; i++)
-        (top[i].key, percents[i], _segmentColours[i]),
-    ];
+
+    // Genre distribution across the library, top five by tag count,
+    // each as a percent of all genre tags. Empty until entries carry
+    // genres. Percent of ALL genre tags in the library, not
+    // renormalized over the top five (that presented five genres as
+    // the whole library).
+    final segments = <(String, int, Color)>[];
+    if (genreCounts.isNotEmpty) {
+      final ranked = genreCounts.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      final top = ranked.take(5).toList();
+      final total = genreCounts.values.fold(0, (a, b) => a + b);
+      for (var i = 0; i < top.length; i++) {
+        segments.add((
+          top[i].key,
+          (top[i].value * 100 / total).round(),
+          _segmentColours[i],
+        ));
+      }
+    }
+
+    return _ProfileStats(
+      stats: [
+        ('≈ ${_hoursLabel(hoursEstimate)}', 'ساعة مشاهدة (تقدير)'),
+        ('${historyStore.chaptersRead}', 'فصل قرأته'),
+        ('$completed', 'أعمال مكتملة'),
+      ],
+      week: week,
+      months: months,
+      monthValues: [for (final m in months) m.$2],
+      trackingNote: trackingNote,
+      segments: segments,
+      nums: [
+        ('${myList.count}', 'في المكتبة', 'library'),
+        ('$inProgress', 'قيد المشاهدة', 'clapperboard'),
+        ('$completed', 'مكتمل', 'badge-check'),
+        ('$episodesWatched', 'حلقات شوهدت', 'play'),
+      ],
+      hoursEstimate: hoursEstimate,
+    );
   }
 
-  List<(String, String, String)> get _nums => [
-    ('${myList.count}', 'في المكتبة', 'library'),
-    (
-      '${myList.entries.where((e) => e.status == 'watching' || e.status == 'reading').length}',
-      'قيد المشاهدة',
-      'clapperboard',
-    ),
-    ('$_completed', 'مكتمل', 'badge-check'),
-    ('$_episodesWatched', 'حلقات شوهدت', 'play'),
-  ];
+  String _hoursLabel(double hours) => hours == hours.roundToDouble()
+      ? '${hours.round()}'
+      : hours.toStringAsFixed(1);
 
   @override
   Widget build(BuildContext context) {
+    final stats = _profileStats;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
@@ -302,13 +328,13 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             children: [
               _head(),
               _card(),
-              _statRow(),
+              _statRow(stats),
               _sectionTitle(),
-              _weekChart(),
-              _monthsChart(),
-              _donutChart(),
-              _numbers(),
-              _hours(),
+              _weekChart(stats),
+              _monthsChart(stats),
+              _donutChart(stats),
+              _numbers(stats),
+              _hours(stats),
             ],
           ),
         ),
@@ -478,8 +504,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .stat-row: three counters, the first one rightmost.
-  Widget _statRow() {
-    final stats = _stats;
+  Widget _statRow(_ProfileStats profile) {
+    final stats = profile.stats;
     return Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 4),
       child: Row(
@@ -626,8 +652,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .pf-bars: seven day columns, today's bar in full crimson.
-  Widget _weekChart() {
-    final week = _week;
+  Widget _weekChart(_ProfileStats profile) {
+    final week = profile.week;
     final total = week.fold(0, (a, d) => a + d.$2);
     return _chartCard(
       child: Column(
@@ -706,8 +732,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .pf-line: the six month points from the dated record.
-  Widget _monthsChart() {
-    final months = _months;
+  Widget _monthsChart(_ProfileStats profile) {
+    final months = profile.months;
     final total = months.fold(0.0, (a, m) => a + m.$2);
     return _chartCard(
       child: Column(
@@ -718,11 +744,11 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             'trending-up',
             '≈ ${_hoursLabel(total)} ساعة',
           ),
-          if (_trackingNote != null)
+          if (profile.trackingNote != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                _trackingNote!,
+                profile.trackingNote!,
                 style: TextStyle(
                   fontFamily: AnivioType.arabicFace,
                   fontSize: 12,
@@ -738,7 +764,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               builder: (t) => CustomPaint(
                 painter: _LineChartPainter(
                   reveal: t,
-                  values: [for (final m in months) m.$2],
+                  values: profile.monthValues,
                 ),
               ),
             ),
@@ -772,8 +798,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .pf-donut-row: the donut and its legend.
-  Widget _donutChart() {
-    final segments = _segments;
+  Widget _donutChart(_ProfileStats profile) {
+    final segments = profile.segments;
     return _chartCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -912,8 +938,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .pf-nums: four small counters in two columns.
-  Widget _numbers() {
-    final nums = _nums;
+  Widget _numbers(_ProfileStats profile) {
+    final nums = profile.nums;
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
@@ -974,7 +1000,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .pf-hours: the estimate line under the counters.
-  Widget _hours() {
+  Widget _hours(_ProfileStats profile) {
     return Container(
       margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
@@ -992,7 +1018,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '≈ ${_hoursLabel(_hoursEstimate)} ساعة مشاهدة (تقدير)',
+                  '≈ ${_hoursLabel(profile.hoursEstimate)} ساعة مشاهدة (تقدير)',
                   style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
                     fontSize: 17,
@@ -1008,6 +1034,33 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       ),
     );
   }
+}
+
+/// Everything the profile charts/counters draw, computed in one
+/// pass and cached until the underlying data notifies.
+class _ProfileStats {
+  const _ProfileStats({
+    required this.stats,
+    required this.week,
+    required this.months,
+    required this.monthValues,
+    required this.trackingNote,
+    required this.segments,
+    required this.nums,
+    required this.hoursEstimate,
+  });
+
+  final List<(String, String)> stats;
+  final List<(String, int, int, bool)> week;
+  final List<(String, double)> months;
+
+  /// Stable list identity so the line painter's shouldRepaint can
+  /// skip repaints on scroll rebuilds.
+  final List<double> monthValues;
+  final String? trackingNote;
+  final List<(String, int, Color)> segments;
+  final List<(String, String, String)> nums;
+  final double hoursEstimate;
 }
 
 /// Runs a chart's entrance the first time it scrolls into view, the way the

@@ -154,14 +154,14 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   @override
   void initState() {
     super.initState();
-    catalog.addListener(_rebuild);
-    myList.addListener(_rebuild);
+    catalog.addListener(_onCatalogChanged);
+    myList.addListener(_onLibraryChanged);
     lastEpisode.addListener(_rebuild);
-    historyStore.addListener(_rebuild);
+    historyStore.addListener(_onHistoryChanged);
     userTick.addListener(_onUserTick);
-    airedFeed.items.addListener(_rebuild);
+    airedFeed.items.addListener(_onAiredChanged);
     _scroll.addListener(_onScroll);
-    topRatedFeed.items.addListener(_rebuild);
+    topRatedFeed.items.addListener(_onTopRatedChanged);
     mangaFeed.items.addListener(_rebuild);
     manhwaFeed.items.addListener(_rebuild);
     _loadName();
@@ -175,17 +175,18 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
 
   @override
   void dispose() {
-    catalog.removeListener(_rebuild);
-    myList.removeListener(_rebuild);
+    catalog.removeListener(_onCatalogChanged);
+    myList.removeListener(_onLibraryChanged);
     lastEpisode.removeListener(_rebuild);
-    historyStore.removeListener(_rebuild);
+    historyStore.removeListener(_onHistoryChanged);
     userTick.removeListener(_onUserTick);
-    airedFeed.items.removeListener(_rebuild);
-    topRatedFeed.items.removeListener(_rebuild);
+    airedFeed.items.removeListener(_onAiredChanged);
+    topRatedFeed.items.removeListener(_onTopRatedChanged);
     mangaFeed.items.removeListener(_rebuild);
     manhwaFeed.items.removeListener(_rebuild);
     _scroll.removeListener(_onScroll);
     _heroTimer?.cancel();
+    _heroIndex.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -194,10 +195,47 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Cache invalidation, split by what each source actually feeds:
+  /// the continue list reads the library + dated history, the bell
+  /// dot reads the aired feed + library + watched history, and the
+  /// hero pool reads the catalog (trending) + the top-rated feed.
+  /// Everything else rebuilds without dropping those caches, so a
+  /// scroll-driven or feed-driven rebuild never re-sorts/re-scans.
+  void _onCatalogChanged() {
+    _heroPoolCache = null;
+    _rebuild();
+  }
+
+  void _onTopRatedChanged() {
+    _heroPoolCache = null;
+    _rebuild();
+  }
+
+  void _onLibraryChanged() {
+    _continueCache = null;
+    _hasNewCache = null;
+    _rebuild();
+  }
+
+  void _onHistoryChanged() {
+    _continueCache = null;
+    _hasNewCache = null;
+    _rebuild();
+  }
+
+  void _onAiredChanged() {
+    _hasNewCache = null;
+    _rebuild();
+  }
+
   /// The greeting name is server state: re-read it when the user
   /// changes elsewhere (e.g. edit display name in account settings),
   /// not just rebuild with the stale cached name.
   void _onUserTick() {
+    // Account switch swaps library/history under us.
+    _continueCache = null;
+    _hasNewCache = null;
+    _heroPoolCache = null;
     _rebuild();
     _loadName();
   }
@@ -568,9 +606,17 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     if (mounted) setState(() {});
   }
 
+  List<ListEntry>? _continueCache;
+  bool? _hasNewCache;
+
   /// Continue entries: watching/reading library works, most recently
-  /// touched first (dated history), then newest additions.
-  List<ListEntry> get _continue {
+  /// touched first (dated history), then newest additions. Cached:
+  /// the dated-history scan + sort runs only when the library or
+  /// history actually changes (see the listeners in initState),
+  /// not on every build (hero ticks, feed appends, chip taps).
+  List<ListEntry> get _continue => _continueCache ??= _computeContinue();
+
+  List<ListEntry> _computeContinue() {
     final latestAt = <int, DateTime>{};
     for (final e in historyStore.events) {
       final cur = latestAt[e.mediaId];
@@ -589,7 +635,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     return entries.take(3).toList();
   }
 
-  bool get _hasNewEpisodes {
+  /// Cached like [_continue]: scanning the whole aired feed against
+  /// the library on every build was pure waste between feed appends.
+  bool get _hasNewEpisodes => _hasNewCache ??= _computeHasNewEpisodes();
+
+  bool _computeHasNewEpisodes() {
     for (final aired in airedFeed.items.value) {
       final id = aired.media.id;
       if (id == null) continue;
@@ -607,10 +657,18 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// one title — it rotates through real top-rated + trending works
   /// with banners, starting at a different title each app open and
   /// advancing with a simple fade while Home is at the top.
-  int _heroIndex = math.Random().nextInt(1 << 20);
+  /// A notifier, not setState: the 9s rotation rebuilds only the
+  /// hero subtree (see build), never the whole page under it.
+  final ValueNotifier<int> _heroIndex = ValueNotifier(
+    math.Random().nextInt(1 << 20),
+  );
   Timer? _heroTimer;
+  List<({Media media, String badge})>? _heroPoolCache;
 
-  List<({Media media, String badge})> get _heroPool {
+  List<({Media media, String badge})> get _heroPool =>
+      _heroPoolCache ??= _computeHeroPool();
+
+  List<({Media media, String badge})> _computeHeroPool() {
     final seen = <int?>{};
     final pool = <({Media media, String badge})>[];
     void addAll(List<Media> items, String badge) {
@@ -638,7 +696,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   ({Media media, String badge})? get _heroEntry {
     final pool = _heroPool;
     if (pool.isEmpty) return null;
-    return pool[_heroIndex % pool.length];
+    return pool[_heroIndex.value % pool.length];
   }
 
   void _startHeroRotation() {
@@ -649,7 +707,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       // Don't swap the card under the user's finger or while they
       // are reading further down the page.
       if (_scroll.hasClients && _scroll.offset > 400) return;
-      setState(() => _heroIndex++);
+      _heroIndex.value++;
     });
   }
 
@@ -668,67 +726,97 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               await _refresh();
               return true;
             },
-            child: SingleChildScrollView(
+            // Slivers, not one eager Column: the endless tails below
+            // (older episodes by day, manga/manhwa/movie rows) used
+            // to build every accumulated row on every rebuild. The
+            // fixed head/sections stay a plain list; only the tails
+            // are lazy builders. Same padding (.screen: 10/18/108),
+            // same scroll controller and refresh.
+            child: CustomScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
-              // .screen: padding 10px 18px 108px
-              padding: const EdgeInsets.only(
-                top: 10,
-                left: 18,
-                right: 18,
-                bottom: 108,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _appHead(),
-                  _chipsRow(),
-                  if (state.snapshot == null &&
-                      state.status == LoadStatus.error)
-                    StatePanel.error(onRetry: loadCatalog)
-                  else if (_heroEntry == null)
-                    const SakuraLoading(
-                      size: 84,
-                      minHeight: 420,
-                      label: 'جارٍ التحميل…',
-                    )
-                  else
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 600),
-                      switchInCurve: Curves.easeOut,
-                      switchOutCurve: Curves.easeIn,
-                      child: KeyedSubtree(
-                        key: ValueKey(
-                          'hero-${_heroEntry!.media.id}-${_heroEntry!.media.name}',
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.only(top: 10, left: 18, right: 18),
+                  sliver: SliverList.list(
+                    children: [
+                      _appHead(),
+                      _chipsRow(),
+                      if (state.snapshot == null &&
+                          state.status == LoadStatus.error)
+                        StatePanel.error(onRetry: loadCatalog)
+                      else
+                        // Isolated: a rotation tick rebuilds this
+                        // subtree only, not the page below it. Feed /
+                        // catalog changes still rebuild the page and
+                        // re-run this builder with the fresh pool.
+                        ValueListenableBuilder<int>(
+                          valueListenable: _heroIndex,
+                          builder: (_, _, _) {
+                            final entry = _heroEntry;
+                            if (entry == null) {
+                              return const SakuraLoading(
+                                size: 84,
+                                minHeight: 420,
+                                label: 'جارٍ التحميل…',
+                              );
+                            }
+                            return AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 600),
+                              switchInCurve: Curves.easeOut,
+                              switchOutCurve: Curves.easeIn,
+                              child: KeyedSubtree(
+                                key: ValueKey(
+                                  'hero-${entry.media.id}-${entry.media.name}',
+                                ),
+                                child: _hero(entry.media, badge: entry.badge),
+                              ),
+                            );
+                          },
                         ),
-                        child: _hero(
-                          _heroEntry!.media,
-                          badge: _heroEntry!.badge,
+                      if (!_supportCardDismissed) _supportCard(),
+                      if (cont.isNotEmpty) ...[
+                        _sectionHead(
+                          'أكمل المشاهدة',
+                          icon: 'history',
+                          trailing: 'الكل',
+                          onTrailing: widget.onOpenLibrary,
                         ),
-                      ),
-                    ),
-                  if (!_supportCardDismissed) _supportCard(),
-                  if (cont.isNotEmpty) ...[
-                    _sectionHead(
-                      'أكمل المشاهدة',
-                      icon: 'history',
-                      trailing: 'الكل',
-                      onTrailing: widget.onOpenLibrary,
-                    ),
-                    for (final e in cont) _continueEntry(e),
-                  ] else if (!_hintDismissed) ...[
-                    _sectionHead('أكمل المشاهدة', icon: 'history'),
-                    _hintCard(),
-                  ],
-                  ..._sections(),
-                ],
-              ),
+                        for (final e in cont) _continueEntry(e),
+                      ] else if (!_hintDismissed) ...[
+                        _sectionHead('أكمل المشاهدة', icon: 'history'),
+                        _hintCard(),
+                      ],
+                      ..._sections(),
+                    ],
+                  ),
+                ),
+                ..._tailSlivers(),
+                const SliverToBoxAdapter(child: SizedBox(height: 108)),
+              ],
             ),
           ),
         ),
       ),
     );
   }
+
+  /// The endless tail under the fixed sections, as lazy slivers.
+  List<Widget> _tailSlivers() {
+    return switch (_chip) {
+      2 => _endlessTail(2, 'المزيد من المانجا'),
+      3 => _endlessTail(3, 'المزيد من المانهوا'),
+      4 => _endlessTail(4, 'المزيد من الأفلام'),
+      _ => _endlessAired(),
+    };
+  }
+
+  /// Horizontal page padding for a tail sliver (the head list above
+  /// carries its own).
+  Widget _padTail(Widget sliver) => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 18),
+    sliver: sliver,
+  );
 
   /// A section head whose المزيد opens that section's endless
   /// category page. [args] carries the exact query the row below it
@@ -745,7 +833,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     );
   }
 
-  /// The poster sections for the selected chip. Order is the approved
+  /// The fixed poster sections for the selected chip (the endless
+  /// tail is separate lazy slivers, see [_tailSlivers]). Order is the approved
   /// one: رائج الآن، الأعلى هذا الأسبوع، then أحدث الحلقات, then the
   /// rest. Manga/manhwa/movie chips swap the row sources and drop the
   /// episode row (it is anime-only data).
@@ -776,7 +865,6 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             'mangaTop',
             () => _source.browse(sort: 'SCORE_DESC', type: 'MANGA', per: 18),
           ),
-          ..._endlessTail(2, 'المزيد من المانجا'),
         ];
       case 3:
         return [
@@ -810,7 +898,6 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               per: 18,
             ),
           ),
-          ..._endlessTail(3, 'المزيد من المانهوا'),
         ];
       case 4:
         return [
@@ -844,7 +931,6 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             'moviesTop',
             () => _source.browse(sort: 'SCORE_DESC', format: 'MOVIE', per: 18),
           ),
-          ..._endlessTail(4, 'المزيد من الأفلام'),
         ];
       default:
         final because = _browse['because'];
@@ -895,7 +981,6 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             ),
           ),
           _mediaRow(explore),
-          ..._endlessAired(),
         ];
     }
   }
@@ -1045,23 +1130,46 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// work+episode, and the tail stops only when the source is
   /// truly exhausted. A failed page shows a retry row instead of
   /// silently ending the page.
+  ///
+  /// Lazy: one builder item per day row, so a long scroll session
+  /// no longer builds (or rebuilds) every older day at once. The
+  /// day grouping itself is cached against the feed list identity
+  /// (the feed replaces its list on append, never mutates it), and
+  /// this screen already rebuilds on airedFeed changes, so no
+  /// extra listener is needed here.
+  List<AiredEpisode>? _airedDaysSource;
+  List<MapEntry<DateTime, List<AiredEpisode>>> _airedDays = const [];
+  bool _airedHasRest = false;
+
   List<Widget> _endlessAired() {
+    final items = airedFeed.items.value;
+    if (!identical(_airedDaysSource, items)) {
+      _airedDaysSource = items;
+      final rest = items.skip(_airedFirstPage).toList();
+      _airedHasRest = rest.isNotEmpty;
+      final days = <DateTime, List<AiredEpisode>>{};
+      for (final aired in rest) {
+        final day = DateTime(aired.at.year, aired.at.month, aired.at.day);
+        days.putIfAbsent(day, () => []).add(aired);
+      }
+      _airedDays = days.entries.toList();
+    }
+    final days = _airedDays;
     return [
-      ValueListenableBuilder<List<AiredEpisode>>(
-        valueListenable: airedFeed.items,
-        builder: (_, items, _) {
-          final rest = items.skip(_airedFirstPage).toList();
-          final days = <DateTime, List<AiredEpisode>>{};
-          for (final aired in rest) {
-            final day = DateTime(aired.at.year, aired.at.month, aired.at.day);
-            days.putIfAbsent(day, () => []).add(aired);
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (rest.isNotEmpty)
-                _sectionHead('حلقات أقدم', icon: 'clapperboard'),
-              for (final entry in days.entries) ...[
+      if (_airedHasRest)
+        _padTail(
+          SliverToBoxAdapter(
+            child: _sectionHead('حلقات أقدم', icon: 'clapperboard'),
+          ),
+        ),
+      _padTail(
+        SliverList.builder(
+          itemCount: days.length,
+          itemBuilder: (_, i) {
+            final entry = days[i];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 18, bottom: 10),
                   child: Text(
@@ -1076,10 +1184,12 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                 ),
                 _airedCardsRow(entry.value),
               ],
-              _endlessFooter(hasRows: rest.isNotEmpty),
-            ],
-          );
-        },
+            );
+          },
+        ),
+      ),
+      _padTail(
+        SliverToBoxAdapter(child: _endlessFooter(hasRows: _airedHasRest)),
       ),
     ];
   }
@@ -1147,40 +1257,71 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// The endless catalog tail under a manga/manhwa/movie chip:
   /// poster rows in the approved row design, then loading / retry /
   /// truly-ended footer. Pages append as the user scrolls.
+  ///
+  /// Lazy: one builder item per 12-poster row, sliced only when
+  /// that row is actually built — accumulated pages no longer
+  /// rebuild every row (and every poster in them) on each append.
   List<Widget> _endlessTail(int chip, String title) {
     final items = _tailItems[chip] ?? const <Media>[];
-    final rows = <List<Media>>[
-      for (var i = 0; i < items.length; i += 12)
-        items.sublist(i, math.min(i + 12, items.length)),
-    ];
+    final rowCount = (items.length + 11) ~/ 12;
     return [
-      if (items.isNotEmpty) _sectionHead(title, icon: 'clapperboard'),
-      for (final row in rows) ...[_mediaRow(row), const SizedBox(height: 6)],
+      if (items.isNotEmpty)
+        _padTail(
+          SliverToBoxAdapter(child: _sectionHead(title, icon: 'clapperboard')),
+        ),
+      _padTail(
+        SliverList.builder(
+          itemCount: rowCount,
+          itemBuilder: (_, i) {
+            final start = i * 12;
+            final row = items.sublist(
+              start,
+              math.min(start + 12, items.length),
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_mediaRow(row), const SizedBox(height: 6)],
+            );
+          },
+        ),
+      ),
       if (_tailFailed.contains(chip))
-        Padding(
-          padding: const EdgeInsets.only(top: 24),
-          child: StatePanel.error(onRetry: () => _retryTail(chip)),
+        _padTail(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 24),
+              child: StatePanel.error(onRetry: () => _retryTail(chip)),
+            ),
+          ),
         )
       else if (_tailBusy.contains(chip))
-        Padding(
-          padding: const EdgeInsets.only(top: 24),
-          child: const SakuraLoading(
-            size: 56,
-            minHeight: 218,
-            label: 'جارٍ تحميل المزيد…',
+        _padTail(
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.only(top: 24),
+              child: SakuraLoading(
+                size: 56,
+                minHeight: 218,
+                label: 'جارٍ تحميل المزيد…',
+              ),
+            ),
           ),
         )
       else if (_tailEnded.contains(chip) && items.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 24),
-          child: Text(
-            'وصلت لآخر الأعمال المتاحة',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: AnivioType.s13_5,
-              fontWeight: FontWeight.w700,
-              color: AnivioColour.muted,
+        _padTail(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 24),
+              child: Text(
+                'وصلت لآخر الأعمال المتاحة',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s13_5,
+                  fontWeight: FontWeight.w700,
+                  color: AnivioColour.muted,
+                ),
+              ),
             ),
           ),
         ),

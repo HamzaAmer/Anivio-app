@@ -397,32 +397,33 @@ class HistoryStore extends ChangeNotifier {
   /// Episode events per day for the last [days] days, oldest first;
   /// the last entry is today.
   List<int> episodesPerDay({int days = 7, DateTime? now}) {
+    // Single pass over events (was one full scan per day).
     final today = _day(now ?? DateTime.now());
-    return [
-      for (var i = days - 1; i >= 0; i--)
-        _events
-            .where(
-              (e) => !e.manga && _day(e.at) == _addDays(today, -i),
-            )
-            .length,
-    ];
+    final counts = List<int>.filled(days, 0);
+    for (final e in _events) {
+      if (e.manga) continue;
+      final d = _day(e.at);
+      final ago = DateTime.utc(today.year, today.month, today.day)
+          .difference(DateTime.utc(d.year, d.month, d.day))
+          .inDays;
+      if (ago >= 0 && ago < days) counts[days - 1 - ago]++;
+    }
+    return counts;
   }
 
   /// Episode events per month for the last [months] months, oldest
   /// first; the last entry is the current month.
   List<int> episodesPerMonth({int months = 6, DateTime? now}) {
+    // Single pass over events (was one full scan per month).
     final n = now ?? DateTime.now();
-    return [
-      for (var i = months - 1; i >= 0; i--)
-        () {
-          final m = DateTime(n.year, n.month - i);
-          return _events
-              .where(
-                (e) => !e.manga && e.at.year == m.year && e.at.month == m.month,
-              )
-              .length;
-        }(),
-    ];
+    final counts = List<int>.filled(months, 0);
+    final base = n.year * 12 + n.month;
+    for (final e in _events) {
+      if (e.manga) continue;
+      final ago = base - (e.at.year * 12 + e.at.month);
+      if (ago >= 0 && ago < months) counts[months - 1 - ago]++;
+    }
+    return counts;
   }
 
   /// True when a completed/marked episode or chapter was recorded

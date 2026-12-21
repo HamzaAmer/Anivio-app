@@ -102,6 +102,7 @@ typedef OpenRoute = void Function(String route, [Object? args]);
 /// stays over the pushed screen and its tabs pop back to the tabs.
 const Set<String> _chromeHiddenRoutes = {
   'player',
+  'trailer',
   'reader',
   'ai',
   'login',
@@ -413,10 +414,11 @@ class _NewShellState extends State<NewShell> {
   /// 3 library, 4 more (the account screen).
   int _tab = 0;
 
-  /// The season screen loads from AniList, so it is built on first visit
-  /// rather than at launch with the other tabs; after that it stays alive
-  /// in the stack like the rest.
-  bool _seasonVisited = false;
+  /// Tabs are built on first visit, not all at launch (the season
+  /// tab's original pattern, now every tab): home is the launch tab,
+  /// the rest mount when first opened and then stay alive in the
+  /// stack, state and scroll preserved exactly as before.
+  final Set<int> _visitedTabs = {0};
 
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   late final _ShellObserver _observer = _ShellObserver(_onRouteChanged);
@@ -536,7 +538,7 @@ class _NewShellState extends State<NewShell> {
     setState(() {
       _tab = i;
       _chromeVisible = true;
-      if (i == 1) _seasonVisited = true;
+      _visitedTabs.add(i);
     });
   }
 
@@ -685,57 +687,84 @@ class _NewShellState extends State<NewShell> {
         child: IndexedStack(
           index: _tab,
           children: [
-            ReferenceHomeScreen(
-              onOpenAi: () => _open('ai'),
-              onSearch: () => _open('search'),
-              // The hint card's اكتشف الأعمال opens the one Search
-              // screen (discover layer removed, user 2026-12-15).
-              onDiscover: () => _open('search'),
-              // A section's المزيد opens that section's endless
-              // category page, not Search; أكمل المشاهدة's الكل
-              // opens the library tab.
-              onOpenCategory: (a) => _open('category', a),
-              onOpenLibrary: () => _onTab(3),
-              onNotifications: () => _open('notifications'),
-              onOpenSupport: () => _open('support'),
-              onOpenDetails: (a) => _open('details', a),
-              onOpenPlayer: (a) => _open('player', a),
-              onOpenReader: (a) => _open('reader', a),
-              source: widget.browseSource,
-              auth: widget.auth,
-              communitySource: widget.communitySource,
+            // Unvisited tabs are placeholders: no build, no data
+            // load, no tickers until first opened. Visited tabs stay
+            // mounted (state/scroll kept); TickerMode mutes a hidden
+            // tab's animations (hero, Mia) while it is off-screen.
+            _tabSlot(
+              0,
+              ReferenceHomeScreen(
+                onOpenAi: () => _open('ai'),
+                onSearch: () => _open('search'),
+                // The hint card's اكتشف الأعمال opens the one Search
+                // screen (discover layer removed, user 2026-12-15).
+                onDiscover: () => _open('search'),
+                // A section's المزيد opens that section's endless
+                // category page, not Search; أكمل المشاهدة's الكل
+                // opens the library tab.
+                onOpenCategory: (a) => _open('category', a),
+                onOpenLibrary: () => _onTab(3),
+                onNotifications: () => _open('notifications'),
+                onOpenSupport: () => _open('support'),
+                onOpenDetails: (a) => _open('details', a),
+                onOpenPlayer: (a) => _open('player', a),
+                onOpenReader: (a) => _open('reader', a),
+                source: widget.browseSource,
+                auth: widget.auth,
+                communitySource: widget.communitySource,
+              ),
             ),
-            if (_seasonVisited)
+            _tabSlot(
+              1,
               ReferenceSeasonScreen(
                 source: widget.seasonSource ?? anilistSource,
                 onOpenDetails: (a) => _open('details', a),
-              )
-            else
-              const SizedBox.shrink(),
-            ReferenceCommunityScreen(
-              source: widget.communitySource,
-              onOpenLogin: () => _open('login'),
-              onOpenNotifications: () => _open('notifications'),
-              onOpenPlayer: (a) => _open('player', a),
+              ),
             ),
-            ReferenceLibraryScreen(
-              onOpenSync: () => _open('sync'),
-              onOpenDetails: (a) => _open('details', a),
-              onOpenPlayer: (a) => _open('player', a),
-              onOpenReader: (a) => _open('reader', a),
+            _tabSlot(
+              2,
+              ReferenceCommunityScreen(
+                source: widget.communitySource,
+                onOpenLogin: () => _open('login'),
+                onOpenNotifications: () => _open('notifications'),
+                onOpenPlayer: (a) => _open('player', a),
+              ),
             ),
-            ReferenceProfileScreen(
-              onOpenProfile: () => _open('myprofile'),
-              onOpenSync: () => _open('sync'),
-              onOpenLogin: () => _open('login'),
-              onOpenRoute: (r) => _open(r),
-              auth: widget.auth,
-              importer: widget.importer,
+            _tabSlot(
+              3,
+              ReferenceLibraryScreen(
+                onOpenSync: () => _open('sync'),
+                onOpenDetails: (a) => _open('details', a),
+                onOpenPlayer: (a) => _open('player', a),
+                onOpenReader: (a) => _open('reader', a),
+              ),
+            ),
+            _tabSlot(
+              4,
+              ReferenceProfileScreen(
+                onOpenProfile: () => _open('myprofile'),
+                onOpenSync: () => _open('sync'),
+                onOpenLogin: () => _open('login'),
+                onOpenRoute: (r) => _open(r),
+                auth: widget.auth,
+                importer: widget.importer,
+              ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  /// One tab slot: placeholder until first visit, then the real
+  /// screen kept alive in the stack, its tickers muted while another
+  /// tab — or a pushed route covering the tabs — is showing. The
+  /// screen widget object itself is cheap to construct; mounting it
+  /// (initState, data loads, tickers) is what waits for first visit.
+  Widget _tabSlot(int i, Widget screen) {
+    if (!_visitedTabs.contains(i)) return const SizedBox.shrink();
+    final tabsShowing = _observer.top == null || _observer.top == '/';
+    return TickerMode(enabled: _tab == i && tabsShowing, child: screen);
   }
 
   /// Scroll-hide wrapper: a simple 300ms slide + fade, no pulse or grow.

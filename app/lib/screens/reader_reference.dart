@@ -1814,14 +1814,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                   ),
                 ),
                 Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
-                    child: switch (_sheet) {
-                      'chapters' => _chaptersBody(),
-                      'bookmarks' => _bookmarksBody(),
-                      _ => _settingsBody(),
-                    },
-                  ),
+                  child: switch (_sheet) {
+                    'chapters' => _chaptersBody(),
+                    _ => SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
+                      child: _sheet == 'bookmarks'
+                          ? _bookmarksBody()
+                          : _settingsBody(),
+                    ),
+                  },
                 ),
               ],
             ),
@@ -1834,29 +1835,57 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   // ------------------------------------------------------------ sheets
 
-  bool _chapterRead(Chapter c) {
-    final n = num.tryParse(c.number);
-    if (n == null) return false;
-    if (n < _chapterNumber) return true;
+  /// Chapter numbers with a dated read event for this work,
+  /// resolved ONCE for the whole sheet. Before, every row ran
+  /// historyStore.events.any(...) — a full events scan per row,
+  /// so a 1200-chapter sheet scanned history 1200 times. This
+  /// keeps the exact old rule (dated events only, not the read
+  /// set readOf merges in).
+  Set<num> _readEventNumbers() {
     final id = _mediaId;
-    if (id == null) return false;
-    return historyStore.events.any(
-      (e) => e.mediaId == id && e.manga && e.number == n,
-    );
+    if (id == null) return const {};
+    return {
+      for (final e in historyStore.events)
+        if (e.manga && e.mediaId == id) e.number,
+    };
   }
 
   Widget _chaptersBody() {
     // Newest first in the sheet, like the details chapter list.
-    final order = [for (var i = _chapters.length - 1; i >= 0; i--) i];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [for (final i in order) _chapterRow(_chapters[i], i)],
+    final readNumbers = _readEventNumbers();
+    Widget rowAt(int i) {
+      final index = _chapters.length - 1 - i;
+      return _chapterRow(_chapters[index], index, readNumbers);
+    }
+
+    // Long lists build lazily (ListView.builder) instead of every
+    // chapter row at once. Past 20 rows the list already fills
+    // the sheet's max height, so the list view taking that full
+    // height changes nothing on screen; shorter lists keep the
+    // exact shrink-wrapped column and sheet sizing.
+    if (_chapters.length > 20) {
+      return ListView.builder(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
+        itemCount: _chapters.length,
+        itemBuilder: (context, i) => rowAt(i),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (var i = 0; i < _chapters.length; i++) rowAt(i)],
+      ),
     );
   }
 
-  Widget _chapterRow(Chapter c, int index) {
+  Widget _chapterRow(Chapter c, int index, Set<num> readNumbers) {
     final current = index == _chapterIndex;
-    final read = !current && _chapterRead(c);
+    final n = num.tryParse(c.number);
+    final read =
+        !current &&
+        n != null &&
+        (n < _chapterNumber || readNumbers.contains(n));
     final state = current ? 'now' : (read ? 'read' : 'new');
     return GestureDetector(
       key: ValueKey('chapter${c.number}'),

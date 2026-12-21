@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:anivio/data/subtitle_addons/subtitle_addons.dart';
 import 'package:anivio/player/stream_source.dart';
+import 'package:anivio/design/sakura_loading.dart';
 import 'package:anivio/player/trailer_player.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -38,6 +39,54 @@ class _CountingBackend extends FakePlayerBackend {
   }
 }
 
+/// A backend stuck buffering/not-ready, like mpv after a refused
+/// stream: the failure UI must not get a sakura painted over it.
+class _BufferingBackend extends _CountingBackend {
+  @override
+  bool get buffering => true;
+  @override
+  bool get ready => false;
+}
+
+/// Opens fine, then errors on play() before playback starts.
+class _PlayErrorBackend extends _CountingBackend {
+  bool _errored = false;
+  String? _playError;
+  @override
+  String? get error => _playError;
+  @override
+  Future<void> open(PlayableStream s) async {
+    _playError = null; // like the real backend: open clears error
+    await super.open(s);
+  }
+
+  @override
+  Future<void> play() async {
+    if (!_errored) {
+      _errored = true;
+      _playError = 'play refused';
+      notifyListeners();
+      return;
+    }
+    await super.play();
+  }
+}
+
+/// Opens but never becomes ready/playing: the stall watchdog must
+/// move to the next strategy.
+class _StallBackend extends _CountingBackend {
+  int opens = 0;
+  @override
+  Future<void> open(PlayableStream s) async {
+    opens++;
+    opened.add(s);
+    if (opens > 1) {
+      _isReady = true;
+      notifyListeners();
+    }
+  }
+}
+
 PlayableStream _stream(String url) =>
     PlayableStream(url: url, audio: AudioKind.sub, quality: '720p');
 
@@ -46,8 +95,10 @@ Future<void> _pumpTrailer(
   required _CountingBackend backend,
   List<TrailerStrategy>? strategies,
   SubtitleAddonEngine? engine,
+  Size size = const Size(402, 874),
+  Future<void> Function(PlayableStream)? validator,
 }) async {
-  t.view.physicalSize = const Size(402, 874);
+  t.view.physicalSize = size;
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.reset);
   await t.pumpWidget(
@@ -62,6 +113,7 @@ Future<void> _pumpTrailer(
           subtitleEngine: engine,
           subtitleIdsLoader: (_) async => {'imdb_id': 'tt22248376'},
           backend: backend,
+          validator: validator,
           strategies:
               strategies ??
               [() async => _stream('https://cdn.example/trailer.mp4')],
@@ -330,6 +382,138 @@ void main() {
     // Optional enhancement only: playback is never blocked/stopped.
     expect(backend.playing, isTrue);
     expect(backend.subtitlesSet, isEmpty);
+    await _finish(t);
+  });
+
+  test('360p fallback picks the lighter adaptive pair', () {
+    final s = youtubeTrailerStream({
+      'playabilityStatus': {'status': 'OK'},
+      'streamingData': {
+        'adaptiveFormats': [
+          {
+            'mimeType': 'video/mp4; codecs="avc1.4d401f"',
+            'height': 720,
+            'qualityLabel': '720p',
+            'bitrate': 1800000,
+            'url': 'https://cdn.example/720.mp4',
+          },
+          {
+            'mimeType': 'video/mp4; codecs="avc1.42001E"',
+            'height': 360,
+            'qualityLabel': '360p',
+            'bitrate': 500000,
+            'url': 'https://cdn.example/360.mp4',
+          },
+          {
+            'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+            'bitrate': 130000,
+            'url': 'https://cdn.example/audio.m4a',
+          },
+        ],
+      },
+    }, maxHeight: 360);
+    expect(s?.url, 'https://cdn.example/360.mp4');
+    expect(s?.quality, '360p');
+  });
+
+  testWidgets('failure never gets sakura over the error text', (t) async {
+    final backend = _BufferingBackend();
+    await _pumpTrailer(
+      t,
+      backend: backend,
+      strategies: [() async => throw StateError('refused')],
+    );
+    expect(find.textContaining('تعذّر تشغيل التريلر'), findsOneWidget);
+    expect(find.byType(SakuraLoading), findsNothing);
+    expect(find.text('إعادة المحاولة'), findsOneWidget);
+    await _finish(t);
+  });
+
+  testWidgets('error on play before start falls through immediately', (
+    t,
+  ) async {
+    final backend = _PlayErrorBackend();
+    await _pumpTrailer(
+      t,
+      backend: backend,
+      strategies: [
+        () async => _stream('https://cdn.example/first.mp4'),
+        () async => _stream('https://cdn.example/second.mp4'),
+      ],
+    );
+    await _settle(t);
+    expect(backend.opened.map((s) => s.url), [
+      'https://cdn.example/first.mp4',
+      'https://cdn.example/second.mp4',
+    ]);
+    expect(backend.playing, isTrue);
+    expect(find.textContaining('تعذّر تشغيل التريلر'), findsNothing);
+    await _finish(t);
+  });
+
+  testWidgets('validator refusal falls through before opening', (t) async {
+    final backend = _CountingBackend();
+    await _pumpTrailer(
+      t,
+      backend: backend,
+      validator: (s) async {
+        if (s.url.contains('dead')) {
+          throw StateError('trailer stream refused: 403');
+        }
+      },
+      strategies: [
+        () async => _stream('https://cdn.example/dead.mp4'),
+        () async => _stream('https://cdn.example/alive.mp4'),
+      ],
+    );
+    expect(backend.opened.single.url, 'https://cdn.example/alive.mp4');
+    expect(backend.playing, isTrue);
+    await _finish(t);
+  });
+
+  testWidgets('stall watchdog advances to the next strategy', (t) async {
+    final backend = _StallBackend();
+    await _pumpTrailer(
+      t,
+      backend: backend,
+      strategies: [
+        () async => _stream('https://cdn.example/stall.mp4'),
+        () async => _stream('https://cdn.example/works.mp4'),
+      ],
+    );
+    expect(backend.opened, hasLength(1));
+    await t.pump(const Duration(seconds: 11));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(backend.opened, hasLength(2));
+    expect(backend.playing, isTrue);
+    await _finish(t);
+  });
+
+  testWidgets('landscape playing + CC sheet fit without overflow', (t) async {
+    final backend = _CountingBackend();
+    await _pumpTrailer(t, backend: backend, size: const Size(874, 402));
+    expect(backend.playing, isTrue);
+    expect(find.byKey(const ValueKey('trailerSubtitleToggle')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('trailerSubtitleToggle')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('لا ترجمة متاحة للتريلر'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await _finish(t);
+  });
+
+  testWidgets('landscape failure fits, retry visible, no sakura', (t) async {
+    final backend = _BufferingBackend();
+    await _pumpTrailer(
+      t,
+      backend: backend,
+      size: const Size(874, 402),
+      strategies: [() async => throw StateError('refused')],
+    );
+    expect(find.textContaining('تعذّر تشغيل التريلر'), findsOneWidget);
+    expect(find.text('إعادة المحاولة'), findsOneWidget);
+    expect(find.byType(SakuraLoading), findsNothing);
+    expect(t.takeException(), isNull);
     await _finish(t);
   });
 

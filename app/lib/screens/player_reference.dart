@@ -166,6 +166,48 @@ class _SubtitleLoadException implements Exception {
 
 enum _Sheet { gear, quality, speed, episodes, together, captions, tracking }
 
+/// Progress-only playback snapshot (position / duration / buffered).
+/// The backend notifies ~5x/s while playing; those ticks update only
+/// this notifier, so the scrub bar and time labels rebuild without
+/// rebuilding the whole screen (chrome, comments, sheets). Structural
+/// changes (play/pause, buffering, error, rate, intro window, ...)
+/// still go through setState in [_ReferencePlayerScreenState._changed].
+class _PlayerTick {
+  const _PlayerTick({
+    required this.position,
+    required this.scrubPosition,
+    required this.duration,
+    required this.buffered,
+  });
+
+  /// Real engine position (time labels).
+  final Duration position;
+
+  /// Position the scrub bar shows: the swipe-seek preview target
+  /// while swiping, else [position].
+  final Duration scrubPosition;
+  final Duration duration;
+  final Duration buffered;
+
+  static const zero = _PlayerTick(
+    position: Duration.zero,
+    scrubPosition: Duration.zero,
+    duration: Duration.zero,
+    buffered: Duration.zero,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _PlayerTick &&
+      other.position == position &&
+      other.scrubPosition == scrubPosition &&
+      other.duration == duration &&
+      other.buffered == buffered;
+
+  @override
+  int get hashCode => Object.hash(position, scrubPosition, duration, buffered);
+}
+
 enum _GestureKind { none, brightness, volume, seek }
 
 class ReferencePlayerScreen extends StatefulWidget {
@@ -319,9 +361,26 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
 
   double? _rateBeforeHold;
 
-  // Gestures / fit / hint.
+  // Progress isolation: backend ticks (~5/s) write [_tick]; only the
+  // scrub bar / time labels listen. [_structural] is the last
+  // backend-derived signature that needed a full rebuild, so a
+  // tick-only notify skips setState entirely.
+  final ValueNotifier<_PlayerTick> _tick = ValueNotifier(_PlayerTick.zero);
+  Object? _structural;
+
+  /// Download-progress isolation for the pre-play panel: progress-only
+  /// engine notifies bump this instead of rebuilding the screen.
+  final ValueNotifier<int> _dlTick = ValueNotifier(0);
+  Object? _dlStructural;
+
+  /// Episodes sheet scroll: recreated on open, parked at the current
+  /// episode, then preserved across rebuilds while the sheet is up.
+  ScrollController _episodesScroll = ScrollController();
+
+  // Gestures / fit / hint. The hint is a notifier so a drag updating
+  // it every move event rebuilds only the hint pill, not the screen.
   bool _fitCover = false;
-  String? _gestureHint;
+  final ValueNotifier<String?> _gestureHint = ValueNotifier(null);
   Timer? _hintTimer;
   DateTime? _lastTapAt;
   Offset? _lastTapPos;
@@ -423,12 +482,47 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _b.removeListener(_changed);
     _downloads.removeListener(_rebuild);
+    _tick.dispose();
+    _dlTick.dispose();
+    _gestureHint.dispose();
+    _episodesScroll.dispose();
     _b.dispose();
     super.dispose();
   }
 
+  /// Download engine listener. Progress-only notifies (~4/s while a
+  /// download runs) bump [_dlTick] so only the pre-play panel
+  /// rebuilds; anything structural (item appears/leaves/completes,
+  /// pause/fail, completed count for the episodes sheet badge) still
+  /// rebuilds the screen.
   void _rebuild() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final item = _dlItem;
+    final structural = (
+      item?.id,
+      item?.paused,
+      item?.failed,
+      item?.finishing,
+      _dlDone?.id,
+      _downloads.completed.length,
+      _downloads.active.length,
+      _downloads.queued.length,
+    );
+    if (structural != _dlStructural) {
+      _dlStructural = structural;
+      setState(() {});
+    } else {
+      _dlTick.value++;
+    }
+  }
+
+  void _syncTick() {
+    _tick.value = _PlayerTick(
+      position: _b.position,
+      scrubPosition: _swipeTarget ?? _b.position,
+      duration: _b.duration,
+      buffered: _b.buffered,
+    );
   }
 
   // ------------------------------------------------------------ lifecycle
@@ -836,7 +930,34 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     } else if (_upNextTimer != null) {
       _resetUpNext();
     }
-    setState(() {});
+    // Tick isolation: position/duration/buffered go to the small
+    // listeners; a full rebuild happens only when something the rest
+    // of the screen reads actually changed. durationMinutes covers
+    // the body card's «N دقيقة», inIntro the skip pill, markedCount
+    // the episodes sheet's watched badge, resumeBannerSecs/quality
+    // values mutated outside setState by the play path.
+    _syncTick();
+    final structural = (
+      _b.playing,
+      _b.buffering,
+      _b.ready,
+      _b.completed,
+      _b.error,
+      _b.rate,
+      _inIntro,
+      _b.duration.inMinutes,
+      _markedCompleted.length,
+      _resumeBannerSecs,
+      _quality,
+      _i,
+      _variants.length,
+      _finished,
+      _upNextFor,
+    );
+    if (structural != _structural) {
+      _structural = structural;
+      setState(() {});
+    }
   }
 
   void _maybeFetchIntro() {
@@ -1402,10 +1523,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
 
   void _showHint(String label, {bool sticky = false}) {
     _hintTimer?.cancel();
-    if (mounted) setState(() => _gestureHint = label);
+    if (mounted) _gestureHint.value = label;
     if (!sticky) {
       _hintTimer = Timer(const Duration(milliseconds: 700), () {
-        if (mounted) setState(() => _gestureHint = null);
+        if (mounted) _gestureHint.value = null;
       });
     }
   }
@@ -1524,6 +1645,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         if (target < Duration.zero) target = Duration.zero;
         if (target > _b.duration) target = _b.duration;
         _swipeTarget = target;
+        _syncTick();
         final diff = target - _gestureStartPos;
         final sign = diff.isNegative ? '-' : '+';
         _showHint(
@@ -1543,9 +1665,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     }
     _gestureKind = _GestureKind.none;
     _swipeTarget = null;
+    _syncTick();
     _hintTimer?.cancel();
     _hintTimer = Timer(const Duration(milliseconds: 500), () {
-      if (mounted) setState(() => _gestureHint = null);
+      if (mounted) _gestureHint.value = null;
     });
   }
 
@@ -1701,7 +1824,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             }
             _rateBeforeHold = null;
             _showHint('');
-            setState(() => _gestureHint = null);
+            _gestureHint.value = null;
           },
           child: ColoredBox(
             color: AnivioColors.background,
@@ -1753,7 +1876,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   ),
                 if (_unavailable) _unavailableView(),
                 if (err && !_unavailable) _errorView(),
-                if (prePlay) _prePlayView(landscape: landscape),
+                if (prePlay)
+                  ValueListenableBuilder<int>(
+                    valueListenable: _dlTick,
+                    builder: (_, _, _) => _prePlayView(landscape: landscape),
+                  ),
                 if (!prePlay)
                   AnimatedOpacity(
                     opacity: showChrome && !_locked ? 1 : 0,
@@ -2130,7 +2257,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                       ),
                     ),
                   ),
-                PlayerGestureHint(label: _gestureHint),
+                ValueListenableBuilder<String?>(
+                  valueListenable: _gestureHint,
+                  builder: (_, label, _) => PlayerGestureHint(label: label),
+                ),
                 if (_upNextFor == _i &&
                     !_upNextDismissed &&
                     _i < _eps.length - 1 &&
@@ -2146,18 +2276,43 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     );
   }
 
-  Widget _scrubBar() => PlayerScrubBar(
-    key: const ValueKey('scrubBar'),
-    position: _swipeTarget ?? _b.position,
-    duration: _b.duration,
-    buffered: _b.buffered,
-    accent: AnivioColors.accent,
-    onSeek: (target) {
-      _b.seekTo(target);
-      _partyBroadcastSoon();
-      _armChromeTimer();
-    },
+  Widget _scrubBar() => ValueListenableBuilder<_PlayerTick>(
+    valueListenable: _tick,
+    builder: (_, tick, _) => PlayerScrubBar(
+      key: const ValueKey('scrubBar'),
+      position: tick.scrubPosition,
+      duration: tick.duration,
+      buffered: tick.buffered,
+      accent: AnivioColors.accent,
+      onSeek: (target) {
+        _b.seekTo(target);
+        _partyBroadcastSoon();
+        _armChromeTimer();
+      },
+    ),
   );
+
+  /// «12:34 / 24:00» — rebuilds on the tick, not with the screen.
+  /// [flexible] keeps the landscape row's ellipsis behaviour.
+  Widget _timeLabel({bool flexible = false}) =>
+      ValueListenableBuilder<_PlayerTick>(
+        valueListenable: _tick,
+        builder: (_, tick, _) {
+          final text = Text(
+            '${_fmt(tick.position)} / ${_fmt(tick.duration)}',
+            textDirection: TextDirection.ltr,
+            maxLines: flexible ? 1 : null,
+            overflow: flexible ? TextOverflow.ellipsis : null,
+            style: const TextStyle(
+              fontFamily: AnivioType.latinFace,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFE8E5EA),
+            ),
+          );
+          return flexible ? Flexible(child: text) : text;
+        },
+      );
 
   Widget _bottomArea({required bool fullChrome, required bool err}) {
     final scrub = !err && !_unavailable && _started;
@@ -2207,16 +2362,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   ),
                 ),
                 const Spacer(),
-                Text(
-                  '${_fmt(_b.position)} / ${_fmt(_b.duration)}',
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFFE8E5EA),
-                  ),
-                ),
+                _timeLabel(),
               ],
             ),
           ),
@@ -2260,7 +2406,16 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         children: [
           GestureDetector(
             key: const ValueKey('episodesButton'),
-            onTap: () => setState(() => _sheet = _Sheet.episodes),
+            onTap: () {
+              _episodesScroll.dispose();
+              // Row extent is ~86 at default text scale (52 content
+              // + 24 padding + 10 margin); park one row above current
+              // so it opens in view with context, not flush to the top.
+              _episodesScroll = ScrollController(
+                initialScrollOffset: _i <= 1 ? 0 : (_i - 1) * 86.0,
+              );
+              setState(() => _sheet = _Sheet.episodes);
+            },
             behavior: HitTestBehavior.opaque,
             child: Container(
               height: 42,
@@ -2351,20 +2506,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             ),
           ),
           const Spacer(),
-          Flexible(
-            child: Text(
-              '${_fmt(_b.position)} / ${_fmt(_b.duration)}',
-              textDirection: TextDirection.ltr,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: AnivioType.latinFace,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFFE8E5EA),
-              ),
-            ),
-          ),
+          _timeLabel(flexible: true),
         ],
       ),
     );
@@ -3842,24 +3984,29 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                     ),
                   ),
                   Flexible(
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(
-                        20,
-                        0,
-                        20,
-                        landscape ? 20 : 30,
-                      ),
-                      child: switch (_sheet) {
-                        _Sheet.gear => _gearBody(),
-                        _Sheet.quality => _qualityBody(),
-                        _Sheet.speed => _speedBody(),
-                        _Sheet.episodes => _episodesBody(),
-                        _Sheet.captions => _captionsBody(),
-                        _Sheet.tracking => _trackingBody(),
-                        _Sheet.together => const SizedBox.shrink(),
-                        null => const SizedBox.shrink(),
-                      },
-                    ),
+                    // Episodes is a lazy ListView.builder of its own
+                    // (a long series must not build every row to open
+                    // the sheet); the small sheets keep the scroll view.
+                    child: _sheet == _Sheet.episodes
+                        ? _episodesBody(landscape: landscape)
+                        : SingleChildScrollView(
+                            padding: EdgeInsets.fromLTRB(
+                              20,
+                              0,
+                              20,
+                              landscape ? 20 : 30,
+                            ),
+                            child: switch (_sheet) {
+                              _Sheet.gear => _gearBody(),
+                              _Sheet.quality => _qualityBody(),
+                              _Sheet.speed => _speedBody(),
+                              _Sheet.episodes => const SizedBox.shrink(),
+                              _Sheet.captions => _captionsBody(),
+                              _Sheet.tracking => _trackingBody(),
+                              _Sheet.together => const SizedBox.shrink(),
+                              null => const SizedBox.shrink(),
+                            },
+                          ),
                   ),
                 ],
               ),
@@ -4327,190 +4474,200 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     );
   }
 
-  Widget _episodesBody() {
+  /// Episodes sheet body: lazy rows (only the visible window builds,
+  /// however long the series), parked at the current episode on open
+  /// via [_episodesScroll]. Row design/texts are the approved ones.
+  Widget _episodesBody({required bool landscape}) {
+    final padding = EdgeInsets.fromLTRB(20, 0, 20, landscape ? 20 : 30);
     if (_eps.isEmpty) {
-      return Text(
-        'لا حلقات متاحة بعد.',
-        style: TextStyle(
-          fontFamily: AnivioType.arabicFace,
-          fontSize: 14,
-          color: AnivioColour.muted,
+      return Padding(
+        padding: padding,
+        child: Text(
+          'لا حلقات متاحة بعد.',
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: 14,
+            color: AnivioColour.muted,
+          ),
         ),
       );
     }
     final cover = widget.args?.cover ?? '';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var k = 0; k < _eps.length; k++)
-          GestureDetector(
-            key: ValueKey('episode${_eps[k].number}'),
-            onTap: () => _go(k),
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: k == _i ? const Color(0x2EE11D48) : AnivioColors.surface,
-                borderRadius: BorderRadius.circular(17),
-                border: Border.all(
-                  color: k == _i
-                      ? const Color(0x99E11D48)
-                      : const Color(0x1FFFFFFF),
-                ),
-              ),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(11),
-                    child: SizedBox(
-                      width: 82,
-                      height: 50,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (cover.startsWith('http'))
-                            CachedNetworkImage(
-                              imageUrl: cover,
-                              fit: BoxFit.cover,
-                              memCacheWidth: 780,
-                              errorWidget: (_, _, _) =>
-                                  const ColoredBox(color: Color(0xFF2A0A18)),
-                            )
-                          else
-                            const ColoredBox(color: Color(0xFF2A0A18)),
-                          const Center(
-                            child: AnivioIcon(
-                              'play',
-                              size: 17,
-                              color: Color(0xFFFFFFFF),
-                              filled: true,
-                            ),
-                          ),
-                          PositionedDirectional(
-                            start: 7,
-                            bottom: 4,
-                            child: Text(
-                              'EP ${_eps[k].number}',
-                              textDirection: TextDirection.ltr,
-                              style: const TextStyle(
-                                fontFamily: AnivioFonts.latin,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFFFFFFFF),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 13),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'الحلقة ${_eps[k].number}',
-                          style: const TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w900,
-                            color: AnivioColors.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          _isWatched(_eps[k].number)
-                              ? 'اكتملت'
-                              : _resumeSecs[_eps[k].number] != null
-                              ? 'توقفت عند ${_fmt(Duration(seconds: _resumeSecs[_eps[k].number]!))}'
-                              : _eps[k].durationSeconds != null
-                              ? '${_eps[k].durationSeconds! ~/ 60} دقيقة'
-                              : 'لم تبدأ',
-                          style: const TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 12.5,
-                            color: AnivioColors.faint,
-                          ),
-                        ),
-                        if (_resumeSecs[_eps[k].number] != null &&
-                            _eps[k].durationSeconds != null) ...[
-                          const SizedBox(height: 8),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(99),
-                            child: LinearProgressIndicator(
-                              value:
-                                  (_resumeSecs[_eps[k].number]! /
-                                          _eps[k].durationSeconds!)
-                                      .clamp(0.0, 1.0),
-                              minHeight: 5,
-                              color: AnivioColors.accent,
-                              backgroundColor: const Color(0xFF2A2A31),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _isWatched(_eps[k].number)
-                              ? const Color(0x2434D399)
-                              : k == _i
-                              ? const Color(0x24E11D48)
-                              : AnivioColors.surfaceRaised,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          _isWatched(_eps[k].number)
-                              ? 'شوهدت'
-                              : k == _i
-                              ? 'جارٍ المشاهدة'
-                              : _resumeSecs[_eps[k].number] != null
-                              ? 'أكمل'
-                              : 'لم تبدأ',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: _isWatched(_eps[k].number)
-                                ? AnivioColors.ok
-                                : k == _i
-                                ? AnivioColour.accent2
-                                : AnivioColors.faint,
-                          ),
-                        ),
-                      ),
-                      if (_downloads.completedFor(
-                            DownloadKind.episode,
-                            _title,
-                            _eps[k].number,
-                          ) !=
-                          null) ...[
-                        const SizedBox(height: 5),
-                        AnivioIcon(
-                          'download',
-                          size: 15,
-                          color: AnivioColour.accent2,
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
+    return ListView.builder(
+      controller: _episodesScroll,
+      padding: padding,
+      itemCount: _eps.length,
+      // Offscreen rows (and their thumbs) are disposed, not kept.
+      addAutomaticKeepAlives: false,
+      itemBuilder: (context, k) => GestureDetector(
+        key: ValueKey('episode${_eps[k].number}'),
+        onTap: () => _go(k),
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: k == _i ? const Color(0x2EE11D48) : AnivioColors.surface,
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(
+              color: k == _i
+                  ? const Color(0x99E11D48)
+                  : const Color(0x1FFFFFFF),
             ),
           ),
-      ],
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: SizedBox(
+                  width: 82,
+                  height: 50,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (cover.startsWith('http'))
+                        CachedNetworkImage(
+                          imageUrl: cover,
+                          fit: BoxFit.cover,
+                          // 82 logical wide: cache at 2x display
+                          // size, not full cover width.
+                          memCacheWidth: 164,
+                          errorWidget: (_, _, _) =>
+                              const ColoredBox(color: Color(0xFF2A0A18)),
+                        )
+                      else
+                        const ColoredBox(color: Color(0xFF2A0A18)),
+                      const Center(
+                        child: AnivioIcon(
+                          'play',
+                          size: 17,
+                          color: Color(0xFFFFFFFF),
+                          filled: true,
+                        ),
+                      ),
+                      PositionedDirectional(
+                        start: 7,
+                        bottom: 4,
+                        child: Text(
+                          'EP ${_eps[k].number}',
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            fontFamily: AnivioFonts.latin,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFFFFFFF),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'الحلقة ${_eps[k].number}',
+                      style: const TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _isWatched(_eps[k].number)
+                          ? 'اكتملت'
+                          : _resumeSecs[_eps[k].number] != null
+                          ? 'توقفت عند ${_fmt(Duration(seconds: _resumeSecs[_eps[k].number]!))}'
+                          : _eps[k].durationSeconds != null
+                          ? '${_eps[k].durationSeconds! ~/ 60} دقيقة'
+                          : 'لم تبدأ',
+                      style: const TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 12.5,
+                        color: AnivioColors.faint,
+                      ),
+                    ),
+                    if (_resumeSecs[_eps[k].number] != null &&
+                        _eps[k].durationSeconds != null) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value:
+                              (_resumeSecs[_eps[k].number]! /
+                                      _eps[k].durationSeconds!)
+                                  .clamp(0.0, 1.0),
+                          minHeight: 5,
+                          color: AnivioColors.accent,
+                          backgroundColor: const Color(0xFF2A2A31),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _isWatched(_eps[k].number)
+                          ? const Color(0x2434D399)
+                          : k == _i
+                          ? const Color(0x24E11D48)
+                          : AnivioColors.surfaceRaised,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      _isWatched(_eps[k].number)
+                          ? 'شوهدت'
+                          : k == _i
+                          ? 'جارٍ المشاهدة'
+                          : _resumeSecs[_eps[k].number] != null
+                          ? 'أكمل'
+                          : 'لم تبدأ',
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: _isWatched(_eps[k].number)
+                            ? AnivioColors.ok
+                            : k == _i
+                            ? AnivioColour.accent2
+                            : AnivioColors.faint,
+                      ),
+                    ),
+                  ),
+                  if (_downloads.completedFor(
+                        DownloadKind.episode,
+                        _title,
+                        _eps[k].number,
+                      ) !=
+                      null) ...[
+                    const SizedBox(height: 5),
+                    AnivioIcon(
+                      'download',
+                      size: 15,
+                      color: AnivioColour.accent2,
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -4804,7 +4961,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     );
   }
 
-  List<Widget> _partyBody() {
+  /// Party panel body as slivers so room messages build lazily
+  /// (SliverList.builder) instead of every message on panel open /
+  /// poll rebuild. Same texts, order and spacing as the column was.
+  List<Widget> _partySlivers() {
     const titleStyle = TextStyle(
       fontFamily: AnivioType.arabicFace,
       fontSize: 22,
@@ -4820,124 +4980,166 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     );
     if (!_rooms.configured || !_rooms.signedIn) {
       return const [
-        Text('سجّل دخولك أولًا', style: titleStyle),
-        SizedBox(height: 9),
-        Text(
-          'المشاهدة الجماعية مربوطة بحسابك في Anivio — سجّل دخولك وارجع هنا.',
-          style: bodyStyle,
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('سجّل دخولك أولًا', style: titleStyle),
+              SizedBox(height: 9),
+              Text(
+                'المشاهدة الجماعية مربوطة بحسابك في Anivio — سجّل دخولك وارجع هنا.',
+                style: bodyStyle,
+              ),
+            ],
+          ),
         ),
       ];
     }
     if (_partyNotReady) {
       return const [
-        Text(
-          'الغرف تستنى تفعيل الخادم',
-          key: ValueKey('togetherNotReady'),
-          style: titleStyle,
-        ),
-        SizedBox(height: 9),
-        Text(
-          'المشاهدة الجماعية جاهزة في التطبيق، وتستنى تفعيل الخادم '
-          'عشان تنفتح.',
-          style: bodyStyle,
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'الغرف تستنى تفعيل الخادم',
+                key: ValueKey('togetherNotReady'),
+                style: titleStyle,
+              ),
+              SizedBox(height: 9),
+              Text(
+                'المشاهدة الجماعية جاهزة في التطبيق، وتستنى تفعيل الخادم '
+                'عشان تنفتح.',
+                style: bodyStyle,
+              ),
+            ],
+          ),
         ),
       ];
     }
     final room = _partyRoom;
     if (room == null) {
       return [
-        const Text('شاهدوا مع بعض', style: titleStyle),
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            for (final (label, value) in [
-              ('خاصة بالرمز', false),
-              ('عامة', true),
-            ])
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsetsDirectional.only(end: value ? 0 : 10),
-                  child: GestureDetector(
-                    onTap: () => setState(() => _partyPublic = value),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 46),
-                      decoration: BoxDecoration(
-                        color: _partyPublic == value
-                            ? AnivioColour.accent
-                            : AnivioColors.surfaceRaised,
-                        borderRadius: BorderRadius.circular(15),
-                        border: Border.all(color: const Color(0x1FFFFFFF)),
-                      ),
-                      child: Center(
-                        child: Text(
-                          label,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w900,
-                            color: AnivioColors.ink,
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('شاهدوا مع بعض', style: titleStyle),
+              const SizedBox(height: 18),
+              Row(
+                      children: [
+                        for (final (label, value) in [
+                          ('خاصة بالرمز', false),
+                          ('عامة', true),
+                        ])
+                          Expanded(
+                            child: Padding(
+                              padding: EdgeInsetsDirectional.only(end: value ? 0 : 10),
+                              child: GestureDetector(
+                                onTap: () => setState(() => _partyPublic = value),
+                                behavior: HitTestBehavior.opaque,
+                                child: Container(
+                                  constraints: const BoxConstraints(minHeight: 46),
+                                  decoration: BoxDecoration(
+                                    color: _partyPublic == value
+                                        ? AnivioColour.accent
+                                        : AnivioColors.surfaceRaised,
+                                    borderRadius: BorderRadius.circular(15),
+                                    border: Border.all(color: const Color(0x1FFFFFFF)),
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      label,
+                                      style: TextStyle(
+                                        fontFamily: AnivioType.arabicFace,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
+                                        color: AnivioColors.ink,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                      ],
                     ),
-                  ),
-                ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _partyPublic ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.' : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
+                      style: bodyStyle,
+                    ),
+              const SizedBox(height: 14),
+              _partyButton(
+                _partyBusy ? 'جارٍ فتح الغرفة…' : 'افتح غرفة لهذه الحلقة',
+                _partyBusy ? null : _partyCreate,
+                primary: true,
+                busy: _partyBusy,
               ),
-          ],
+              const SizedBox(height: 12),
+              _partyField(_partyCode, 'رمز الغرفة'),
+              const SizedBox(height: 10),
+              _partyButton('انضم بالرمز', _partyBusy ? null : _partyJoin),
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          _partyPublic ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.' : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
-          style: bodyStyle,
-        ),
-        const SizedBox(height: 14),
-        _partyButton(
-          _partyBusy ? 'جارٍ فتح الغرفة…' : 'افتح غرفة لهذه الحلقة',
-          _partyBusy ? null : _partyCreate,
-          primary: true,
-          busy: _partyBusy,
-        ),
-        const SizedBox(height: 12),
-        _partyField(_partyCode, 'رمز الغرفة'),
-        const SizedBox(height: 10),
-        _partyButton('انضم بالرمز', _partyBusy ? null : _partyJoin),
       ];
     }
     return [
-      Text(room.title, style: titleStyle, maxLines: 2),
-      const SizedBox(height: 9),
-      Text(
-        'الرمز ${room.code} · ${room.memberCount} في الغرفة · '
-        'الحلقة ${room.episode}'
-        ' · ${room.isPublic ? 'عامة' : 'خاصة'}'
-        '${_partyHost ? ' · أنت المضيف، تشغيلك يمشي على الكل' : ' · أنت تتبع المضيف'}'
-        '${room.episode != _currentEpisode ? '\nالغرفة على الحلقة ${room.episode} وأنت على $_currentEpisode — بدّل الحلقة عشان تتزامنوا.' : ''}',
-        style: bodyStyle,
+      SliverToBoxAdapter(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(room.title, style: titleStyle, maxLines: 2),
+            const SizedBox(height: 9),
+            Text(
+              'الرمز ${room.code} · ${room.memberCount} في الغرفة · '
+              'الحلقة ${room.episode}'
+              ' · ${room.isPublic ? 'عامة' : 'خاصة'}'
+              '${_partyHost ? ' · أنت المضيف، تشغيلك يمشي على الكل' : ' · أنت تتبع المضيف'}'
+              '${room.episode != _currentEpisode ? '\nالغرفة على الحلقة ${room.episode} وأنت على $_currentEpisode — بدّل الحلقة عشان تتزامنوا.' : ''}',
+              style: bodyStyle,
+            ),
+            const SizedBox(height: 18),
+            const Text('شات الغرفة', style: titleStyle),
+            const SizedBox(height: 9),
+            if (_partyMessages.isEmpty)
+              const Text(
+                'لا رسائل بعد — ابدأ الكلام مع اللي يشاهدوا معاك.',
+                style: bodyStyle,
+              ),
+          ],
+        ),
       ),
-      const SizedBox(height: 18),
-      const Text('شات الغرفة', style: titleStyle),
-      const SizedBox(height: 9),
-      if (_partyMessages.isEmpty)
-        const Text(
-          'لا رسائل بعد — ابدأ الكلام مع اللي يشاهدوا معاك.',
-          style: bodyStyle,
-        ),
-      for (final m in _partyMessages) ...[
-        Text(
-          m.author,
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: 13,
-            fontWeight: FontWeight.w900,
-            color: AnivioColour.accent2,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(m.body, style: bodyStyle),
-        const SizedBox(height: 12),
-      ],
-      Row(
+      SliverList.builder(
+        itemCount: _partyMessages.length,
+        addAutomaticKeepAlives: false,
+        itemBuilder: (context, index) {
+          final m = _partyMessages[index];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                m.author,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                  color: AnivioColour.accent2,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(m.body, style: bodyStyle),
+              const SizedBox(height: 12),
+            ],
+          );
+        },
+      ),
+      SliverToBoxAdapter(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
         children: [
           Expanded(
             child: _partyField(_partyDraft, 'علّق على الحلقة ${room.episode}…'),
@@ -4946,8 +5148,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           _partyButton('إرسال', _partySend, primary: true),
         ],
       ),
-      const SizedBox(height: 14),
-      _partyButton('غادر الغرفة', _partyLeave),
+            const SizedBox(height: 14),
+            _partyButton('غادر الغرفة', _partyLeave),
+          ],
+        ),
+      ),
     ];
   }
 
@@ -4981,86 +5186,90 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             border: Border(left: BorderSide(color: Color(0x17FFFFFF))),
           ),
           child: AnivioSheetKeyboardReveal(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Expanded(
-                        child: Text(
-                          'شاهد مع أصدقائك',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            color: AnivioColors.ink,
-                          ),
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          setState(() => _sheet = null);
-                          _armChromeTimer();
-                        },
-                        behavior: HitTestBehavior.opaque,
-                        child: Container(
-                          height: 40,
-                          padding: const EdgeInsets.symmetric(horizontal: 17),
-                          decoration: BoxDecoration(
-                            color: AnivioColors.surfaceRaised,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0x1FFFFFFF)),
-                          ),
-                          child: const Center(
+                      Row(
+                        children: [
+                          const Expanded(
                             child: Text(
-                              'إغلاق',
+                              'شاهد مع أصدقائك',
                               style: TextStyle(
                                 fontFamily: AnivioType.arabicFace,
-                                fontSize: 13.5,
+                                fontSize: 20,
                                 fontWeight: FontWeight.w900,
                                 color: AnivioColors.ink,
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  Row(
-                    textDirection: TextDirection.ltr,
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      for (var i = 0; i < 3; i++) ...[
-                        Container(
-                          width: 54,
-                          height: 54,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: const Color(0xFF45454F),
-                              width: 2,
-                            ),
-                          ),
-                          child: const Center(
-                            child: Text(
-                              '+',
-                              style: TextStyle(
-                                fontSize: 23,
-                                color: Color(0xFF8F8B96),
+                          GestureDetector(
+                            onTap: () {
+                              setState(() => _sheet = null);
+                              _armChromeTimer();
+                            },
+                            behavior: HitTestBehavior.opaque,
+                            child: Container(
+                              height: 40,
+                              padding: const EdgeInsets.symmetric(horizontal: 17),
+                              decoration: BoxDecoration(
+                                color: AnivioColors.surfaceRaised,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0x1FFFFFFF)),
+                              ),
+                              child: const Center(
+                                child: Text(
+                                  'إغلاق',
+                                  style: TextStyle(
+                                    fontFamily: AnivioType.arabicFace,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: AnivioColors.ink,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 11),
-                      ],
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      Row(
+                        textDirection: TextDirection.ltr,
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          for (var i = 0; i < 3; i++) ...[
+                            Container(
+                              width: 54,
+                              height: 54,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xFF45454F),
+                                  width: 2,
+                                ),
+                              ),
+                              child: const Center(
+                                child: Text(
+                                  '+',
+                                  style: TextStyle(
+                                    fontSize: 23,
+                                    color: Color(0xFF8F8B96),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 18),
                     ],
                   ),
-                  const SizedBox(height: 18),
-                  ..._partyBody(),
-                ],
-              ),
+                ),
+                ..._partySlivers(),
+              ],
             ),
           ),
         ),

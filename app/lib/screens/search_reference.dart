@@ -415,7 +415,35 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     });
   }
 
+  /// Filter/sort cache: [_found] is replaced (never mutated) on
+  /// every publish/append, so identity + the three chip values are
+  /// a sound key. Rebuilds from typing, toasts or myList changes
+  /// no longer re-filter and re-sort the whole accumulated grid.
+  List<_Work>? _matchesCache;
+  List<_Work>? _matchesFound;
+  _WorkType? _matchesType;
+  String? _matchesGenre;
+  int _matchesSort = -1;
+
   List<_Work> get _matches {
+    final cached = _matchesCache;
+    if (cached != null &&
+        identical(_matchesFound, _found) &&
+        _matchesType == _type &&
+        _matchesGenre == _genre &&
+        _matchesSort == _sort) {
+      return cached;
+    }
+    final list = _computeMatches();
+    _matchesCache = list;
+    _matchesFound = _found;
+    _matchesType = _type;
+    _matchesGenre = _genre;
+    _matchesSort = _sort;
+    return list;
+  }
+
+  List<_Work> _computeMatches() {
     var list = _found
         .where((w) => _type == null || w.type == _type)
         .where((w) => _genre == null || w.media.genres.contains(_genre))
@@ -709,13 +737,27 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
             Positioned.fill(
               child: SafeArea(
                 bottom: false,
-                child: SingleChildScrollView(
+                // Slivers so the endless results grid builds only
+                // the posters near the viewport; the small idle /
+                // suggesting bodies stay plain box children. Same
+                // padding (18/14/18/122) and scroll controller, so
+                // the load-more trigger is unchanged.
+                child: CustomScrollView(
                   controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 122),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [_topbar(), _searchbar(), _body()],
-                  ),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.only(
+                        top: 14,
+                        left: 18,
+                        right: 18,
+                      ),
+                      sliver: SliverList.list(
+                        children: [_topbar(), _searchbar()],
+                      ),
+                    ),
+                    ..._bodySlivers(),
+                    const SliverToBoxAdapter(child: SizedBox(height: 122)),
+                  ],
                 ),
               ),
             ),
@@ -881,13 +923,23 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     );
   }
 
-  Widget _body() {
+  /// Horizontal page padding around a body sliver.
+  Widget _pad(Widget sliver) => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 18),
+    sliver: sliver,
+  );
+
+  List<Widget> _bodySlivers() {
     return switch (_state) {
-      SearchScreenState.idle => _idle(),
-      SearchScreenState.suggesting => _suggesting(),
-      SearchScreenState.loading => _loading(),
-      SearchScreenState.results => _results(),
-      SearchScreenState.empty => _results(),
+      SearchScreenState.idle => [_pad(SliverToBoxAdapter(child: _idle()))],
+      SearchScreenState.suggesting => [
+        _pad(SliverToBoxAdapter(child: _suggesting())),
+      ],
+      SearchScreenState.loading => [
+        _pad(SliverToBoxAdapter(child: _loading())),
+      ],
+      SearchScreenState.results => _resultsSlivers(),
+      SearchScreenState.empty => _resultsSlivers(),
     };
   }
 
@@ -1281,16 +1333,25 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     );
   }
 
-  /// #results: the type chips, the sort row, the count and the poster grid.
-  Widget _results() {
+  /// #results: the type chips, the sort row, the count and the
+  /// poster grid. The grid is a lazy sliver builder — endless
+  /// pages used to rebuild every accumulated poster in a Wrap on
+  /// each append, keystroke and chip tap.
+  List<Widget> _resultsSlivers() {
     if (_failed) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 18),
-        child: StatePanel.error(
-          onRetry: () => _run(_q.text),
-          offline: _offline,
+      return [
+        _pad(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 18),
+              child: StatePanel.error(
+                onRetry: () => _run(_q.text),
+                offline: _offline,
+              ),
+            ),
+          ),
         ),
-      );
+      ];
     }
     final found = _matches;
     const types = <(_WorkType?, String)>[
@@ -1300,159 +1361,132 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       (_WorkType.manhwa, 'مانهوا'),
     ];
     const sorts = <String>['الأكثر صلة', 'الأعلى تقييماً', 'الأحدث'];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+    return [
+      _pad(
+        SliverList.list(
           children: [
-            for (final t in types)
-              _chip(
-                label: t.$2,
-                on: _type == t.$1,
-                onTap: () {
-                  setState(() => _type = t.$1);
-                  _maybeFillFiltered();
-                },
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in types)
+                  _chip(
+                    label: t.$2,
+                    on: _type == t.$1,
+                    onTap: () {
+                      setState(() => _type = t.$1);
+                      _maybeFillFiltered();
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _chip(
+                    label: 'كل التصنيفات',
+                    on: _genre == null,
+                    small: true,
+                    onTap: () {
+                      setState(() => _genre = null);
+                      _maybeFillFiltered();
+                    },
+                  ),
+                  for (final g in genreNames.value) ...[
+                    const SizedBox(width: 8),
+                    _chip(
+                      label: genreAr(g),
+                      on: _genre == g,
+                      small: true,
+                      onTap: () {
+                        setState(() => _genre = g);
+                        _maybeFillFiltered();
+                      },
+                    ),
+                  ],
+                ],
               ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _chip(
-                label: 'كل التصنيفات',
-                on: _genre == null,
-                small: true,
-                onTap: () {
-                  setState(() => _genre = null);
-                  _maybeFillFiltered();
-                },
-              ),
-              for (final g in genreNames.value) ...[
-                const SizedBox(width: 8),
-                _chip(
-                  label: genreAr(g),
-                  on: _genre == g,
-                  small: true,
-                  onTap: () {
-                    setState(() => _genre = g);
-                    _maybeFillFiltered();
-                  },
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                AnivioIcon(
+                  'sliders-horizontal',
+                  size: 14,
+                  color: AnivioColour.faint,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'الترتيب',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s12_5,
+                    fontWeight: FontWeight.w800,
+                    color: AnivioColour.faint,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var i = 0; i < sorts.length; i++)
+                        _chip(
+                          label: sorts[i],
+                          on: _sort == i,
+                          small: true,
+                          onTap: () => setState(() => _sort = i),
+                        ),
+                    ],
+                  ),
                 ),
               ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            AnivioIcon(
-              'sliders-horizontal',
-              size: 14,
-              color: AnivioColour.faint,
             ),
-            const SizedBox(width: 6),
-            Text(
-              'الترتيب',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s12_5,
-                fontWeight: FontWeight.w800,
-                color: AnivioColour.faint,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (var i = 0; i < sorts.length; i++)
-                    _chip(
-                      label: sorts[i],
-                      on: _sort == i,
-                      small: true,
-                      onTap: () => setState(() => _sort = i),
+            if (found.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(
+                  top: 18,
+                  bottom: 13,
+                  left: 2,
+                  right: 2,
+                ),
+                child: Text.rich(
+                  TextSpan(
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13_5,
+                      fontWeight: FontWeight.w700,
+                      color: AnivioColour.muted,
                     ),
-                ],
+                    children: [
+                      const TextSpan(text: 'وجدنا '),
+                      TextSpan(
+                        text: '${found.length}',
+                        style: TextStyle(
+                          fontFamily: AnivioType.latinFace,
+                          fontWeight: FontWeight.w900,
+                          color: AnivioColour.ink,
+                        ),
+                      ),
+                      TextSpan(text: ' عملًا عن «${_q.text.trim()}»'),
+                    ],
+                  ),
+                ),
               ),
-            ),
           ],
         ),
-        if (found.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(
-              top: 18,
-              bottom: 13,
-              left: 2,
-              right: 2,
-            ),
-            child: Text.rich(
-              TextSpan(
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s13_5,
-                  fontWeight: FontWeight.w700,
-                  color: AnivioColour.muted,
-                ),
-                children: [
-                  const TextSpan(text: 'وجدنا '),
-                  TextSpan(
-                    text: '${found.length}',
-                    style: TextStyle(
-                      fontFamily: AnivioType.latinFace,
-                      fontWeight: FontWeight.w900,
-                      color: AnivioColour.ink,
-                    ),
-                  ),
-                  TextSpan(text: ' عملًا عن «${_q.text.trim()}»'),
-                ],
-              ),
-            ),
-          ),
-        if (found.isEmpty &&
-            (_type != null || _genre != null) &&
-            !_moreEnded &&
-            !_moreFailed)
-          const Padding(
-            padding: EdgeInsets.only(top: 24),
-            child: Center(
-              child: SakuraLoading.inline(
-                size: 24,
-                label: 'جارٍ تحميل المزيد…',
-              ),
-            ),
-          )
-        else if (found.isEmpty)
-          _empty()
-        else ...[
-          LayoutBuilder(
-            builder: (context, c) {
-              final w = (c.maxWidth - 26) / 3;
-              return Wrap(
-                spacing: 13,
-                runSpacing: 18,
-                children: [for (final work in found) _gridCard(work, w)],
-              );
-            },
-          ),
-          if (_moreFailed)
-            Padding(
-              padding: const EdgeInsets.only(top: 24),
-              child: StatePanel.error(
-                onRetry: () {
-                  setState(() => _moreFailed = false);
-                  _loadMoreResults();
-                },
-              ),
-            )
-          else if (_moreBusy)
-            const Padding(
+      ),
+      if (found.isEmpty &&
+          (_type != null || _genre != null) &&
+          !_moreEnded &&
+          !_moreFailed)
+        _pad(
+          const SliverToBoxAdapter(
+            child: Padding(
               padding: EdgeInsets.only(top: 24),
               child: Center(
                 child: SakuraLoading.inline(
@@ -1460,23 +1494,84 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                   label: 'جارٍ تحميل المزيد…',
                 ),
               ),
-            )
-          else if (_moreEnded && _found.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 24),
-              child: Text(
-                'وصلت لآخر النتائج',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s13_5,
-                  fontWeight: FontWeight.w700,
-                  color: AnivioColour.muted,
+            ),
+          ),
+        )
+      else if (found.isEmpty)
+        _pad(SliverToBoxAdapter(child: _empty()))
+      else ...[
+        _pad(_resultsGrid(found)),
+        if (_moreFailed)
+          _pad(
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: StatePanel.error(
+                  onRetry: () {
+                    setState(() => _moreFailed = false);
+                    _loadMoreResults();
+                  },
                 ),
               ),
             ),
-        ],
+          )
+        else if (_moreBusy)
+          _pad(
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.only(top: 24),
+                child: Center(
+                  child: SakuraLoading.inline(
+                    size: 24,
+                    label: 'جارٍ تحميل المزيد…',
+                  ),
+                ),
+              ),
+            ),
+          )
+        else if (_moreEnded && _found.isNotEmpty)
+          _pad(
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: Text(
+                  'وصلت لآخر النتائج',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s13_5,
+                    fontWeight: FontWeight.w700,
+                    color: AnivioColour.muted,
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
+    ];
+  }
+
+  /// The 3-column results grid, lazy. Cell extent is the card's
+  /// own anatomy: 2:3 poster, the 9 gap, the fixed two-line title
+  /// box, the 3 gap and the meta line (text-scaled) — the Wrap's
+  /// 13/18 spacing rhythm, without building off-screen posters.
+  Widget _resultsGrid(List<_Work> found) {
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final w = (constraints.crossAxisExtent - 26) / 3;
+        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        return SliverGrid.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 13,
+            mainAxisSpacing: 18,
+            mainAxisExtent:
+                w * 1.5 + 9 + AnivioType.s14 * 1.35 * 2 + 3 + 20 * textScale,
+          ),
+          itemCount: found.length,
+          itemBuilder: (_, i) => _gridCard(found[i], w),
+        );
+      },
     );
   }
 

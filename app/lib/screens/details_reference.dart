@@ -593,17 +593,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     }
   }
 
-  bool _seenEpisode(int n) {
-    final id = _mediaId;
-    if (id == null) return false;
-    if (historyStore.isUnwatched(id, n)) return false;
-    // Exact watched set only. The resume pointer (lastEpisode) is
-    // where to continue from — starting episode 1, or finishing it
-    // and advancing the pointer to episode 2, must not light the
-    // eye for episode 2 or everything up to the pointer.
-    return historyStore.isWatched(id, n);
-  }
-
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -618,37 +607,72 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 // tabs keep their plain scroll.
                 enabled: _tab == 1 && !_loading && _detail != null,
                 onRefresh: _refreshUnits,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: 108),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _hero(),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (_loading) ...[
-                              const SizedBox(height: 16),
-                              const SakuraLoading(
+                // Slivers, not SingleChildScrollView+Column: a work
+                // can carry 1200+ chapters/episodes, and the column
+                // built every row up front. Hero/card/tabs/panels are
+                // the same widgets in the same order; only the units
+                // list (tab 1) is a lazy SliverList.builder, so rows
+                // build as they near the viewport. The 108 bottom
+                // inset the scroll view carried is the last sliver.
+                child: CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(child: _hero()),
+                    if (_loading)
+                      const SliverPadding(
+                        padding: EdgeInsets.symmetric(horizontal: 18),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(height: 16),
+                              SakuraLoading(
                                 size: 76,
                                 minHeight: 300,
                                 label: 'جارٍ التحميل…',
                               ),
-                            ] else if (_notFound) ...[
-                              const SizedBox(height: 16),
-                              const StatePanel(
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (_notFound)
+                      const SliverPadding(
+                        padding: EdgeInsets.symmetric(horizontal: 18),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(height: 16),
+                              StatePanel(
                                 icon: 'search-x',
                                 title: 'ما لقينا هذا العمل',
                               ),
-                            ] else if (_failed) ...[
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (_failed)
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
                               const SizedBox(height: 16),
                               StatePanel.error(
                                 onRetry: _load,
                                 offline: _offline,
                               ),
-                            ] else ...[
+                            ],
+                          ),
+                        ),
+                      )
+                    else ...[
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        sliver: SliverToBoxAdapter(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
                               _card(),
                               _ratingCard(),
                               _actions(),
@@ -674,16 +698,29 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                                 ),
                               ],
                               _tabsBar(),
-                              if (_tab == 0) _infoPanel(),
-                              if (_tab == 1) _epsPanel(),
-                              if (_tab == 2) _statsPanel(),
-                              if (_tab == 3) _charsPanel(),
                             ],
-                          ],
+                          ),
                         ),
                       ),
+                      if (_tab == 0)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(child: _infoPanel()),
+                        ),
+                      if (_tab == 1) ..._epsSlivers(),
+                      if (_tab == 2)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(child: _statsPanel()),
+                        ),
+                      if (_tab == 3)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(child: _charsPanel()),
+                        ),
                     ],
-                  ),
+                    const SliverToBoxAdapter(child: SizedBox(height: 108)),
+                  ],
                 ),
               ),
             ),
@@ -993,15 +1030,22 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               ),
             ),
             const SizedBox(width: 9),
-            Text(
-              d.voteCount > 0
-                  ? '${thousands(d.voteCount)} صوت'
-                  : 'لا أصوات بعد',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s12_5,
-                fontWeight: FontWeight.w700,
-                color: AnivioColour.muted,
+            // Flexible so a long vote count ellipsizes on narrow
+            // screens instead of overflowing the row; loose fit
+            // keeps the exact layout when it fits.
+            Flexible(
+              child: Text(
+                d.voteCount > 0
+                    ? '${thousands(d.voteCount)} صوت'
+                    : 'لا أصوات بعد',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s12_5,
+                  fontWeight: FontWeight.w700,
+                  color: AnivioColour.muted,
+                ),
               ),
             ),
             const Spacer(),
@@ -1550,6 +1594,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     // with media_kit. Never a YouTube/Dailymotion page or external app.
     await Navigator.of(context).push(
       AnivioPageRoute<void>(
+        // Named so the shell hides its capsule bar + floating Mia
+        // over the trailer, exactly like the episode player.
+        settings: const RouteSettings(name: 'trailer'),
         builder: (_) => TrailerPlayerScreen(
           title: d.title,
           trailerId: id,
@@ -2023,73 +2070,133 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   /// The episodes tab: sort and filter controls, then the rows the reference's
 
-  /// The episodes/chapters tab: sort and filter controls, then the
-  /// Arabic units the backend actually has.
-  Widget _epsPanel() {
+  /// The episodes/chapters tab as slivers: sort and filter
+  /// controls, then the Arabic units the backend actually has.
+  /// The ready list is a SliverList.builder — rows build lazily
+  /// near the viewport instead of all 1200+ at once.
+  List<Widget> _epsSlivers() {
     final d = _detail!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 16),
-        _seg(
-          const ['الأحدث', 'الأقدم'],
-          _newestFirst ? 0 : 1,
-          (i) => setState(() => _newestFirst = i == 0),
-        ),
-        const SizedBox(height: 9),
-        _seg(
-          _manga
-              ? const ['الكل', 'قرأت', 'لم أقرأ']
-              : const ['الكل', 'شاهد', 'غير شاهد'],
-          _epFilter,
-          (i) => setState(() => _epFilter = i),
-        ),
-        const SizedBox(height: 10),
-        switch (_unitsState) {
-          _Units.loading => const SakuraLoading(
-            size: 64,
-            minHeight: 218,
-            label: 'جارٍ التحميل…',
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        sliver: SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 16),
+              _seg(
+                const ['الأحدث', 'الأقدم'],
+                _newestFirst ? 0 : 1,
+                (i) => setState(() => _newestFirst = i == 0),
+              ),
+              const SizedBox(height: 9),
+              _seg(
+                _manga
+                    ? const ['الكل', 'قرأت', 'لم أقرأ']
+                    : const ['الكل', 'شاهد', 'غير شاهد'],
+                _epFilter,
+                (i) => setState(() => _epFilter = i),
+              ),
+              const SizedBox(height: 10),
+            ],
           ),
-          _Units.error => StatePanel.error(onRetry: () => _loadUnits(d)),
-          _Units.unavailable => StatePanel(
-            icon: 'captions',
-            title: _manga
-                ? 'لا فصول عربية لهذا العمل بعد'
-                : 'لا حلقات صادرة لهذا العمل بعد',
+        ),
+      ),
+      switch (_unitsState) {
+        _Units.loading => const SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: 18),
+          sliver: SliverToBoxAdapter(
+            child: SakuraLoading(
+              size: 64,
+              minHeight: 218,
+              label: 'جارٍ التحميل…',
+            ),
           ),
-          _Units.ready => _unitsList(d),
-        },
-      ],
-    );
+        ),
+        _Units.error => SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          sliver: SliverToBoxAdapter(
+            child: StatePanel.error(onRetry: () => _loadUnits(d)),
+          ),
+        ),
+        _Units.unavailable => SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          sliver: SliverToBoxAdapter(
+            child: StatePanel(
+              icon: 'captions',
+              title: _manga
+                  ? 'لا فصول عربية لهذا العمل بعد'
+                  : 'لا حلقات صادرة لهذا العمل بعد',
+            ),
+          ),
+        ),
+        _Units.ready => _unitsSliver(d),
+      },
+    ];
   }
 
-  Widget _unitsList(RichDetail d) {
+  Widget _unitsSliver(RichDetail d) {
+    // The read/watched set is resolved ONCE for the whole list and
+    // each row receives its seen flag. Before, every chapter row
+    // re-ran _readChapterNumbers() — a full history-events scan —
+    // so a 1200-chapter work scanned history 1200 times per build.
     if (_manga) {
       var rows = [..._chapters];
       if (_newestFirst) rows = rows.reversed.toList();
       final read = _readChapterNumbers();
-      rows = rows.where((c) {
+      bool seenOf(Chapter c) {
         final n = num.tryParse(c.number);
-        final seen = n != null && read.contains(n);
-        if (_epFilter == 1) return seen;
-        if (_epFilter == 2) return !seen;
-        return true;
+        return n != null && read.contains(n);
+      }
+
+      rows = rows.where((c) {
+        if (_epFilter == 0) return true;
+        final seen = seenOf(c);
+        return _epFilter == 1 ? seen : !seen;
       }).toList();
-      if (rows.isEmpty) return _noUnitsMatch();
-      return Column(children: [for (final c in rows) _chapterRow(c)]);
+      if (rows.isEmpty) return _noUnitsMatchSliver();
+      return SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        sliver: SliverList.builder(
+          itemCount: rows.length,
+          // Row eye keeps its exact old rule (unparseable number
+          // reads as 0); the filter above treats it as unseen.
+          itemBuilder: (context, i) => _chapterRow(
+            rows[i],
+            seen: read.contains(num.tryParse(rows[i].number) ?? 0),
+          ),
+        ),
+      );
     }
     var numbers = [..._episodes];
     if (_newestFirst) numbers.sort((a, b) => b.compareTo(a));
+    // Watched set once, exact rule only: watched minus explicit
+    // unmarks. The resume pointer (lastEpisode) is where to
+    // continue from — it must not light the eye for the next
+    // episode or everything up to the pointer.
+    final id = _mediaId;
+    final watched = id == null ? const <int>{} : historyStore.watchedOf(id);
+    bool seenOf(int n) =>
+        id != null && watched.contains(n) && !historyStore.isUnwatched(id, n);
     final rows = numbers.where((n) {
-      final seen = _seenEpisode(n);
-      if (_epFilter == 1) return seen;
-      if (_epFilter == 2) return !seen;
-      return true;
+      if (_epFilter == 0) return true;
+      final seen = seenOf(n);
+      return _epFilter == 1 ? seen : !seen;
     }).toList();
-    if (rows.isEmpty) return _noUnitsMatch();
-    return Column(children: [for (final n in rows) _epRow(n, d)]);
+    if (rows.isEmpty) return _noUnitsMatchSliver();
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      sliver: SliverList.builder(
+        itemCount: rows.length,
+        itemBuilder: (context, i) => _epRow(rows[i], d, seen: seenOf(rows[i])),
+      ),
+    );
   }
+
+  Widget _noUnitsMatchSliver() => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 18),
+    sliver: SliverToBoxAdapter(child: _noUnitsMatch()),
+  );
 
   Set<num> _readChapterNumbers() {
     final id = _mediaId;
@@ -2232,8 +2339,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _epRow(int n, RichDetail d) {
-    final seen = _seenEpisode(n);
+  Widget _epRow(int n, RichDetail d, {required bool seen}) {
     final last = d.episodes != null && n == d.episodes;
     return _unitRow(
       tile: '$n',
@@ -2285,9 +2391,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _chapterRow(Chapter c) {
+  Widget _chapterRow(Chapter c, {required bool seen}) {
     final n = num.tryParse(c.number) ?? 0;
-    final seen = _readChapterNumbers().contains(n);
     return _unitRow(
       tile: c.number,
       isFresh: _freshUnit == c.number,
@@ -2952,33 +3057,84 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               }
               return false;
             },
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 42,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: anivioTone(0x38FFFFFF),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  switch (_sheet) {
-                    _Sheet.rating => _ratingSheet(),
-                    _Sheet.status => _statusSheet(),
-                    _Sheet.comments => _commentsSheet(),
-                    _Sheet.none => const SizedBox.shrink(),
-                  },
-                ],
-              ),
-            ),
+            child: _sheetBody(),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _sheetHandle() => Center(
+    child: Container(
+      width: 42,
+      height: 5,
+      decoration: BoxDecoration(
+        color: anivioTone(0x38FFFFFF),
+        borderRadius: BorderRadius.circular(999),
+      ),
+    ),
+  );
+
+  Widget _sheetBody() {
+    final comments = _commentList;
+    // A long comment list builds lazily (SliverList.builder)
+    // instead of every loaded row at once. Past 12 rows the list
+    // already fills the sheet's 640 cap, so the scroll view
+    // taking the full sheet height changes nothing on screen;
+    // shorter lists keep the exact shrink-wrapped column below.
+    // Pages load 20 at a time, so the switch never happens
+    // mid-scroll: a first page under the threshold is also the
+    // last page. The cache extent keeps the composer (footer)
+    // alive a little past the viewport so scrolling up to read
+    // does not drop its focus immediately.
+    if (_sheet == _Sheet.comments &&
+        !_commentsFailed &&
+        comments != null &&
+        comments.length > 12) {
+      return CustomScrollView(
+        scrollCacheExtent: const ScrollCacheExtent.pixels(800),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _sheetHandle(),
+                const SizedBox(height: 16),
+                _commentsHead(),
+              ],
+            ),
+          ),
+          SliverList.builder(
+            itemCount: comments.length,
+            itemBuilder: (context, i) => _commentRow(comments[i]),
+          ),
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _commentsMore(comments),
+                const SizedBox(height: 14),
+                _commentComposer(),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _sheetHandle(),
+          const SizedBox(height: 16),
+          switch (_sheet) {
+            _Sheet.rating => _ratingSheet(),
+            _Sheet.status => _statusSheet(),
+            _Sheet.comments => _commentsSheet(),
+            _Sheet.none => const SizedBox.shrink(),
+          },
+        ],
       ),
     );
   }
@@ -3154,6 +3310,24 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _commentsHead(),
+        if (!_commentsFailed && list != null && list.isNotEmpty) ...[
+          for (final c in list) _commentRow(c),
+          _commentsMore(list),
+        ],
+        const SizedBox(height: 14),
+        _commentComposer(),
+      ],
+    );
+  }
+
+  /// Comments title plus the failed/loading/empty state, shared
+  /// by the column sheet and the lazy sliver sheet.
+  Widget _commentsHead() {
+    final list = _commentList;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         _sheetTitle('تعليقات ${_manga ? 'الفصل' : 'الحلقة'} $_commentUnit'),
         const SizedBox(height: 14),
         if (_commentsFailed)
@@ -3177,103 +3351,107 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 color: AnivioColour.muted,
               ),
             ),
-          )
-        else ...[
-          for (final c in list) _commentRow(c),
-          if (_commentsMoreFailed)
-            StatePanel.error(
-              onRetry: () {
-                setState(() => _commentsMoreFailed = false);
-                _loadMoreComments();
-              },
-            )
-          else if (_commentsMoreBusy)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Center(
-                child: SakuraLoading.inline(
-                  size: 24,
-                  label: 'جارٍ تحميل المزيد…',
-                ),
-              ),
-            )
-          else if (_commentsEnded && list.isNotEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text('وصلت لآخر التعليقات', textAlign: TextAlign.center),
-            ),
-        ],
-        const SizedBox(height: 14),
-        if (!_comments.signedIn)
-          StatePanel(
-            icon: 'lock',
-            title: 'سجّل دخولك عشان تعلّق',
-            body: 'التعليقات مربوطة بحسابك في Anivio.',
-            actionLabel: widget.onOpenLogin == null ? null : 'تسجيل الدخول',
-            onAction: widget.onOpenLogin == null
-                ? null
-                : () {
-                    setState(() => _sheet = _Sheet.none);
-                    widget.onOpenLogin!();
-                  },
-          )
-        else
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 50),
-                  padding: const EdgeInsets.symmetric(horizontal: 15),
-                  decoration: BoxDecoration(
-                    color: rdPanel2,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: rdSurfaceBorder),
-                  ),
-                  alignment: Alignment.center,
-                  child: TextField(
-                    controller: _commentDraft,
-                    cursorColor: AnivioColour.accent2,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: AnivioType.s14_5,
-                      color: AnivioColour.ink,
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
-                      hintText: 'اكتب تعليقك…',
-                      hintStyle: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s14_5,
-                        color: AnivioColour.faint,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              AnivioPressable(
-                onTap: _posting ? null : _postComment,
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 50,
-                  height: 50,
-                  decoration: BoxDecoration(
-                    color: AnivioColour.accent,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Center(
-                    child: AnivioIcon(
-                      'send',
-                      size: 20,
-                      color: anivioTone(0xFFFFFFFF),
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ),
+      ],
+    );
+  }
+
+  /// Load-more footer under the comment rows.
+  Widget _commentsMore(List<EpisodeComment> list) {
+    if (_commentsMoreFailed) {
+      return StatePanel.error(
+        onRetry: () {
+          setState(() => _commentsMoreFailed = false);
+          _loadMoreComments();
+        },
+      );
+    }
+    if (_commentsMoreBusy) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 8),
+        child: Center(
+          child: SakuraLoading.inline(size: 24, label: 'جارٍ تحميل المزيد…'),
+        ),
+      );
+    }
+    if (_commentsEnded && list.isNotEmpty) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 8),
+        child: Text('وصلت لآخر التعليقات', textAlign: TextAlign.center),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+
+  Widget _commentComposer() {
+    if (!_comments.signedIn) {
+      return StatePanel(
+        icon: 'lock',
+        title: 'سجّل دخولك عشان تعلّق',
+        body: 'التعليقات مربوطة بحسابك في Anivio.',
+        actionLabel: widget.onOpenLogin == null ? null : 'تسجيل الدخول',
+        onAction: widget.onOpenLogin == null
+            ? null
+            : () {
+                setState(() => _sheet = _Sheet.none);
+                widget.onOpenLogin!();
+              },
+      );
+    }
+    return Row(
+      children: [
+        Expanded(
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 50),
+            padding: const EdgeInsets.symmetric(horizontal: 15),
+            decoration: BoxDecoration(
+              color: rdPanel2,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: rdSurfaceBorder),
+            ),
+            alignment: Alignment.center,
+            child: TextField(
+              controller: _commentDraft,
+              cursorColor: AnivioColour.accent2,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: AnivioType.s14_5,
+                color: AnivioColour.ink,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+                hintText: 'اكتب تعليقك…',
+                hintStyle: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s14_5,
+                  color: AnivioColour.faint,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        AnivioPressable(
+          onTap: _posting ? null : _postComment,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: 50,
+            height: 50,
+            decoration: BoxDecoration(
+              color: AnivioColour.accent,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Center(
+              child: AnivioIcon(
+                'send',
+                size: 20,
+                color: anivioTone(0xFFFFFFFF),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

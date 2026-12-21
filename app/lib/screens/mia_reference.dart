@@ -47,6 +47,7 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
+import '../glass/app_glass.dart' show liquidGlassN;
 import 'nav_args.dart';
 
 class _Msg {
@@ -253,15 +254,28 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   }
 
   void _scrollToEnd() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToEndNow(0));
+  }
+
+  /// Same 240ms ease to the bottom as before. With the lazy list the
+  /// full extent is an estimate until the last items build, so if the
+  /// animation lands short of the (now real) bottom it eases the
+  /// remaining distance — bounded, and only while still short.
+  void _scrollToEndNow(int attempt) {
+    if (!mounted || !_scroll.hasClients) return;
+    final target = _scroll.position.maxScrollExtent;
+    _scroll
+        .animateTo(
+          target,
           duration: const Duration(milliseconds: 240),
           curve: Curves.easeOutCubic,
-        );
-      }
-    });
+        )
+        .then((_) {
+          if (!mounted || !_scroll.hasClients || attempt >= 3) return;
+          if (_scroll.position.maxScrollExtent - _scroll.position.pixels > 1) {
+            _scrollToEndNow(attempt + 1);
+          }
+        });
   }
 
   /// A library title named in the message becomes the story context,
@@ -476,7 +490,10 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           _cap = reply.spoiler.cap;
           _capMedium = reply.spoiler.medium ?? context?.medium;
         }
-        _messages = [..._messages, _Msg(reply.text, reply: reply, animate: true)];
+        _messages = [
+          ..._messages,
+          _Msg(reply.text, reply: reply, animate: true),
+        ];
         if (reply.spoiler.askFirst && !_guest) _askProgressOpen = true;
       });
     } on MiaFailure catch (f) {
@@ -948,17 +965,41 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                 if (_context != null && _cap != null && _messages.isNotEmpty)
                   _ctxBar(),
                 Expanded(
-                  child: SingleChildScrollView(
+                  // Lazy: only on-screen messages build (each Mia
+                  // bubble carries her animated character), instead
+                  // of the whole conversation on every frame.
+                  // Same padding, order and bottom spacing per item.
+                  child: ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_messages.isEmpty) _opening(),
-                        for (final m in _messages) _msg(m),
-                        if (_busy) _typing(),
-                      ],
-                    ),
+                    itemCount:
+                        (_messages.isEmpty ? 1 : 0) +
+                        _messages.length +
+                        (_busy ? 1 : 0),
+                    itemBuilder: (context, i) {
+                      var index = i;
+                      if (_messages.isEmpty) {
+                        if (index == 0) {
+                          return KeyedSubtree(
+                            key: const ValueKey('miaOpening'),
+                            child: _opening(),
+                          );
+                        }
+                        index--;
+                      }
+                      if (index < _messages.length) {
+                        final m = _messages[index];
+                        // Identity key: a bubble keeps its own state
+                        // (writing animation) as messages append, and
+                        // a restored conversation never inherits the
+                        // previous bubble's state at the same index.
+                        return KeyedSubtree(key: ObjectKey(m), child: _msg(m));
+                      }
+                      return KeyedSubtree(
+                        key: const ValueKey('miaTyping'),
+                        child: _typing(),
+                      );
+                    },
                   ),
                 ),
                 if (_listening) _listenBar(),
@@ -1046,120 +1087,142 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     );
   }
 
+  /// Header/composer frost. The blur14 ran always, even with Liquid
+  /// Glass off (the flat default everywhere else — AnivioSurface
+  /// paints no blur then). These bars sit in the column over the
+  /// route's opaque background, not over the scrolling messages, so
+  /// blurring that uniform backdrop changed nothing visually; the
+  /// translucent gradient above it is untouched. Blur therefore
+  /// follows Liquid Glass, and a RepaintBoundary isolates the bar's
+  /// repaint (Mia in the header, typing in the composer) either way.
+  Widget _frosted(Widget child) {
+    return RepaintBoundary(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: liquidGlassN,
+        child: child,
+        builder: (context, glassOn, child) => glassOn
+            ? ClipRect(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  child: child,
+                ),
+              )
+            : child!,
+      ),
+    );
+  }
+
   Widget _header() {
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                _panel.withValues(alpha: 0.72),
-                _panel.withValues(alpha: 0.35),
-              ],
-            ),
-            border: Border(
-              bottom: BorderSide(
-                color: anivioTone(0x0FFFFFFF), // rgba(255,255,255,.06)
-              ),
+    return _frosted(
+      Container(
+        padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              _panel.withValues(alpha: 0.72),
+              _panel.withValues(alpha: 0.35),
+            ],
+          ),
+          border: Border(
+            bottom: BorderSide(
+              color: anivioTone(0x0FFFFFFF), // rgba(255,255,255,.06)
             ),
           ),
-          child: Row(
-            children: [
-              if (widget.onBack != null) ...[
-                _iconBtn(icon: 'chevron-right', onTap: widget.onBack),
-                const SizedBox(width: 10),
-              ],
-              _headerAvatar(),
+        ),
+        child: Row(
+          children: [
+            if (widget.onBack != null) ...[
+              _iconBtn(icon: 'chevron-right', onTap: widget.onBack),
               const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text(
-                          'ميا',
-                          style: _ar(
-                            18,
-                            FontWeight.w900,
-                            AnivioColour.ink,
-                            height: 1.15,
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          'Mia',
-                          textDirection: TextDirection.ltr,
-                          style: TextStyle(
-                            fontFamily: AnivioType.latinFace,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            height: 1.15,
-                            color: AnivioColour.accent2,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        AnivioIcon(
-                          'mia-shield',
-                          size: 13,
-                          color: _guest ? _warn : AnivioColour.ok,
-                        ),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            _guest
-                                ? 'وضع الضيف — أسئلة عامة وبحث'
-                                : 'حماية الحرق مفعّلة',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _ar(
-                              12,
-                              FontWeight.w700,
-                              _guest ? _warn : AnivioColour.ok,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              // Preview .hd-actions: new chat, history, settings, gap 7.
-              Row(
-                mainAxisSize: MainAxisSize.min,
+            ],
+            _headerAvatar(),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _iconBtn(
-                    key: const ValueKey('miaNewConversation'),
-                    icon: 'mia-pen',
-                    onTap: _newConversation,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        'ميا',
+                        style: _ar(
+                          18,
+                          FontWeight.w900,
+                          AnivioColour.ink,
+                          height: 1.15,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        'Mia',
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(
+                          fontFamily: AnivioType.latinFace,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          height: 1.15,
+                          color: AnivioColour.accent2,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 7),
-                  _iconBtn(
-                    key: const ValueKey('miaHistory'),
-                    icon: 'mia-history',
-                    onTap: () => setState(() => _historyOpen = true),
-                  ),
-                  const SizedBox(width: 7),
-                  _iconBtn(
-                    key: const ValueKey('miaSettings'),
-                    icon: 'mia-sliders',
-                    onTap: () => setState(() => _settingsOpen = true),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      AnivioIcon(
+                        'mia-shield',
+                        size: 13,
+                        color: _guest ? _warn : AnivioColour.ok,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _guest
+                              ? 'وضع الضيف — أسئلة عامة وبحث'
+                              : 'حماية الحرق مفعّلة',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _ar(
+                            12,
+                            FontWeight.w700,
+                            _guest ? _warn : AnivioColour.ok,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 10),
+            // Preview .hd-actions: new chat, history, settings, gap 7.
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _iconBtn(
+                  key: const ValueKey('miaNewConversation'),
+                  icon: 'mia-pen',
+                  onTap: _newConversation,
+                ),
+                const SizedBox(width: 7),
+                _iconBtn(
+                  key: const ValueKey('miaHistory'),
+                  icon: 'mia-history',
+                  onTap: () => setState(() => _historyOpen = true),
+                ),
+                const SizedBox(width: 7),
+                _iconBtn(
+                  key: const ValueKey('miaSettings'),
+                  icon: 'mia-sliders',
+                  onTap: () => setState(() => _settingsOpen = true),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1184,10 +1247,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             behavior: HitTestBehavior.opaque,
             child: Container(
               constraints: const BoxConstraints(minHeight: 34),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 7,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
                 color: _panel2,
                 borderRadius: BorderRadius.circular(11),
@@ -2264,153 +2324,149 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
 
   Widget _composer() {
     final canSend = _draft.text.trim().isNotEmpty;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Container(
-          // Preview composer: padding 10 12 calc(12 + safe-area).
-          padding: EdgeInsets.fromLTRB(
-            12,
-            10,
-            12,
-            12 +
-                (MediaQuery.viewPaddingOf(context).bottom >
-                        MediaQuery.viewInsetsOf(context).bottom
-                    ? MediaQuery.viewPaddingOf(context).bottom
-                    : MediaQuery.viewInsetsOf(context).bottom),
+    return _frosted(
+      Container(
+        // Preview composer: padding 10 12 calc(12 + safe-area).
+        padding: EdgeInsets.fromLTRB(
+          12,
+          10,
+          12,
+          12 +
+              (MediaQuery.viewPaddingOf(context).bottom >
+                      MediaQuery.viewInsetsOf(context).bottom
+                  ? MediaQuery.viewPaddingOf(context).bottom
+                  : MediaQuery.viewInsetsOf(context).bottom),
+        ),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.bottomCenter,
+            end: Alignment.topCenter,
+            colors: [
+              _panel.withValues(alpha: 0.85),
+              _panel.withValues(alpha: 0.45),
+            ],
           ),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.bottomCenter,
-              end: Alignment.topCenter,
-              colors: [
-                _panel.withValues(alpha: 0.85),
-                _panel.withValues(alpha: 0.45),
-              ],
+          border: Border(top: BorderSide(color: anivioTone(0x0FFFFFFF))),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            AnivioPressable(
+              key: const ValueKey('miaMic'),
+              onTap: _toggleMic,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: _listening ? AnivioColour.accent : _panel2,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: _listening ? AnivioColour.accent : _line,
+                  ),
+                ),
+                child: Center(
+                  child: AnivioIcon(
+                    'mia-mic',
+                    size: 19,
+                    color: _listening
+                        ? const Color(0xFFFFFFFF)
+                        : AnivioColour.muted,
+                  ),
+                ),
+              ),
             ),
-            border: Border(top: BorderSide(color: anivioTone(0x0FFFFFFF))),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              AnivioPressable(
-                key: const ValueKey('miaMic'),
-                onTap: _toggleMic,
-                behavior: HitTestBehavior.opaque,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                decoration: BoxDecoration(
+                  color: _panel2,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: _line),
+                ),
+                child: TextField(
+                  controller: _draft,
+                  textInputAction: TextInputAction.send,
+                  maxLines: 4,
+                  minLines: 1,
+                  onSubmitted: (v) {
+                    _ask(v);
+                    _draft.clear();
+                  },
+                  cursorColor: AnivioColour.accent,
+                  strutStyle: const StrutStyle(
+                    fontSize: 15,
+                    height: 1.55,
+                    forceStrutHeight: true,
+                  ),
+                  style: _ar(
+                    15,
+                    FontWeight.w400,
+                    AnivioColour.ink,
+                    height: 1.55,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                    hintText: 'اسأل ميا عن أنمي أو مانجا أو مانهوا…',
+                    hintStyle: _ar(
+                      15,
+                      FontWeight.w400,
+                      AnivioColour.faint,
+                      height: 1.55,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            AnivioPressable(
+              key: const ValueKey('miaSend'),
+              onTap: canSend
+                  ? () {
+                      _ask(_draft.text);
+                      _draft.clear();
+                    }
+                  : null,
+              behavior: HitTestBehavior.opaque,
+              child: Opacity(
+                opacity: canSend ? 1 : 0.35,
                 child: Container(
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: _listening ? AnivioColour.accent : _panel2,
+                    color: AnivioColour.accent,
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: _listening ? AnivioColour.accent : _line,
-                    ),
-                  ),
-                  child: Center(
-                    child: AnivioIcon(
-                      'mia-mic',
-                      size: 19,
-                      color: _listening
-                          ? const Color(0xFFFFFFFF)
-                          : AnivioColour.muted,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
-                  decoration: BoxDecoration(
-                    color: _panel2,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: _line),
-                  ),
-                  child: TextField(
-                    controller: _draft,
-                    textInputAction: TextInputAction.send,
-                    maxLines: 4,
-                    minLines: 1,
-                    onSubmitted: (v) {
-                      _ask(v);
-                      _draft.clear();
-                    },
-                    cursorColor: AnivioColour.accent,
-                    strutStyle: const StrutStyle(
-                      fontSize: 15,
-                      height: 1.55,
-                      forceStrutHeight: true,
-                    ),
-                    style: _ar(
-                      15,
-                      FontWeight.w400,
-                      AnivioColour.ink,
-                      height: 1.55,
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                      hintText: 'اسأل ميا عن أنمي أو مانجا أو مانهوا…',
-                      hintStyle: _ar(
-                        15,
-                        FontWeight.w400,
-                        AnivioColour.faint,
-                        height: 1.55,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              AnivioPressable(
-                key: const ValueKey('miaSend'),
-                onTap: canSend
-                    ? () {
-                        _ask(_draft.text);
-                        _draft.clear();
-                      }
-                    : null,
-                behavior: HitTestBehavior.opaque,
-                child: Opacity(
-                  opacity: canSend ? 1 : 0.35,
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: AnivioColour.accent,
-                      shape: BoxShape.circle,
-                      boxShadow: canSend
-                          ? [
-                              BoxShadow(
-                                color: AnivioColour.accent.withValues(
-                                  alpha: 0.35,
-                                ),
-                                blurRadius: 20,
-                                offset: const Offset(0, 8),
+                    boxShadow: canSend
+                        ? [
+                            BoxShadow(
+                              color: AnivioColour.accent.withValues(
+                                alpha: 0.35,
                               ),
-                            ]
-                          : null,
-                    ),
-                    child: const Center(
-                      child: AnivioIcon(
-                        'arrow-up',
-                        size: 19,
-                        color: Color(0xFFFFFFFF),
-                      ),
+                              blurRadius: 20,
+                              offset: const Offset(0, 8),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: const Center(
+                    child: AnivioIcon(
+                      'arrow-up',
+                      size: 19,
+                      color: Color(0xFFFFFFFF),
                     ),
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
-
   // --------------------------------------------------------------- sheets
 
   Widget _sheet({
@@ -2617,147 +2673,136 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                             ),
                           ),
                         )
-                      : SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              for (final past in _past)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 9),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: AnivioPressable(
-                                          onTap: () =>
-                                              _restoreConversation(past),
-                                          behavior: HitTestBehavior.opaque,
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 13,
+                      // Lazy like the messages: a long history
+                      // builds only the rows on screen.
+                      : ListView.builder(
+                          itemCount: _past.length,
+                          itemBuilder: (context, i) {
+                            final past = _past[i];
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 9),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: AnivioPressable(
+                                      onTap: () => _restoreConversation(past),
+                                      behavior: HitTestBehavior.opaque,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 13,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _panel,
+                                          borderRadius: BorderRadius.circular(
+                                            AnivioShape.r_row,
+                                          ),
+                                          border: Border.all(color: _line),
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Container(
+                                              width: 36,
+                                              height: 36,
+                                              decoration: BoxDecoration(
+                                                color: AnivioColour.accent_soft,
+                                                borderRadius:
+                                                    BorderRadius.circular(11),
+                                              ),
+                                              child: Center(
+                                                child: AnivioIcon(
+                                                  'mia-msg',
+                                                  size: 17,
+                                                  color: AnivioColour.accent2,
+                                                ),
+                                              ),
                                             ),
-                                            decoration: BoxDecoration(
-                                              color: _panel,
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    AnivioShape.r_row,
-                                                  ),
-                                              border: Border.all(color: _line),
-                                            ),
-                                            child: Row(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Container(
-                                                  width: 36,
-                                                  height: 36,
-                                                  decoration: BoxDecoration(
-                                                    color: AnivioColour
-                                                        .accent_soft,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          11,
-                                                        ),
-                                                  ),
-                                                  child: Center(
-                                                    child: AnivioIcon(
-                                                      'mia-msg',
-                                                      size: 17,
-                                                      color:
-                                                          AnivioColour.accent2,
+                                            const SizedBox(width: 11),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    past.title,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: _ar(
+                                                      14,
+                                                      FontWeight.w700,
+                                                      AnivioColour.ink,
+                                                      height: 1.45,
                                                     ),
                                                   ),
-                                                ),
-                                                const SizedBox(width: 11),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(
-                                                        past.title,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: _ar(
-                                                          14,
-                                                          FontWeight.w700,
-                                                          AnivioColour.ink,
-                                                          height: 1.45,
-                                                        ),
+                                                  if (past
+                                                      .snippet
+                                                      .isNotEmpty) ...[
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      past.snippet,
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: _ar(
+                                                        12,
+                                                        FontWeight.w400,
+                                                        AnivioColour.muted,
+                                                        height: 1.6,
                                                       ),
-                                                      if (past
-                                                          .snippet
-                                                          .isNotEmpty) ...[
-                                                        const SizedBox(
-                                                          height: 2,
-                                                        ),
-                                                        Text(
-                                                          past.snippet,
-                                                          maxLines: 2,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: _ar(
-                                                            12,
-                                                            FontWeight.w400,
-                                                            AnivioColour.muted,
-                                                            height: 1.6,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                      const SizedBox(height: 4),
-                                                      Text(
-                                                        'اليوم',
-                                                        style: _ar(
-                                                          11,
-                                                          FontWeight.w700,
-                                                          AnivioColour.faint,
-                                                        ),
-                                                      ),
-                                                    ],
+                                                    ),
+                                                  ],
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    'اليوم',
+                                                    style: _ar(
+                                                      11,
+                                                      FontWeight.w700,
+                                                      AnivioColour.faint,
+                                                    ),
                                                   ),
-                                                ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
-                                          ),
+                                          ],
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
-                                      AnivioPressable(
-                                        onTap: () {
-                                          setState(() => _past.remove(past));
-                                          final id = past.conversationId;
-                                          if (id != null) {
-                                            unawaited(_store.delete(id));
-                                          }
-                                        },
-                                        behavior: HitTestBehavior.opaque,
-                                        child: Container(
-                                          width: 36,
-                                          height: 36,
-                                          decoration: BoxDecoration(
-                                            color: _panel2,
-                                            borderRadius: BorderRadius.circular(
-                                              11,
-                                            ),
-                                            border: Border.all(color: _line),
-                                          ),
-                                          child: Center(
-                                            child: AnivioIcon(
-                                              'mia-trash',
-                                              size: 15,
-                                              color: AnivioColour.faint,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
-                            ],
-                          ),
+                                  const SizedBox(width: 8),
+                                  AnivioPressable(
+                                    onTap: () {
+                                      setState(() => _past.remove(past));
+                                      final id = past.conversationId;
+                                      if (id != null) {
+                                        unawaited(_store.delete(id));
+                                      }
+                                    },
+                                    behavior: HitTestBehavior.opaque,
+                                    child: Container(
+                                      width: 36,
+                                      height: 36,
+                                      decoration: BoxDecoration(
+                                        color: _panel2,
+                                        borderRadius: BorderRadius.circular(11),
+                                        border: Border.all(color: _line),
+                                      ),
+                                      child: Center(
+                                        child: AnivioIcon(
+                                          'mia-trash',
+                                          size: 15,
+                                          color: AnivioColour.faint,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
                         ),
                 ),
                 // Preview .drawer .btn: full width, margin-top auto.
@@ -2942,23 +2987,17 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     : 'الإجابات تنحصر في آخر تقدم مسجل عندك',
                 switchKey: const ValueKey('miaSwitchSpoilerGuard'),
               ),
-              row(
-                'mia-eye',
-                'كشف الحرق لكل إجابة',
-                _settings.allowReveal,
-                () {
-                  final next = !_settings.allowReveal;
-                  _updateSettings(
-                    _settings.copyWith(allowReveal: next),
-                    next
-                        ? (_guest
-                              ? 'تمام، بنسمح بالكشف بعد تسجيل الدخول — وانت ضيف ما فيش كشف.'
-                              : 'تمام، الكشف مسموح لإجابة واحدة بس بعد تحذير وتأكيد.')
-                        : 'تمام، كشف الحرق مقفول: ما عادش نعرض الكشف أبداً.',
-                  );
-                },
-                switchKey: const ValueKey('miaSwitchReveal'),
-              ),
+              row('mia-eye', 'كشف الحرق لكل إجابة', _settings.allowReveal, () {
+                final next = !_settings.allowReveal;
+                _updateSettings(
+                  _settings.copyWith(allowReveal: next),
+                  next
+                      ? (_guest
+                            ? 'تمام، بنسمح بالكشف بعد تسجيل الدخول — وانت ضيف ما فيش كشف.'
+                            : 'تمام، الكشف مسموح لإجابة واحدة بس بعد تحذير وتأكيد.')
+                      : 'تمام، كشف الحرق مقفول: ما عادش نعرض الكشف أبداً.',
+                );
+              }, switchKey: const ValueKey('miaSwitchReveal')),
               row(
                 'mia-book',
                 'استخدام المكتبة والتقدم',

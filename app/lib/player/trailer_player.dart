@@ -40,6 +40,11 @@ List<TrailerStrategy> trailerStrategies({
   return [
     () => _resolveYoutube(id, _iosClient, client: client),
     () => _resolveYoutube(id, _androidClient, client: client),
+    // Same clients at 360p (payload cached, so this is free): a
+    // 720p adaptive pair that will not start on a slow link still
+    // has a lighter pair to fall through to before Piped.
+    () => _resolveYoutube(id, _iosClient, client: client, maxHeight: 360),
+    () => _resolveYoutube(id, _androidClient, client: client, maxHeight: 360),
     () => _resolvePiped(id, client: client),
   ];
 }
@@ -134,34 +139,110 @@ const _androidClient = _InnerTubeClient(
   },
 );
 
+/// Decoded InnerTube payloads, cached briefly so the 360p fallback
+/// strategies reuse the 720p attempt's response instead of asking
+/// YouTube again. Stream URLs inside stay valid for hours; the
+/// cache entry itself is dropped after 15 minutes and on error.
+final _youtubePayloadCache = <String, (DateTime, Future<Object?>)>{};
+
+Future<Object?> _youtubePayload(
+  String id,
+  _InnerTubeClient identity, {
+  http.Client? client,
+}) {
+  Future<Object?> fetch() async {
+    final post = client?.post ?? http.post;
+    final response = await post(
+      Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': identity.userAgent,
+      },
+      body: jsonEncode({
+        'context': {'client': identity.context},
+        'videoId': id,
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+      }),
+    ).timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200) {
+      throw StateError('trailer player ${response.statusCode}');
+    }
+    return jsonDecode(response.body);
+  }
+
+  if (client != null) return fetch();
+  final key = '$id/${identity.context['clientName']}';
+  final hit = _youtubePayloadCache[key];
+  if (hit != null &&
+      DateTime.now().difference(hit.$1) < const Duration(minutes: 15)) {
+    return hit.$2;
+  }
+  final future = fetch();
+  _youtubePayloadCache[key] = (DateTime.now(), future);
+  future.then<void>(
+    (_) {},
+    onError: (Object _) {
+      if (_youtubePayloadCache[key]?.$2 == future) {
+        _youtubePayloadCache.remove(key);
+      }
+    },
+  );
+  return future;
+}
+
 Future<PlayableStream> _resolveYoutube(
   String id,
   _InnerTubeClient identity, {
   http.Client? client,
+  int maxHeight = 720,
 }) async {
-  final post = client?.post ?? http.post;
-  final response = await post(
-    Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': identity.userAgent,
-    },
-    body: jsonEncode({
-      'context': {'client': identity.context},
-      'videoId': id,
-      'contentCheckOk': true,
-      'racyCheckOk': true,
-    }),
-  ).timeout(const Duration(seconds: 8));
-  if (response.statusCode != 200) {
-    throw StateError('trailer player ${response.statusCode}');
-  }
   final stream = youtubeTrailerStream(
-    jsonDecode(response.body),
+    await _youtubePayload(id, identity, client: client),
     userAgent: identity.userAgent,
+    maxHeight: maxHeight,
   );
   if (stream == null) throw StateError('no playable trailer stream');
   return stream;
+}
+
+/// Throws only when the CDN definitively refuses the stream
+/// (403/404/410 on a ranged first-bytes request for the video or
+/// its external audio). Anything inconclusive — timeout, DNS, a
+/// CDN that dislikes range requests — lets mpv try anyway. This
+/// turns the common dead-URL case (IP-bound googlevideo URL refused
+/// from this network) into a fast fall-through to the next
+/// strategy instead of a long mpv stall.
+Future<void> validateTrailerStream(PlayableStream stream) async {
+  if (stream.isM3u8) return;
+  Future<void> probe(String url) async {
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', Uri.parse(url))
+        ..headers.addAll(stream.headers)
+        ..headers['Range'] = 'bytes=0-65535';
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 5));
+      final status = response.statusCode;
+      // Drain nothing: cancelling after the headers is enough.
+      await response.stream.listen((_) {}).cancel();
+      if (status == 403 || status == 404 || status == 410) {
+        throw StateError('trailer stream refused: $status');
+      }
+    } on StateError {
+      rethrow;
+    } catch (_) {
+      // Inconclusive: mpv gets its chance.
+    } finally {
+      client.close();
+    }
+  }
+
+  await Future.wait([
+    probe(stream.url),
+    if (stream.externalAudioUrl != null) probe(stream.externalAudioUrl!),
+  ]);
 }
 
 /// Direct stream from an InnerTube `/player` payload, or null when
@@ -179,6 +260,7 @@ Future<PlayableStream> _resolveYoutube(
 PlayableStream? youtubeTrailerStream(
   Object? payload, {
   String userAgent = _trailerUa,
+  int maxHeight = 720,
 }) {
   if (payload is! Map) return null;
   final status = payload['playabilityStatus'];
@@ -213,15 +295,17 @@ PlayableStream? youtubeTrailerStream(
   }
 
   // Muxed (audio+video in one file), at most 720p, MP4 first.
-  final muxed = formatsOf('formats').where((f) => heightOf(f) <= 720).toList()
-    ..sort((a, b) {
-      final byMime = (mimeOf(b).startsWith('video/mp4') ? 1 : 0).compareTo(
-        mimeOf(a).startsWith('video/mp4') ? 1 : 0,
-      );
-      if (byMime != 0) return byMime;
-      final byHeight = heightOf(b).compareTo(heightOf(a));
-      return byHeight != 0 ? byHeight : bitrateOf(b).compareTo(bitrateOf(a));
-    });
+  final muxed =
+      formatsOf(
+        'formats',
+      ).where((f) => heightOf(f) <= maxHeight).toList()..sort((a, b) {
+        final byMime = (mimeOf(b).startsWith('video/mp4') ? 1 : 0).compareTo(
+          mimeOf(a).startsWith('video/mp4') ? 1 : 0,
+        );
+        if (byMime != 0) return byMime;
+        final byHeight = heightOf(b).compareTo(heightOf(a));
+        return byHeight != 0 ? byHeight : bitrateOf(b).compareTo(bitrateOf(a));
+      });
   if (muxed.isNotEmpty) {
     final f = muxed.first;
     return PlayableStream(
@@ -236,7 +320,9 @@ PlayableStream? youtubeTrailerStream(
   final adaptive = formatsOf('adaptiveFormats');
   final videos =
       adaptive
-          .where((f) => mimeOf(f).startsWith('video/') && heightOf(f) <= 720)
+          .where(
+            (f) => mimeOf(f).startsWith('video/') && heightOf(f) <= maxHeight,
+          )
           .toList()
         ..sort((a, b) {
           int score(Map f) =>
@@ -449,6 +535,7 @@ class TrailerPlayerScreen extends StatefulWidget {
     this.backend,
     this.resolver,
     this.strategies,
+    this.validator,
   });
 
   final String title;
@@ -471,6 +558,7 @@ class TrailerPlayerScreen extends StatefulWidget {
   final PlayerBackend? backend;
   final Future<PlayableStream> Function()? resolver;
   final List<TrailerStrategy>? strategies;
+  final Future<void> Function(PlayableStream stream)? validator;
 
   @override
   State<TrailerPlayerScreen> createState() => _TrailerPlayerScreenState();
@@ -481,11 +569,21 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   bool _loading = true;
   bool _failed = false;
   bool _controls = true;
-  bool _landscape = false;
   bool _started = false;
+  bool _closing = false;
   Timer? _hideTimer;
   Timer? _watchdog;
-  int _attempt = 0;
+
+  /// Strategy cursor + generation. Every load/retry/error-advance
+  /// bumps the generation; an attempt that finishes after its
+  /// generation was superseded must not touch state or the backend
+  /// again. (The old chain had no guard: the error listener, the
+  /// watchdog and the catch block could each advance, skipping
+  /// strategies and opening two streams on one backend at once.)
+  int _cursor = 0;
+  int _generation = 0;
+  bool _attemptInFlight = false;
+  int _watchdogRetries = 0;
 
   // CC / addon subtitle state. The trailer plays regardless; this
   // only ever adds or removes a subtitle track over it.
@@ -506,122 +604,209 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
           ? [widget.resolver!]
           : trailerStrategies(id: widget.trailerId, site: widget.trailerSite));
 
+  /// Stream validation runs for the real strategies (and when a
+  /// test injects a validator); injected fake strategies skip it.
+  Future<void> Function(PlayableStream)? get _validator =>
+      widget.validator ??
+      (widget.strategies == null && widget.resolver == null
+          ? validateTrailerStream
+          : null);
+
   @override
   void initState() {
     super.initState();
+    // Physical rotation works in the trailer (portrait + both
+    // landscapes); the expand button locks the target orientation.
+    // Leaving restores portrait-only for the rest of the app.
+    SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
     _backend.addListener(_rebuild);
     _load();
   }
 
   void _rebuild() {
     if (!mounted) return;
-    // A stream that errors before it ever played gets the next
-    // strategy; an error after real playback is the honest failure.
-    if (_backend.error != null && !_loading && !_started) {
-      _tryNextStrategy();
-      return;
-    }
-    if (_backend.playing || _backend.position > Duration.zero) {
+    if (_backend.playing && _backend.ready ||
+        _backend.position > Duration.zero) {
       _started = true;
       _watchdog?.cancel();
     }
-    if (_backend.error != null && _started) _failed = true;
+    if (_backend.completed) _controls = true;
+    if (_backend.error != null && !_failed) {
+      if (_started) {
+        // Real playback, then an error: the honest failure state,
+        // controls up, no sakura over it.
+        _watchdog?.cancel();
+        _hideTimer?.cancel();
+        setState(() {
+          _loading = false;
+          _failed = true;
+          _controls = true;
+        });
+        return;
+      }
+      if (_attemptInFlight) {
+        // Error before playback ever started — including while
+        // still loading, which the old code ignored until the
+        // watchdog fired. Supersede the in-flight attempt and
+        // fall through to the next strategy now.
+        _advance();
+        return;
+      }
+    }
     setState(() {});
   }
 
   Future<void> _load() async {
-    _attempt = 0;
+    _cursor = 0;
     _started = false;
-    await _tryNextStrategy();
-  }
-
-  Future<void> _tryNextStrategy() async {
-    final strategies = _strategies;
-    if (_attempt >= strategies.length) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _failed = true;
-        });
-      }
-      return;
-    }
-    final strategy = strategies[_attempt++];
+    _watchdogRetries = 0;
+    final gen = ++_generation;
     if (mounted) {
       setState(() {
         _loading = true;
         _failed = false;
+        _controls = true;
       });
     }
-    try {
-      final stream = await strategy().timeout(const Duration(seconds: 12));
-      if (!mounted) return;
-      await _backend.open(stream).timeout(const Duration(seconds: 15));
-      if (!mounted) return;
-      if (_backend.error != null) throw StateError('stream open failed');
-      // The bug behind "loading forever": open() loads paused
-      // (play: false) and the old trailer screen never pressed
-      // play. The episode player always calls play() after open().
-      await _backend.play();
-      if (!mounted) return;
-      setState(() => _loading = false);
-      _armHide();
-      _armWatchdog();
-    } catch (_) {
-      if (!mounted) return;
-      // Fast honest chain: next strategy now, failure UI only when
-      // every strategy is exhausted.
-      await _tryNextStrategy();
-    }
+    await _runStrategies(gen);
   }
 
-  /// A stream that neither plays nor errors within 12s is a stall:
-  /// move to the next strategy (or the failure UI) instead of
-  /// spinning forever.
+  /// Abandon the current attempt (error/stall before playback) and
+  /// continue the chain from the next strategy.
+  void _advance() {
+    final gen = ++_generation;
+    _runStrategies(gen);
+  }
+
+  Future<void> _runStrategies(int gen) async {
+    final strategies = _strategies;
+    while (_cursor < strategies.length) {
+      if (!mounted || gen != _generation) return;
+      final strategy = strategies[_cursor++];
+      _attemptInFlight = true;
+      if (mounted) {
+        setState(() {
+          _loading = true;
+          _failed = false;
+        });
+      }
+      try {
+        final stream = await strategy().timeout(const Duration(seconds: 10));
+        if (!mounted || gen != _generation) return;
+        await _validator?.call(stream);
+        if (!mounted || gen != _generation) return;
+        await _backend.open(stream).timeout(const Duration(seconds: 12));
+        if (!mounted || gen != _generation) return;
+        if (_backend.error != null) throw StateError('stream open failed');
+        // The bug behind "loading forever" (fixed in v0.1.2, kept):
+        // open() loads paused (play: false); press play explicitly.
+        await _backend.play().timeout(const Duration(seconds: 5));
+        if (!mounted || gen != _generation) return;
+        if (_backend.error != null) throw StateError('stream play failed');
+        _attemptInFlight = false;
+        setState(() => _loading = false);
+        _armHide();
+        _armWatchdog();
+        return;
+      } catch (_) {
+        _attemptInFlight = false;
+        if (!mounted || gen != _generation) return;
+        // Fast honest chain: next strategy now, failure UI only
+        // when every strategy is exhausted.
+        continue;
+      }
+    }
+    if (!mounted || gen != _generation) return;
+    _attemptInFlight = false;
+    _watchdog?.cancel();
+    _hideTimer?.cancel();
+    setState(() {
+      _loading = false;
+      _failed = true;
+      _controls = true;
+    });
+    // Stop any half-open stream so its buffering state cannot
+    // paint over the failure UI.
+    unawaited(_backend.pause().catchError((Object _) {}));
+  }
+
+  /// A stream that neither plays nor errors within 10s is a stall:
+  /// one extra play() nudge if it loaded but never started, then
+  /// the next strategy (or the failure UI) instead of spinning.
   void _armWatchdog() {
     _watchdog?.cancel();
-    _watchdog = Timer(const Duration(seconds: 12), () {
-      if (!mounted || _started || _backend.completed) return;
-      if (_backend.ready && _backend.duration > Duration.zero) {
+    _watchdog = Timer(const Duration(seconds: 10), () {
+      if (!mounted || _started || _failed || _backend.completed) return;
+      if ((_backend.playing && _backend.ready) ||
+          _backend.position > Duration.zero) {
         _started = true;
         return;
       }
-      _tryNextStrategy();
+      if (_backend.ready && _watchdogRetries == 0) {
+        _watchdogRetries++;
+        unawaited(_backend.play().catchError((Object _) {}));
+        _watchdog = Timer(const Duration(seconds: 5), () {
+          if (!mounted || _started || _failed || _backend.completed) {
+            return;
+          }
+          if ((_backend.playing && _backend.ready) ||
+              _backend.position > Duration.zero) {
+            _started = true;
+            return;
+          }
+          _advance();
+        });
+        return;
+      }
+      _advance();
     });
   }
 
   void _armHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && _backend.playing && !_ccSheetOpen) {
+      if (mounted && _backend.playing && !_ccSheetOpen && !_failed) {
         setState(() => _controls = false);
       }
     });
   }
 
   void _toggleControls() {
-    if (_ccSheetOpen) return;
+    if (_ccSheetOpen || _failed) return;
     setState(() => _controls = !_controls);
     if (_controls) _armHide();
   }
 
   Future<void> _toggleLandscape() async {
-    _landscape = !_landscape;
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
     await SystemChrome.setPreferredOrientations(
-      _landscape
-          ? const [
+      landscape
+          ? const [DeviceOrientation.portraitUp]
+          : const [
               DeviceOrientation.landscapeLeft,
               DeviceOrientation.landscapeRight,
-            ]
-          : const [DeviceOrientation.portraitUp],
+            ],
     );
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() => _controls = true);
+      _armHide();
+    }
   }
 
   Future<void> _close() async {
+    if (_closing) return;
+    _closing = true;
+    // Restore the app's portrait lock and system UI before popping,
+    // so the details screen never flashes landscape/immersive.
     await SystemChrome.setPreferredOrientations(const [
       DeviceOrientation.portraitUp,
     ]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -878,6 +1063,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     final inset = landscape
         ? ((MediaQuery.of(context).size.width - 580) / 2).clamp(0.0, 400.0)
         : 0.0;
+    final safeBottom = MediaQuery.of(context).padding.bottom;
     return Positioned(
       left: inset,
       right: inset,
@@ -952,7 +1138,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
             ),
             Flexible(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 30 + safeBottom),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1048,15 +1234,30 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     _backend.removeListener(_rebuild);
     _backend.dispose();
     SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
-    return ColoredBox(
-      color: const Color(0xFF050505),
-      child: SafeArea(
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    // Same convention as the episode player: immersive in
+    // landscape, edge-to-edge in portrait. The video itself is
+    // full-bleed; only the controls sit inside the safe area, so
+    // the notch/home indicator never letterbox the picture or
+    // cover a button.
+    SystemChrome.setEnabledSystemUIMode(
+      landscape ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+    return PopScope(
+      canPop: _closing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: ColoredBox(
+        color: const Color(0xFF050505),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1065,7 +1266,12 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
               onTap: _toggleControls,
               child: _backend.videoSurface(),
             ),
-            if (_loading || (_backend.buffering && !_backend.ready))
+            // Loading and failure are mutually exclusive: a failed
+            // stream often stays "buffering, not ready" in the
+            // backend, and the sakura must never paint over the
+            // error text (Hamza's screenshot, 2026-12-21).
+            if (!_failed &&
+                (_loading || (_backend.buffering && !_backend.ready)))
               const Center(child: SakuraLoading(label: 'جارٍ تجهيز التريلر…')),
             if (_failed && !_loading)
               Center(
@@ -1111,120 +1317,126 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                   ),
                 ),
               ),
-            if (_controls) ...[
-              PositionedDirectional(
-                top: 12,
-                start: 14,
-                end: 14,
-                child: Row(
+            if (_controls)
+              SafeArea(
+                child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    chromeCircle(
-                      onTap: _close,
-                      child: Transform.flip(
-                        flipX: rtl,
-                        child: chromeIcon(
-                          'assets/hero/chevron-left-o.svg',
-                          size: 18,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
+                    PositionedDirectional(
+                      top: 12,
+                      start: 14,
+                      end: 14,
+                      child: Row(
                         children: [
-                          Text(
-                            widget.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textDirection: TextDirection.ltr,
-                            style: const TextStyle(
-                              color: kPlayerInk,
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          Text(
-                            'التريلر الرسمي',
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              color: kPlayerDim,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    chromeCircle(
-                      onTap: _toggleLandscape,
-                      child: chromeIcon(
-                        'assets/hero/arrows-pointing-out-o.svg',
-                        size: 17,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (!_loading && !_failed)
-                Center(
-                  child: PlayerPrimaryRow(
-                    playing: _backend.playing,
-                    onPlayPause: () async {
-                      if (_backend.completed) {
-                        await _backend.seekTo(Duration.zero);
-                        await _backend.play();
-                      } else if (_backend.playing) {
-                        await _backend.pause();
-                      } else {
-                        await _backend.play();
-                      }
-                      _armHide();
-                    },
-                    onSeekBack: () => _backend.seekTo(
-                      _backend.position - const Duration(seconds: 10),
-                    ),
-                    onSeekForward: () => _backend.seekTo(
-                      _backend.position + const Duration(seconds: 10),
-                    ),
-                  ),
-                ),
-              if (!_loading && !_failed)
-                PositionedDirectional(
-                  start: 14,
-                  end: 14,
-                  bottom: 12,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      PlayerScrubBar(
-                        position: _backend.position,
-                        duration: _backend.duration,
-                        buffered: _backend.buffered,
-                        onSeek: _backend.seekTo,
-                      ),
-                      Row(
-                        children: [
-                          Directionality(
-                            textDirection: TextDirection.ltr,
-                            child: Text(
-                              '${_fmt(_backend.position)} / ${_fmt(_backend.duration)}',
-                              style: const TextStyle(
-                                color: kPlayerDim,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
+                          chromeCircle(
+                            onTap: _close,
+                            child: Transform.flip(
+                              flipX: rtl,
+                              child: chromeIcon(
+                                'assets/hero/chevron-left-o.svg',
+                                size: 18,
                               ),
                             ),
                           ),
-                          const Spacer(),
-                          _ccButton(),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  widget.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textDirection: TextDirection.ltr,
+                                  style: const TextStyle(
+                                    color: kPlayerInk,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  'التريلر الرسمي',
+                                  style: TextStyle(
+                                    fontFamily: AnivioType.arabicFace,
+                                    color: kPlayerDim,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          chromeCircle(
+                            onTap: _toggleLandscape,
+                            child: chromeIcon(
+                              'assets/hero/arrows-pointing-out-o.svg',
+                              size: 17,
+                            ),
+                          ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                    if (!_loading && !_failed)
+                      Center(
+                        child: PlayerPrimaryRow(
+                          playing: _backend.playing,
+                          onPlayPause: () async {
+                            if (_backend.completed) {
+                              await _backend.seekTo(Duration.zero);
+                              await _backend.play();
+                            } else if (_backend.playing) {
+                              await _backend.pause();
+                            } else {
+                              await _backend.play();
+                            }
+                            _armHide();
+                          },
+                          onSeekBack: () => _backend.seekTo(
+                            _backend.position - const Duration(seconds: 10),
+                          ),
+                          onSeekForward: () => _backend.seekTo(
+                            _backend.position + const Duration(seconds: 10),
+                          ),
+                        ),
+                      ),
+                    if (!_loading && !_failed)
+                      PositionedDirectional(
+                        start: 14,
+                        end: 14,
+                        bottom: 12,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PlayerScrubBar(
+                              position: _backend.position,
+                              duration: _backend.duration,
+                              buffered: _backend.buffered,
+                              onSeek: _backend.seekTo,
+                            ),
+                            Row(
+                              children: [
+                                Directionality(
+                                  textDirection: TextDirection.ltr,
+                                  child: Text(
+                                    '${_fmt(_backend.position)} / ${_fmt(_backend.duration)}',
+                                    style: const TextStyle(
+                                      color: kPlayerDim,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                const Spacer(),
+                                _ccButton(),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
-            ],
+              ),
             if (_ccSheetOpen) ...[
               Positioned.fill(
                 child: GestureDetector(

@@ -110,6 +110,18 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   String? _toast;
   Timer? _toastTimer;
 
+  /// Progress isolation: the engine notifies ~4x/s while a download
+  /// runs. Progress-only notifies bump this so only the storage card
+  /// and active cards rebuild; structural changes (items move
+  /// between sections, pause/fail/finish, settings) setState.
+  final ValueNotifier<int> _progressTick = ValueNotifier(0);
+  Object? _structural;
+
+  /// Completed grouping cache, keyed by a cheap fingerprint of the
+  /// completed list, so rebuilds do not re-group every title.
+  List<_Group>? _groupsCache;
+  Object? _groupsKey;
+
   DownloadSettings get _settings => _engine.settings;
 
   @override
@@ -117,6 +129,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
     super.initState();
     _engine.start();
     _engine.addListener(_onEngine);
+    _structural = _structuralSignature();
     _engineEvents = _engine.events.listen(_onEngineEvent);
   }
 
@@ -127,11 +140,53 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
     // The shared real engine outlives the screen; an injected one is ours.
     if (widget.engine != null) _engine.dispose();
     _toastTimer?.cancel();
+    _progressTick.dispose();
     super.dispose();
   }
 
+  /// Everything the screen structure (sections, counts, groups,
+  /// settings, queue order) depends on — deliberately not downloaded
+  /// MB / speed, which only the progress widgets read.
+  Object _structuralSignature() {
+    final storage = _engine.storage;
+    return (
+      [
+        for (final i in _engine.active)
+          (i.id, i.paused, i.failed, i.finishing),
+      ].toString(),
+      [
+        for (final i in _engine.queued) (i.id, i.sizeMB.round()),
+      ].toString(),
+      _completedFingerprint(_engine.completed),
+      _settings.wifiOnly,
+      _settings.quality,
+      _settings.autoDelete,
+      storage.other.round(),
+      storage.freeGB?.round(),
+    );
+  }
+
+  /// Cheap identity for the completed list: count, id sum and size
+  /// sum change on any add/remove/resize that grouping would show.
+  Object _completedFingerprint(List<DownloadItem> completed) {
+    var ids = 0;
+    var sizes = 0;
+    for (final item in completed) {
+      ids += item.id;
+      sizes += (item.sizeMB * 10).round();
+    }
+    return (completed.length, ids, sizes);
+  }
+
   void _onEngine() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final structural = _structuralSignature();
+    if (structural != _structural) {
+      _structural = structural;
+      setState(() {});
+    } else {
+      _progressTick.value++;
+    }
   }
 
   /// Completion comes from the engine, so the screen says it without knowing
@@ -211,9 +266,13 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   }
 
   List<_Group> get _groups {
+    final completed = _engine.completed;
+    final key = _completedFingerprint(completed);
+    final cached = _groupsCache;
+    if (cached != null && key == _groupsKey) return cached;
     final out = <_Group>[];
     final byTitle = <String, _Group>{};
-    for (final item in _engine.completed) {
+    for (final item in completed) {
       final group = byTitle[item.title];
       if (group == null) {
         final fresh = _Group(
@@ -228,6 +287,11 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
         group.items.add(item);
       }
     }
+    for (final group in out) {
+      group.totalMB = group.items.fold<double>(0, (a, it) => a + it.sizeMB);
+    }
+    _groupsCache = out;
+    _groupsKey = key;
     return out;
   }
 
@@ -241,7 +305,16 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final storage = _engine.storage;
+    final active = _engine.active;
+    final queued = _engine.queued;
+    final completed = _engine.completed;
+    final groups = completed.isEmpty ? const <_Group>[] : _groups;
+    // Long lists build lazily as slivers (only the visible window);
+    // short lists keep the plain scroll column exactly as before.
+    // Either way the storage card and active cards listen to the
+    // progress tick so a running download rebuilds only them,
+    // ~4x/s, not the whole screen with every completed group.
+    final lazy = completed.length > 24 || queued.length > 12;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
@@ -251,46 +324,151 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
             Positioned.fill(
               child: SafeArea(
                 bottom: false,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _header(),
-                      const SizedBox(height: 16),
-                      _storageCard(storage),
-                      if (_engine.active.isNotEmpty) ...[
-                        _secHead(
-                          title: 'قيد التنزيل',
-                          count: _engine.active.length,
+                child: !lazy
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _header(),
+                            const SizedBox(height: 16),
+                            ValueListenableBuilder<int>(
+                              valueListenable: _progressTick,
+                              builder: (_, _, _) =>
+                                  _storageCard(_engine.storage),
+                            ),
+                            if (active.isNotEmpty) ...[
+                              _secHead(
+                                title: 'قيد التنزيل',
+                                count: active.length,
+                              ),
+                              ValueListenableBuilder<int>(
+                                valueListenable: _progressTick,
+                                builder: (_, _, _) => Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (final item in _engine.active)
+                                      _activeCard(item),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            if (queued.isNotEmpty) ...[
+                              _secHead(
+                                title: 'في الانتظار',
+                                count: queued.length,
+                              ),
+                              for (var i = 0; i < queued.length; i++)
+                                _queueCard(queued[i], i + 1),
+                            ],
+                            if (completed.isNotEmpty) ...[
+                              _secHead(
+                                title: 'المكتمل',
+                                count: completed.length,
+                                action: 'حذف الكل',
+                                onAction: _confirmDeleteAll,
+                              ),
+                              for (final group in groups) _groupCard(group),
+                            ],
+                            if (active.isEmpty &&
+                                queued.isEmpty &&
+                                completed.isEmpty)
+                              _emptyState(),
+                            _secHead(title: 'إعدادات التنزيل'),
+                            _settingsMenu(),
+                          ],
                         ),
-                        for (final item in _engine.active) _activeCard(item),
-                      ],
-                      if (_engine.queued.isNotEmpty) ...[
-                        _secHead(
-                          title: 'في الانتظار',
-                          count: _engine.queued.length,
-                        ),
-                        for (var i = 0; i < _engine.queued.length; i++)
-                          _queueCard(_engine.queued[i], i + 1),
-                      ],
-                      if (_engine.completed.isNotEmpty) ...[
-                        _secHead(
-                          title: 'المكتمل',
-                          count: _engine.completed.length,
-                          action: 'حذف الكل',
-                          onAction: _confirmDeleteAll,
-                        ),
-                        for (final group in _groups) _groupCard(group),
-                      ],
-                      if (_engine.active.isEmpty &&
-                          _engine.queued.isEmpty &&
-                          _engine.completed.isEmpty)
-                        _emptyState(),
-                      _secHead(title: 'إعدادات التنزيل'),
-                      _settingsMenu(),
-                    ],
-                  ),
+                      )
+                    : CustomScrollView(
+                        // Bounded pre-build ahead of the fold (smooth
+                        // scroll, nearby sections ready); long lists
+                        // still build only a window, never every row.
+                        scrollCacheExtent: const ScrollCacheExtent.pixels(800),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
+                      sliver: SliverMainAxisGroup(
+                        slivers: [
+                          SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _header(),
+                                const SizedBox(height: 16),
+                                ValueListenableBuilder<int>(
+                                  valueListenable: _progressTick,
+                                  builder: (_, _, _) =>
+                                      _storageCard(_engine.storage),
+                                ),
+                                if (active.isNotEmpty)
+                                  _secHead(
+                                    title: 'قيد التنزيل',
+                                    count: active.length,
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (active.isNotEmpty)
+                            SliverToBoxAdapter(
+                              child: ValueListenableBuilder<int>(
+                                valueListenable: _progressTick,
+                                builder: (_, _, _) => Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (final item in _engine.active)
+                                      _activeCard(item),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (queued.isNotEmpty) ...[
+                            SliverToBoxAdapter(
+                              child: _secHead(
+                                title: 'في الانتظار',
+                                count: queued.length,
+                              ),
+                            ),
+                            SliverList.builder(
+                              itemCount: queued.length,
+                              addAutomaticKeepAlives: false,
+                              itemBuilder: (_, i) =>
+                                  _queueCard(queued[i], i + 1),
+                            ),
+                          ],
+                          if (completed.isNotEmpty) ...[
+                            SliverToBoxAdapter(
+                              child: _secHead(
+                                title: 'المكتمل',
+                                count: completed.length,
+                                action: 'حذف الكل',
+                                onAction: _confirmDeleteAll,
+                              ),
+                            ),
+                            SliverList.builder(
+                              itemCount: groups.length,
+                              addAutomaticKeepAlives: false,
+                              itemBuilder: (_, i) => _groupCard(groups[i]),
+                            ),
+                          ],
+                          SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (active.isEmpty &&
+                                    queued.isEmpty &&
+                                    completed.isEmpty)
+                                  _emptyState(),
+                                _secHead(title: 'إعدادات التنزيل'),
+                                _settingsMenu(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -965,7 +1143,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   /// .group: a finished title with its episodes or chapters folded under it.
   Widget _groupCard(_Group group) {
     final open = _open[group.title] != false;
-    final total = group.items.fold<double>(0, (a, it) => a + it.sizeMB);
+    final total = group.totalMB;
     return Container(
       margin: const EdgeInsets.only(bottom: 11),
       decoration: BoxDecoration(
@@ -1703,6 +1881,9 @@ class _Group {
   final String poster;
   final DownloadKind kind;
   final List<DownloadItem> items;
+
+  /// Summed once when the grouping is built, not per rebuild.
+  double totalMB = 0;
 }
 
 TextStyle get _cardMeta => TextStyle(

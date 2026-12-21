@@ -36,11 +36,20 @@ Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 
 /// Genre filter chips: الكل + AniList's fetched GenreCollection
-/// (cached; built-in list only until the first fetch lands).
-List<(String, String?)> get _genres => [
-  ('الكل', null),
-  for (final g in genreNames.value) (genreAr(g), g),
-];
+/// (cached; built-in list only until the first fetch lands). The
+/// mapped list is cached against the source list identity — the
+/// strip rebuilt it (and re-translated every genre) on each build.
+List<String>? _genresSource;
+List<(String, String?)> _genresCache = const [];
+
+List<(String, String?)> get _genres {
+  final source = genreNames.value;
+  if (!identical(_genresSource, source)) {
+    _genresSource = source;
+    _genresCache = [('الكل', null), for (final g in source) (genreAr(g), g)];
+  }
+  return _genresCache;
+}
 
 /// Upcoming tabs: label, AniList type, countryOfOrigin (manhwa = KR manga).
 const List<(String, String, String?)> _upcomingTabs = [
@@ -371,39 +380,62 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
               await Future.wait([_loadSeason(), _loadUpcoming(_upTab)]);
               return true;
             },
-            child: SingleChildScrollView(
+            // Slivers: the season grid and the upcoming rows both
+            // grow page by page, and as eager Wrap/Column children
+            // every accumulated poster/row rebuilt on each append
+            // (and on every reminder toggle). Same padding
+            // (18/10/18/122), same controller, same refresh.
+            child: CustomScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _head(),
-                  _seasonSelector(),
-                  _sortRow(),
-                  _genreRow(),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    child: KeyedSubtree(
-                      key: ValueKey(_state),
-                      child: _seasonBody(),
-                    ),
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.only(top: 10, left: 18, right: 18),
+                  sliver: SliverList.list(
+                    children: [
+                      _head(),
+                      _seasonSelector(),
+                      _sortRow(),
+                      _genreRow(),
+                    ],
                   ),
-                  _upcomingHead(),
-                  _upcomingTabsRow(),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    child: KeyedSubtree(
-                      key: ValueKey('up-$_upTab-${_upState[_upTab]}'),
-                      child: _upcomingBody(),
-                    ),
+                ),
+                _pad(_seasonBodySlivers()),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  sliver: SliverList.list(
+                    children: [_upcomingHead(), _upcomingTabsRow()],
                   ),
-                ],
-              ),
+                ),
+                _pad(_upcomingBodySlivers()),
+                const SliverToBoxAdapter(child: SizedBox(height: 122)),
+              ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  /// Horizontal page padding around a body sliver group.
+  Widget _pad(Widget sliver) => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 18),
+    sliver: sliver,
+  );
+
+  /// The bodies' 200ms state fade, as a sliver: the old
+  /// AnimatedSwitcher cross-faded whole eager bodies; a lazy
+  /// sliver group cannot be cross-faded against its replacement,
+  /// so the incoming state fades in over the same 200ms instead.
+  /// Keyed by state, so appends within one state never re-fade.
+  Widget _fadeSliver(Key key, List<Widget> slivers) {
+    return TweenAnimationBuilder<double>(
+      key: key,
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 200),
+      builder: (_, value, child) =>
+          SliverOpacity(opacity: value, sliver: child!),
+      child: SliverMainAxisGroup(slivers: slivers),
     );
   }
 
@@ -617,15 +649,14 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     );
   }
 
-  Widget _seasonBody() {
-    return switch (_state) {
-      _Load.loading => _gridLoading(),
-      _Load.ready => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _posterGrid(_works),
-          if (_seasonMoreFailed)
-            Padding(
+  Widget _seasonBodySlivers() {
+    return _fadeSliver(ValueKey(_state), switch (_state) {
+      _Load.loading => [SliverToBoxAdapter(child: _gridLoading())],
+      _Load.ready => [
+        _posterGrid(_works),
+        if (_seasonMoreFailed)
+          SliverToBoxAdapter(
+            child: Padding(
               padding: const EdgeInsets.only(top: 24),
               child: _notice(
                 'triangle-alert',
@@ -636,9 +667,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
                   _loadMoreSeason();
                 },
               ),
-            )
-          else if (_seasonMoreBusy)
-            const Padding(
+            ),
+          )
+        else if (_seasonMoreBusy)
+          const SliverToBoxAdapter(
+            child: Padding(
               padding: EdgeInsets.only(top: 24),
               child: Center(
                 child: SakuraLoading.inline(
@@ -646,53 +679,76 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
                   label: 'جارٍ تحميل المزيد…',
                 ),
               ),
-            )
-          else if (_seasonEnded && _works.isNotEmpty)
-            const Padding(
+            ),
+          )
+        else if (_seasonEnded && _works.isNotEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
               padding: EdgeInsets.only(top: 24),
               child: Text(
                 'وصلت لآخر أعمال الموسم',
                 textAlign: TextAlign.center,
               ),
             ),
-        ],
-      ),
-      _Load.empty => _notice(
-        'search-x',
-        'ما فيش أعمال هنا',
-        'الموسم هذا بالتصفية هذي ما عنداش أعمال. جرّب تصنيف ثاني أو موسم ثاني.',
-      ),
-      _Load.offline => _notice(
-        'wifi-off',
-        'ما فيش اتصال',
-        'يبدو إن الاتصال مقطوع. تأكد من النت وحاول مرة ثانية.',
-        onRetry: _loadSeason,
-      ),
-      _Load.error => _notice(
-        'triangle-alert',
-        'ما قدرناش نجيبوا أعمال الموسم',
-        'صار خطأ من المصدر. حاول مرة ثانية بعد شوية.',
-        onRetry: _loadSeason,
-      ),
-    };
+          ),
+      ],
+      _Load.empty => [
+        SliverToBoxAdapter(
+          child: _notice(
+            'search-x',
+            'ما فيش أعمال هنا',
+            'الموسم هذا بالتصفية هذي ما عنداش أعمال. جرّب تصنيف ثاني أو موسم ثاني.',
+          ),
+        ),
+      ],
+      _Load.offline => [
+        SliverToBoxAdapter(
+          child: _notice(
+            'wifi-off',
+            'ما فيش اتصال',
+            'يبدو إن الاتصال مقطوع. تأكد من النت وحاول مرة ثانية.',
+            onRetry: _loadSeason,
+          ),
+        ),
+      ],
+      _Load.error => [
+        SliverToBoxAdapter(
+          child: _notice(
+            'triangle-alert',
+            'ما قدرناش نجيبوا أعمال الموسم',
+            'صار خطأ من المصدر. حاول مرة ثانية بعد شوية.',
+            onRetry: _loadSeason,
+          ),
+        ),
+      ],
+    });
   }
 
   /// The season grid still loading: the sakura where the grid will be.
   Widget _gridLoading() =>
       const SakuraLoading(size: 76, minHeight: 420, label: 'جارٍ التحميل…');
 
-  /// Three-column poster grid, 2:3 covers, English title, rating pill.
+  /// Three-column poster grid, 2:3 covers, English title, rating
+  /// pill. Lazy builder: only the posters near the viewport build.
+  /// The cell extent is the poster's own anatomy — 2:3 cover, the
+  /// 8 gap, up to two title lines and the genre line, text parts
+  /// scaled with the user's text size — so rows keep the Wrap's
+  /// 13/13 rhythm without clipping a two-line title.
   Widget _posterGrid(List<Media> works) {
-    return LayoutBuilder(
-      builder: (context, box) {
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
         const gap = 13.0;
-        final w = (box.maxWidth - gap * 2) / 3;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final work in works) SizedBox(width: w, child: _poster(work)),
-          ],
+        final w = (constraints.crossAxisExtent - gap * 2) / 3;
+        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        return SliverGrid.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: gap,
+            mainAxisSpacing: gap,
+            mainAxisExtent: w * 1.5 + 8 + 57 * textScale,
+          ),
+          itemCount: works.length,
+          itemBuilder: (_, i) => _poster(works[i]),
         );
       },
     );
@@ -716,43 +772,44 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
               PosterImage(
                 work.cover,
                 decodeWidth: 140,
-                overlay: work.meta.isEmpty ? null :
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: anivioTone(0xD1000000),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const AnivioIcon(
-                            'star',
-                            size: 11,
-                            color: AnivioColour.gold,
-                            filled: true,
+                overlay: work.meta.isEmpty
+                    ? null
+                    : Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            work.meta,
-                            textDirection: TextDirection.ltr,
-                            style: TextStyle(
-                              fontFamily: AnivioType.latinFace,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: anivioTone(0xFFFFFFFF),
-                            ),
+                          decoration: BoxDecoration(
+                            color: anivioTone(0xD1000000),
+                            borderRadius: BorderRadius.circular(999),
                           ),
-                        ],
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const AnivioIcon(
+                                'star',
+                                size: 11,
+                                color: AnivioColour.gold,
+                                filled: true,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                work.meta,
+                                textDirection: TextDirection.ltr,
+                                style: TextStyle(
+                                  fontFamily: AnivioType.latinFace,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: anivioTone(0xFFFFFFFF),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -895,21 +952,27 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     );
   }
 
-  Widget _upcomingBody() {
+  Widget _upcomingBodySlivers() {
     final state = _upState[_upTab] ?? _Load.loading;
-    return switch (state) {
-      _Load.loading => const SakuraLoading(
-        size: 64,
-        minHeight: 190,
-        label: 'جارٍ التحميل…',
-      ),
-      _Load.ready => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final work in _upWorks[_upTab] ?? const <Media>[])
-            _upcomingRow(work),
-          if (_upMoreFailed.contains(_upTab))
-            _notice(
+    final works = _upWorks[_upTab] ?? const <Media>[];
+    return _fadeSliver(ValueKey('up-$_upTab-$state'), switch (state) {
+      _Load.loading => const [
+        SliverToBoxAdapter(
+          child: SakuraLoading(
+            size: 64,
+            minHeight: 190,
+            label: 'جارٍ التحميل…',
+          ),
+        ),
+      ],
+      _Load.ready => [
+        SliverList.builder(
+          itemCount: works.length,
+          itemBuilder: (_, i) => _upcomingRow(works[i]),
+        ),
+        if (_upMoreFailed.contains(_upTab))
+          SliverToBoxAdapter(
+            child: _notice(
               'triangle-alert',
               'ما قدرناش نجيبوا المزيد',
               'صار خطأ من المصدر. حاول مرة ثانية.',
@@ -917,9 +980,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
                 setState(() => _upMoreFailed.remove(_upTab));
                 _loadMoreUpcoming(_upTab);
               },
-            )
-          else if (_upMoreBusy)
-            const Padding(
+            ),
+          )
+        else if (_upMoreBusy)
+          const SliverToBoxAdapter(
+            child: Padding(
               padding: EdgeInsets.only(top: 8),
               child: Center(
                 child: SakuraLoading.inline(
@@ -927,36 +992,49 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
                   label: 'جارٍ تحميل المزيد…',
                 ),
               ),
-            )
-          else if (_upEnded.contains(_upTab) &&
-              (_upWorks[_upTab] ?? const []).isNotEmpty)
-            const Padding(
+            ),
+          )
+        else if (_upEnded.contains(_upTab) && works.isNotEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
                 'وصلت لآخر القادم المعلن',
                 textAlign: TextAlign.center,
               ),
             ),
-        ],
-      ),
-      _Load.empty => _notice(
-        'calendar',
-        'ما فيش قادم معلن',
-        'ما فيش أعمال معلنة بتاريخ إصدار في القسم هذا توا.',
-      ),
-      _Load.offline => _notice(
-        'wifi-off',
-        'ما فيش اتصال',
-        'يبدو إن الاتصال مقطوع. تأكد من النت وحاول مرة ثانية.',
-        onRetry: () => _loadUpcoming(_upTab),
-      ),
-      _Load.error => _notice(
-        'triangle-alert',
-        'ما قدرناش نجيبوا القادم',
-        'صار خطأ من المصدر. حاول مرة ثانية بعد شوية.',
-        onRetry: () => _loadUpcoming(_upTab),
-      ),
-    };
+          ),
+      ],
+      _Load.empty => [
+        SliverToBoxAdapter(
+          child: _notice(
+            'calendar',
+            'ما فيش قادم معلن',
+            'ما فيش أعمال معلنة بتاريخ إصدار في القسم هذا توا.',
+          ),
+        ),
+      ],
+      _Load.offline => [
+        SliverToBoxAdapter(
+          child: _notice(
+            'wifi-off',
+            'ما فيش اتصال',
+            'يبدو إن الاتصال مقطوع. تأكد من النت وحاول مرة ثانية.',
+            onRetry: () => _loadUpcoming(_upTab),
+          ),
+        ),
+      ],
+      _Load.error => [
+        SliverToBoxAdapter(
+          child: _notice(
+            'triangle-alert',
+            'ما قدرناش نجيبوا القادم',
+            'صار خطأ من المصدر. حاول مرة ثانية بعد شوية.',
+            onRetry: () => _loadUpcoming(_upTab),
+          ),
+        ),
+      ],
+    });
   }
 
   /// One upcoming work: cover, English title, release date, countdown,
@@ -981,11 +1059,7 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
             children: [
               SizedBox(
                 width: 52,
-                child: PosterImage(
-                  work.cover,
-                  decodeWidth: 120,
-                  radius: 11,
-                ),
+                child: PosterImage(work.cover, decodeWidth: 120, radius: 11),
               ),
               const SizedBox(width: 13),
               Expanded(

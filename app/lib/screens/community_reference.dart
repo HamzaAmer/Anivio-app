@@ -145,7 +145,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   void initState() {
     super.initState();
     userTick.addListener(_onUserTick);
-    historyStore.addListener(_rebuild);
     _scroll.addListener(_onScroll);
     _load();
     _loadBell();
@@ -155,7 +154,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   @override
   void dispose() {
     userTick.removeListener(_onUserTick);
-    historyStore.removeListener(_rebuild);
     _scroll.dispose();
     _draft.dispose();
     _replyDraft.dispose();
@@ -167,10 +165,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
     _roomDraft.dispose();
     _toastTimer?.cancel();
     super.dispose();
-  }
-
-  void _rebuild() {
-    if (mounted) setState(() {});
   }
 
   void _onUserTick() {
@@ -414,39 +408,57 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                   await Future.wait([_load(), _loadBell(), _loadRooms()]);
                   return true;
                 },
-                child: SingleChildScrollView(
+                // Slivers: rooms and posts are lazy builders now —
+                // as eager Column children every accumulated post
+                // rebuilt on each append, like and toast. Same
+                // padding (18/10/18/122), controller and refresh.
+                child: CustomScrollView(
                   controller: _scroll,
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _head(),
-                      if (!configured)
-                        const StatePanel(
-                          icon: 'triangle-alert',
-                          title: 'المجتمع مش مضبوط في هذا الإصدار',
-                          body: 'إعدادات الخادم ناقصة في هذا البناء، فالمجتمع غير متاح توا.',
-                        )
-                      else if (!signedIn)
-                        StatePanel(
-                          icon: 'users',
-                          title: 'سجّل دخولك عشان تدخل المجتمع',
-                          body: 'المنشورات والردود والإعجاب مربوطة بحسابك في Anivio.',
-                          actionLabel: widget.onOpenLogin == null
-                              ? null
-                              : 'تسجيل الدخول',
-                          onAction: widget.onOpenLogin,
-                        )
-                      else ...[
-                        _composer(),
-                        _sectionTitle('غرف الأعمال'),
-                        ..._roomsSection(),
-                        _sectionTitle('آخر النقاشات'),
-                        ..._feed(),
-                      ],
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.only(
+                        top: 10,
+                        left: 18,
+                        right: 18,
+                      ),
+                      sliver: SliverList.list(
+                        children: [
+                          _head(),
+                          if (!configured)
+                            const StatePanel(
+                              icon: 'triangle-alert',
+                              title: 'المجتمع مش مضبوط في هذا الإصدار',
+                              body: 'إعدادات الخادم ناقصة في هذا البناء، فالمجتمع غير متاح توا.',
+                            )
+                          else if (!signedIn)
+                            StatePanel(
+                              icon: 'users',
+                              title: 'سجّل دخولك عشان تدخل المجتمع',
+                              body: 'المنشورات والردود والإعجاب مربوطة بحسابك في Anivio.',
+                              actionLabel: widget.onOpenLogin == null
+                                  ? null
+                                  : 'تسجيل الدخول',
+                              onAction: widget.onOpenLogin,
+                            )
+                          else ...[
+                            _composer(),
+                            _sectionTitle('غرف الأعمال'),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (configured && signedIn) ...[
+                      ..._roomsSlivers(),
+                      _pad(
+                        SliverToBoxAdapter(
+                          child: _sectionTitle('آخر النقاشات'),
+                        ),
+                      ),
+                      ..._feedSlivers(),
                     ],
-                  ),
+                    const SliverToBoxAdapter(child: SizedBox(height: 122)),
+                  ],
                 ),
               ),
             ),
@@ -471,6 +483,12 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
       ),
     );
   }
+
+  /// Horizontal page padding around a section sliver.
+  Widget _pad(Widget sliver) => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 18),
+    sliver: sliver,
+  );
 
   // ---- Rooms (0007): list / create / join / chat ----
 
@@ -672,175 +690,208 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
     return '$m:${s.toString().padLeft(2, '0')}';
   }
 
-  List<Widget> _roomsSection() {
+  List<Widget> _roomsSlivers() {
     if (_roomsNotReady) {
-      return const [
-        StatePanel(
-          icon: 'users',
-          title: 'غرف الأعمال تستنى تفعيل الخادم',
-          body:
-              'الغرف والمشاهدة الجماعية جاهزة في التطبيق، وتستنى تفعيل '
-              'الخادم عشان تنفتح. النقاشات تحت شغالة.',
+      return [
+        _pad(
+          const SliverToBoxAdapter(
+            child: StatePanel(
+              icon: 'users',
+              title: 'غرف الأعمال تستنى تفعيل الخادم',
+              body:
+                  'الغرف والمشاهدة الجماعية جاهزة في التطبيق، وتستنى تفعيل '
+                  'الخادم عشان تنفتح. النقاشات تحت شغالة.',
+            ),
+          ),
         ),
       ];
     }
     if (_roomsFailed) {
       return [
-        StatePanel.error(
-          onRetry: () {
-            setState(() => _roomsFailed = false);
-            _loadRooms();
-          },
+        _pad(
+          SliverToBoxAdapter(
+            child: StatePanel.error(
+              onRetry: () {
+                setState(() => _roomsFailed = false);
+                _loadRooms();
+              },
+            ),
+          ),
         ),
       ];
     }
     final rooms = _roomList;
     return [
-      // .live-card: watch-party entry — create or join by code.
-      Container(
-        padding: const EdgeInsets.all(17),
-        decoration: BoxDecoration(
-          color: _liveFill,
-          borderRadius: BorderRadius.circular(AnivioShape.r_card),
-          border: Border.all(color: _liveBorder),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      _pad(
+        SliverList.list(
           children: [
-            Row(
-              children: [
-                SizedBox(
-                  width: 9,
-                  height: 9,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: AnivioColour.accent,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    'المشاهدة الجماعية',
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
-                      color: AnivioColour.ink,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: AnivioPressable(
-                    onTap: () => setState(() => _createRoomOpen = true),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 50),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 13,
+            // .live-card: watch-party entry — create or join by code.
+            Container(
+              padding: const EdgeInsets.all(17),
+              decoration: BoxDecoration(
+                color: _liveFill,
+                borderRadius: BorderRadius.circular(AnivioShape.r_card),
+                border: Border.all(color: _liveBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 9,
+                        height: 9,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: AnivioColour.accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
                       ),
-                      decoration: BoxDecoration(
-                        color: AnivioColour.accent,
-                        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                      ),
-                      child: Center(
+                      const SizedBox(width: 9),
+                      Expanded(
                         child: Text(
-                          'افتح غرفة',
+                          'المشاهدة الجماعية',
                           style: TextStyle(
                             fontFamily: AnivioType.arabicFace,
                             fontSize: 15,
                             fontWeight: FontWeight.w900,
-                            color: anivioTone(0xFFFFFFFF),
+                            color: AnivioColour.ink,
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 50),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: _pill,
-                      borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                      border: Border.all(color: _pillBorder),
-                    ),
-                    alignment: Alignment.center,
-                    child: TextField(
-                      controller: _roomCode,
-                      textCapitalization: TextCapitalization.characters,
-                      textInputAction: TextInputAction.go,
-                      onSubmitted: (_) => _joinByCode(),
-                      cursorColor: AnivioColour.accent,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: AnivioColour.ink,
-                      ),
-                      decoration: InputDecoration.collapsed(
-                        hintText: 'رمز الغرفة',
-                        hintStyle: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w500,
-                          color: AnivioColour.faint,
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AnivioPressable(
+                          onTap: () => setState(() => _createRoomOpen = true),
+                          behavior: HitTestBehavior.opaque,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 50),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 13,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AnivioColour.accent,
+                              borderRadius: BorderRadius.circular(
+                                AnivioShape.r_btn,
+                              ),
+                            ),
+                            child: Center(
+                              child: Text(
+                                'افتح غرفة',
+                                style: TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  color: anivioTone(0xFFFFFFFF),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                AnivioPressable(
-                  onTap: _joinByCode,
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 50),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 13,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _pill,
-                      borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                      border: Border.all(color: _pillBorder),
-                    ),
-                    child: Text(
-                      'انضم',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        color: AnivioColour.ink,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: _pill,
+                            borderRadius: BorderRadius.circular(
+                              AnivioShape.r_btn,
+                            ),
+                            border: Border.all(color: _pillBorder),
+                          ),
+                          alignment: Alignment.center,
+                          child: TextField(
+                            controller: _roomCode,
+                            textCapitalization: TextCapitalization.characters,
+                            textInputAction: TextInputAction.go,
+                            onSubmitted: (_) => _joinByCode(),
+                            cursorColor: AnivioColour.accent,
+                            style: TextStyle(
+                              fontFamily: AnivioType.latinFace,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AnivioColour.ink,
+                            ),
+                            decoration: InputDecoration.collapsed(
+                              hintText: 'رمز الغرفة',
+                              hintStyle: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w500,
+                                color: AnivioColour.faint,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 10),
+                      AnivioPressable(
+                        onTap: _joinByCode,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 13,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _pill,
+                            borderRadius: BorderRadius.circular(
+                              AnivioShape.r_btn,
+                            ),
+                            border: Border.all(color: _pillBorder),
+                          ),
+                          child: Text(
+                            'انضم',
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+            const SizedBox(height: 13),
           ],
         ),
       ),
-      const SizedBox(height: 13),
       if (rooms == null)
-        const SakuraLoading(size: 56, minHeight: 150)
+        _pad(
+          const SliverToBoxAdapter(
+            child: SakuraLoading(size: 56, minHeight: 150),
+          ),
+        )
       else if (rooms.isEmpty)
-        const StatePanel(
-          icon: 'users',
-          title: 'لا غرف مفتوحة توا',
-          body: 'كن أول من يفتح غرفة ويشارك رمزها مع أصدقائه.',
+        _pad(
+          const SliverToBoxAdapter(
+            child: StatePanel(
+              icon: 'users',
+              title: 'لا غرف مفتوحة توا',
+              body: 'كن أول من يفتح غرفة ويشارك رمزها مع أصدقائه.',
+            ),
+          ),
         )
       else
-        for (final room in rooms) _roomCard(room),
+        _pad(
+          SliverList.builder(
+            itemCount: rooms.length,
+            itemBuilder: (_, i) => _roomCard(rooms[i]),
+          ),
+        ),
     ];
   }
 
@@ -945,6 +996,19 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
     required VoidCallback onDismiss,
     required List<Widget> children,
   }) {
+    return _sheetShellSlivers(
+      onDismiss: onDismiss,
+      slivers: [SliverList.list(children: children)],
+    );
+  }
+
+  /// The same sheet, with lazy slivers for its long lists (room
+  /// messages). shrinkWrap keeps the sheet sized to its content
+  /// up to the same 640 cap, exactly as the eager Column did.
+  Widget _sheetShellSlivers({
+    required VoidCallback onDismiss,
+    required List<Widget> slivers,
+  }) {
     return Positioned.fill(
       child: AnivioSheetLayer(
         onDismiss: onDismiss,
@@ -964,25 +1028,26 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
               top: Radius.circular(AnivioRadius.sheet),
             ),
           ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: anivioTone(0x38FFFFFF),
-                      borderRadius: BorderRadius.circular(999),
+          child: CustomScrollView(
+            shrinkWrap: true,
+            slivers: [
+              SliverList.list(
+                children: [
+                  Center(
+                    child: Container(
+                      width: 42,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: anivioTone(0x38FFFFFF),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                ...children,
-              ],
-            ),
+                  const SizedBox(height: 16),
+                ],
+              ),
+              ...slivers,
+            ],
           ),
         ),
       ),
@@ -1067,12 +1132,13 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         const SizedBox(height: 14),
         Row(
           children: [
-            for (final (label, value) in [('خاصة بالرمز', false), ('عامة', true)])
+            for (final (label, value) in [
+              ('خاصة بالرمز', false),
+              ('عامة', true),
+            ])
               Expanded(
                 child: Padding(
-                  padding: EdgeInsetsDirectional.only(
-                    end: value ? 0 : 10,
-                  ),
+                  padding: EdgeInsetsDirectional.only(end: value ? 0 : 10),
                   child: AnivioPressable(
                     onTap: () => setState(() => _roomPublic = value),
                     behavior: HitTestBehavior.opaque,
@@ -1082,8 +1148,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                         color: _roomPublic == value
                             ? AnivioColour.accent
                             : _pill,
-                        borderRadius:
-                            BorderRadius.circular(AnivioShape.r_btn),
+                        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
                         border: Border.all(color: _pillBorder),
                       ),
                       child: Center(
@@ -1107,9 +1172,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          _roomPublic
-              ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.'
-              : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
+          _roomPublic ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.' : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
           style: TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: AnivioType.s13_5,
@@ -1157,230 +1220,283 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
     final room = _openRoom!;
     final messages = _roomMessages;
     final host = room.hostId == _rooms.me && room.hostId.isNotEmpty;
-    return _sheetShell(
+    return _sheetShellSlivers(
       onDismiss: _closeRoomSheet,
-      children: [
-        Row(
+      slivers: [
+        SliverList.list(
           children: [
-            Expanded(
-              child: Text(
-                room.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s18,
-                  fontWeight: FontWeight.w900,
-                  color: AnivioColour.ink,
-                ),
-              ),
-            ),
-            AnivioPressable(
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: room.code));
-                _showToast('اننسخ رمز الغرفة');
-              },
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: _pill,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: _pillBorder),
-                ),
-                child: Text(
-                  room.code,
-                  style: TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w900,
-                    color: AnivioColour.ink,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    room.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s18,
+                      fontWeight: FontWeight.w900,
+                      color: AnivioColour.ink,
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '${room.mediaTitle} · الحلقة ${room.episode} · '
-          '${room.memberCount} في الغرفة${host ? ' · أنت المضيف' : ''}\n'
-          '${room.playing ? 'المضيف يشغّل توا عند ${_clock(room.livePositionSeconds)}' : 'التشغيل واقف عند ${_clock(room.positionSeconds)}'}'
-          ' — افتح الحلقة وتتزامن مع المضيف على طول.',
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: AnivioType.s13_5,
-            height: 1.75,
-            color: AnivioColour.muted,
-          ),
-        ),
-        const SizedBox(height: 14),
-        AnivioPressable(
-          onTap: () => _openRoomInPlayer(room),
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 50),
-            decoration: BoxDecoration(
-              color: AnivioColour.accent,
-              borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-            ),
-            child: Center(
-              child: Text(
-                host ? 'افتح الحلقة وابدأ المشاهدة' : 'ادخل الحلقة مع المضيف',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  color: anivioTone(0xFFFFFFFF),
+                AnivioPressable(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: room.code));
+                    _showToast('اننسخ رمز الغرفة');
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _pill,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: _pillBorder),
+                    ),
+                    child: Text(
+                      room.code,
+                      style: TextStyle(
+                        fontFamily: AnivioType.latinFace,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColour.ink,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'شات الغرفة · الحلقة ${room.episode}',
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: AnivioType.s13_5,
-            fontWeight: FontWeight.w900,
-            color: AnivioColour.accent2,
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (messages == null)
-          const SakuraLoading(size: 52, minHeight: 140)
-        else if (messages.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              'لا رسائل بعد — ابدأ الكلام عن الحلقة.',
-              textAlign: TextAlign.center,
+            const SizedBox(height: 6),
+            Text(
+              '${room.mediaTitle} · الحلقة ${room.episode} · '
+              '${room.memberCount} في الغرفة${host ? ' · أنت المضيف' : ''}\n'
+              '${room.playing ? 'المضيف يشغّل توا عند ${_clock(room.livePositionSeconds)}' : 'التشغيل واقف عند ${_clock(room.positionSeconds)}'}'
+              ' — افتح الحلقة وتتزامن مع المضيف على طول.',
               style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
                 fontSize: AnivioType.s13_5,
+                height: 1.75,
                 color: AnivioColour.muted,
               ),
             ),
-          )
-        else
-          for (final m in messages)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    m.author,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                      color: AnivioColour.accent2,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    m.body,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 14.5,
-                      height: 1.7,
-                      color: _postBody,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(child: _roomField(_roomDraft, 'علّق على الحلقة…')),
-            const SizedBox(width: 10),
+            const SizedBox(height: 14),
             AnivioPressable(
-              onTap: _sendingRoomMessage ? null : _sendRoomMessage,
+              onTap: () => _openRoomInPlayer(room),
               behavior: HitTestBehavior.opaque,
               child: Container(
-                width: 52,
-                height: 52,
+                constraints: const BoxConstraints(minHeight: 50),
                 decoration: BoxDecoration(
                   color: AnivioColour.accent,
-                  borderRadius: BorderRadius.circular(AnivioRadius.button),
+                  borderRadius: BorderRadius.circular(AnivioShape.r_btn),
                 ),
                 child: Center(
-                  child: AnivioIcon(
-                    'send',
-                    size: 20,
-                    color: anivioTone(0xFFFFFFFF),
+                  child: Text(
+                    host
+                        ? 'افتح الحلقة وابدأ المشاهدة'
+                        : 'ادخل الحلقة مع المضيف',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: anivioTone(0xFFFFFFFF),
+                    ),
                   ),
                 ),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: AnivioPressable(
-            onTap: _leaveRoom,
-            behavior: HitTestBehavior.opaque,
-            child: Text(
-              'غادر الغرفة',
+            const SizedBox(height: 16),
+            Text(
+              'شات الغرفة · الحلقة ${room.episode}',
               style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
-                fontSize: 14,
+                fontSize: AnivioType.s13_5,
                 fontWeight: FontWeight.w900,
                 color: AnivioColour.accent2,
               ),
             ),
+            const SizedBox(height: 10),
+          ],
+        ),
+        if (messages == null)
+          const SliverToBoxAdapter(
+            child: SakuraLoading(size: 52, minHeight: 140),
+          )
+        else if (messages.isEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                'لا رسائل بعد — ابدأ الكلام عن الحلقة.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s13_5,
+                  color: AnivioColour.muted,
+                ),
+              ),
+            ),
+          )
+        else
+          SliverList.builder(
+            itemCount: messages.length,
+            itemBuilder: (_, i) {
+              final m = messages[i];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      m.author,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColour.accent2,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      m.body,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 14.5,
+                        height: 1.7,
+                        color: _postBody,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
+        SliverList.list(
+          children: [
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(child: _roomField(_roomDraft, 'علّق على الحلقة…')),
+                const SizedBox(width: 10),
+                AnivioPressable(
+                  onTap: _sendingRoomMessage ? null : _sendRoomMessage,
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: AnivioColour.accent,
+                      borderRadius: BorderRadius.circular(AnivioRadius.button),
+                    ),
+                    child: Center(
+                      child: AnivioIcon(
+                        'send',
+                        size: 20,
+                        color: anivioTone(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: AnivioPressable(
+                onTap: _leaveRoom,
+                behavior: HitTestBehavior.opaque,
+                child: Text(
+                  'غادر الغرفة',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: AnivioColour.accent2,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
   }
 
-  List<Widget> _feed() {
+  List<Widget> _feedSlivers() {
     if (_failed) {
-      return [StatePanel.error(onRetry: _load)];
+      return [
+        _pad(SliverToBoxAdapter(child: StatePanel.error(onRetry: _load))),
+      ];
     }
     final posts = _posts;
     if (posts == null) {
-      return const [
-        SakuraLoading(size: 72, minHeight: 313, label: 'جارٍ التحميل…'),
+      return [
+        _pad(
+          const SliverToBoxAdapter(
+            child: SakuraLoading(
+              size: 72,
+              minHeight: 313,
+              label: 'جارٍ التحميل…',
+            ),
+          ),
+        ),
       ];
     }
     if (posts.isEmpty) {
-      return const [
-        StatePanel(
-          icon: 'message-circle',
-          title: 'لا نقاشات بعد',
-          body: 'كن أول من يفتح نقاشًا عن آخر حلقة شفتها.',
+      return [
+        _pad(
+          const SliverToBoxAdapter(
+            child: StatePanel(
+              icon: 'message-circle',
+              title: 'لا نقاشات بعد',
+              body: 'كن أول من يفتح نقاشًا عن آخر حلقة شفتها.',
+            ),
+          ),
         ),
       ];
     }
     return [
-      for (final p in posts) _post(p),
+      _pad(
+        SliverList.builder(
+          itemCount: posts.length,
+          itemBuilder: (_, i) => _post(posts[i]),
+        ),
+      ),
       if (_feedMoreFailed)
-        StatePanel.error(
-          onRetry: () {
-            setState(() => _feedMoreFailed = false);
-            _loadMoreFeed();
-          },
+        _pad(
+          SliverToBoxAdapter(
+            child: StatePanel.error(
+              onRetry: () {
+                setState(() => _feedMoreFailed = false);
+                _loadMoreFeed();
+              },
+            ),
+          ),
         )
       else if (_feedMoreBusy)
-        const Padding(
-          padding: EdgeInsets.only(top: 8, bottom: 16),
-          child: Center(
-            child: SakuraLoading.inline(size: 24, label: 'جارٍ تحميل المزيد…'),
+        _pad(
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.only(top: 8, bottom: 16),
+              child: Center(
+                child: SakuraLoading.inline(
+                  size: 24,
+                  label: 'جارٍ تحميل المزيد…',
+                ),
+              ),
+            ),
           ),
         )
       else if (_feedEnded && posts.isNotEmpty)
-        const Padding(
-          padding: EdgeInsets.only(top: 8, bottom: 16),
-          child: Text('وصلت لآخر النقاشات', textAlign: TextAlign.center),
+        _pad(
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.only(top: 8, bottom: 16),
+              child: Text('وصلت لآخر النقاشات', textAlign: TextAlign.center),
+            ),
+          ),
         ),
     ];
   }
@@ -1446,56 +1562,66 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
               }
               return false;
             },
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 42,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: anivioTone(0x38FFFFFF),
-                        borderRadius: BorderRadius.circular(999),
+            // Lazy replies: shrinkWrap keeps the sheet sized to
+            // its content up to the same 640 cap; the scroll
+            // notification above still drives load-more.
+            child: CustomScrollView(
+              shrinkWrap: true,
+              slivers: [
+                SliverList.list(
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: anivioTone(0x38FFFFFF),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'الردود',
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: AnivioType.s18,
-                      fontWeight: FontWeight.w900,
-                      color: AnivioColour.ink,
+                    const SizedBox(height: 16),
+                    Text(
+                      'الردود',
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s18,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColour.ink,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    post.body,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: AnivioType.s13_5,
-                      height: 1.75,
-                      color: AnivioColour.muted,
+                    const SizedBox(height: 6),
+                    Text(
+                      post.body,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s13_5,
+                        height: 1.75,
+                        color: AnivioColour.muted,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (_repliesFailed)
-                    StatePanel.error(
+                    const SizedBox(height: 14),
+                  ],
+                ),
+                if (_repliesFailed)
+                  SliverToBoxAdapter(
+                    child: StatePanel.error(
                       onRetry: () {
                         setState(() => _repliesFailed = false);
                         _loadReplies();
                       },
-                    )
-                  else if (replies == null)
-                    const SakuraLoading(size: 52, minHeight: 140)
-                  else if (replies.isEmpty)
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
+                    ),
+                  )
+                else if (replies == null)
+                  const SliverToBoxAdapter(
+                    child: SakuraLoading(size: 52, minHeight: 140),
+                  )
+                else if (replies.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
                       child: Text(
                         'لا ردود بعد — كن أول من يرد.',
                         textAlign: TextAlign.center,
@@ -1505,18 +1631,25 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                           color: AnivioColour.muted,
                         ),
                       ),
-                    )
-                  else ...[
-                    for (final r in replies) _replyRow(r),
-                    if (_repliesMoreFailed)
-                      StatePanel.error(
+                    ),
+                  )
+                else ...[
+                  SliverList.builder(
+                    itemCount: replies.length,
+                    itemBuilder: (_, i) => _replyRow(replies[i]),
+                  ),
+                  if (_repliesMoreFailed)
+                    SliverToBoxAdapter(
+                      child: StatePanel.error(
                         onRetry: () {
                           setState(() => _repliesMoreFailed = false);
                           _loadMoreReplies();
                         },
-                      )
-                    else if (_repliesMoreBusy)
-                      const Padding(
+                      ),
+                    )
+                  else if (_repliesMoreBusy)
+                    const SliverToBoxAdapter(
+                      child: Padding(
                         padding: EdgeInsets.only(top: 8),
                         child: Center(
                           child: SakuraLoading.inline(
@@ -1524,78 +1657,84 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                             label: 'جارٍ تحميل المزيد…',
                           ),
                         ),
-                      )
-                    else if (_repliesEnded && replies.isNotEmpty)
-                      const Padding(
+                      ),
+                    )
+                  else if (_repliesEnded && replies.isNotEmpty)
+                    const SliverToBoxAdapter(
+                      child: Padding(
                         padding: EdgeInsets.only(top: 8),
                         child: Text(
                           'وصلت لآخر الردود',
                           textAlign: TextAlign.center,
                         ),
                       ),
-                  ],
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 50),
-                          padding: const EdgeInsets.symmetric(horizontal: 15),
-                          decoration: BoxDecoration(
-                            color: rdPanel2,
-                            borderRadius: BorderRadius.circular(
-                              AnivioRadius.button,
+                    ),
+                ],
+                SliverList.list(
+                  children: [
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 50),
+                            padding: const EdgeInsets.symmetric(horizontal: 15),
+                            decoration: BoxDecoration(
+                              color: rdPanel2,
+                              borderRadius: BorderRadius.circular(
+                                AnivioRadius.button,
+                              ),
+                              border: Border.all(color: rdSurfaceBorder),
                             ),
-                            border: Border.all(color: rdSurfaceBorder),
-                          ),
-                          alignment: Alignment.center,
-                          child: TextField(
-                            controller: _replyDraft,
-                            cursorColor: AnivioColour.accent,
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w500,
-                              color: AnivioColour.ink,
-                            ),
-                            decoration: InputDecoration.collapsed(
-                              hintText: 'اكتب ردك…',
-                              hintStyle: TextStyle(
+                            alignment: Alignment.center,
+                            child: TextField(
+                              controller: _replyDraft,
+                              cursorColor: AnivioColour.accent,
+                              style: TextStyle(
                                 fontFamily: AnivioType.arabicFace,
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w500,
-                                color: AnivioColour.faint,
+                                color: AnivioColour.ink,
+                              ),
+                              decoration: InputDecoration.collapsed(
+                                hintText: 'اكتب ردك…',
+                                hintStyle: TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: AnivioColour.faint,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      AnivioPressable(
-                        onTap: _replying ? null : _addReply,
-                        behavior: HitTestBehavior.opaque,
-                        child: Container(
-                          width: 50,
-                          height: 50,
-                          decoration: BoxDecoration(
-                            color: AnivioColour.accent,
-                            borderRadius: BorderRadius.circular(
-                              AnivioRadius.button,
+                        const SizedBox(width: 10),
+                        AnivioPressable(
+                          onTap: _replying ? null : _addReply,
+                          behavior: HitTestBehavior.opaque,
+                          child: Container(
+                            width: 50,
+                            height: 50,
+                            decoration: BoxDecoration(
+                              color: AnivioColour.accent,
+                              borderRadius: BorderRadius.circular(
+                                AnivioRadius.button,
+                              ),
                             ),
-                          ),
-                          child: Center(
-                            child: AnivioIcon(
-                              'send',
-                              size: 20,
-                              color: anivioTone(0xFFFFFFFF),
+                            child: Center(
+                              child: AnivioIcon(
+                                'send',
+                                size: 20,
+                                color: anivioTone(0xFFFFFFFF),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
@@ -1761,9 +1900,16 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
               border: Border.all(color: _avatarRing),
             ),
             child: ClipOval(
-              child: AvatarImage(
-                index: historyStore.avatarIndex,
-                url: historyStore.avatarUrl,
+              // Narrow listener: history changes (every watched
+              // episode, rating, avatar edit) used to rebuild the
+              // whole community page — rooms, every post, all of
+              // it — when only this avatar reads the store here.
+              child: ListenableBuilder(
+                listenable: historyStore,
+                builder: (_, _) => AvatarImage(
+                  index: historyStore.avatarIndex,
+                  url: historyStore.avatarUrl,
+                ),
               ),
             ),
           ),
@@ -1876,9 +2022,12 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                 ),
                 child: mine
                     ? ClipOval(
-                        child: AvatarImage(
-                          index: historyStore.avatarIndex,
-                          url: historyStore.avatarUrl,
+                        child: ListenableBuilder(
+                          listenable: historyStore,
+                          builder: (_, _) => AvatarImage(
+                            index: historyStore.avatarIndex,
+                            url: historyStore.avatarUrl,
+                          ),
                         ),
                       )
                     : Center(

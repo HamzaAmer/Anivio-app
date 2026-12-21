@@ -195,11 +195,85 @@ class _ReferenceNotificationsScreenState
   Timer? _toastTimer;
   _Deleted? _lastDeleted;
 
-  int get _unread => _items.where((i) => i.unread).length;
+  int get _unread => _derived.unread;
 
-  List<_Notification> get _visible => _filter == null
-      ? _items
-      : _items.where((i) => i.category == _filter).toList();
+  /// One-pass derived view of [_items]: unread total, per-filter
+  /// counts, the filtered list and its day groups with fresh
+  /// counts. This used to be recomputed on every build — the
+  /// filter chips alone re-scanned the list three times, the
+  /// grouping three more (each row also re-deriving its day
+  /// against a fresh DateTime.now()).
+  ///
+  /// [_items] is replaced on load/delete/undo, so identity is a
+  /// sound key there; unread flags mutate in place on mark-read,
+  /// so those paths bump [_derivedVersion]. The calendar day is
+  /// part of the key so groups roll over at midnight.
+  int _derivedVersion = 0;
+  _Derived? _derivedCache;
+  List<_Notification>? _derivedItems;
+  _Category? _derivedFilter;
+  int _derivedCacheVersion = -1;
+  DateTime? _derivedDay;
+
+  _Derived get _derived {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final cached = _derivedCache;
+    if (cached != null &&
+        identical(_derivedItems, _items) &&
+        _derivedFilter == _filter &&
+        _derivedCacheVersion == _derivedVersion &&
+        _derivedDay == today) {
+      return cached;
+    }
+    var unread = 0;
+    final counts = <_Category, int>{for (final c in _Category.values) c: 0};
+    final visible = <_Notification>[];
+    final byDay = <_Day, List<_Notification>>{
+      for (final d in _Day.values) d: [],
+    };
+    final freshByDay = <_Day, int>{for (final d in _Day.values) d: 0};
+    final yesterday = today.subtract(const Duration(days: 1));
+    for (final item in _items) {
+      if (item.unread) unread++;
+      counts[item.category] = counts[item.category]! + 1;
+      if (_filter != null && item.category != _filter) continue;
+      visible.add(item);
+      final date = DateTime(
+        item.createdAt.year,
+        item.createdAt.month,
+        item.createdAt.day,
+      );
+      final day = date == today
+          ? _Day.today
+          : date == yesterday
+          ? _Day.yesterday
+          : _Day.older;
+      byDay[day]!.add(item);
+      if (item.unread) freshByDay[day] = freshByDay[day]! + 1;
+    }
+    const groupTitles = <(_Day, String)>[
+      (_Day.today, 'اليوم'),
+      (_Day.yesterday, 'أمس'),
+      (_Day.older, 'أقدم'),
+    ];
+    final derived = _Derived(
+      unread: unread,
+      counts: counts,
+      visible: visible,
+      groups: [
+        for (final g in groupTitles)
+          if (byDay[g.$1]!.isNotEmpty)
+            (title: g.$2, fresh: freshByDay[g.$1]!, items: byDay[g.$1]!),
+      ],
+    );
+    _derivedCache = derived;
+    _derivedItems = _items;
+    _derivedFilter = _filter;
+    _derivedCacheVersion = _derivedVersion;
+    _derivedDay = today;
+    return derived;
+  }
 
   @override
   void initState() {
@@ -428,6 +502,7 @@ class _ReferenceNotificationsScreenState
     }
     if (!mounted) return;
     setState(() {
+      _derivedVersion++;
       for (final item in _items) {
         if (item.dbId == null) {
           _episodeRead.add(item.id);
@@ -472,6 +547,7 @@ class _ReferenceNotificationsScreenState
 
   void _openDetail(_Notification item) {
     setState(() {
+      _derivedVersion++;
       item.unread = false;
       _sheetItem = item;
       if (item.dbId == null) _episodeRead.add(item.id);
@@ -498,13 +574,26 @@ class _ReferenceNotificationsScreenState
                     await _load();
                     return true;
                   },
-                  child: SingleChildScrollView(
+                  // Slivers: rows build lazily per day group instead
+                  // of every notification (and its Dismissible)
+                  // building on each rebuild. Same padding
+                  // (18/10/18/28) and refresh.
+                  child: CustomScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [_header(), _filters(), ..._list()],
-                    ),
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.only(
+                          top: 10,
+                          left: 18,
+                          right: 18,
+                        ),
+                        sliver: SliverList.list(
+                          children: [_header(), _filters()],
+                        ),
+                      ),
+                      ..._listSlivers(),
+                      const SliverToBoxAdapter(child: SizedBox(height: 28)),
+                    ],
                   ),
                 ),
               ),
@@ -706,7 +795,7 @@ class _ReferenceNotificationsScreenState
                         child: Directionality(
                           textDirection: TextDirection.ltr,
                           child: Text(
-                            '${f.$1 == null ? _items.length : _items.where((i) => i.category == f.$1).length}',
+                            '${f.$1 == null ? _items.length : _derived.counts[f.$1]}',
                             style: TextStyle(
                               fontFamily: AnivioType.latinFace,
                               fontSize: AnivioType.s11,
@@ -729,54 +818,81 @@ class _ReferenceNotificationsScreenState
     );
   }
 
-  List<Widget> _list() {
+  /// Horizontal page padding around a list sliver.
+  Widget _pad(Widget sliver) => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 18),
+    sliver: sliver,
+  );
+
+  List<Widget> _listSlivers() {
     if (_loading && _items.isEmpty) {
-      return const [
-        SakuraLoading(size: 72, minHeight: 310, label: 'جارٍ التحميل…'),
+      return [
+        _pad(
+          const SliverToBoxAdapter(
+            child: SakuraLoading(
+              size: 72,
+              minHeight: 310,
+              label: 'جارٍ التحميل…',
+            ),
+          ),
+        ),
       ];
     }
     if (_failed) {
-      return [StatePanel.error(onRetry: _load, offline: _offline)];
+      return [
+        _pad(
+          SliverToBoxAdapter(
+            child: StatePanel.error(onRetry: _load, offline: _offline),
+          ),
+        ),
+      ];
     }
-    final visible = _visible;
+    final derived = _derived;
     final out = <Widget>[];
     if (_partialFailed) {
       out.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: StatePanel.error(onRetry: _load, offline: _offline),
+        _pad(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: StatePanel.error(onRetry: _load, offline: _offline),
+            ),
+          ),
         ),
       );
     }
-    if (visible.isEmpty) {
+    if (derived.visible.isEmpty) {
       final allGone = _items.isEmpty;
       out.add(
-        _emptyState(
-          allGone: allGone,
-          onAction: () {
-            if (allGone) {
-              _load();
-            } else {
-              setState(() => _filter = null);
-            }
-          },
+        _pad(
+          SliverToBoxAdapter(
+            child: _emptyState(
+              allGone: allGone,
+              onAction: () {
+                if (allGone) {
+                  _load();
+                } else {
+                  setState(() => _filter = null);
+                }
+              },
+            ),
+          ),
         ),
       );
       return out;
     }
-    const groups = <(_Day, String)>[
-      (_Day.today, 'اليوم'),
-      (_Day.yesterday, 'أمس'),
-      (_Day.older, 'أقدم'),
-    ];
-    for (final g in groups) {
-      final inGroup = visible.where((i) => i.day == g.$1).toList();
-      if (inGroup.isEmpty) continue;
-      final fresh = inGroup.where((i) => i.unread).length;
-      out.add(_secHead(g.$2, fresh));
-      for (final item in inGroup) {
-        out.add(_row(item));
-      }
+    for (final group in derived.groups) {
+      out.add(
+        _pad(SliverToBoxAdapter(child: _secHead(group.title, group.fresh))),
+      );
+      out.add(
+        _pad(
+          SliverList.builder(
+            itemCount: group.items.length,
+            itemBuilder: (_, i) => _row(group.items[i]),
+          ),
+        ),
+      );
     }
     return out;
   }
@@ -1354,6 +1470,22 @@ class _ReferenceNotificationsScreenState
       ),
     );
   }
+}
+
+/// The cached one-pass view of the notification list (see
+/// [_ReferenceNotificationsScreenState._derived]).
+class _Derived {
+  const _Derived({
+    required this.unread,
+    required this.counts,
+    required this.visible,
+    required this.groups,
+  });
+
+  final int unread;
+  final Map<_Category, int> counts;
+  final List<_Notification> visible;
+  final List<({String title, int fresh, List<_Notification> items})> groups;
 }
 
 class _Deleted {

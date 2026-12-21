@@ -346,7 +346,12 @@ class MediaKitBackend extends PlayerBackend {
       // video timeline; both files share the same origin/duration.
       final externalAudio = s.externalAudioUrl;
       if (externalAudio != null && externalAudio.isNotEmpty) {
-        await _player.setAudioTrack(mk.AudioTrack.uri(externalAudio));
+        // Bounded like the open itself: a hung external-audio
+        // fetch must resolve to the error state so the caller can
+        // fall through, never spin forever.
+        await _player
+            .setAudioTrack(mk.AudioTrack.uri(externalAudio))
+            .timeout(const Duration(seconds: 10));
       }
     } catch (e) {
       _error = '$e';

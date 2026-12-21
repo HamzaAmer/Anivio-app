@@ -58,6 +58,13 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
   String _filter = 'all';
   final Map<int, ReadingPosition?> _readPos = {};
 
+  /// Rows whose progress-bar reveal already played. With lazy
+  /// rows a row scrolled far away is disposed and rebuilt on
+  /// return; without this its 900ms fill would replay every
+  /// time. Remembered rows draw the finished bar directly —
+  /// same final visual, no replay.
+  final Set<String> _revealedProgress = {};
+
   @override
   void initState() {
     super.initState();
@@ -114,8 +121,10 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     _ => true,
   };
 
+  // Newest first: reversing before filtering yields the same
+  // order as filtering then reversing, in one list allocation.
   List<ListEntry> get _shown =>
-      myList.entries.where(_matches).toList().reversed.toList();
+      myList.entries.reversed.where(_matches).toList();
 
   /// Episodes watched across the library: exactly the watched sets
   /// (completed/eye-marked/imported episodes). The resume pointer
@@ -128,14 +137,22 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
         if (!e.manga) e.id,
     };
     for (final id in ids) {
-      total += historyStore.seenEpisodeCount(id);
+      // seenEpisodeCount's exact rule (watched minus explicit
+      // unmarks) without allocating a difference set per title.
+      for (final ep in historyStore.watchedOf(id)) {
+        if (!historyStore.isUnwatched(id, ep)) total++;
+      }
     }
     return total;
   }
 
   @override
   Widget build(BuildContext context) {
+    // Filtered rows and both stat counts are computed once per
+    // build and handed down; nothing reloads or rescans per row.
     final shown = _shown;
+    final episodesWatched = _episodesWatched;
+    final streakDays = historyStore.streakDays();
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
@@ -146,29 +163,51 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
             await myList.backfillCovers(anilistSource.coversByIds);
             return true;
           },
-          child: SingleChildScrollView(
+          // Slivers, not SingleChildScrollView+Column: the column
+          // built every library row (and its cover) up front.
+          // Header/stats/chips are the same widgets in the same
+          // order; rows build lazily near the viewport. The old
+          // 8 top / 122 bottom scroll padding is kept as sliver
+          // padding + the closing spacer.
+          child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 122),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _head(),
-                _stats(),
-                _chips(),
-                if (myList.count == 0)
-                  const StatePanel(
-                    icon: 'library',
-                    title: 'مكتبتك فاضية بعد',
-                  )
-                else if (shown.isEmpty)
-                  const StatePanel(
-                    icon: 'search-x',
-                    title: 'لا أعمال في هذا القسم',
-                  )
-                else
-                  for (final e in shown) _row(e),
-              ],
-            ),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _head(),
+                      _stats(episodesWatched, streakDays),
+                      _chips(),
+                      if (myList.count == 0)
+                        const StatePanel(
+                          icon: 'library',
+                          title: 'مكتبتك فاضية بعد',
+                        )
+                      else if (shown.isEmpty)
+                        const StatePanel(
+                          icon: 'search-x',
+                          title: 'لا أعمال في هذا القسم',
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (shown.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  sliver: SliverList.builder(
+                    itemCount: shown.length,
+                    itemBuilder: (context, i) => KeyedSubtree(
+                      key: ValueKey('${shown[i].manga}:${shown[i].id}'),
+                      child: _row(shown[i]),
+                    ),
+                  ),
+                ),
+              const SliverToBoxAdapter(child: SizedBox(height: 122)),
+            ],
           ),
         ),
       ),
@@ -242,11 +281,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
   }
 
   /// .stat-row: three stat cards at radius 18.
-  Widget _stats() {
+  Widget _stats(int episodesWatched, int streakDays) {
     final stats = [
       ('${myList.count}', 'عمل في مكتبتي'),
-      ('$_episodesWatched', 'حلقة شاهدتها'),
-      ('${historyStore.streakDays()}', 'يوم متتالي 🔥'),
+      ('$episodesWatched', 'حلقة شاهدتها'),
+      ('$streakDays', 'يوم متتالي 🔥'),
     ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -357,6 +396,37 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     );
   }
 
+  /// The row progress fill: the 900ms reveal the first time the
+  /// row is seen, the finished bar (identical final visual)
+  /// after that, so lazy-row disposal never replays it.
+  Widget _progressFill(ListEntry item, double progress) {
+    Widget fill(double t) => Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: FractionallySizedBox(
+        widthFactor: (progress * t).clamp(0.0, 1.0),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AnivioColour.accent,
+            borderRadius: BorderRadius.circular(99),
+          ),
+        ),
+      ),
+    );
+    final key = '${item.manga}:${item.id}';
+    if (_revealedProgress.contains(key)) return fill(1);
+    return AnivioReveal(
+      fade: false,
+      from: Offset.zero,
+      duration: const Duration(milliseconds: 900),
+      builder: (context, t) {
+        // Recording completion only; no setState, the bar is
+        // already drawing its final frame.
+        if (t >= 1) _revealedProgress.add(key);
+        return fill(t);
+      },
+    );
+  }
+
   /// .lib-row: the cover at 52x72, the title, its line and the progress bar.
   Widget _row(ListEntry item) {
     final ep = lastEpisode.value[item.id];
@@ -457,23 +527,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
                         color: anivioTone(0x26FFFFFF),
                         borderRadius: BorderRadius.circular(99),
                       ),
-                      child: AnivioReveal(
-                        fade: false,
-                        from: Offset.zero,
-                        duration: const Duration(milliseconds: 900),
-                        builder: (context, t) => Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: FractionallySizedBox(
-                            widthFactor: ((progress ?? 0) * t).clamp(0.0, 1.0),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: AnivioColour.accent,
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                      child: _progressFill(item, progress),
                     ),
                   ],
                 ],
