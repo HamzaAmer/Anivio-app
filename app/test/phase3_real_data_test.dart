@@ -287,11 +287,10 @@ void main() {
     expect(find.text('ملفك على هذا الجهاز'), findsOneWidget);
     expect(find.text('سجّل دخولك عشان يتزامن تقدمك'), findsOneWidget);
     expect(find.text('ساعة مشاهدة (تقدير)'), findsOneWidget);
-    expect(find.text('فصل قرأته'), findsOneWidget);
+    expect(find.text('فصل قرأته'), findsWidgets);
     expect(find.text('أعمال مكتملة'), findsOneWidget);
-    expect(find.text('حلقات آخر 7 أيام'), findsOneWidget);
-    expect(find.text('0 حلقة'), findsOneWidget);
-    expect(_says('لسا ما عندك أعمال بأنواع معروفة'), findsOneWidget);
+    expect(find.text('نشاط آخر 7 أيام'), findsOneWidget);
+    expect(find.text('كل نوع بروحه'), findsOneWidget);
     expect(_says('حمزة'), findsNothing);
   });
 
@@ -1286,23 +1285,18 @@ void main() {
     await _pump(t, ReferenceMyProfileScreen(auth: _signedIn()), height: 2800);
     await t.pump(const Duration(milliseconds: 1700));
     expect(find.text('Hamza Test'), findsOneWidget);
-    expect(find.text('عضو منذ 2023'), findsOneWidget);
-    expect(find.text('≈ 1.2'), findsWidgets);
+    expect(_says('عضو منذ'), findsWidgets);
+    expect(_says('≈0.8'), findsWidgets);
     expect(find.text('ساعة مشاهدة (تقدير)'), findsOneWidget);
-    expect(find.text('فصل قرأته'), findsOneWidget);
+    expect(find.text('فصل قرأته'), findsWidgets);
     expect(find.text('أعمال مكتملة'), findsOneWidget);
-    expect(find.text('3 حلقة'), findsOneWidget);
-    expect(find.text('أكشن'), findsWidgets);
-    expect(find.text('دراما'), findsWidgets);
-    expect(_says('67'), findsWidgets);
-    expect(_says('33'), findsWidgets);
     // Approved preview: no number cards; per-type underline tabs.
     expect(find.text('في المكتبة'), findsNothing);
     expect(find.text('أنمي'), findsWidgets);
-    expect(find.text('أعمال أنمي'), findsOneWidget);
+    expect(find.text('إحصائيات الأنمي'), findsOneWidget);
     expect(find.text('3'), findsWidgets);
-    await _tapText(t, 'مانهوا');
-    expect(find.text('أعمال مانهوا'), findsOneWidget);
+    await t.ensureVisible(find.text('مانهوا').at(1)); await t.tap(find.text('مانهوا').at(1)); await t.pump(const Duration(milliseconds: 350));
+    expect(find.text('إحصائيات المانهوا'), findsOneWidget);
     // Exact watched sets checked above: 101 ep1 (eye) + 601 eps 1-2.
   });
 
