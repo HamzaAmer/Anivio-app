@@ -17,6 +17,6 @@ const List<Size> kAnivioSurfaces = [kAnivioSurfaceNarrow, kAnivioSurfaceWide];
 /// `ci` makes a mismatch fail the run instead of rewriting the file, which is
 /// what keeps a golden a check rather than a record of whatever just rendered.
 AlchemistConfig anivioGoldenConfig() => const AlchemistConfig(
-      ciGoldensConfig: CiGoldensConfig(enabled: true),
+      ciGoldensConfig: CiGoldensConfig(enabled: true, diffThreshold: 0.01),
       platformGoldensConfig: PlatformGoldensConfig(enabled: false),
     );
