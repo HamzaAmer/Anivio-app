@@ -596,6 +596,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
                               ReaderArgs(
                                 mediaId: item.id,
                                 title: item.title,
+                                cover: item.cover,
                                 chapter:
                                     num.tryParse(pos?.chapterNumber ?? '') ?? 1,
                                 chapterId: pos?.chapterId,
@@ -608,6 +609,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
                                 mediaId: item.id,
                                 title: item.title,
                                 episode: ep ?? 1,
+                                cover: item.cover,
                               ),
                             )),
                 behavior: HitTestBehavior.opaque,

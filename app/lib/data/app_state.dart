@@ -180,7 +180,10 @@ Future<List<MiaProgress>> miaProgressSnapshot() async {
   };
   entries.sort((a, b) => rank(a).compareTo(rank(b)));
   final out = <MiaProgress>[];
-  for (final e in entries.take(miaProgressSnapshotLimit)) {
+  // Mia's backend resolves works by AniList id; synthetic/Jikan
+  // negative ids are never sent (and never waste a snapshot slot).
+  for (final e
+      in entries.where((e) => e.id > 0).take(miaProgressSnapshotLimit)) {
     if (!e.manga) {
       final top = historyStore.highestWatched(e.id);
       out.add(
@@ -549,14 +552,15 @@ Future<void> recordProgress(
     return;
   }
   try {
+    // Keep the status the local list holds (completed/onhold/
+    // dropped survive opening a unit); only a new/planned work
+    // starts as watching/reading, matching the local rule above.
+    final status = switch (myList.of(id)?.status) {
+      null || 'planned' => manga ? 'reading' : 'watching',
+      final kept => kept,
+    };
     await syncRepo.saveLibrary(
-      LibraryRow(
-        id,
-        manga ? 'MANGA' : 'ANIME',
-        m.name,
-        m.cover,
-        manga ? 'reading' : 'watching',
-      ),
+      LibraryRow(id, manga ? 'MANGA' : 'ANIME', m.name, m.cover, status),
     );
     if (revision != AccountScope.revision) return;
     await syncRepo.saveProgress(

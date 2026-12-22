@@ -2,6 +2,7 @@ import '../api/api_client.dart';
 import '../mock/mock_data.dart';
 import '../models.dart';
 import '../sources/anilist_source.dart';
+import '../search_merge.dart' show isSyntheticWorkId;
 import '../sources/jikan_source.dart';
 
 abstract class CatalogRepository {
@@ -69,8 +70,14 @@ class LiveCatalogRepository implements CatalogRepository {
       _anilist.aired(page: page, per: per);
 
   @override
-  Future<Detail> detail(int id, {bool manga = false}) =>
-      id < 0 ? _jikan.detail(id) : _anilist.detail(id, manga: manga);
+  Future<Detail> detail(int id, {bool manga = false}) {
+    // A synthetic backend-only id is neither AniList nor MAL;
+    // title-based details handle it, never a catalog lookup.
+    if (isSyntheticWorkId(id)) {
+      throw ApiException('ما وصلت بيانات. حاول مرة ثانية.');
+    }
+    return id < 0 ? _jikan.detail(id) : _anilist.detail(id, manga: manga);
+  }
 }
 
 /// Only used with --dart-define=USE_MOCK=true.

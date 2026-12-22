@@ -20,7 +20,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # fallbacks stop claiming a stale build. The next release name and
 # build number are Hamza's call at build time — bump both then, and
 # the defaults in lib/data/bug_report.dart + analytics_ping.dart.
-version: 0.1.4+16
+version: 0.1.5+17
 
 environment:
   sdk: ^3.14.2

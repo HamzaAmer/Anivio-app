@@ -324,7 +324,10 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     // spoiler cap onto the wrong work.
     ListEntry? best;
     for (final e in myList.entries) {
-      if (miaTitleMentioned(text, e.title) &&
+      // Backend context keys on AniList ids; a synthetic/Jikan
+      // negative entry cannot cap spoilers server-side.
+      if (e.id > 0 &&
+          miaTitleMentioned(text, e.title) &&
           (best == null || e.title.length > best.title.length)) {
         best = e;
       }

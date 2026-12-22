@@ -213,6 +213,7 @@ class FakeArabicSource implements ArabicSource {
   Future<List<Chapter>> chapters(
     String title, {
     bool forceRefresh = false,
+    List<String> altTitles = const [],
   }) async {
     calls.add('chapters:$title');
     final e = chaptersError;

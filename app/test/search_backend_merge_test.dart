@@ -3,11 +3,15 @@
 // titles) and the English title showed only the 2 anime seasons,
 // the manhwa missing. Both queries must surface the manhwa, deduped
 // against AniList's own manga entry but never against the anime.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:anivio/data/history_store.dart';
 import 'package:anivio/data/models.dart';
+import 'package:anivio/data/my_list.dart';
 import 'package:anivio/data/search_merge.dart';
 import 'package:anivio/screens/details_reference.dart';
 import 'package:anivio/screens/nav_args.dart';
@@ -27,10 +31,59 @@ final _backendTbate = backendMangaMedia({
   'alt_titles': ['The Beginning After the End'],
 })!;
 
+Future<void> _resetLocalFor(int id) async {
+  SharedPreferences.setMockInitialValues({});
+  await myList.remove(id);
+  await historyStore.setRating(id, null);
+  await historyStore.setRead(id, 260, false);
+  await historyStore.setRead(id, 1, false);
+}
+
+Future<void> _pumpDetails(
+  WidgetTester t, {
+  required DetailsArgs args,
+  required FakeBrowseSource browse,
+  FakeArabicSource? arabic,
+  FakeCommentsSource? comments,
+  void Function(ReaderArgs)? onOpenReader,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final view = TestWidgetsFlutterBinding.ensureInitialized()
+      .platformDispatcher
+      .views
+      .first;
+  view.physicalSize = const Size(402, 3400);
+  view.devicePixelRatio = 1.0;
+  addTearDown(view.resetPhysicalSize);
+  addTearDown(view.resetDevicePixelRatio);
+  await t.pumpWidget(
+    MaterialApp(
+      home: ReferenceDetailsScreen(
+        args: args,
+        source: browse,
+        arabic:
+            arabic ??
+            (FakeArabicSource()
+              ..chaptersResult = const [
+                Chapter('ch-260', '260', '', 10, language: 'ar'),
+                Chapter('ch-1', '1', '', 10, language: 'ar'),
+              ]
+              ..synopsisArResult = 'قصة عربية.'),
+        comments: comments ?? FakeCommentsSource(),
+        onOpenReader: onOpenReader,
+      ),
+    ),
+  );
+  await t.pump();
+}
+
 void main() {
   group('mergeSearchResults', () {
-    test('backend hit parses with no fabricated AniList id', () {
-      expect(_backendTbate.id, isNull);
+    test('backend hit parses with a synthetic negative id', () {
+      expect(_backendTbate.id, isNotNull);
+      expect(isSyntheticWorkId(_backendTbate.id), isTrue);
+      expect(_backendTbate.id, greaterThanOrEqualTo(syntheticWorkIdMin));
+      expect(_backendTbate.id, lessThanOrEqualTo(syntheticWorkIdMax));
       expect(_backendTbate.manga, isTrue);
       expect(_backendTbate.cover, 'https://c/tbate.jpg');
       expect(backendMangaMedia({'title': '  '}), isNull);
@@ -59,7 +112,7 @@ void main() {
       );
       // Exact-title backend manhwa promoted; anime seasons NOT
       // deduped away by the shared title.
-      expect(merged.map((m) => m.id), [null, 1, 2]);
+      expect(merged.map((m) => m.id), [_backendTbate.id, 1, 2]);
       expect(merged.first.manga, isTrue);
     });
 
@@ -146,7 +199,7 @@ void main() {
         _manhwa(3, 'The Beginning After the End'),
         _anime(4, 'Other Show'),
       ]);
-      expect(appended.map((m) => m.id), [null, 1, 4]);
+      expect(appended.map((m) => m.id), [_backendTbate.id, 1, 4]);
     });
   });
 
@@ -216,7 +269,7 @@ void main() {
         .platformDispatcher
         .views
         .first;
-    view.physicalSize = const Size(402, 2600);
+    view.physicalSize = const Size(402, 3400);
     view.devicePixelRatio = 1.0;
     addTearDown(view.resetPhysicalSize);
     addTearDown(view.resetDevicePixelRatio);
@@ -255,6 +308,310 @@ void main() {
     await t.pump(const Duration(milliseconds: 100));
     expect(reader?.title, 'The Beginning After The End');
     expect(reader?.chapter, 260);
-    expect(reader?.mediaId, isNull); // no fabricated AniList id
+    // Synthetic negative id keys reader progress/library/comments;
+    // it is never an AniList id.
+    expect(reader?.mediaId, _backendTbate.id);
+    expect(isSyntheticWorkId(reader?.mediaId), isTrue);
+    expect(reader?.cover, 'https://c/tbate.jpg');
+  });
+
+  group('synthetic backend-only id', () {
+    test('stable across case/punctuation/chapter rows, always negative', () {
+      final a = backendMangaSyntheticId('The Beginning After The End');
+      expect(a, backendMangaSyntheticId('the beginning after the end!'));
+      expect(
+        a,
+        backendMangaMedia({
+          'title': 'The Beginning After The End - Chapter 259',
+        })!.id,
+      );
+      expect(a, lessThanOrEqualTo(syntheticWorkIdMax));
+      expect(a, greaterThanOrEqualTo(syntheticWorkIdMin));
+      expect(isAniListWorkId(a), isFalse);
+    });
+
+    test('distinct by title, medium, season and movie scope', () {
+      final manga = backendMangaSyntheticId('The Beginning After The End');
+      expect(backendMangaSyntheticId('Solo Leveling'), isNot(manga));
+      expect(
+        syntheticWorkId('The Beginning After The End', manga: false),
+        isNot(manga),
+      );
+      expect(
+        syntheticWorkId('Some Show Season 2', manga: false),
+        isNot(syntheticWorkId('Some Show', manga: false)),
+      );
+      expect(
+        syntheticWorkId('Some Show 2nd Season', manga: false),
+        syntheticWorkId('Some Show Season 2', manga: false),
+      );
+      expect(
+        syntheticWorkId('Some Show (Movie)', manga: false),
+        isNot(syntheticWorkId('Some Show', manga: false)),
+      );
+    });
+
+    test('arabic display title keys on the latin alternate', () {
+      final arabic = backendMangaMedia({
+        'title': 'البداية بعد النهاية',
+        'alt_titles': ['The Beginning After The End'],
+      })!;
+      expect(arabic.id, _backendTbate.id);
+    });
+  });
+
+  testWidgets('backend-only details opens immediately, buttons live', (
+    t,
+  ) async {
+    final id = _backendTbate.id!;
+    await _resetLocalFor(id);
+    addTearDown(() => _resetLocalFor(id));
+    // AniList exact resolve hangs: the page must not wait for it.
+    final resolve = Completer<List<Media>>();
+    final browse = FakeBrowseSource()..searchHandler = (q) => resolve.future;
+    final comments = FakeCommentsSource();
+    ReaderArgs? reader;
+    await _pumpDetails(
+      t,
+      args: DetailsArgs.fromMedia(_backendTbate),
+      browse: browse,
+      comments: comments,
+      onOpenReader: (args) => reader = args,
+    );
+    // Immediate title-based page with live actions.
+    expect(find.text('The Beginning After The End'), findsWidgets);
+    expect(find.text('أضف لمكتبتي'), findsOneWidget);
+    expect(find.text('قيّم'), findsOneWidget);
+    expect(find.text('قصة عربية.'), findsOneWidget);
+
+    await t.tap(find.text('أضف لمكتبتي'));
+    await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.text('أقرأها لاحقاً'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(myList.of(id)?.status, 'planned');
+    expect(find.text('أقرأها لاحقاً'), findsWidgets);
+
+    await t.ensureVisible(find.text('قيّم'));
+    await t.pump(const Duration(milliseconds: 350));
+    await t.tap(find.text('قيّم'));
+    await t.pump(const Duration(milliseconds: 900));
+    expect(find.text('قيّم هذا العمل'), findsOneWidget);
+    await t.ensureVisible(find.text('9'));
+    await t.pump(const Duration(milliseconds: 350));
+    await t.tap(find.text('9'));
+    await t.pump(const Duration(milliseconds: 350));
+    expect(historyStore.ratingOf(id), 9);
+    expect(find.text('قيّمته 9'), findsOneWidget);
+
+    await t.tap(find.bySemanticsLabel('التعليقات'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('تعليقات الفصل 1'), findsOneWidget);
+    expect(comments.calls, contains('list:$id:chapter:1:0'));
+    await t.enterText(find.byType(TextField), 'تعليق تجريبي');
+    await t.testTextInput.receiveAction(TextInputAction.send);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(comments.calls, contains('post:$id:chapter:1:تعليق تجريبي'));
+    // Close the sheet by dragging it down.
+    await t.drag(find.text('تعليقات الفصل 1'), const Offset(0, 700));
+    for (var i = 0; i < 24; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+
+    await t.ensureVisible(find.text('الفصول'));
+    await t.pump(const Duration(milliseconds: 350));
+    await t.tap(find.text('الفصول'));
+    await t.pump(const Duration(milliseconds: 350));
+    expect(find.textContaining('الفصل 260'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('تعليم الفصل 260 كمُشاهَد'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(historyStore.isRead(id, 260), isTrue);
+    await t.tap(find.bySemanticsLabel('تعليقات الفصل 260'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(comments.calls, contains('list:$id:chapter:260:0'));
+    await t.drag(find.text('تعليقات الفصل 260'), const Offset(0, 700));
+    for (var i = 0; i < 24; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+
+    await t.tap(find.textContaining('الفصل 260'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(reader?.mediaId, id);
+    expect(reader?.cover, 'https://c/tbate.jpg');
+
+    // AniList answering later must not upgrade over the data the
+    // user just created under the synthetic key.
+    resolve.complete([_manhwa(777, 'The Beginning After the End')]);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(browse.calls.where((c) => c.startsWith('detail:')), isEmpty);
+    expect(myList.of(id), isNotNull);
+    expect(myList.of(777), isNull);
+  });
+
+  testWidgets('untouched backend-only page upgrades to AniList twin', (
+    t,
+  ) async {
+    final id = _backendTbate.id!;
+    await _resetLocalFor(id);
+    await _resetLocalFor(777);
+    addTearDown(() => _resetLocalFor(id));
+    addTearDown(() => _resetLocalFor(777));
+    final browse = FakeBrowseSource()
+      ..searchHandler = ((q) async => [
+        _manhwa(777, 'The Beginning After the End'),
+      ])
+      ..detailsById[777] = fakeDetail(
+        777,
+        'The Beginning After the End',
+        chapters: 260,
+        similar: [fakeMedia(778, 'Similar Work', manga: true)],
+      );
+    await _pumpDetails(
+      t,
+      args: DetailsArgs.fromMedia(_backendTbate),
+      browse: browse,
+    );
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(browse.calls, contains('detail:777'));
+    // Rich detail landed: similar works from AniList show.
+    expect(find.text('Similar Work'), findsWidgets);
+    // Saving now keys on the real AniList id, not the synthetic.
+    await t.tap(find.text('أضف لمكتبتي'));
+    await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.text('أقرأها لاحقاً'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(myList.of(777)?.status, 'planned');
+    expect(myList.of(id), isNull);
+  });
+
+  testWidgets('library tap on negative id reopens title-based only', (t) async {
+    final id = _backendTbate.id!;
+    await _resetLocalFor(id);
+    addTearDown(() => _resetLocalFor(id));
+    await myList.set(
+      ListEntry(
+        id: id,
+        manga: true,
+        title: _backendTbate.name,
+        cover: _backendTbate.cover,
+        status: 'reading',
+      ),
+    );
+    final browse = FakeBrowseSource()
+      ..searchHandler = ((q) async => [_manhwa(777, _backendTbate.name)])
+      ..detailsById[777] = fakeDetail(777, _backendTbate.name, chapters: 260);
+    await _pumpDetails(
+      t,
+      args: DetailsArgs(
+        id: id,
+        title: _backendTbate.name,
+        manga: true,
+        cover: _backendTbate.cover,
+      ),
+      browse: browse,
+    );
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text(_backendTbate.name), findsWidgets);
+    expect(find.text('أقرأ الآن'), findsWidgets);
+    // No AniList search/richDetail for a library negative id.
+    expect(browse.calls, isEmpty);
+    await t.tap(find.text('الفصول'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('الفصل 260'), findsOneWidget);
+  });
+
+  testWidgets('backend search prefetches while typing, reused by run', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final view = TestWidgetsFlutterBinding.ensureInitialized()
+        .platformDispatcher
+        .views
+        .first;
+    view.physicalSize = const Size(402, 1400);
+    view.devicePixelRatio = 1.0;
+    addTearDown(view.resetPhysicalSize);
+    addTearDown(view.resetDevicePixelRatio);
+    final backendCalls = <String>[];
+    final browse = FakeBrowseSource()..searchHandler = (q) async => const [];
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReferenceSearchScreen(
+          source: browse,
+          arabic: FakeArabicSource(),
+          backendMangaSearch: (q) async {
+            backendCalls.add(q);
+            return [_backendTbate];
+          },
+          onOpenDetails: (_) {},
+        ),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 100));
+    await t.enterText(find.byType(TextField), 'البداية بعد النهاية');
+    await t.pump(const Duration(milliseconds: 179));
+    expect(backendCalls, isEmpty);
+    await t.pump(const Duration(milliseconds: 1));
+    // Started during suggesting, before the 520ms search run.
+    expect(backendCalls, ['البداية بعد النهاية']);
+    await t.pump(const Duration(milliseconds: 340));
+    await t.pump(const Duration(milliseconds: 200));
+    // The run reused the prefetched search: still one backend call,
+    // and the merged result shows.
+    expect(backendCalls, hasLength(1));
+    expect(find.text('The Beginning After The End'), findsWidgets);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('stale backend prefetch is discarded', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final view = TestWidgetsFlutterBinding.ensureInitialized()
+        .platformDispatcher
+        .views
+        .first;
+    view.physicalSize = const Size(402, 1400);
+    view.devicePixelRatio = 1.0;
+    addTearDown(view.resetPhysicalSize);
+    addTearDown(view.resetDevicePixelRatio);
+    final backendCalls = <String>[];
+    final pending = <String, Completer<List<Media>>>{};
+    final browse = FakeBrowseSource()..searchHandler = (q) async => const [];
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReferenceSearchScreen(
+          source: browse,
+          arabic: FakeArabicSource(),
+          backendMangaSearch: (q) {
+            backendCalls.add(q);
+            return (pending[q] = Completer<List<Media>>()).future;
+          },
+          onOpenDetails: (_) {},
+        ),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 100));
+    await t.enterText(find.byType(TextField), 'Alpha Work');
+    await t.pump(const Duration(milliseconds: 180));
+    expect(backendCalls, ['Alpha Work']);
+    await t.enterText(find.byType(TextField), 'Beta Work');
+    await t.pump(const Duration(milliseconds: 180));
+    expect(backendCalls, ['Alpha Work', 'Beta Work']);
+    pending['Alpha Work']!.complete([
+      Media('Alpha Backend', '', manga: true, id: -1000000002),
+    ]);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('Alpha Backend', findRichText: true), findsNothing);
+    pending['Beta Work']!.complete([
+      Media('Beta Backend', '', manga: true, id: -1000000003),
+    ]);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('Beta Backend', findRichText: true), findsWidgets);
+    // Debounced run reuses Beta's prefetched search.
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pump(const Duration(milliseconds: 200));
+    expect(backendCalls, ['Alpha Work', 'Beta Work']);
+    expect(find.text('Beta Backend', findRichText: true), findsWidgets);
+    expect(find.text('Alpha Backend', findRichText: true), findsNothing);
+    await t.pumpWidget(const SizedBox());
   });
 }

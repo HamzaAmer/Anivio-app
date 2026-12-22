@@ -28,9 +28,10 @@ class DetailsArgs {
     country: m.country,
   );
 
-  /// AniList media id. Null for a backend-only work (found in the
-  /// Arabic manga catalog, not on AniList): details then resolves
-  /// chapters/synopsis by title and invents no id.
+  /// Positive AniList id, a negative Jikan MAL id, or a synthetic
+  /// negative backend-only id (see search_merge.dart). Null means
+  /// title-only: details opens immediately by title under a
+  /// synthetic id and resolves AniList in the background.
   final int? id;
 
   /// Other names the work is listed under, when the caller knows
@@ -128,6 +129,7 @@ class ReaderArgs {
     this.cover,
     this.localDir,
     this.resolvedChapters = const [],
+    this.altTitles = const [],
   });
 
   /// AniList media id, null for sample-data callers.
@@ -153,6 +155,10 @@ class ReaderArgs {
   /// pages directly — no title search, no list re-fetch. Empty means
   /// "resolve by title" (home/library/downloads entry points).
   final List<Chapter> resolvedChapters;
+
+  /// Other names the work is listed under (AniList variants), so
+  /// chapter resolution can try them when the display title misses.
+  final List<String> altTitles;
 }
 
 /// Opens the bug-report form. [screenContext] names where the report

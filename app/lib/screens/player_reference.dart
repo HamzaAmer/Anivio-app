@@ -873,7 +873,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       int? malId;
       int? season;
       final mediaId = _mediaId;
-      if (mediaId != null && backendClient.isConfigured) {
+      // External-id mapping keys on a positive AniList id only;
+      // synthetic/Jikan negative ids skip it (addons that accept
+      // other id forms still get their chance below).
+      if (mediaId != null && mediaId > 0 && backendClient.isConfigured) {
         try {
           final ids = await backendClient
               .subtitleIds(mediaId)
@@ -908,7 +911,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               imdbId: imdbId,
               kitsuId: kitsuId,
               malId: malId,
-              anilistId: mediaId,
+              anilistId: (mediaId != null && mediaId > 0) ? mediaId : null,
             ),
             autoTranslate: autoTranslate,
           )
@@ -3668,6 +3671,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   }
 
   Widget _finishOverlay({double bottomInset = 0}) {
+    // Continuation lookup is AniList-keyed; no card for a
+    // synthetic/Jikan negative id.
+    if (_mediaId == null || _mediaId! <= 0) return const SizedBox.shrink();
     return Positioned(
       left: 16,
       right: 16,
@@ -3793,7 +3799,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                 color: AnivioColour.muted,
               ),
             ),
-            if (_finished) ...[
+            if (_finished && _mediaId != null && _mediaId! > 0) ...[
               const SizedBox(height: 16),
               ContinueMangaCard(
                 anime: Media(

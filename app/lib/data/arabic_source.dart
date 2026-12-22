@@ -68,7 +68,11 @@ abstract interface class ArabicSource {
   /// (sakura pull-to-refresh) skips the in-app cache and sends
   /// force_refresh=true so the backend re-asks every source past
   /// its own caches — a chapter that just landed shows at once.
-  Future<List<Chapter>> chapters(String title, {bool forceRefresh = false});
+  Future<List<Chapter>> chapters(
+    String title, {
+    bool forceRefresh = false,
+    List<String> altTitles = const [],
+  });
 
   /// Whether the last [chapters] list is the full union. False
   /// while a slow backend source is still finishing behind the
@@ -530,11 +534,18 @@ class BackendArabicSource implements ArabicSource {
   }
 
   @override
-  Future<List<Chapter>> chapters(String title, {bool forceRefresh = false}) {
+  Future<List<Chapter>> chapters(
+    String title, {
+    bool forceRefresh = false,
+    List<String> altTitles = const [],
+  }) {
     // Same cache/coalesce as episode listings: details prefetch and
     // the chapters tab ask together; reopening must be instant.
     // Pull-to-refresh passes forceRefresh to ask again past the cache.
-    final key = title.trim().toLowerCase();
+    final key = titleCandidates(
+      title,
+      altTitles: altTitles,
+    ).map(normTitle).join('|');
     if (!forceRefresh) {
       final cached = _chaptersCache[key];
       if (cached != null &&
@@ -545,7 +556,11 @@ class BackendArabicSource implements ArabicSource {
     }
     Future<List<Chapter>> fetch() async {
       try {
-        final out = await _chaptersFresh(title, forceRefresh: forceRefresh);
+        final out = await _chaptersFresh(
+          title,
+          altTitles: altTitles,
+          forceRefresh: forceRefresh,
+        );
         // A partial union (slow source still finishing server-side)
         // is shown now but never cached as final: reopening — or
         // the details tab's incomplete retry — must re-ask and get
@@ -565,39 +580,60 @@ class BackendArabicSource implements ArabicSource {
 
   Future<List<Chapter>> _chaptersFresh(
     String title, {
+    List<String> altTitles = const [],
     bool forceRefresh = false,
   }) async {
-    final List<Chapter> all;
-    try {
-      all = await _manga.chaptersFor(
-        title,
-        forceRefresh: forceRefresh,
-        arabicOnly: true,
+    // Display title first, then AniList's other names: Arabic
+    // catalogs list many works under romaji/synonym spellings, and
+    // asking only the English display title read as a false
+    // "no Arabic chapters". Each candidate still matches strictly
+    // inside the repository; an empty answer moves to the next
+    // name, and only every candidate failing is a failure.
+    final candidates = titleCandidates(
+      title,
+      altTitles: altTitles,
+    ).take(4).toList();
+    Object? firstError;
+    for (final candidate in candidates) {
+      final List<Chapter> all;
+      try {
+        all = await _manga.chaptersFor(
+          candidate,
+          forceRefresh: forceRefresh,
+          arabicOnly: true,
+        );
+        _lastChaptersComplete = _manga.lastChaptersComplete;
+      } on ApiException catch (e) {
+        // The backend's 404 is its "no chapters for this title"
+        // answer: try the next name before declaring unavailable.
+        if (e.status != 404) firstError ??= e;
+        continue;
+      } catch (e) {
+        firstError ??= e;
+        continue;
+      }
+      // Arabic only: the merged repository list can carry English
+      // chapters for gaps; those are not offered here. Chapters
+      // whose language the source did not state are dropped too —
+      // unknown is not Arabic. Dedupe re-uploads of the same
+      // chapter number and sort ascending, so the endless chapter
+      // list never shows a number twice or out of order whichever
+      // source served it.
+      final seen = <String>{};
+      final out = [
+        for (final c in all)
+          if (c.language == 'ar' && seen.add(c.number)) c,
+      ];
+      if (out.isEmpty) continue;
+      out.sort(
+        (a, b) => (num.tryParse(a.number) ?? 0).compareTo(
+          num.tryParse(b.number) ?? 0,
+        ),
       );
-      _lastChaptersComplete = _manga.lastChaptersComplete;
-    } on ApiException catch (e) {
-      // The backend's 404 is its "no chapters for this title" answer:
-      // unavailable, not a failure to retry.
-      if (e.status == 404) return const [];
-      rethrow;
+      return out;
     }
-    // Arabic only: the merged repository list can carry English
-    // chapters for gaps; those are not offered here. Chapters whose
-    // language the source did not state are dropped too — unknown is
-    // not Arabic.
-    // Dedupe re-uploads of the same chapter number and sort
-    // ascending, so the endless chapter list never shows a number
-    // twice or out of order whichever source served it.
-    final seen = <String>{};
-    final out = [
-      for (final c in all)
-        if (c.language == 'ar' && seen.add(c.number)) c,
-    ];
-    out.sort(
-      (a, b) =>
-          (num.tryParse(a.number) ?? 0).compareTo(num.tryParse(b.number) ?? 0),
-    );
-    return out;
+    if (firstError != null) throw firstError;
+    return const [];
   }
 
   @override

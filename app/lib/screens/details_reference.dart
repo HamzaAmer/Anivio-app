@@ -21,9 +21,10 @@ import '../data/arabic_source.dart';
 import '../data/history_store.dart';
 import '../data/my_list.dart';
 import '../data/repositories/comments_repository.dart';
+import '../data/search_merge.dart' show isAniListWorkId, syntheticWorkId;
 import '../data/sources/anilist_source.dart' show BrowseSource;
 import '../data/supabase/sync_repository.dart' show LibraryRow;
-import '../data/title_match.dart' show normTitle;
+import '../data/title_match.dart' show canonicalTitle, sameTitle;
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
@@ -114,6 +115,16 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   RichDetail? _detail;
   int? _mediaId;
+
+  /// Generation of the current details load; a background AniList
+  /// upgrade from an older load must never replace a newer page.
+  int _loadGen = 0;
+
+  /// True once the user creates data keyed by a negative
+  /// (synthetic/Jikan) id on this page — comment posted, seen
+  /// toggled — that local stores cannot all report back. A
+  /// background AniList upgrade must not orphan it.
+  bool _negativeKeyTouched = false;
   bool _loading = true;
   bool _failed = false;
   bool _offline = false;
@@ -196,7 +207,128 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     if (mounted) setState(() {});
   }
 
+  RichDetail _titleDetail(String title) => RichDetail(
+    title: title,
+    cover: widget.args?.cover,
+    synonyms: widget.args?.altTitles ?? const [],
+    titleVariants: [title, ...?widget.args?.altTitles],
+  );
+
+  /// Whether anything on this device is already keyed by [id]:
+  /// a library entry (the library-tap case), a rating, or seen
+  /// units. Upgrading such a work to its AniList id would orphan
+  /// that data under the negative key, so it stays title-based.
+  bool _hasLocalDataFor(int id) =>
+      myList.of(id) != null ||
+      historyStore.ratingOf(id) != null ||
+      historyStore.readOf(id).isNotEmpty ||
+      historyStore.watchedOf(id).isNotEmpty;
+
+  void _markNegativeKeyTouched() {
+    final id = _mediaId;
+    if (id != null && id < 0) _negativeKeyTouched = true;
+  }
+
+  /// Exact AniList twin of this title-based work, or null. Exact
+  /// normalized / season-equivalent title only — a fuzzy hit could
+  /// upgrade this page into a different work. Medium must match, a
+  /// movie never upgrades into its series (or the reverse when the
+  /// title says movie/season), and a known country mismatch (a JP
+  /// manga vs the KR manhwa of the same name) is not a twin.
+  int? _exactAniListId(List<Media> found, String title) {
+    final candidates = [title, ...?widget.args?.altTitles];
+    final titleMovie = RegExp(
+      r'\(movie\)\s*$',
+      caseSensitive: false,
+    ).hasMatch(title.trim());
+    final titleSeason = canonicalTitle(title).$2;
+    for (final m in found) {
+      if (!isAniListWorkId(m.id) || m.manga != _manga) continue;
+      final movie = m.format == 'MOVIE';
+      if (titleMovie != movie && (titleMovie || titleSeason > 1)) continue;
+      final country = widget.args?.country;
+      if (country != null && m.country != null && country != m.country) {
+        continue;
+      }
+      final names = [m.name, ...m.altTitles];
+      if (candidates.any((c) => names.any((n) => sameTitle(c, n)))) {
+        return m.id;
+      }
+    }
+    return null;
+  }
+
+  /// Background AniList resolve for a title-based page that is
+  /// already open and usable. Upgrades to the real id + rich detail
+  /// (similar/related/trailer/stats) only when an exact twin exists
+  /// AND no library/rating/seen/comment data was created under the
+  /// negative key meanwhile; otherwise the synthetic page stands.
+  /// Any failure keeps the title-based page — never an error panel
+  /// over a work the user is already reading.
+  Future<void> _resolveAniListUpgrade(
+    int negativeId,
+    String title,
+    int gen,
+  ) async {
+    bool current() => mounted && gen == _loadGen && _mediaId == negativeId;
+    bool untouched() => !_negativeKeyTouched && !_hasLocalDataFor(negativeId);
+    try {
+      // AniList cannot match an Arabic name; search the Latin form
+      // when the caller knows one.
+      final query = [
+        title,
+        ...?widget.args?.altTitles,
+      ].firstWhere((t) => RegExp(r'[A-Za-z]').hasMatch(t), orElse: () => title);
+      final found = await _source.search(query);
+      if (!current() || !untouched()) return;
+      final realId = _exactAniListId(found, title);
+      if (realId == null) return;
+      final detail = await _source.richDetail(realId);
+      // Re-check after the await: the user may have saved/rated/
+      // commented under the synthetic key while detail loaded.
+      if (!current() || !untouched()) return;
+      setState(() {
+        _mediaId = realId;
+        _detail = detail;
+        _loading = false;
+        _failed = false;
+        _notFound = false;
+      });
+      _backfillEntry(detail);
+      // Units already resolved by title stay; an unavailable/error
+      // list retries with AniList's full title variants.
+      if (_unitsState != _Units.ready) unawaited(_loadUnits(detail));
+      if (_synopsisAr == null) unawaited(_loadSynopsisAr(detail));
+    } catch (_) {
+      // Title-based page stands; reopening retries the upgrade.
+    }
+  }
+
+  /// Opens a work by title right now: synthetic/negative id keying
+  /// library/rating/comments/seen, chapters/episodes and the Arabic
+  /// synopsis loading in parallel, AniList resolving behind it.
+  void _openTitleBased(int id, String title, int gen) {
+    final detail = _titleDetail(title);
+    _mediaId = id;
+    _detail = detail;
+    _loading = false;
+    _failed = false;
+    _notFound = false;
+    if (mounted) setState(() {});
+    unawaited(_loadUnits(detail));
+    unawaited(_loadSynopsisAr(detail));
+    // A library tap (entry under this id) and any work with local
+    // data never upgrades; a fresh search result may.
+    if (!_hasLocalDataFor(id)) {
+      unawaited(_resolveAniListUpgrade(id, title, gen));
+    }
+  }
+
   Future<void> _load() async {
+    final gen = ++_loadGen;
+    _negativeKeyTouched = false;
+    _chaptersPrefetch = null;
+    _listingPrefetch = null;
     setState(() {
       _loading = true;
       _failed = false;
@@ -205,52 +337,13 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       _synopsisAr = null;
       _synopsisFailed = false;
     });
+    final title = widget.args?.title.trim() ?? '';
+    final argId = widget.args?.id;
     try {
-      var id = widget.args?.id;
-      if (id == null) {
-        // Resolve by exact title match only; a fuzzy hit could open a
-        // different work's page under this title.
-        try {
-          final found = await _source.search(widget.args?.title ?? '');
-          final want = normTitle(widget.args?.title ?? '');
-          for (final m in found) {
-            if (m.id != null &&
-                m.manga == _manga &&
-                (normTitle(m.name) == want ||
-                    m.altTitles.any((t) => normTitle(t) == want))) {
-              id = m.id;
-              break;
-            }
-          }
-        } catch (_) {
-          // AniList unreachable: a manga still opens title-based
-          // below; anime has no title-based detail and rethrows via
-          // the not-found path only when it also has no title.
-          if (!_manga) rethrow;
-        }
-        if (id == null) {
-          // Backend-only manga: in the Arabic catalog (search found
-          // it there) but not on AniList. Open it by title — Arabic
-          // chapters and synopsis resolve by title on the backend —
-          // with no fabricated AniList id; id-keyed actions (library,
-          // rating, comments) stay disabled via _mediaId == null.
-          final title = widget.args?.title.trim() ?? '';
-          if (_manga && title.isNotEmpty) {
-            final detail = RichDetail(
-              title: title,
-              cover: widget.args?.cover,
-              synonyms: widget.args?.altTitles ?? const [],
-              titleVariants: [title, ...?widget.args?.altTitles],
-            );
-            if (!mounted) return;
-            setState(() {
-              _detail = detail;
-              _loading = false;
-            });
-            unawaited(_loadUnits(detail));
-            unawaited(_loadSynopsisAr(detail));
-            return;
-          }
+      if (argId != null && argId < 0) {
+        // Synthetic backend-only id (search/library) or a Jikan MAL
+        // id: never sent to AniList. Open by title immediately.
+        if (title.isEmpty) {
           if (mounted) {
             setState(() {
               _loading = false;
@@ -259,57 +352,108 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           }
           return;
         }
+        _openTitleBased(argId, title, gen);
+        return;
       }
-      _mediaId = id;
-      // Prefetch the Arabic story by title while AniList detail
-      // loads — serial detail->synopsis was the ~1min wait.
-      final title0 = widget.args?.title.trim() ?? '';
-      if (title0.isNotEmpty) {
-        unawaited(
-          _loadSynopsisAr(
-            RichDetail(
-              title: title0,
-              cover: widget.args?.cover,
-              synonyms: widget.args?.altTitles ?? const [],
-              titleVariants: [title0, ...?widget.args?.altTitles],
-            ),
-          ),
-        );
-        // Prefetch chapters/episodes in parallel with the detail
-        // load too: waiting for richDetail first made the units tab
-        // spin seconds after the page already showed (strong
-        // internet, device 2026-12-17). Results land in the
-        // ArabicSource caches _loadUnits reads.
-        if (_manga) {
-          _chaptersPrefetch = _arabic.chapters(title0);
-          // _loadUnits awaits this later; ignore() only stops an
-          // early failure from reporting as unhandled meanwhile.
-          _chaptersPrefetch!.ignore();
-        } else {
-          _listingPrefetch = _arabic.episodeListing(
-            title0,
-            altTitles: widget.args?.altTitles ?? const [],
-          );
-          _listingPrefetch!.ignore();
+      if (argId == null || argId == 0) {
+        if (title.isEmpty) {
+          if (mounted) {
+            setState(() {
+              _loading = false;
+              _notFound = true;
+            });
+          }
+          return;
         }
+        if (_manga) {
+          // Backend-catalog manga: open immediately under its
+          // synthetic id instead of serially AniList-searching the
+          // exact title first (the TBATE long wait + dead buttons).
+          _openTitleBased(
+            syntheticWorkId(
+              title,
+              manga: true,
+              altTitles: widget.args?.altTitles ?? const [],
+            ),
+            title,
+            gen,
+          );
+          return;
+        }
+        // Title-only anime has no proven catalog entry, so AniList
+        // exact resolve still decides found vs not-found — but the
+        // episode listing and Arabic synopsis prefetch in parallel
+        // with that search instead of after it.
+        final detail0 = _titleDetail(title);
+        unawaited(_loadSynopsisAr(detail0));
+        _listingPrefetch = _arabic.episodeListing(
+          title,
+          altTitles: widget.args?.altTitles ?? const [],
+        );
+        _listingPrefetch!.ignore();
+        final found = await _source.search(title);
+        if (!mounted || gen != _loadGen) return;
+        final id = _exactAniListId(found, title);
+        if (id == null) {
+          setState(() {
+            _loading = false;
+            _notFound = true;
+          });
+          return;
+        }
+        await _loadRichDetail(id, title, gen, prefetched: true);
+        return;
       }
-      final detail = await _source.richDetail(id);
-      if (!mounted) return;
-      setState(() {
-        _detail = detail;
-        _loading = false;
-      });
-      _backfillEntry(detail);
-      unawaited(_loadUnits(detail));
-      if (_synopsisAr == null) unawaited(_loadSynopsisAr(detail));
+      await _loadRichDetail(argId, title, gen);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _loading = false;
         _failed = true;
         _offline = rdIsOffline(e);
       });
     }
+  }
+
+  /// AniList rich detail for a positive [id], with the Arabic
+  /// synopsis and unit listing prefetched by title in parallel.
+  Future<void> _loadRichDetail(
+    int id,
+    String title,
+    int gen, {
+    bool prefetched = false,
+  }) async {
+    assert(isAniListWorkId(id));
+    _mediaId = id;
+    if (title.isNotEmpty && !prefetched) {
+      unawaited(_loadSynopsisAr(_titleDetail(title)));
+      // Prefetch chapters/episodes in parallel with the detail
+      // load too: waiting for richDetail first made the units tab
+      // spin seconds after the page already showed (strong
+      // internet, device 2026-12-17).
+      if (_manga) {
+        _chaptersPrefetch = _arabic.chapters(
+          title,
+          altTitles: widget.args?.altTitles ?? const [],
+        );
+        _chaptersPrefetch!.ignore();
+      } else {
+        _listingPrefetch = _arabic.episodeListing(
+          title,
+          altTitles: widget.args?.altTitles ?? const [],
+        );
+        _listingPrefetch!.ignore();
+      }
+    }
+    final detail = await _source.richDetail(id);
+    if (!mounted || gen != _loadGen) return;
+    setState(() {
+      _detail = detail;
+      _loading = false;
+    });
+    _backfillEntry(detail);
+    unawaited(_loadUnits(detail));
+    if (_synopsisAr == null) unawaited(_loadSynopsisAr(detail));
   }
 
   /// Fill in genres/total/cover on the library entry now that the real
@@ -343,8 +487,16 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     setState(() => _unitsState = _Units.loading);
     try {
       if (_manga) {
+        // Consume the prefetch: a retry must fetch fresh, not
+        // re-await the same failed future forever.
+        final prefetch = _chaptersPrefetch;
+        _chaptersPrefetch = null;
         final chapters =
-            await (_chaptersPrefetch ?? _arabic.chapters(detail.title));
+            await (prefetch ??
+                _arabic.chapters(
+                  detail.title,
+                  altTitles: detail.titleVariants,
+                ));
         if (!mounted || gen != _unitsGen) return;
         setState(() {
           _chapters = chapters;
@@ -368,8 +520,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             _unitsState = _Units.ready;
           });
         }
+        final prefetch = _listingPrefetch;
+        _listingPrefetch = null;
         final listing =
-            await (_listingPrefetch ??
+            await (prefetch ??
                 _arabic.episodeListing(
                   detail.title,
                   altTitle: detail.altTitle,
@@ -418,7 +572,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       if (!mounted || gen != _unitsGen) return;
       try {
         if (_manga) {
-          final chapters = await _arabic.chapters(detail.title);
+          final chapters = await _arabic.chapters(
+            detail.title,
+            altTitles: detail.titleVariants,
+          );
           if (!mounted || gen != _unitsGen || chapters.isEmpty) return;
           setState(() {
             _chapters = _mergeChapters(_chapters, chapters);
@@ -487,6 +644,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         final chapters = await _arabic.chapters(
           detail.title,
           forceRefresh: true,
+          altTitles: detail.titleVariants,
         );
         if (!mounted) return false;
         if (chapters.isEmpty) return _chapters.isEmpty;
@@ -540,6 +698,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   bool _synopsisFailed = false;
+  int _synopsisGen = 0;
 
   /// The mandatory Arabic story (anime, manga and manhwa alike):
   /// Arabic sources first, then the server's cached free translation
@@ -547,26 +706,37 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// a loading line; a failure offers retry. English and
   /// 'unavailable' never stand in for the story in the Arabic UI.
   Future<void> _loadSynopsisAr(RichDetail detail) async {
+    final gen = ++_synopsisGen;
     if (mounted) setState(() => _synopsisFailed = false);
-    final text = await _arabic
-        .synopsisAr(
-          detail.title,
-          altTitle: detail.altTitle,
-          altTitles: detail.titleVariants,
-          manga: _manga,
-          english: detail.synopsis,
-        )
-        .timeout(const Duration(seconds: 35), onTimeout: () => null);
-    if (!mounted) return;
+    String? text;
+    try {
+      text = await _arabic
+          .synopsisAr(
+            detail.title,
+            altTitle: detail.altTitle,
+            altTitles: detail.titleVariants,
+            manga: _manga,
+            english: detail.synopsis,
+          )
+          .timeout(const Duration(seconds: 35), onTimeout: () => null);
+    } catch (_) {
+      text = null;
+    }
+    // A newer load (upgrade/retry) owns the panel now; a stale
+    // answer must not overwrite it or flip it to failed.
+    if (!mounted || gen != _synopsisGen) return;
     // Arabic only in the Arabic UI: a Latin answer is a failure
     // with retry, never a story shown in English.
     if (text == null ||
         text.isEmpty ||
         !RegExp(r'[\u0600-\u06ff]').hasMatch(text)) {
-      setState(() => _synopsisFailed = true);
+      if (_synopsisAr == null) setState(() => _synopsisFailed = true);
       return;
     }
-    setState(() => _synopsisAr = text);
+    setState(() {
+      _synopsisAr = text;
+      _synopsisFailed = false;
+    });
   }
 
   ListEntry? get _entry => myList.of(_mediaId);
@@ -577,6 +747,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final id = _mediaId;
     final detail = _detail;
     if (id == null || detail == null) return;
+    _markNegativeKeyTouched();
     setState(() => _sheet = _Sheet.none);
     if (status == null) {
       await myList.remove(id);
@@ -705,7 +876,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                               // the user's pick from real Arabic chapters).
                               if (!_manga &&
                                   _entry?.status == 'completed' &&
-                                  _mediaId != null) ...[
+                                  isAniListWorkId(_mediaId)) ...[
                                 const SizedBox(height: 14),
                                 ContinueMangaCard(
                                   anime: Media(
@@ -811,8 +982,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   semanticLabel: _entry == null
                       ? 'أضف لمكتبتي'
                       : 'إزالة من مكتبتي',
-                  // Library/status key on the AniList id: disabled
-                  // for a backend-only work (no fabricated id).
+                  // Library/status key on the work id: AniList id
+                  // for catalog works, synthetic negative id for
+                  // backend-only works — enabled for both.
                   onTap: _detail == null || _mediaId == null
                       ? null
                       : () {
@@ -1647,7 +1819,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           // CC search reuses the episode player's addon engine and
           // the backend external-id mapping; subtitles are optional
           // for a trailer and never block it.
-          anilistId: d.id,
+          anilistId: isAniListWorkId(d.id) ? d.id : null,
           subtitleEngine: subtitleAddonEngine,
           subtitleIdsLoader: backendClient.isConfigured
               ? backendClient.subtitleIds
@@ -2428,6 +2600,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   mediaId: _mediaId,
                   title: d.title,
                   episode: n,
+                  cover: d.cover ?? widget.args?.cover,
                   altTitles: d.titleVariants,
                   // This screen already searched + listed the
                   // work; hand both to the player instead of
@@ -2449,13 +2622,16 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       onComment: _mediaId == null ? null : () => _openComments('$n'),
       onToggleSeen: _mediaId == null
           ? null
-          : () => historyStore.setWatched(
-              _mediaId!,
-              n,
-              !seen,
-              title: d.title,
-              genres: d.genres,
-            ),
+          : () {
+              _markNegativeKeyTouched();
+              historyStore.setWatched(
+                _mediaId!,
+                n,
+                !seen,
+                title: d.title,
+                genres: d.genres,
+              );
+            },
     );
   }
 
@@ -2477,6 +2653,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 title: _title,
                 chapter: n,
                 chapterId: c.id,
+                cover: _detail?.cover ?? widget.args?.cover,
+                altTitles: _detail?.titleVariants ?? const [],
                 // Hand the reader the chapter list this page already
                 // resolved, so opening a chapter goes straight to its
                 // pages instead of re-searching the title and
@@ -2487,13 +2665,16 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       onComment: _mediaId == null ? null : () => _openComments(c.number),
       onToggleSeen: _mediaId == null
           ? null
-          : () => historyStore.setRead(
-              _mediaId!,
-              n,
-              !seen,
-              title: _title,
-              genres: _detail?.genres ?? const [],
-            ),
+          : () {
+              _markNegativeKeyTouched();
+              historyStore.setRead(
+                _mediaId!,
+                n,
+                !seen,
+                title: _title,
+                genres: _detail?.genres ?? const [],
+              );
+            },
     );
   }
 
@@ -3024,8 +3205,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   Future<void> _loadComments() async {
     final id = _mediaId;
     if (id == null) {
-      // No AniList id: comments cannot key to this work. Say so
-      // instead of loading forever.
+      // No work id at all: comments cannot key to this work. Say
+      // so instead of loading forever. (Synthetic negative ids
+      // key comments exactly like AniList ids.)
       if (mounted) setState(() => _commentsFailed = true);
       return;
     }
@@ -3100,6 +3282,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     if (id == null || body.isEmpty || _posting) return;
     final unit = _commentUnit;
     final gen = _commentGen;
+    _markNegativeKeyTouched();
     setState(() {
       _posting = true;
       _commentActionError = null;
@@ -3355,6 +3538,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 onTap: _mediaId == null
                     ? null
                     : () {
+                        _markNegativeKeyTouched();
                         historyStore.setRating(_mediaId!, score);
                         setState(() => _sheet = _Sheet.none);
                       },
@@ -3393,6 +3577,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           const SizedBox(height: 14),
           AnivioPressable(
             onTap: () {
+              _markNegativeKeyTouched();
               historyStore.setRating(_mediaId!, null);
               setState(() => _sheet = _Sheet.none);
             },

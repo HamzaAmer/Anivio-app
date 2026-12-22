@@ -466,6 +466,8 @@ query ($id: Int) {
   /// Null for original anime and when AniList has no source relation.
   @override
   Future<SourceMedia?> sourceMedia(int animeId) async {
+    // Synthetic/Jikan negative ids are never AniList ids.
+    if (animeId <= 0) return null;
     final j = await _post({
       'query': _sourceQuery,
       'variables': {'id': animeId},
@@ -529,6 +531,7 @@ query ($id: Int) {
   }
 
   Future<Detail> detail(int id, {bool manga = false}) async {
+    if (id <= 0) throw ApiException('ما وصلت بيانات. حاول مرة ثانية.');
     final j = await _post({
       'query': _detailQuery,
       'variables': {'id': id},
@@ -687,6 +690,7 @@ query ($id: Int) {
   /// sub-object never kills the page.
   @override
   Future<RichDetail> richDetail(int id) async {
+    if (id <= 0) throw ApiException('ما وصلت بيانات. حاول مرة ثانية.');
     final j = await _post({
       'query': _richQuery,
       'variables': {'id': id},

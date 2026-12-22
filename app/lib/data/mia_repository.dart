@@ -520,6 +520,20 @@ class MiaRepository {
     bool? useLibrary,
     bool? allowReveal,
   }) async {
+    // The backend resolves works by positive AniList id only:
+    // synthetic/Jikan negative ids never ride the snapshot,
+    // screen context, or a spoiler reveal.
+    bool aniListWork(String workId) => (int.tryParse(workId) ?? 0) > 0;
+    if (screenContext != null && !aniListWork(screenContext.workId)) {
+      screenContext = null;
+    }
+    if (reveal != null && !aniListWork(reveal.workId)) reveal = null;
+    if (progressOverride != null) {
+      progressOverride = [
+        for (final p in progressOverride)
+          if (aniListWork(p.workId)) p,
+      ];
+    }
     final resolvedIntent = intent ?? miaIntentFor(message);
     final token = _signedIn() ? await _tokenProvider() : null;
     var progress = const <MiaProgress>[];
@@ -537,6 +551,10 @@ class MiaRepository {
         : message;
     // The discussed work's cap must never be the one cut by the
     // backend's snapshot limit: it rides first.
+    progress = [
+      for (final p in progress)
+        if (aniListWork(p.workId)) p,
+    ];
     final orderedProgress = screenContext == null
         ? progress
         : [

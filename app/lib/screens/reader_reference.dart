@@ -268,7 +268,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           ? handed
           : widget.chaptersLoader != null
           ? await widget.chaptersLoader!(_title)
-          : await arabicSource.chapters(_title);
+          : await arabicSource.chapters(
+              _title,
+              altTitles: widget.args?.altTitles ?? const [],
+            );
       await prefsReady;
       if (!mounted) return;
       if (chapters.isEmpty) {
@@ -353,7 +356,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     try {
       final chapters = widget.chaptersLoader != null
           ? await widget.chaptersLoader!(_title)
-          : await arabicSource.chapters(_title);
+          : await arabicSource.chapters(
+              _title,
+              altTitles: widget.args?.altTitles ?? const [],
+            );
       if (!mounted || chapters.isEmpty) return;
       final currentNumber = _chapterNumber;
       setState(() {

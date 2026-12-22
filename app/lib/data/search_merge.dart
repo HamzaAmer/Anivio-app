@@ -11,34 +11,106 @@ import 'title_match.dart';
 /// works AniList does not have (or does not find under that name)
 /// join the grid instead of being invisible.
 ///
-/// A backend-only work has NO AniList id and none is invented for
-/// it: [Media.id] stays null, details/chapters resolve by title
-/// (the backend chapter source is title-based), and library/rating
-/// actions that key on an AniList id stay disabled for it.
+/// A backend-only work has no AniList id, so it carries a stable
+/// synthetic negative id instead (see [syntheticWorkId]). Details and
+/// chapters still resolve by title, while the int-keyed library,
+/// rating, seen and comment stores work exactly as they do for a
+/// catalog work. The synthetic range is far below the negative MAL
+/// ids Jikan fallback uses, and every AniList-only path must treat
+/// only a positive id as an AniList id.
+
+/// Inclusive bounds of the synthetic-id range. Both fit the signed
+/// 32-bit `integer` columns Supabase uses for `media_id`.
+const int syntheticWorkIdMax = -1000000001;
+const int syntheticWorkIdMin = -2147483647;
+
+/// Whether [id] is one of this app's synthetic backend-only ids,
+/// rather than an AniList id (positive) or a Jikan MAL id (negative,
+/// but greater than [syntheticWorkIdMax]).
+bool isSyntheticWorkId(int? id) => id != null && id <= syntheticWorkIdMax;
+
+/// Whether [id] may be sent to AniList / AniList-keyed services.
+bool isAniListWorkId(int? id) => id != null && id > 0;
+
+String _cleanWorkTitle(String title) {
+  var t = title.trim();
+  while (_formatTag.hasMatch(t)) {
+    t = t.replaceAll(_formatTag, '').trim();
+  }
+  return t.replaceAll(_chapterSuffix, '').trim();
+}
+
+/// Stable synthetic id for a backend-only work, derived with FNV-1a
+/// from the normalized title in its medium scope. Case, punctuation,
+/// chapter-post suffixes and season spellings normalize away (the
+/// same identity rules search dedupe uses), season 2 stays distinct
+/// from season 1, and a movie stays distinct from its series. The
+/// same title as anime and as manga gets different ids.
+///
+/// When the display title is Arabic and a Latin alternate is known,
+/// the Latin form keys the id, so finding the work by its Arabic
+/// name and later by its English name lands on the same library /
+/// rating / comment thread.
+int syntheticWorkId(
+  String title, {
+  required bool manga,
+  List<String> altTitles = const [],
+}) {
+  final candidates = [
+    _cleanWorkTitle(title),
+    for (final alt in altTitles) _cleanWorkTitle(alt),
+  ].where((t) => t.isNotEmpty).toList();
+  final keyTitle = candidates.firstWhere(
+    (t) => RegExp(r'[A-Za-z]').hasMatch(t),
+    orElse: () => candidates.isEmpty ? title.trim() : candidates.first,
+  );
+  final movie =
+      !manga &&
+      RegExp(r'\(movie\)\s*$', caseSensitive: false).hasMatch(title.trim());
+  final scope = manga ? 'manga' : (movie ? 'movie' : 'anime');
+  var key = _titleKey(keyTitle);
+  if (key.isEmpty) key = normTitle(keyTitle);
+  if (key.isEmpty) key = keyTitle.toLowerCase();
+  final identity = '$scope|$key';
+  var hash = 0x811c9dc5;
+  for (final unit in identity.codeUnits) {
+    hash ^= unit & 0xff;
+    hash = (hash * 0x01000193) & 0xffffffff;
+    hash ^= (unit >> 8) & 0xff;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  const span = syntheticWorkIdMax - syntheticWorkIdMin + 1;
+  return syntheticWorkIdMax - (hash % span);
+}
+
+/// [syntheticWorkId] in the manga scope backend search results use.
+int backendMangaSyntheticId(
+  String title, {
+  List<String> altTitles = const [],
+}) => syntheticWorkId(title, manga: true, altTitles: altTitles);
 
 /// One backend `/manga/search` hit as a [Media], or null when the
-/// hit carries no usable title. Provider names are never kept.
+/// hit carries no usable title. Provider names and provider ids are
+/// never kept; identity is the synthetic title id above.
 Media? backendMangaMedia(dynamic hit) {
   if (hit is! Map) return null;
   // A chapter-post row ("X - Chapter 62") is the work "X": display
   // and chapter-match by the clean title, never the chapter row.
-  var title = '${hit['title'] ?? ''}'.trim();
-  while (_formatTag.hasMatch(title)) {
-    title = title.replaceAll(_formatTag, '').trim();
-  }
-  title = title.replaceAll(_chapterSuffix, '').trim();
+  final title = _cleanWorkTitle('${hit['title'] ?? ''}');
   if (title.isEmpty) return null;
   final cover = '${hit['cover'] ?? ''}'.trim();
   final seenAlt = <String>{normTitle(title)};
+  final altTitles = [
+    for (final t in (hit['alt_titles'] as List? ?? const []))
+      if ('$t'.trim().isNotEmpty && seenAlt.add(normTitle('$t'.trim())))
+        '$t'.trim(),
+  ];
   return Media(
     title,
     cover,
+    id: backendMangaSyntheticId(title, altTitles: altTitles),
     manga: true,
-    altTitles: [
-      for (final t in (hit['alt_titles'] as List? ?? const []))
-        if ('$t'.trim().isNotEmpty && seenAlt.add(normTitle('$t'.trim())))
-          '$t'.trim(),
-    ],
+    altTitles: altTitles,
   );
 }
 

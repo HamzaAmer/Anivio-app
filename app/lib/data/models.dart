@@ -20,6 +20,10 @@ class Media {
     this.idMal,
   });
   final bool manga;
+
+  /// Positive: AniList id. Negative above -1,000,000,000: Jikan MAL
+  /// id. At or below that bound: this app's synthetic backend-only
+  /// id (see search_merge.dart). Null only when no identity is known.
   final int? id;
   final String? banner;
   final int? year;
@@ -228,9 +232,11 @@ class RelatedWork {
 /// Everything the details screen shows about one work, from AniList.
 /// Every field is what the API returned; null/empty means AniList does
 /// not state it and the screen leaves it out rather than inventing it.
-/// [id] is null only for a backend-only manga (in the Arabic catalog,
-/// not on AniList): title/cover are what the backend stated, chapters
-/// resolve by title, and no AniList id is fabricated.
+/// [id] is null for a title-based backend-only work (in the Arabic
+/// catalog, not resolved on AniList): title/cover are what the
+/// backend stated and chapters resolve by title. The screen's
+/// library/rating/comment key is its synthetic negative id, which
+/// is never sent to AniList.
 class RichDetail {
   const RichDetail({
     this.id,

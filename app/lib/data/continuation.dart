@@ -248,7 +248,9 @@ class ContinuationService {
 
   Future<ContinuationOffer?> offerFor(Media anime) async {
     final id = anime.id;
-    if (id == null || anime.manga) return null;
+    // AniList relations key on a positive AniList id only; a
+    // synthetic/Jikan negative id has no continuation offer.
+    if (id == null || id <= 0 || anime.manga) return null;
     final source = await _sources.sourceMedia(id);
     if (source == null) return null;
 

@@ -194,14 +194,100 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   /// page); [_foundVersion] versions it for the matches cache.
   final List<_Work> _found = [];
   int _foundVersion = 0;
+
+  /// The query [_found] belongs to ('' for genre browse / cleared),
+  /// so a backend prefetch never merges into a stale query's grid.
+  String _foundForQuery = '';
   final SearchDedupe _dedupe = SearchDedupe();
 
-  void _setFound(List<Media> items) {
+  void _setFound(List<Media> items, {String? forQuery}) {
     _found
       ..clear()
       ..addAll([for (final m in items) _Work(m)]);
+    if (forQuery != null) _foundForQuery = forQuery;
     _dedupe.reset(items);
     _foundVersion++;
+  }
+
+  /// Backend manga searches by normalized query, started while the
+  /// user is still typing/suggesting and reused by [_run]: the
+  /// backend (Arabic expansion, ~seconds) no longer starts only
+  /// after the 520ms debounce, and the same query never pays for
+  /// two backend searches. Short-lived and capped; a failed search
+  /// is evicted so an explicit retry really retries.
+  final Map<String, (DateTime, Future<List<Media>>)> _backendCache = {};
+  Timer? _backendPrefetchTimer;
+  static const _backendCacheTtl = Duration(seconds: 60);
+
+  Future<List<Media>>? _backendSearchCoalesced(String query) {
+    final search = _backendMangaSearch;
+    if (search == null) return null;
+    final key = query.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+    final cached = _backendCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.$1) < _backendCacheTtl) {
+      return cached.$2;
+    }
+    Future<List<Media>> future;
+    try {
+      future = search(query.trim());
+    } catch (e) {
+      future = Future.error(e);
+    }
+    _backendCache[key] = (DateTime.now(), future);
+    while (_backendCache.length > 8) {
+      final oldest = _backendCache.keys.firstWhere(
+        (k) => k != key,
+        orElse: () => key,
+      );
+      if (oldest == key) break;
+      _backendCache.remove(oldest);
+    }
+    unawaited(
+      future.then(
+        (_) {},
+        onError: (_) {
+          if (identical(_backendCache[key]?.$2, future)) {
+            _backendCache.remove(key);
+          }
+        },
+      ),
+    );
+    return future;
+  }
+
+  /// Starts (or joins) the backend search for [query] during the
+  /// suggesting phase. A still-current answer also feeds the
+  /// suggestion list through the same merge order [_run] uses; a
+  /// stale query's answer is discarded and never shown.
+  void _prefetchBackend(String query, int gen) {
+    final future = _backendSearchCoalesced(query);
+    if (future == null) return;
+    unawaited(
+      future.then(
+        (items) {
+          if (!mounted ||
+              gen != _gen ||
+              _state != SearchScreenState.suggesting ||
+              _q.text.trim() != query ||
+              items.isEmpty) {
+            return;
+          }
+          setState(() {
+            final base = _foundForQuery == query
+                ? [for (final w in _found) w.media]
+                : const <Media>[];
+            _setFound(
+              mergeSearchResults(base, items, query: query),
+              forQuery: query,
+            );
+          });
+        },
+        onError: (_) {
+          // Prefetch failure is silent; _run reports honestly.
+        },
+      ),
+    );
   }
 
   bool _failed = false;
@@ -300,6 +386,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     _q.dispose();
     _toastTimer?.cancel();
     _suggestTimer?.cancel();
+    _backendPrefetchTimer?.cancel();
     super.dispose();
   }
 
@@ -508,6 +595,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   }) async {
     final query = value.trim();
     if (query.isEmpty) return;
+    _backendPrefetchTimer?.cancel();
     final gen = ++_gen;
     setState(() {
       // Never write the trimmed query back over the user's text: the
@@ -542,7 +630,8 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     List<Media>? backend;
     Object? anilistError;
     Object? backendError;
-    var backendSettled = _backendMangaSearch == null;
+    final backendFuture = _backendSearchCoalesced(query);
+    var backendSettled = backendFuture == null;
     var shown = false;
 
     void publish({bool force = false}) {
@@ -577,7 +666,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       setState(() {
         final a = anilist;
         if (a != null) _moreEnded = a.length < _searchPer;
-        _setFound(merged);
+        _setFound(merged, forQuery: query);
         _state =
             then ??
             (_found.isEmpty
@@ -593,10 +682,9 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       _maybeFillFiltered();
     }
 
-    final backendSearch = _backendMangaSearch;
-    if (backendSearch != null) {
+    if (backendFuture != null) {
       unawaited(
-        backendSearch(query).then(
+        backendFuture.then(
           (items) {
             backend = items;
             backendSettled = true;
@@ -679,11 +767,12 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   /// screen returns to idle with no stale results behind it.
   void _clearSearch() {
     _suggestTimer?.cancel();
+    _backendPrefetchTimer?.cancel();
     _gen++;
     _q.clear();
     setState(() {
       _state = SearchScreenState.idle;
-      _setFound(const []);
+      _setFound(const [], forQuery: '');
       _searchedQuery = '';
       _failed = false;
       _moreBusy = false;
@@ -709,7 +798,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       final (items, ended) = await _fetchResultsPage(1);
       if (!mounted || gen != _gen) return;
       setState(() {
-        _setFound(items);
+        _setFound(items, forQuery: '');
         _moreEnded = ended;
         _state = _found.isEmpty
             ? SearchScreenState.empty
@@ -741,7 +830,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       setState(() {
         _searchPage++;
         _moreEnded = ended;
-        // Title-aware: a work the backend surfaced (no AniList id)
+        // Title-aware: a work the backend surfaced (synthetic id)
         // must not reappear when its AniList twin pages in later.
         _found.addAll([for (final m in _dedupe.fresh(items)) _Work(m)]);
         _foundVersion++;
@@ -768,16 +857,28 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
 
   /// The reference renders the suggestion list on every keystroke and runs the
   /// search itself after 520ms: suggestions first, then the sakura loading and grid.
+  /// The backend manga search starts earlier — after a 180ms typing
+  /// pause, while suggestions show — and [_run] reuses that same
+  /// in-flight/cached search instead of starting it from zero.
   void _onQueryChanged(String value) {
     _suggestTimer?.cancel();
-    _gen++;
-    if (value.trim().isEmpty) {
+    _backendPrefetchTimer?.cancel();
+    final gen = ++_gen;
+    final query = value.trim();
+    if (query.isEmpty) {
       setState(() => _state = SearchScreenState.idle);
       return;
     }
     setState(() => _state = SearchScreenState.suggesting);
+    if (query.length >= 2) {
+      _backendPrefetchTimer = Timer(const Duration(milliseconds: 180), () {
+        if (mounted && gen == _gen && _q.text.trim() == query) {
+          _prefetchBackend(query, gen);
+        }
+      });
+    }
     _suggestTimer = Timer(const Duration(milliseconds: 520), () {
-      if (mounted && _q.text.trim() == value.trim()) _run(value.trim());
+      if (mounted && _q.text.trim() == query) _run(query);
     });
   }
 

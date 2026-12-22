@@ -870,7 +870,10 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
       String? imdbId;
       int? kitsuId;
       int? malId;
-      final anilistId = widget.anilistId;
+      // Only a positive AniList id may key the mapping/addons.
+      final anilistId = (widget.anilistId != null && widget.anilistId! > 0)
+          ? widget.anilistId
+          : null;
       final loader = widget.subtitleIdsLoader;
       if (anilistId != null && loader != null) {
         try {
