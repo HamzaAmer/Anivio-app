@@ -264,6 +264,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     cover: widget.args?.cover,
     synonyms: widget.args?.altTitles ?? const [],
     titleVariants: [title, ...?widget.args?.altTitles],
+    country: widget.args?.country,
+    kind: widget.args?.kind,
   );
 
   /// Whether anything on this device is already keyed by [id]:
@@ -311,12 +313,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   /// Background AniList resolve for a title-based page that is
-  /// already open and usable. Upgrades to the real id + rich detail
-  /// (similar/related/trailer/stats) only when an exact twin exists
-  /// AND no library/rating/seen/comment data was created under the
-  /// negative key meanwhile; otherwise the synthetic page stands.
-  /// Any failure keeps the title-based page — never an error panel
-  /// over a work the user is already reading.
+  /// already open and usable. An exact twin's rich detail
+  /// (similar/related/trailer/stats/characters/classification)
+  /// always lands: the page upgrades to the real id only when no
+  /// library/rating/seen/comment data was created under the
+  /// negative key meanwhile; with local data (TBATE saved + rated
+  /// 10 on device) the twin's metadata merges into the synthetic
+  /// page instead, so statistics/characters are real while the
+  /// library key never moves. Any failure keeps the title-based
+  /// page — never an error panel over a work already being read.
   Future<void> _resolveAniListUpgrade(
     int negativeId,
     String title,
@@ -332,21 +337,76 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ...?widget.args?.altTitles,
       ].firstWhere((t) => RegExp(r'[A-Za-z]').hasMatch(t), orElse: () => title);
       final found = await _source.search(query);
-      if (!current() || !untouched()) return;
+      if (!current()) return;
       final realId = _exactAniListId(found, title);
       if (realId == null) return;
-      final detail = await _source.richDetail(realId);
-      // Re-check after the await: the user may have saved/rated/
-      // commented under the synthetic key while detail loaded.
-      if (!current() || !untouched()) return;
-      setState(() {
-        _mediaId = realId;
-        _detail = detail;
-        _loading = false;
-        _failed = false;
-        _notFound = false;
-      });
-      _backfillEntry(detail);
+      final twin = await _source.richDetail(realId);
+      if (!current()) return;
+      // The caller/backend kind (long-strip manhwa) outranks the
+      // twin's format/country classification (TBATE: MANGA/US).
+      final detail = twin.kind == null && widget.args?.kind != null
+          ? RichDetail(
+              id: twin.id,
+              title: twin.title,
+              altTitle: twin.altTitle,
+              synonyms: twin.synonyms,
+              englishTitle: twin.englishTitle,
+              titleVariants: twin.titleVariants,
+              synopsis: twin.synopsis,
+              genres: twin.genres,
+              episodes: twin.episodes,
+              nextAiringEpisode: twin.nextAiringEpisode,
+              chapters: twin.chapters,
+              volumes: twin.volumes,
+              duration: twin.duration,
+              format: twin.format,
+              country: twin.country,
+              kind: widget.args!.kind,
+              status: twin.status,
+              source: twin.source,
+              season: twin.season,
+              seasonYear: twin.seasonYear,
+              startDate: twin.startDate,
+              endDate: twin.endDate,
+              averageScore: twin.averageScore,
+              meanScore: twin.meanScore,
+              popularity: twin.popularity,
+              favourites: twin.favourites,
+              isAdult: twin.isAdult,
+              cover: twin.cover,
+              banner: twin.banner,
+              studios: twin.studios,
+              characters: twin.characters,
+              staff: twin.staff,
+              similar: twin.similar,
+              tags: twin.tags,
+              related: twin.related,
+              trailerId: twin.trailerId,
+              trailerSite: twin.trailerSite,
+              trailerThumbnail: twin.trailerThumbnail,
+              scoreDistribution: twin.scoreDistribution,
+              statusDistribution: twin.statusDistribution,
+            )
+          : twin;
+      if (untouched()) {
+        setState(() {
+          _mediaId = realId;
+          _detail = detail;
+          _loading = false;
+          _failed = false;
+          _notFound = false;
+        });
+      } else {
+        // Local data under the synthetic key: keep the key (and the
+        // opened title/cover), merge the twin's real metadata in.
+        setState(() {
+          _detail = (_detail ?? _titleDetail(title)).withMetadataFrom(detail);
+          _loading = false;
+          _failed = false;
+          _notFound = false;
+        });
+      }
+      _backfillEntry(_detail!);
       // Units already resolved by title stay; an unavailable/error
       // list retries with AniList's full title variants.
       if (_unitsState != _Units.ready) unawaited(_loadUnits(detail));
@@ -369,11 +429,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     if (mounted) setState(() {});
     unawaited(_loadUnits(detail));
     unawaited(_loadSynopsisAr(detail));
-    // A library tap (entry under this id) and any work with local
-    // data never upgrades; a fresh search result may.
-    if (!_hasLocalDataFor(id)) {
-      unawaited(_resolveAniListUpgrade(id, title, gen));
-    }
+    // Always resolve the exact twin's metadata in the background:
+    // a fresh work upgrades to the real id, a saved/rated work
+    // keeps its synthetic key and merges stats/characters in.
+    unawaited(_resolveAniListUpgrade(id, title, gen));
   }
 
   Future<void> _load() async {
@@ -511,18 +570,18 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// Fill in genres/total/cover on the library entry now that the real
   /// facts are known (older entries were created without them).
   void _backfillEntry(RichDetail d) {
-    final entry = myList.of(d.id);
+    final entry = myList.of(_mediaId ?? d.id);
     if (entry == null) return;
     final total = _manga ? d.chapters : d.episodes;
     if ((entry.genres.isEmpty && d.genres.isNotEmpty) ||
         (entry.totalUnits == null && total != null) ||
-        (!entry.manhwa && d.country == 'KR') ||
+        (!entry.manhwa && d.isManhwa) ||
         (entry.cover.isEmpty && (d.cover ?? '').isNotEmpty)) {
       myList.set(
         ListEntry(
           id: entry.id,
           manga: entry.manga,
-          manhwa: entry.manhwa || d.country == 'KR',
+          manhwa: entry.manhwa || d.isManhwa,
           title: entry.title,
           cover: entry.cover.isEmpty ? (d.cover ?? '') : entry.cover,
           status: entry.status,
@@ -1233,7 +1292,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final facts = <Widget>[
       if (year != null) fact('$year', latin: true),
       if (d.season != null) fact(_seasonAr(d.season!)),
-      if (d.format != null) fact(_formatAr(d.format!)),
+      if (d.format != null)
+        fact(
+          d.isManhwa && d.format == 'MANGA' ? 'مانهوا' : _formatAr(d.format!),
+        ),
       if (_manga && d.chapters != null) fact('${d.chapters} فصل'),
       if (!_manga && d.episodes != null) fact('${d.episodes} حلقة'),
       if (d.isAdult) fact('+18', latin: true, accent: true),

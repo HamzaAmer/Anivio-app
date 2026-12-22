@@ -438,13 +438,20 @@ void main() {
     expect(reader?.mediaId, id);
     expect(reader?.cover, 'https://c/tbate.jpg');
 
-    // AniList answering later must not upgrade over the data the
-    // user just created under the synthetic key.
+    // AniList answering later merges its metadata in but must not
+    // upgrade over the data created under the synthetic key.
+    browse.detailsById[777] = fakeDetail(
+      777,
+      'The Beginning After the End',
+      chapters: 260,
+      characters: const [CharacterInfo(name: 'Arthur Leywin')],
+    );
     resolve.complete([_manhwa(777, 'The Beginning After the End')]);
     await t.pump(const Duration(milliseconds: 300));
-    expect(browse.calls.where((c) => c.startsWith('detail:')), isEmpty);
+    expect(browse.calls, contains('detail:777'));
     expect(myList.of(id), isNotNull);
     expect(myList.of(777), isNull);
+    expect(historyStore.ratingOf(id), 9);
   });
 
   testWidgets('untouched backend-only page upgrades to AniList twin', (
@@ -484,7 +491,9 @@ void main() {
     expect(myList.of(id), isNull);
   });
 
-  testWidgets('library tap on negative id reopens title-based only', (t) async {
+  testWidgets('library tap on negative id merges twin stats/characters', (
+    t,
+  ) async {
     final id = _backendTbate.id!;
     await _resetLocalFor(id);
     addTearDown(() => _resetLocalFor(id));
@@ -499,7 +508,12 @@ void main() {
     );
     final browse = FakeBrowseSource()
       ..searchHandler = ((q) async => [_manhwa(777, _backendTbate.name)])
-      ..detailsById[777] = fakeDetail(777, _backendTbate.name, chapters: 260);
+      ..detailsById[777] = fakeDetail(
+        777,
+        _backendTbate.name,
+        chapters: 260,
+        characters: const [CharacterInfo(name: 'Arthur Leywin')],
+      );
     await _pumpDetails(
       t,
       args: DetailsArgs(
@@ -511,10 +525,21 @@ void main() {
       browse: browse,
     );
     await t.pump(const Duration(milliseconds: 300));
+    await t.pump(const Duration(milliseconds: 300));
     expect(find.text(_backendTbate.name), findsWidgets);
     expect(find.text('أقرأ الآن'), findsWidgets);
-    // No AniList search/richDetail for a library negative id.
-    expect(browse.calls, isEmpty);
+    // Exact twin metadata merged (stats/characters real), library
+    // key stays the synthetic id.
+    expect(browse.calls, contains('detail:777'));
+    expect(find.text('40 صوت'), findsWidgets);
+    expect(myList.of(id), isNotNull);
+    expect(myList.of(777), isNull);
+    await t.ensureVisible(find.text('الشخصيات والطاقم'));
+    await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.text('الشخصيات والطاقم'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Arthur Leywin'), findsWidgets);
+    expect(find.text('لا بيانات شخصيات بعد'), findsNothing);
     await t.tap(find.text('الفصول'));
     await t.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('الفصل 260'), findsOneWidget);
@@ -613,5 +638,53 @@ void main() {
     expect(find.text('Beta Backend', findRichText: true), findsWidgets);
     expect(find.text('Alpha Backend', findRichText: true), findsNothing);
     await t.pumpWidget(const SizedBox());
+  });
+  group('TBATE kind + metadata merge', () {
+    test('backend long-strip kind classifies manhwa, not manga', () {
+      final m = backendMangaMedia({
+        'title': 'The Beginning After The End',
+        'kind': 'manhwa',
+        'alt_titles': ['The Beginning After the End'],
+      })!;
+      expect(m.kind, 'manhwa');
+      expect(m.medium, 'manhwa');
+      final tagged = backendMangaMedia({
+        'title': 'The Beginning After The End',
+        'tags': ['Long Strip', 'Web Comic'],
+      })!;
+      expect(tagged.medium, 'manhwa');
+      final jp = backendMangaMedia({
+        'title': 'One Piece',
+        'original_language': 'ja',
+      })!;
+      expect(jp.medium, 'manga');
+    });
+
+    test('twin metadata merges stats/characters, identity kept', () {
+      const base = RichDetail(
+        title: 'The Beginning After The End',
+        cover: 'https://c/tbate.jpg',
+        kind: 'manhwa',
+      );
+      const twin = RichDetail(
+        id: 105398,
+        title: 'The Beginning After the End',
+        format: 'MANGA',
+        country: 'US',
+        averageScore: 84,
+        characters: [CharacterInfo(name: 'Arthur Leywin')],
+        similar: [Media('Solo Leveling', '', id: 1, manga: true)],
+        scoreDistribution: {80: 100, 90: 50},
+        statusDistribution: {'CURRENT': 200},
+      );
+      final merged = base.withMetadataFrom(twin);
+      expect(merged.id, isNull);
+      expect(merged.cover, 'https://c/tbate.jpg');
+      expect(merged.isManhwa, isTrue);
+      expect(merged.voteCount, 150);
+      expect(merged.characters.single.name, 'Arthur Leywin');
+      expect(merged.similar.single.name, 'Solo Leveling');
+      expect(merged.averageScore, 84);
+    });
   });
 }

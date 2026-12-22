@@ -328,6 +328,7 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
       chapters: m['chapters'] as int?,
       country: m['countryOfOrigin'] as String?,
       format: m['format'] as String?,
+      kind: m['countryOfOrigin'] == 'KR' ? 'manhwa' : null,
       genres: [for (final g in (m['genres'] as List? ?? [])) '$g'],
       // Every other name AniList knows (the title variant that is not
       // the display name, plus synonyms), for import matching.
@@ -851,6 +852,7 @@ query ($id: Int) {
       duration: m['duration'] as int?,
       format: m['format'] as String?,
       country: m['countryOfOrigin'] as String?,
+      kind: m['countryOfOrigin'] == 'KR' ? 'manhwa' : null,
       status: m['status'] as String?,
       source: m['source'] as String?,
       season: m['season'] as String?,

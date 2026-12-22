@@ -67,7 +67,7 @@ class _Work {
       poster = media.cover,
       type = !media.manga
           ? _WorkType.anime
-          : (media.country == 'KR' ? _WorkType.manhwa : _WorkType.manga),
+          : (media.medium == 'manhwa' ? _WorkType.manhwa : _WorkType.manga),
       rate = double.tryParse(media.meta),
       year = media.year,
       units = media.manga

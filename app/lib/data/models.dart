@@ -15,6 +15,7 @@ class Media {
     this.chapters,
     this.country,
     this.format,
+    this.kind,
     this.coverMedium,
     this.altTitles = const [],
     this.idMal,
@@ -45,10 +46,38 @@ class Media {
   /// AniList format ('TV', 'MOVIE', 'MANGA', …), when fetched.
   final String? format;
 
+  /// Source-stated comic kind ('manga' | 'manhwa' | 'manhua'), when a
+  /// catalog states it. A long-strip web comic (TBATE) is manhwa in
+  /// the Arabic catalogs even though its country is not KR, so the
+  /// country alone cannot classify it.
+  final String? kind;
+
+  Media withKind(String? kind) => Media(
+    name,
+    cover,
+    meta: meta,
+    progress: progress,
+    banner: banner,
+    year: year,
+    episodes: episodes,
+    id: id,
+    manga: manga,
+    genres: genres,
+    startDate: startDate,
+    chapters: chapters,
+    country: country,
+    format: format,
+    kind: kind ?? this.kind,
+    coverMedium: coverMedium,
+    altTitles: altTitles,
+    idMal: idMal,
+  );
+
   /// 'anime' | 'manga' | 'manhwa' — KR manga is manhwa, from the
   /// real country of origin, never guessed from the title.
-  String get medium =>
-      !manga ? 'anime' : (country == 'KR' ? 'manhwa' : 'manga');
+  String get medium => !manga
+      ? 'anime'
+      : (kind == 'manhwa' || country == 'KR' ? 'manhwa' : 'manga');
   final String name;
 
   /// Large cover (AniList `large`, ~230px): grids and details.
@@ -254,6 +283,7 @@ class RichDetail {
     this.duration,
     this.format,
     this.country,
+    this.kind,
     this.status,
     this.source,
     this.season,
@@ -307,6 +337,11 @@ class RichDetail {
 
   /// Country of origin ('JP', 'KR', …): KR manga is manhwa.
   final String? country;
+
+  /// Source-stated comic kind ('manga' | 'manhwa' | 'manhua').
+  final String? kind;
+
+  bool get isManhwa => kind == 'manhwa' || country == 'KR';
 
   /// AniList status: FINISHED, RELEASING, NOT_YET_RELEASED, CANCELLED, HIATUS.
   final String? status;
@@ -364,4 +399,59 @@ class RichDetail {
   }
 
   int get voteCount => scoreDistribution.values.fold(0, (a, b) => a + b);
+
+  /// This (title-based) detail enriched with a resolved catalog
+  /// twin's real metadata — statistics, characters, similar works,
+  /// classification — while keeping this work's own identity: the
+  /// synthetic id stays null here (the screen keys library/rating/
+  /// comments by it), and the title/cover the user opened stay.
+  /// Nothing is invented: every filled field is the twin's stated
+  /// fact, and an empty twin field leaves this one untouched.
+  RichDetail withMetadataFrom(RichDetail twin) => RichDetail(
+    title: title,
+    altTitle: altTitle ?? twin.altTitle,
+    synonyms: synonyms.isNotEmpty ? synonyms : twin.synonyms,
+    englishTitle: englishTitle ?? twin.englishTitle,
+    titleVariants: titleVariants.isNotEmpty
+        ? titleVariants
+        : twin.titleVariants,
+    synopsis: synopsis.isNotEmpty ? synopsis : twin.synopsis,
+    genres: genres.isNotEmpty ? genres : twin.genres,
+    episodes: episodes ?? twin.episodes,
+    nextAiringEpisode: nextAiringEpisode ?? twin.nextAiringEpisode,
+    chapters: chapters ?? twin.chapters,
+    volumes: volumes ?? twin.volumes,
+    duration: duration ?? twin.duration,
+    format: format ?? twin.format,
+    country: country ?? twin.country,
+    kind: kind ?? twin.kind,
+    status: status ?? twin.status,
+    source: source ?? twin.source,
+    season: season ?? twin.season,
+    seasonYear: seasonYear ?? twin.seasonYear,
+    startDate: startDate ?? twin.startDate,
+    endDate: endDate ?? twin.endDate,
+    averageScore: averageScore ?? twin.averageScore,
+    meanScore: meanScore ?? twin.meanScore,
+    popularity: popularity ?? twin.popularity,
+    favourites: favourites ?? twin.favourites,
+    isAdult: isAdult || twin.isAdult,
+    cover: cover ?? twin.cover,
+    banner: banner ?? twin.banner,
+    studios: studios.isNotEmpty ? studios : twin.studios,
+    characters: characters.isNotEmpty ? characters : twin.characters,
+    staff: staff.isNotEmpty ? staff : twin.staff,
+    similar: similar.isNotEmpty ? similar : twin.similar,
+    tags: tags.isNotEmpty ? tags : twin.tags,
+    related: related.isNotEmpty ? related : twin.related,
+    trailerId: trailerId ?? twin.trailerId,
+    trailerSite: trailerSite ?? twin.trailerSite,
+    trailerThumbnail: trailerThumbnail ?? twin.trailerThumbnail,
+    scoreDistribution: scoreDistribution.isNotEmpty
+        ? scoreDistribution
+        : twin.scoreDistribution,
+    statusDistribution: statusDistribution.isNotEmpty
+        ? statusDistribution
+        : twin.statusDistribution,
+  );
 }
