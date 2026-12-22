@@ -1,5 +1,6 @@
 // Reader v2 chrome (PR1): floating glass chapter pill + dropdown,
-// share-only … menu, floating bottom bar, scroll-hide with jitter
+// … chapter-actions sheet (download first) + gear reading settings,
+// floating bottom bar, scroll-hide with jitter
 // threshold, centre-tap override + page pill, settings rows persisted,
 // black chapter-transition page. No source name/URL anywhere.
 import 'package:anivio/data/models.dart';
@@ -113,7 +114,9 @@ void main() {
       expect(find.textContaining('الفصول'), findsNothing);
     });
 
-    testWidgets('… menu is share only, no source or web entry', (t) async {
+    testWidgets('… sheet: download first, share, no source/web entry', (
+      t,
+    ) async {
       String? copied;
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -132,8 +135,13 @@ void main() {
       );
       await pumpReader(t, mediaId: 9103);
       await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
-      await t.pump();
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.text('إجراءات الفصل'), findsWidgets);
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
+      expect(find.text('تنزيل الفصل'), findsOneWidget);
       expect(find.byKey(const ValueKey('readerShare')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerMarkRead')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerAllChapters')), findsOneWidget);
       expect(find.text('مشاركة'), findsOneWidget);
       expect(find.textContaining('http'), findsNothing);
       expect(find.textContaining('المتصفح'), findsNothing);
@@ -241,6 +249,84 @@ void main() {
       await t.drag(find.byType(ListView), const Offset(0, -320));
       await t.pump(const Duration(milliseconds: 400));
       expect(chromeHidden(t), isFalse);
+    });
+
+    testWidgets('gear is reading settings only; switch chip swaps sheets', (
+      t,
+    ) async {
+      await pumpReader(t, mediaId: 9110);
+      await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.text('إعدادات القارئ'), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
+      expect(find.text('تنزيل الفصل'), findsNothing);
+      // Direct switch to chapter actions without closing.
+      await t.tap(find.byKey(const ValueKey('readerSheetSwitch-actions')));
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('readerSheetSwitch-settings')));
+      await t.pump(const Duration(seconds: 2));
+      expect(find.text('وضع القراءة'), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
+    });
+
+    testWidgets('swipe down on ⋯ and up on gear open their sheets', (t) async {
+      await pumpReader(t, mediaId: 9111);
+      await t.drag(
+        find.byKey(const ValueKey('readerMoreMenu')),
+        const Offset(0, 90),
+      );
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
+      // Drag the sheet down past the dismiss distance: it closes.
+      final gesture = await t.startGesture(
+        t.getCenter(find.byKey(const ValueKey('readerDownloadRow'))),
+      );
+      await gesture.moveBy(const Offset(0, 60));
+      await t.pump();
+      await gesture.moveBy(const Offset(0, 200));
+      await t.pump();
+      await gesture.up();
+      for (var i = 0; i < 30; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
+      await t.drag(
+        find.byKey(const ValueKey('readerSettingsGear')),
+        const Offset(0, -90),
+      );
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.text('وضع القراءة'), findsOneWidget);
+    });
+
+    testWidgets('auto-scroll pill hidden unless enabled in settings', (
+      t,
+    ) async {
+      await pumpReader(t, mediaId: 9112);
+      expect(find.byKey(const ValueKey('readerAutoPill')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
+      await t.pump(const Duration(milliseconds: 350));
+      await t.scrollUntilVisible(
+        find.text('تشغيل التمرير التلقائي'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await t.pump();
+      await t.drag(find.byType(Scrollable).last, const Offset(0, -260));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.text('تشغيل التمرير التلقائي'));
+      await t.pump(const Duration(milliseconds: 300));
+      // Close the sheet: the pill is now there.
+      await t.tapAt(const Offset(200, 70));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('readerAutoPill')), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('reader_auto_enabled'), isTrue);
+    });
+
+    testWidgets('auto-scroll pill shows when enabled pref is on', (t) async {
+      await pumpReader(t, mediaId: 9113, prefs: {'reader_auto_enabled': true});
+      expect(find.byKey(const ValueKey('readerAutoPill')), findsOneWidget);
     });
 
     testWidgets('black transition page names the next chapter', (t) async {

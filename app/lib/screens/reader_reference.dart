@@ -47,7 +47,8 @@ import 'package:flutter/services.dart'
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material;
+import 'package:material_ui/material_ui.dart'
+    show AlwaysStoppedAnimation, LinearProgressIndicator, Material;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/account_scope.dart';
@@ -65,6 +66,7 @@ import '../data/typed_models.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
@@ -227,7 +229,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// mode), saved for in-page resume.
   double _offsetFraction = 0;
 
-  /// Floating dropdown under the top chrome: '' | 'chapters' | 'menu'.
+  /// Floating dropdown under the top chrome: '' | 'chapters'.
+  /// (Chapter actions live in the ⋯ bottom sheet, not a dropdown.)
   String _dropdown = '';
   final ReaderChromeScrollTracker _chromeTracker = ReaderChromeScrollTracker();
 
@@ -239,6 +242,11 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   bool _programmaticPageJump = false;
   bool _hint = false;
   bool _auto = false;
+
+  /// Auto-scroll enabled in settings (persisted). The floating pill
+  /// exists only while this is on; the pill itself pauses/resumes
+  /// the running scroll (approved reader-menu preview).
+  bool _autoEnabled = false;
 
   /// Vertical in-place zoom: a transparent layer exactly over the
   /// page's on-screen rect (scroll never moves, neighbours stay
@@ -565,6 +573,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       _doubleTapZoom = p.getBool('reader_double_tap_zoom') ?? true;
       _hint = p.getBool('reader_hint_seen') != true;
       _scrollHide = p.getBool('reader_scroll_hide') ?? true;
+      _autoEnabled = p.getBool('reader_auto_enabled') ?? false;
       _rotation = p.getString('reader_rotation') ?? 'auto';
       // Per-mode tap zones; the old single setting seeds both.
       final legacyZones = p.getString('reader_tap_zones') ?? 'default';
@@ -1091,7 +1100,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                 _topBar(),
                 if (_pageCount > 0) _bottomBar(),
                 if (!_chrome && _pagePill && _pageCount > 0) _pagePillView(),
-                if (_chrome && _pageCount > 0) _autoPill(),
+                if (_chrome && _autoEnabled && _pageCount > 0) _autoPill(),
                 if (_hint && _pageCount > 0) _hintOverlay(),
                 if (_zoomed && _pageCount > 0) _zoomOverlay(),
                 if (_dropdown.isNotEmpty) _dropdownBackdrop(),
@@ -1953,60 +1962,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   Widget _dropdownView() {
     final media = MediaQuery.of(context);
     final top = media.padding.top + 72;
-    if (_dropdown == 'menu') {
-      // … menu: share only. No source name, no source URL, no
-      // open-in-web — sources stay hidden and nothing leaves the app.
-      return PositionedDirectional(
-        top: top,
-        end: 14,
-        width: 236,
-        child: _glass(
-          radius: 22,
-          padding: const EdgeInsets.all(6),
-          child: GestureDetector(
-            key: const ValueKey('readerShare'),
-            onTap: _shareChapter,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 52),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: const Row(
-                children: [
-                  AnivioIcon('share-2', size: 20, color: _C.crimson2),
-                  SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'مشاركة',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: _C.txt,
-                          ),
-                        ),
-                        Text(
-                          'نسخ عنوان الفصل',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: _C.muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
     return Positioned(
       top: top,
       left: 14,
@@ -2107,7 +2062,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   }
 
   Future<void> _shareChapter() async {
-    setState(() => _dropdown = '');
+    setState(() => _sheet = '');
     final chapterTitle = _chapter?.title.trim() ?? '';
     final text =
         '$_title — الفصل $_chapterNumber${chapterTitle.isNotEmpty ? ' — $chapterTitle' : ''}';
@@ -2205,8 +2160,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
               child: _iconButton(
                 'ellipsis',
                 key: const ValueKey('readerMoreMenu'),
-                on: _dropdown == 'menu',
-                onTap: () => _openDropdown('menu'),
+                on: _sheet == 'actions',
+                onTap: () => _openSheet('actions'),
+                onSwipeDown: () => _openSheet('actions'),
               ),
             ),
           ],
@@ -2248,10 +2204,32 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     bool on = false,
     bool dimmed = false,
     int badge = 0,
+    VoidCallback? onSwipeDown,
+    VoidCallback? onSwipeUp,
   }) {
+    var dragDy = 0.0;
     return GestureDetector(
       key: key,
       onTap: onTap,
+      // Swipe-open from the button's own side (approved preview):
+      // drag/fling down on ⋯ opens chapter actions, up on the gear
+      // opens reading settings. Tap still opens the same sheet.
+      onVerticalDragStart: (onSwipeDown == null && onSwipeUp == null)
+          ? null
+          : (_) => dragDy = 0,
+      onVerticalDragUpdate: (onSwipeDown == null && onSwipeUp == null)
+          ? null
+          : (d) => dragDy += d.delta.dy,
+      onVerticalDragEnd: (onSwipeDown == null && onSwipeUp == null)
+          ? null
+          : (d) {
+              final v = d.primaryVelocity ?? 0;
+              if ((dragDy > 24 || v > 300) && onSwipeDown != null) {
+                onSwipeDown();
+              } else if ((dragDy < -24 || v < -300) && onSwipeUp != null) {
+                onSwipeUp();
+              }
+            },
       behavior: HitTestBehavior.opaque,
       child: SizedBox(
         width: 46,
@@ -2336,6 +2314,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                 'settings',
                 key: const ValueKey('readerSettingsGear'),
                 onTap: () => _openSheet('settings'),
+                onSwipeUp: () => _openSheet('settings'),
               ),
               _iconButton(
                 'bookmark',
@@ -2528,6 +2507,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       start: 16,
       bottom: MediaQuery.of(context).padding.bottom + 86,
       child: GestureDetector(
+        key: const ValueKey('readerAutoPill'),
         onTap: _toggleAuto,
         behavior: HitTestBehavior.opaque,
         child: Container(
@@ -2616,6 +2596,19 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   void _toggleAuto() {
     setState(() => _auto = !_auto);
+    _restartAuto();
+  }
+
+  /// Settings switch for auto-scroll: enabling shows the pill
+  /// (paused — tap it to run); disabling stops scrolling and the
+  /// pill disappears completely (approved preview — no pill while
+  /// off, and enabling must not hide the chrome it just revealed).
+  void _setAutoEnabled(bool v) {
+    setState(() {
+      _autoEnabled = v;
+      _auto = false;
+    });
+    _prefs?.setBool('reader_auto_enabled', v);
     _restartAuto();
   }
 
@@ -2965,6 +2958,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   Widget _sheetView() {
     final title = switch (_sheet) {
       'bookmarks' => 'العلامات المرجعية',
+      'actions' => 'إجراءات الفصل',
       _ => 'إعدادات القارئ',
     };
     final sub = switch (_sheet) {
@@ -3049,12 +3043,32 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                         ],
                       ),
                     ),
+                    if (_sheet == 'actions' || _sheet == 'settings')
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                        child: _sheetSwitchChip(),
+                      ),
                     Flexible(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
-                        child: _sheet == 'bookmarks'
-                            ? _bookmarksBody()
-                            : _settingsBody(),
+                        child: TweenAnimationBuilder<double>(
+                          key: ValueKey(_sheet),
+                          tween: Tween(begin: 0, end: 1),
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, t, child) => Opacity(
+                            opacity: t,
+                            child: Transform.translate(
+                              offset: Offset(0, (1 - t) * 14),
+                              child: child,
+                            ),
+                          ),
+                          child: switch (_sheet) {
+                            'bookmarks' => _bookmarksBody(),
+                            'actions' => _actionsBody(),
+                            _ => _settingsBody(),
+                          },
+                        ),
                       ),
                     ),
                   ],
@@ -3487,15 +3501,294 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     _showToast('انحذفت تنزيلات $deleted فصل من جهازك');
   }
 
+  /// Direct switch between the two reader sheets (approved preview):
+  /// chapter actions (⋯) ⇄ reading settings (⚙), no close/reopen.
+  Widget _sheetSwitchChip() {
+    Widget seg(String sheet, String label, String icon) {
+      final on = _sheet == sheet;
+      return Expanded(
+        child: GestureDetector(
+          key: ValueKey('readerSheetSwitch-$sheet'),
+          onTap: on ? null : () => _openSheet(sheet),
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            constraints: const BoxConstraints(minHeight: 44),
+            decoration: BoxDecoration(
+              color: on ? _C.crimson : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnivioIcon(
+                  icon,
+                  size: 17,
+                  color: on ? const Color(0xFFFFFFFF) : _C.muted,
+                ),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: on ? const Color(0xFFFFFFFF) : _C.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0x14FFFFFF),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: _C.glassLine),
+      ),
+      child: Row(
+        children: [
+          seg('actions', 'إجراءات الفصل', 'ellipsis'),
+          seg('settings', 'إعدادات القراءة', 'settings'),
+        ],
+      ),
+    );
+  }
+
+  DownloadItem? _chapterDownloadIn(List<DownloadItem> items) {
+    for (final item in items) {
+      if (downloadMatches(
+        item,
+        DownloadKind.chapter,
+        _title,
+        _chapterNumber,
+        mediaId: _mediaId,
+      )) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  void _markCurrentRead() {
+    final key = _chapter?.id ?? '$_chapterNumber';
+    _markedRead.add(key);
+    try {
+      recordProgress(
+        Media(_title, widget.args?.cover ?? '', id: _mediaId, manga: true),
+        manga: true,
+        position: '$_chapterNumber',
+        chapterId: _chapter?.id,
+        completed: true,
+      );
+    } catch (_) {}
+    _showToast('تعليم الفصل $_chapterNumber كمقروء');
+    setState(() {});
+  }
+
+  /// ⋯ sheet — actions ON this chapter (approved preview). Reading
+  /// settings live in the gear sheet only; nothing here changes how
+  /// the reader behaves.
+  Widget _actionsBody() {
+    final completed = _downloads.completedFor(
+      DownloadKind.chapter,
+      _title,
+      _chapterNumber,
+      mediaId: _mediaId,
+    );
+    final active = _chapterDownloadIn(_downloads.active);
+    final queued = _chapterDownloadIn(_downloads.queued);
+    final read =
+        _markedRead.contains(_chapter?.id ?? '$_chapterNumber') ||
+        _readEventNumbers().contains(_chapterNumber);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _downloadActionRow(
+          completed: completed,
+          active: active,
+          queued: queued,
+        ),
+        if (completed != null) ...[
+          const SizedBox(height: 10),
+          HoldConfirmButton(
+            key: const ValueKey('readerDeleteDownload'),
+            label: 'حذف تنزيل الفصل',
+            onConfirmed: () {
+              _downloads.deleteCompleted(completed.id);
+              _showToast('انحذف تنزيل الفصل $_chapterNumber');
+              setState(() {});
+            },
+          ),
+        ],
+        const SizedBox(height: 9),
+        _actionRow(
+          'share-2',
+          'مشاركة',
+          'نسخ عنوان الفصل',
+          key: const ValueKey('readerShare'),
+          onTap: _shareChapter,
+        ),
+        const SizedBox(height: 9),
+        _actionRow(
+          read ? 'check' : 'eye',
+          read ? 'الفصل مقروء' : 'تعليم كمقروء',
+          'الفصل $_chapterNumber',
+          key: const ValueKey('readerMarkRead'),
+          onTap: _markCurrentRead,
+        ),
+        const SizedBox(height: 9),
+        _actionRow(
+          'bookmark',
+          'العلامات المرجعية',
+          _bookmarks.isEmpty
+              ? 'لا علامات بعد'
+              : '${_bookmarks.length} علامة في هذا الفصل',
+          key: const ValueKey('readerBookmarksRow'),
+          onTap: () => _openSheet('bookmarks'),
+        ),
+        const SizedBox(height: 9),
+        _actionRow(
+          'rows-3',
+          'كل الفصول والتحديد المتعدد',
+          '${_chapters.length} فصل',
+          key: const ValueKey('readerAllChapters'),
+          onTap: () {
+            _openSheet('');
+            _openDropdown('chapters');
+          },
+        ),
+      ],
+    );
+  }
+
+  /// First action in ⋯, crimson (approved preview): download this
+  /// chapter, with live progress while it runs and the downloaded
+  /// state once it is on the device.
+  Widget _downloadActionRow({
+    required DownloadItem? completed,
+    required DownloadItem? active,
+    required DownloadItem? queued,
+  }) {
+    final running = active ?? queued;
+    final pct = running == null
+        ? null
+        : (running.progress * 100).floor().clamp(0, 100);
+    final title = completed != null
+        ? 'منزّل — جاهز دون اتصال'
+        : active != null
+        ? 'جارٍ تنزيل الفصل… $pct%'
+        : queued != null
+        ? 'في طابور التنزيل'
+        : 'تنزيل الفصل';
+    final sub = completed != null
+        ? 'الفصل $_chapterNumber على جهازك'
+        : running != null && running.pagesTotal > 0
+        ? '${running.pagesDone} من ${running.pagesTotal} صفحة'
+        : 'الفصل $_chapterNumber';
+    return GestureDetector(
+      key: const ValueKey('readerDownloadRow'),
+      onTap: completed != null
+          ? () => _showToast('الفصل منزّل على جهازك')
+          : running != null
+          ? () {
+              if (active != null) {
+                _downloads.cancel(active.id);
+              } else {
+                _downloads.removeFromQueue(queued!.id);
+              }
+              _showToast('توقف تنزيل الفصل $_chapterNumber');
+              setState(() {});
+            }
+          : _downloadChapter,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: _C.crimson,
+          borderRadius: BorderRadius.circular(17),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0x2EFFFFFF),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Center(
+                    child: AnivioIcon(
+                      completed != null ? 'check' : 'download',
+                      size: 20,
+                      color: const Color(0xFFFFFFFF),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        sub,
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xD9FFFFFF),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (running != null)
+                  const AnivioIcon('x', size: 18, color: Color(0xFFFFFFFF)),
+              ],
+            ),
+            if (running != null) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(
+                  value: running.progress.clamp(0.0, 1.0),
+                  minHeight: 5,
+                  backgroundColor: const Color(0x40FFFFFF),
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFFFFFFFF),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _settingsBody() {
-    final downloaded =
-        _downloads.completedFor(
-          DownloadKind.chapter,
-          _title,
-          _chapterNumber,
-          mediaId: _mediaId,
-        ) !=
-        null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3687,45 +3980,22 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         _group(
           'play',
           'التمرير التلقائي',
-          _toggleRow('تشغيل التمرير التلقائي', _auto, (v) {
-            if (v != _auto) _toggleAuto();
+          _toggleRow('تشغيل التمرير التلقائي', _autoEnabled, (v) {
+            if (v != _autoEnabled) _setAutoEnabled(v);
           }),
         ),
-        _group(
-          'bookmark',
-          'الفصل',
-          Column(
-            children: [
-              _actionRow(
-                downloaded ? 'check' : 'download',
-                downloaded ? 'الفصل منزّل' : 'تنزيل الفصل',
-                downloaded ? 'جاهز للقراءة دون اتصال' : 'الفصل $_chapterNumber',
-                key: const ValueKey('readerDownloadRow'),
-                onTap: _downloadChapter,
-              ),
-              const SizedBox(height: 9),
-              if (!_titleSettings.isEmpty) ...[
-                _actionRow(
-                  'eraser',
-                  'إعدادات هذا العمل',
-                  'إرجاعها للإعدادات العامة',
-                  key: const ValueKey('readerResetTitleSettings'),
-                  onTap: _resetTitleSettings,
-                ),
-                const SizedBox(height: 9),
-              ],
-              _actionRow(
-                'bookmark',
-                'العلامات المرجعية',
-                _bookmarks.isEmpty
-                    ? 'لا علامات بعد'
-                    : '${_bookmarks.length} علامة في هذا الفصل',
-                key: const ValueKey('readerBookmarksRow'),
-                onTap: () => _openSheet('bookmarks'),
-              ),
-            ],
+        if (!_titleSettings.isEmpty)
+          _group(
+            'eraser',
+            'هذا العمل',
+            _actionRow(
+              'eraser',
+              'إعدادات هذا العمل',
+              'إرجاعها للإعدادات العامة',
+              key: const ValueKey('readerResetTitleSettings'),
+              onTap: _resetTitleSettings,
+            ),
           ),
-        ),
       ],
     );
   }
