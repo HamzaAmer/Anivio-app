@@ -255,6 +255,12 @@ void main() {
       });
       final (_, backend) = await pumpPlayer(t, mediaId: 4202);
       expect(backend.seeks, contains(const Duration(seconds: 300)));
+      // Portrait: the resume prompt is page content below the
+      // video, never an overlay over the rotate row.
+      final resume = find.text('أكمل من حيث توقفت');
+      expect(resume, findsOneWidget);
+      final rotate = find.byKey(const ValueKey('rotateButton'));
+      expect(t.getRect(resume).top, greaterThan(t.getRect(rotate).bottom));
     });
 
     testWidgets(
@@ -313,7 +319,8 @@ void main() {
     testWidgets('completion marks watched and offers the next episode', (
       t,
     ) async {
-      final (_, backend) = await pumpPlayer(t, mediaId: 4203);
+      final (_, backend) =
+          await pumpPlayer(t, mediaId: 4203, landscape: true);
       backend.complete();
       await t.pump();
       expect(historyStore.isWatched(4203, 1), isTrue);

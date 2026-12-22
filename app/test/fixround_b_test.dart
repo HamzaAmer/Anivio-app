@@ -288,9 +288,19 @@ void main() {
       return backend;
     }
 
-    testWidgets('unavailable keeps top row, Episodes, gear and retry',
+    testWidgets('unavailable portrait: rotate + retry only; landscape full',
         (t) async {
       await pumpPlayer(t, streamsError: const NoArabicSourceException());
+      expect(find.byKey(const ValueKey('playerUnavailable')), findsOneWidget);
+      expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('watchTogether')), findsNothing);
+      expect(find.byKey(const ValueKey('lockPlayer')), findsNothing);
+      expect(find.byKey(const ValueKey('episodesButton')), findsNothing);
+      expect(find.byKey(const ValueKey('gearButton')), findsNothing);
+      expect(find.text('حاول مجددًا'), findsOneWidget);
+      // Rotate: the full chrome appears, Episodes opens.
+      t.view.physicalSize = const Size(874, 402);
+      await t.pump();
       expect(find.byKey(const ValueKey('playerUnavailable')), findsOneWidget);
       expect(find.byKey(const ValueKey('watchTogether')), findsOneWidget);
       expect(find.byKey(const ValueKey('lockPlayer')), findsOneWidget);
