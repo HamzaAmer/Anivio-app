@@ -30,7 +30,9 @@
 // the decoded image and cached per URL) with reserved aspect ratios
 // — no layout jumps; in-page resume (page + offset fraction);
 // in-place zoom (paged: InteractiveViewer in the page; vertical: a
-// transparent zoom layer exactly over the page's on-screen rect, the
+// transparent transform-only layer exactly over the page's on-screen
+// rect, driven finger-by-finger from the pinch itself — no jump to a
+// preset scale, no rebuild or re-decode during the gesture, the
 // scroll position never moves); content-aware border crop replacing
 // the fixed 4.5% scale; per-mode page gap and tap zones; per-title
 // auto mode (manhwa strip vertical, manga paged RTL) and per-title
@@ -185,7 +187,8 @@ class ReferenceReaderScreen extends StatefulWidget {
   State<ReferenceReaderScreen> createState() => _ReferenceReaderScreenState();
 }
 
-class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
+class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
+    with SingleTickerProviderStateMixin {
   List<Chapter> _chapters = const [];
   int _chapterIndex = -1;
   List<ChapterPage>? _pages;
@@ -248,26 +251,52 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// the running scroll (approved reader-menu preview).
   bool _autoEnabled = false;
 
-  /// Vertical in-place zoom: a transparent layer exactly over the
-  /// page's on-screen rect (scroll never moves, neighbours stay
-  /// visible around it, closing returns to the identical place).
+  /// Vertical in-place zoom: a transparent transform-only layer
+  /// exactly over the page's on-screen rect (scroll never
+  /// moves, neighbours stay visible around it, closing returns to
+  /// the identical place). The pinch itself drives the matrix from
+  /// the fingers' real distance/focal point — the old code jumped
+  /// straight to 2x on the second finger, mounted a second fading
+  /// copy of the page and rebuilt the whole reader, which is the
+  /// jank Hamza filmed. Now the gesture only writes
+  /// [_zoomTransform] (a GPU layer transform over a RepaintBoundary);
+  /// nothing rebuilds, re-decodes or re-lays-out while fingers move.
   /// Paged zoom is a real InteractiveViewer inside the page itself.
-  bool _zoomed = false;
+  final ValueNotifier<bool> _zoomedN = ValueNotifier<bool>(false);
+  bool get _zoomed => _zoomedN.value;
   int _zoomPage = 0;
   Rect? _zoomRect;
+  ScrollHoldController? _zoomHold;
 
-  /// Live pointers on the page stage: two fingers = pinch = zoom
-  /// this page in place. Tracking via Listener never competes with
-  /// scroll or page-turn gestures.
+  /// Live pointers on the page stage / zoom layer: two fingers =
+  /// pinch = zoom this page in place, one finger pans while zoomed.
+  /// Tracking via Listener never competes with scroll or page-turn
+  /// gestures; the scroll position is held for the whole zoom.
   final Set<int> _stagePointers = <int>{};
   final Map<int, Offset> _pointerPositions = {};
   Offset? _doubleTapAt;
   final TransformationController _zoomTransform = TransformationController();
 
+  // Pinch/pan session anchors (vertical zoom).
+  double _pinchStartDist = 1;
+  double _pinchStartScale = 1;
+  Offset _pinchAnchor = Offset.zero; // content point under the focal
+  Offset? _panStartPos;
+  Offset _panStartTranslation = Offset.zero;
+  final List<(Duration, Offset)> _focalSamples = [];
+
+  /// Shared zoom animation (double-tap, snap-back, pan inertia) for
+  /// both modes: tweens a TransformationController, nothing else.
+  late final AnimationController _zoomAnim;
+  TransformationController? _animTarget;
+  Matrix4Tween? _animTween;
+  VoidCallback? _animDone;
+
   /// Per-page zoom controllers (paged mode), reset when the page is
   /// left so returning to it starts unzoomed in place.
   final Map<int, TransformationController> _pagedZoom = {};
-  bool _pagedZoomed = false;
+  final ValueNotifier<bool> _pagedZoomedN = ValueNotifier<bool>(false);
+  bool get _pagedZoomed => _pagedZoomedN.value;
   bool _doubleTapZoom = true;
   String _sheet = '';
   String _bg = 'black';
@@ -315,6 +344,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   @override
   void initState() {
     super.initState();
+    _zoomAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    )..addListener(_onZoomAnimTick);
     _scroll.addListener(_onScroll);
     _downloads.addListener(_rebuild);
     chapterBookmarks.addListener(_selectRebuild);
@@ -341,6 +374,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     _scroll.dispose();
     _chaptersScroll.dispose();
     _paged.dispose();
+    _zoomAnim.dispose();
+    _zoomHold?.cancel();
+    _zoomedN.dispose();
+    _pagedZoomedN.dispose();
     _zoomTransform.dispose();
     for (final c in _pagedZoom.values) {
       c.dispose();
@@ -751,10 +788,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         _loading = false;
         _page = startPage;
         _offsetFraction = startOffset;
-        _zoomed = false;
-        _zoomRect = null;
-        _pagedZoomed = false;
       });
+      _resetZoom();
       for (final c in _pagedZoom.values) {
         c.value = Matrix4.identity();
       }
@@ -1102,7 +1137,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                 if (!_chrome && _pagePill && _pageCount > 0) _pagePillView(),
                 if (_chrome && _autoEnabled && _pageCount > 0) _autoPill(),
                 if (_hint && _pageCount > 0) _hintOverlay(),
-                if (_zoomed && _pageCount > 0) _zoomOverlay(),
+                ValueListenableBuilder<bool>(
+                  valueListenable: _zoomedN,
+                  builder: (_, zoomed, _) => zoomed && _pageCount > 0
+                      ? _zoomOverlay()
+                      : const SizedBox.shrink(),
+                ),
                 if (_dropdown.isNotEmpty) _dropdownBackdrop(),
                 if (_dropdown.isNotEmpty) _dropdownView(),
               ],
@@ -1319,7 +1359,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// page's true size is known (backend or learned cache), so the
   /// image landing never moves the layout. FilterQuality.high
   /// everywhere; decode width from the quality setting.
-  Widget _pageImage(int index, {required double aspect}) {
+  Widget _pageImage(int index, {required double aspect, bool fade = true}) {
     final page = _pages![index];
     final retry = _pageRetry[index] ?? 0;
     final width = _decodeWidth(aspect: _knownAspect(page));
@@ -1346,7 +1386,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         alignment: Alignment.topCenter,
         memCacheWidth: width,
         filterQuality: FilterQuality.high,
-        fadeInDuration: const Duration(milliseconds: 150),
+        fadeInDuration: fade
+            ? const Duration(milliseconds: 150)
+            : Duration.zero,
         placeholder: (_, _) => const Center(child: SakuraLoading(size: 56)),
         errorWidget: (_, _, _) => _pageError(index),
       );
@@ -1445,26 +1487,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   Widget _verticalView() {
     final aspects = _reservedAspects();
     return Listener(
-      onPointerDown: (e) {
-        _stagePointers.add(e.pointer);
-        _pointerPositions[e.pointer] = e.position;
-        if (_stagePointers.length >= 2 && !_zoomed) {
-          final points = _pointerPositions.values.toList();
-          final focal = points.length >= 2
-              ? (points[0] + points[1]) / 2
-              : e.position;
-          _openZoomAt(focal);
-        }
-      },
-      onPointerMove: (e) => _pointerPositions[e.pointer] = e.position,
-      onPointerUp: (e) {
-        _stagePointers.remove(e.pointer);
-        _pointerPositions.remove(e.pointer);
-      },
-      onPointerCancel: (e) {
-        _stagePointers.remove(e.pointer);
-        _pointerPositions.remove(e.pointer);
-      },
+      onPointerDown: _zoomPointerDown,
+      onPointerMove: _zoomPointerMove,
+      onPointerUp: _zoomPointerUp,
+      onPointerCancel: _zoomPointerUp,
       child: GestureDetector(
         // Opaque: a tap anywhere on the stage is heard, even on a
         // still-loading placeholder or the gaps between pages —
@@ -1499,38 +1525,41 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         // Items: header spacer, pages (+gap), transition, spacer.
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: _sidePaddingPx),
-          child: ListView.builder(
-            controller: _scroll,
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-            scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
-            itemCount: _pageCount + 3,
-            itemBuilder: (context, i) {
-              if (i == 0) return const SizedBox(height: 58);
-              if (i <= _pageCount) {
-                final index = i - 1;
-                // Double-tap zooms THIS page in place, around the
-                // tapped point — not whichever page is current.
-                return Column(
-                  children: [
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onDoubleTapDown: (d) => _doubleTapAt = d.globalPosition,
-                      onDoubleTap: _doubleTapZoom
-                          ? () => _openZoom(index, focal: _doubleTapAt)
-                          : null,
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: _pageImage(index, aspect: aspects[index]),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _zoomedN,
+            builder: (_, zoomed, child) => ListView.builder(
+              controller: _scroll,
+              physics: zoomed ? const NeverScrollableScrollPhysics() : null,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
+              itemCount: _pageCount + 3,
+              itemBuilder: (context, i) {
+                if (i == 0) return const SizedBox(height: 58);
+                if (i <= _pageCount) {
+                  final index = i - 1;
+                  // Double-tap zooms THIS page in place, around the
+                  // tapped point — not whichever page is current.
+                  return Column(
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTapDown: (d) => _doubleTapAt = d.globalPosition,
+                        onDoubleTap: _doubleTapZoom
+                            ? () => _openZoom(index, focal: _doubleTapAt)
+                            : null,
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: _pageImage(index, aspect: aspects[index]),
+                        ),
                       ),
-                    ),
-                    if (_gapVertical > 0 && index < _pageCount - 1)
-                      SizedBox(height: _gapVertical),
-                  ],
-                );
-              }
-              if (i == _pageCount + 1) return _transitionPage();
-              return const SizedBox(height: 24);
-            },
+                      if (_gapVertical > 0 && index < _pageCount - 1)
+                        SizedBox(height: _gapVertical),
+                    ],
+                  );
+                }
+                if (i == _pageCount + 1) return _transitionPage();
+                return const SizedBox(height: 24);
+              },
+            ),
           ),
         ),
       ),
@@ -1561,120 +1590,151 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     final aspects = _reservedAspects();
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: _sidePaddingPx),
-      child: PageView.builder(
-        controller: _paged,
-        reverse: !_rtl,
-        // While a page is zoomed in place, panning owns the drag;
-        // page turns resume the moment it is back at scale 1.
-        physics: _pagedZoomed ? const NeverScrollableScrollPhysics() : null,
-        // One extra page: the black chapter-transition page.
-        itemCount: _pageCount + 1,
-        onPageChanged: (i) {
-          final previous = _lastPagedPage;
-          _lastPagedPage = i;
-          // Leaving a page resets its in-place zoom.
-          if (previous != i) {
-            _pagedZoom[previous]?.value = Matrix4.identity();
-            if (_pagedZoomed) setState(() => _pagedZoomed = false);
-          }
-          if (i < _pageCount) _setPage(i + 1);
-          // Paged analogue of scroll-hide: turning forward hides all
-          // chrome, turning back shows it. Programmatic jumps (slider
-          // seek, resume, bookmark, mode switch) never hide it.
-          if (_programmaticPageJump) {
-            _programmaticPageJump = false;
-          } else if (_scrollHide && _sheet.isEmpty && _dropdown.isEmpty) {
-            if (i > previous) _applyScrollChrome(false);
-            if (i < previous) _applyScrollChrome(true);
-          }
-        },
-        itemBuilder: (context, i) {
-          if (i >= _pageCount) return _transitionPage(paged: true);
-          final controller = _zoomControllerFor(i);
-          return LayoutBuilder(
-            builder: (context, box) {
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
-                onDoubleTap: _doubleTapZoom
-                    ? () => _togglePagedZoom(i, box.biggest)
-                    : null,
-                onTapUp: (d) {
-                  final action = readerTapAction(
-                    x: d.localPosition.dx,
-                    width: box.maxWidth,
-                    rtl: _rtl,
-                    zones: _tapZonesPaged,
-                  );
-                  // Zoomed in place: side taps never turn the page
-                  // out from under the pan; centre still toggles.
-                  if (_pagedZoomed && action != ReaderTapAction.chrome) {
-                    return;
-                  }
-                  switch (action) {
-                    case ReaderTapAction.chrome:
-                      _toggleChromeByTap();
-                    case ReaderTapAction.forward:
-                      _turn(true);
-                    case ReaderTapAction.back:
-                      _turn(false);
-                    case ReaderTapAction.none:
-                      break;
-                  }
-                },
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: _gapPaged / 2),
-                  // True in-place zoom: pinch/pan inside the page,
-                  // context and place preserved, no overlay.
-                  child: InteractiveViewer(
-                    transformationController: controller,
-                    minScale: 1,
-                    maxScale: 4,
-                    panEnabled: _pagedZoomed,
-                    onInteractionUpdate: (_) => _syncPagedZoomed(i),
-                    onInteractionEnd: (_) {
-                      if (controller.value.getMaxScaleOnAxis() <= 1.05) {
-                        controller.value = Matrix4.identity();
-                      }
-                      _syncPagedZoomed(i);
-                    },
-                    child: Center(child: _pageImage(i, aspect: aspects[i])),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _pagedZoomedN,
+        builder: (_, pagedZoomed, _) => PageView.builder(
+          controller: _paged,
+          reverse: !_rtl,
+          // While a page is zoomed in place, panning owns the drag;
+          // page turns resume the moment it is back at scale 1.
+          physics: pagedZoomed ? const NeverScrollableScrollPhysics() : null,
+          // One extra page: the black chapter-transition page.
+          itemCount: _pageCount + 1,
+          onPageChanged: (i) {
+            final previous = _lastPagedPage;
+            _lastPagedPage = i;
+            // Leaving a page resets its in-place zoom.
+            if (previous != i) {
+              _pagedZoom[previous]?.value = Matrix4.identity();
+              _pagedZoomedN.value = false;
+            }
+            if (i < _pageCount) _setPage(i + 1);
+            // Paged analogue of scroll-hide: turning forward hides all
+            // chrome, turning back shows it. Programmatic jumps (slider
+            // seek, resume, bookmark, mode switch) never hide it.
+            if (_programmaticPageJump) {
+              _programmaticPageJump = false;
+            } else if (_scrollHide && _sheet.isEmpty && _dropdown.isEmpty) {
+              if (i > previous) _applyScrollChrome(false);
+              if (i < previous) _applyScrollChrome(true);
+            }
+          },
+          itemBuilder: (context, i) {
+            if (i >= _pageCount) return _transitionPage(paged: true);
+            final controller = _zoomControllerFor(i);
+            return LayoutBuilder(
+              builder: (context, box) {
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
+                  onDoubleTap: _doubleTapZoom
+                      ? () => _togglePagedZoom(i, box.biggest)
+                      : null,
+                  onTapUp: (d) {
+                    final action = readerTapAction(
+                      x: d.localPosition.dx,
+                      width: box.maxWidth,
+                      rtl: _rtl,
+                      zones: _tapZonesPaged,
+                    );
+                    // Zoomed in place: side taps never turn the page
+                    // out from under the pan; centre still toggles.
+                    if (_pagedZoomed && action != ReaderTapAction.chrome) {
+                      return;
+                    }
+                    switch (action) {
+                      case ReaderTapAction.chrome:
+                        _toggleChromeByTap();
+                      case ReaderTapAction.forward:
+                        _turn(true);
+                      case ReaderTapAction.back:
+                        _turn(false);
+                      case ReaderTapAction.none:
+                        break;
+                    }
+                  },
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: _gapPaged / 2),
+                    // True in-place zoom: pinch/pan inside the page,
+                    // context and place preserved, no overlay. The
+                    // page rasterises once into its own layer; the
+                    // pinch then only moves that texture on the GPU.
+                    // panEnabled flips through the notifier (viewer
+                    // shell only, child cached) — the old setState
+                    // rebuilt the whole reader mid-pinch.
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _pagedZoomedN,
+                      child: RepaintBoundary(
+                        child: Center(child: _pageImage(i, aspect: aspects[i])),
+                      ),
+                      builder: (_, pagedZoomed, child) => InteractiveViewer(
+                        transformationController: controller,
+                        minScale: 1,
+                        maxScale: 4,
+                        panEnabled: pagedZoomed,
+                        onInteractionStart: (_) => _zoomAnim.stop(),
+                        onInteractionUpdate: (_) => _syncPagedZoomed(i),
+                        onInteractionEnd: (_) {
+                          if (controller.value.getMaxScaleOnAxis() <= 1.05) {
+                            _animateZoom(
+                              controller,
+                              Matrix4.identity(),
+                              onDone: () => _syncPagedZoomed(i),
+                            );
+                          } else {
+                            _syncPagedZoomed(i);
+                          }
+                        },
+                        child: child!,
+                      ),
+                    ),
                   ),
-                ),
-              );
-            },
-          );
-        },
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
 
   void _syncPagedZoomed(int index) {
-    final zoomed = _zoomControllerFor(index).value.getMaxScaleOnAxis() > 1.05;
-    if (zoomed != _pagedZoomed && mounted) {
-      setState(() => _pagedZoomed = zoomed);
-    }
+    // Notifier only: crossing the threshold rebuilds the PageView /
+    // viewer shells, never the reader, and never per pinch frame.
+    _pagedZoomedN.value =
+        _zoomControllerFor(index).value.getMaxScaleOnAxis() > 1.05;
   }
 
-  /// Double-tap in paged mode: zoom to 2.5x around the tapped
-  /// point, or back to exactly scale 1 in place.
+  /// Double-tap in paged mode: glide to 2.5x around the tapped
+  /// point, or back to exactly scale 1 in place — animated, the
+  /// old instant matrix swap read as a jump cut.
   void _togglePagedZoom(int index, Size viewport) {
     final controller = _zoomControllerFor(index);
     if (controller.value.getMaxScaleOnAxis() > 1.05) {
-      controller.value = Matrix4.identity();
+      _animateZoom(
+        controller,
+        Matrix4.identity(),
+        onDone: () => _syncPagedZoomed(index),
+      );
     } else {
       final focal = _doubleTapAt ?? viewport.center(Offset.zero);
       const scale = 2.5;
-      controller.value = Matrix4.identity()
-        ..translateByDouble(
-          -focal.dx * (scale - 1),
-          -focal.dy * (scale - 1),
-          0,
-          1,
-        )
-        ..scaleByDouble(scale, scale, scale, 1);
+      final tx = (-focal.dx * (scale - 1)).clamp(
+        viewport.width - viewport.width * scale,
+        0.0,
+      );
+      final ty = (-focal.dy * (scale - 1)).clamp(
+        viewport.height - viewport.height * scale,
+        0.0,
+      );
+      _pagedZoomedN.value = true;
+      _animateZoom(
+        controller,
+        Matrix4.identity()
+          ..translateByDouble(tx, ty, 0, 1)
+          ..scaleByDouble(scale, scale, scale, 1),
+      );
     }
-    _syncPagedZoomed(index);
   }
 
   void _jumpPaged(int pageIndex) {
@@ -2568,11 +2628,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   // ------------------------------------------------------------ behaviour
 
   void _toggleMode() {
+    _resetZoom();
     setState(() {
       _vertical = !_vertical;
-      _zoomed = false;
-      _zoomRect = null;
-      _pagedZoomed = false;
     });
     _prefs?.setBool('reader_vertical', _vertical);
     // The user's explicit choice pins this title's mode over auto.
@@ -2618,7 +2676,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     if (!_auto) return;
     if (_vertical) {
       _autoTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
-        if (!_scroll.hasClients) return;
+        // Zoomed in place: auto-scroll must not move the page out
+        // from under the reader's fingers.
+        if (!_scroll.hasClients || _zoomed) return;
         if (_scrollHide && _chrome && _sheet.isEmpty) {
           _applyScrollChrome(false);
         }
@@ -2633,6 +2693,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       // Page mode: one page per reading beat, stopping at the end
       // (the old 40ms tick flipped the chapter in a second).
       _autoTimer = Timer.periodic(readerAutoPageInterval, (_) {
+        if (_pagedZoomed) return;
         if (_page >= _pageCount) {
           _stopAuto();
           return;
@@ -2806,67 +2867,306 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  /// Pinch in vertical mode: zoom the page under the fingers, in
-  /// place, around their midpoint.
-  void _openZoomAt(Offset focal) {
-    if (_pageCount == 0 || !_scroll.hasClients) return;
-    final layout = _layout();
-    final at = layout.positionAt(_scroll.offset + focal.dy);
-    _openZoom(at.page, focal: focal);
+  // ------------------------------------------------------------ zoom
+  //
+  // Smoothness contract (Tachimanga-feel): the fingers drive the
+  // matrix directly, frame by frame, from their real distance and
+  // focal point. During a pinch/pan the only write is
+  // _zoomTransform.value — a GPU layer transform over the page's
+  // RepaintBoundary. No setState, no layout, no image re-decode or
+  // resize, no chrome rebuild. The old code jumped to a preset 2x
+  // on the second finger, mounted a second fading copy of the page
+  // inside an InteractiveViewer the in-flight gesture could not
+  // reach, and rebuilt the whole reader — that was the jank.
+
+  void _onZoomAnimTick() {
+    final target = _animTarget;
+    final tween = _animTween;
+    if (target == null || tween == null) return;
+    target.value = tween.transform(
+      Curves.easeOutCubic.transform(_zoomAnim.value),
+    );
+    if (_zoomAnim.isCompleted) {
+      final done = _animDone;
+      _animTarget = null;
+      _animTween = null;
+      _animDone = null;
+      done?.call();
+    }
   }
 
-  /// Vertical in-place zoom: a transparent layer exactly over the
-  /// page's current on-screen rect, opened at 2x around the focal
-  /// point. The scroll position never moves and the neighbouring
-  /// pages stay visible around it, so closing (double-tap, pinch
-  /// back to 1, ✕, back) returns to the identical place — unlike
-  /// the old black overlay that lost the reading context.
-  void _openZoom(int index, {Offset? focal}) {
-    if (_pageCount == 0 || !_scroll.hasClients) return;
-    final page = index.clamp(0, _pageCount - 1);
+  /// Glide [controller] to [target] (double-tap, snap-back, inertia).
+  void _animateZoom(
+    TransformationController controller,
+    Matrix4 target, {
+    VoidCallback? onDone,
+    Duration duration = const Duration(milliseconds: 260),
+  }) {
+    _zoomAnim.stop();
+    _animTarget = controller;
+    _animTween = Matrix4Tween(begin: controller.value, end: target);
+    _animDone = onDone;
+    _zoomAnim.duration = duration;
+    unawaited(_zoomAnim.forward(from: 0));
+  }
+
+  static Matrix4 _zoomMatrix(double scale, Offset translation) =>
+      Matrix4.identity()
+        ..translateByDouble(translation.dx, translation.dy, 0, 1)
+        ..scaleByDouble(scale, scale, scale, 1);
+
+  double get _zoomScale => _zoomTransform.value.getMaxScaleOnAxis();
+
+  Offset get _zoomTranslation => Offset(
+    _zoomTransform.value.storage[12],
+    _zoomTransform.value.storage[13],
+  );
+
+  /// Keep the scaled page covering its own rect (full pan range on
+  /// a tall manhwa strip, hard bounds like Tachimanga).
+  Offset _clampZoomTranslation(double scale, Offset t) {
+    final rect = _zoomRect;
+    if (rect == null) return t;
+    // Bounds flip sign below scale 1 (rubber-band), so order them.
+    final minX = math.min(0.0, rect.width - rect.width * scale);
+    final maxX = math.max(0.0, rect.width - rect.width * scale);
+    final minY = math.min(0.0, rect.height - rect.height * scale);
+    final maxY = math.max(0.0, rect.height - rect.height * scale);
+    return Offset(t.dx.clamp(minX, maxX), t.dy.clamp(minY, maxY));
+  }
+
+  void _resetZoom() {
+    _zoomAnim.stop();
+    _animTarget = null;
+    _animTween = null;
+    _animDone = null;
+    _zoomHold?.cancel();
+    _zoomHold = null;
+    _stagePointers.clear();
+    _pointerPositions.clear();
+    _panStartPos = null;
+    _focalSamples.clear();
+    _zoomTransform.value = Matrix4.identity();
+    _zoomRect = null;
+    _zoomedN.value = false;
+    _pagedZoomedN.value = false;
+  }
+
+  /// Mount the zoom layer over [page] at identity — pixel-identical
+  /// to the page beneath, so mounting is invisible — and freeze the
+  /// scroll position for the whole zoom (place is retained exactly).
+  bool _mountZoom(int page) {
+    if (_pageCount == 0 || !_scroll.hasClients) return false;
     final layout = _layout();
-    final rect = Rect.fromLTWH(
+    _zoomPage = page.clamp(0, _pageCount - 1);
+    _zoomRect = Rect.fromLTWH(
       _sidePaddingPx,
-      layout.offsetOf(page) - _scroll.offset,
+      layout.offsetOf(_zoomPage) - _scroll.offset,
       layout.contentWidth,
-      layout.pageHeight(page),
+      layout.pageHeight(_zoomPage),
     );
+    _zoomTransform.value = Matrix4.identity();
+    _zoomHold?.cancel();
+    _zoomHold = _scroll.position.hold(() {});
+    _zoomedN.value = true;
+    return true;
+  }
+
+  void _unmountZoom() {
+    _zoomHold?.cancel();
+    _zoomHold = null;
+    _zoomTransform.value = Matrix4.identity();
+    _zoomRect = null;
+    _zoomedN.value = false;
+  }
+
+  /// Close in place: glide back to scale 1, then unmount. The scroll
+  /// offset never moved, so the reader lands on the identical spot.
+  void _closeZoom() {
+    if (!_zoomed) return;
+    _animateZoom(_zoomTransform, Matrix4.identity(), onDone: _unmountZoom);
+  }
+
+  /// Double-tap in vertical mode: glide to 2.5x around the tap.
+  void _openZoom(int index, {Offset? focal}) {
+    if (_zoomed) {
+      _closeZoom();
+      return;
+    }
+    if (!_mountZoom(index)) return;
+    final rect = _zoomRect!;
     final size = MediaQuery.of(context).size;
     final point = focal ?? Offset(size.width / 2, size.height / 2);
-    // Focal point in the page rect's own coordinates.
     final local = Offset(
       (point.dx - rect.left).clamp(0.0, rect.width),
       (point.dy - rect.top).clamp(0.0, rect.height),
     );
-    const scale = 2.0;
-    _zoomTransform.value = Matrix4.identity()
-      ..translateByDouble(
-        -local.dx * (scale - 1),
-        -local.dy * (scale - 1),
-        0,
-        1,
-      )
-      ..scaleByDouble(scale, scale, scale, 1);
-    setState(() {
-      _zoomPage = page;
-      _zoomRect = rect;
-      _zoomed = true;
-      _chrome = true;
-    });
+    const scale = 2.5;
+    _animateZoom(
+      _zoomTransform,
+      _zoomMatrix(
+        scale,
+        _clampZoomTranslation(
+          scale,
+          Offset(-local.dx * (scale - 1), -local.dy * (scale - 1)),
+        ),
+      ),
+    );
   }
 
-  void _closeZoom() {
-    _zoomTransform.value = Matrix4.identity();
-    setState(() {
-      _zoomed = false;
-      _zoomRect = null;
-    });
+  Offset get _focalPoint {
+    final points = _pointerPositions.values.toList();
+    if (points.isEmpty) return Offset.zero;
+    var sum = Offset.zero;
+    for (final point in points) {
+      sum += point;
+    }
+    return sum / points.length.toDouble();
+  }
+
+  double get _pointerDistance {
+    final points = _pointerPositions.values.toList();
+    if (points.length < 2) return 1;
+    return math.max(1.0, (points[0] - points[1]).distance);
+  }
+
+  void _beginPinch() {
+    _zoomAnim.stop();
+    _pinchStartDist = _pointerDistance;
+    _pinchStartScale = _zoomScale;
+    final rect = _zoomRect!;
+    final focalLocal = _focalPoint - rect.topLeft;
+    // Content point under the fingers: it stays under them for the
+    // whole pinch (focal-point in-place zoom, no drift).
+    _pinchAnchor = (focalLocal - _zoomTranslation) / _pinchStartScale;
+    _panStartPos = null;
+    _focalSamples.clear();
+  }
+
+  void _zoomPointerDown(PointerDownEvent e) {
+    _stagePointers.add(e.pointer);
+    _pointerPositions[e.pointer] = e.position;
+    if (_stagePointers.length >= 2) {
+      if (!_zoomed) {
+        // Second finger: mount at identity under the fingers and
+        // let THIS pinch drive the scale from 1 — no preset jump,
+        // no gesture hand-off to a viewer that missed the touch.
+        if (_pageCount == 0 || !_scroll.hasClients) return;
+        final focal = _focalPoint;
+        final at = _layout().positionAt(_scroll.offset + focal.dy);
+        if (!_mountZoom(at.page)) return;
+      }
+      _beginPinch();
+    } else if (_zoomed) {
+      _zoomAnim.stop();
+      _panStartPos = e.position;
+      _panStartTranslation = _zoomTranslation;
+      _focalSamples
+        ..clear()
+        ..add((e.timeStamp, e.position));
+    }
+  }
+
+  void _zoomPointerMove(PointerMoveEvent e) {
+    if (!_pointerPositions.containsKey(e.pointer)) return;
+    _pointerPositions[e.pointer] = e.position;
+    if (!_zoomed || _zoomRect == null) return;
+    if (_stagePointers.length >= 2) {
+      final raw = _pinchStartScale * _pointerDistance / _pinchStartDist;
+      // Rubber-band past the limits instead of a hard stop.
+      final scale = raw < 1
+          ? 1 - (1 - raw) * 0.35
+          : raw > 4
+          ? 4 + (raw - 4) * 0.25
+          : raw;
+      final focalLocal = _focalPoint - _zoomRect!.topLeft;
+      final translation = _clampZoomTranslation(
+        scale,
+        focalLocal - _pinchAnchor * scale,
+      );
+      _zoomTransform.value = _zoomMatrix(scale, translation);
+      _focalSamples.add((e.timeStamp, _focalPoint));
+    } else if (_panStartPos != null) {
+      final scale = _zoomScale;
+      final translation = _clampZoomTranslation(
+        scale,
+        _panStartTranslation + (e.position - _panStartPos!),
+      );
+      _zoomTransform.value = _zoomMatrix(scale, translation);
+      _focalSamples.add((e.timeStamp, e.position));
+    }
+    if (_focalSamples.length > 12) _focalSamples.removeAt(0);
+  }
+
+  void _zoomPointerUp(PointerEvent e) {
+    final wasPinching = _stagePointers.length >= 2;
+    _stagePointers.remove(e.pointer);
+    _pointerPositions.remove(e.pointer);
+    if (!_zoomed) return;
+    if (_stagePointers.length == 1) {
+      // Pinch -> one finger: hand over to pan without a jump.
+      _panStartPos = _pointerPositions.values.first;
+      _panStartTranslation = _zoomTranslation;
+      _focalSamples.clear();
+      return;
+    }
+    if (_stagePointers.isNotEmpty) return;
+    _panStartPos = null;
+    final scale = _zoomScale;
+    if (scale <= 1.05) {
+      _closeZoom();
+      return;
+    }
+    if (scale > 4) {
+      // Settle the rubber-band overshoot back to the limit.
+      final rect = _zoomRect!;
+      final centre = Offset(rect.width / 2, rect.height / 2);
+      final anchor = (centre - _zoomTranslation) / scale;
+      _animateZoom(
+        _zoomTransform,
+        _zoomMatrix(4, _clampZoomTranslation(4, centre - anchor * 4)),
+      );
+      return;
+    }
+    // Pan/pinch inertia: glide with the fingers' release velocity,
+    // clamped to the page bounds.
+    final velocity = _focalVelocity();
+    if (velocity.distance > 60) {
+      final target = _clampZoomTranslation(
+        scale,
+        _zoomTranslation + velocity * 0.22,
+      );
+      if ((target - _zoomTranslation).distance > 1) {
+        _animateZoom(
+          _zoomTransform,
+          _zoomMatrix(scale, target),
+          duration: const Duration(milliseconds: 420),
+        );
+      }
+    }
+    if (wasPinching) _focalSamples.clear();
+  }
+
+  Offset _focalVelocity() {
+    if (_focalSamples.length < 2) return Offset.zero;
+    final last = _focalSamples.last;
+    var first = _focalSamples.first;
+    for (final sample in _focalSamples) {
+      if (last.$1 - sample.$1 <= const Duration(milliseconds: 120)) {
+        first = sample;
+        break;
+      }
+    }
+    final dt = (last.$1 - first.$1).inMicroseconds / 1e6;
+    if (dt <= 0) return Offset.zero;
+    return (last.$2 - first.$2) / dt;
   }
 
   Widget _zoomOverlay() {
     final rect = _zoomRect;
     if (rect == null) return const SizedBox.shrink();
     final aspects = _reservedAspects();
+    final page = _zoomPage.clamp(0, _pageCount - 1);
     return Positioned.fill(
       child: PopScope(
         canPop: false,
@@ -2886,22 +3186,34 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
             ),
             Positioned.fromRect(
               rect: rect,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTap: _closeZoom,
-                child: InteractiveViewer(
-                  transformationController: _zoomTransform,
-                  minScale: 1,
-                  maxScale: 4,
-                  clipBehavior: Clip.none,
-                  onInteractionEnd: (_) {
-                    if (_zoomTransform.value.getMaxScaleOnAxis() <= 1.05) {
-                      _closeZoom();
-                    }
-                  },
-                  child: _pageImage(
-                    _zoomPage.clamp(0, _pageCount - 1),
-                    aspect: aspects[_zoomPage.clamp(0, _pageCount - 1)],
+              child: Listener(
+                onPointerDown: _zoomPointerDown,
+                onPointerMove: _zoomPointerMove,
+                onPointerUp: _zoomPointerUp,
+                onPointerCancel: _zoomPointerUp,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTap: _doubleTapZoom ? _closeZoom : null,
+                  // Transform-only: the page rasterises once into
+                  // its boundary layer (same decoded bitmap as the
+                  // page beneath — same provider and decode width,
+                  // no fade, no re-decode) and pinch/pan only move
+                  // that texture. The child is cached across matrix
+                  // writes, so it never rebuilds mid-gesture.
+                  child: ValueListenableBuilder<Matrix4>(
+                    valueListenable: _zoomTransform,
+                    child: RepaintBoundary(
+                      child: _pageImage(
+                        page,
+                        aspect: aspects[page],
+                        fade: false,
+                      ),
+                    ),
+                    builder: (_, matrix, child) => Transform(
+                      transform: matrix,
+                      filterQuality: FilterQuality.medium,
+                      child: child,
+                    ),
                   ),
                 ),
               ),

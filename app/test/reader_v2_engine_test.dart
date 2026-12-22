@@ -427,6 +427,7 @@ void main() {
       await t.tap(viewer);
       await t.pump(const Duration(milliseconds: 60));
       await t.tap(viewer);
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       var controller = t
           .widget<InteractiveViewer>(viewer)
@@ -438,11 +439,80 @@ void main() {
       await t.tap(viewer);
       await t.pump(const Duration(milliseconds: 60));
       await t.tap(viewer);
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       controller = t
           .widget<InteractiveViewer>(viewer)
           .transformationController!;
       expect(controller.value.getMaxScaleOnAxis(), closeTo(1, 0.01));
+    });
+
+    double zoomScale(WidgetTester t) {
+      final transforms = t
+          .widgetList<Transform>(find.byType(Transform))
+          .where((w) => w.filterQuality == FilterQuality.medium)
+          .toList();
+      if (transforms.isEmpty) return 1;
+      return transforms.first.transform.getMaxScaleOnAxis();
+    }
+
+    testWidgets('vertical pinch follows the fingers, no preset jump', (
+      t,
+    ) async {
+      await pumpReader(t, country: 'KR');
+      final scrollable = t.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final offsetBefore = scrollable.position.pixels;
+      final g1 = await t.startGesture(const Offset(181, 400));
+      final g2 = await t.startGesture(const Offset(221, 400));
+      await t.pump();
+      // Fingers 40 -> 60px apart: scale tracks at 1.5x, it does not
+      // jump to the old preset 2x on the second finger.
+      await g1.moveTo(const Offset(171, 400));
+      await g2.moveTo(const Offset(231, 400));
+      await t.pump();
+      expect(zoomScale(t), closeTo(1.5, 0.05));
+      // 40 -> 80px: exactly 2x, focal point held, scroll untouched.
+      await g1.moveTo(const Offset(161, 400));
+      await g2.moveTo(const Offset(241, 400));
+      await t.pump();
+      expect(zoomScale(t), closeTo(2, 0.05));
+      expect(scrollable.position.pixels, offsetBefore);
+      await g1.up();
+      await g2.up();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(zoomScale(t), closeTo(2, 0.05));
+      // Pinch back to ~1 closes in place at the same scroll offset.
+      final g3 = await t.startGesture(const Offset(161, 400));
+      final g4 = await t.startGesture(const Offset(241, 400));
+      await t.pump();
+      await g3.moveTo(const Offset(196, 400));
+      await g4.moveTo(const Offset(206, 400));
+      await t.pump();
+      await g3.up();
+      await g4.up();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(zoomScale(t), closeTo(1, 0.01));
+      expect(scrollable.position.pixels, offsetBefore);
+    });
+
+    testWidgets('vertical double-tap glides in and back out', (t) async {
+      await pumpReader(t, country: 'KR');
+      await t.tapAt(const Offset(201, 400));
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tapAt(const Offset(201, 400));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(zoomScale(t), greaterThan(2));
+      await t.tapAt(const Offset(201, 400));
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tapAt(const Offset(201, 400));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(zoomScale(t), closeTo(1, 0.01));
     });
   });
 }
