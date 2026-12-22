@@ -27,10 +27,10 @@ import 'package:material_ui/material_ui.dart' show Material;
 
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
+import '../data/prefs.dart' show Prefs;
 
 // From the reference CSS.
 Color get _line => anivioTone(0xFF26262E); // --line on this page
-Color get _lineSoft => anivioTone(0xFF232329); // --line-soft
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
@@ -47,19 +47,12 @@ Color get _faint => AnivioColour.faint;
 abstract final class _Ic {
   static const chevronRight = '<path d="m9 18 6-6-6-6"/>';
   static const chevronLeft = '<path d="m15 18-6-6 6-6"/>';
-  static const chevronUp = '<path d="m18 15-6-6-6 6"/>';
   static const check = '<path d="M20 6 9 17l-5-5"/>';
-  static const languages = '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/>'
+  static const languages =
+      '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/>'
       '<path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/>'
       '<path d="M14 18h6"/>';
-  static const captions = '<rect x="2" y="5" width="20" height="14" rx="2"/>'
-      '<path d="M7 15h4M15 15h2M7 11h2M13 11h4"/>';
-  static const bookOpen = '<path d="M12 7v14"/>'
-      '<path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 '
-      '4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>';
   // The bar's five glyphs, from this page's own markup.
-
-
 }
 
 /// The reference's own copy, both languages, in its own order.
@@ -72,19 +65,9 @@ class _Copy {
     required this.arSub,
     required this.enName,
     required this.enSub,
-    required this.subHead,
-    required this.subNote,
-    required this.first,
-    required this.second,
-    required this.promote,
-    required this.contentHead,
-    required this.arContent,
-    required this.enContent,
     required this.arLabel,
     required this.enLabel,
     required this.toastUi,
-    required this.toastSubPrefix,
-    required this.toastContentPrefix,
     required this.tabs,
   });
 
@@ -95,19 +78,9 @@ class _Copy {
   final String arSub;
   final String enName;
   final String enSub;
-  final String subHead;
-  final String subNote;
-  final String first;
-  final String second;
-  final String promote;
-  final String contentHead;
-  final String arContent;
-  final String enContent;
   final String arLabel;
   final String enLabel;
   final String toastUi;
-  final String toastSubPrefix;
-  final String toastContentPrefix;
   final List<String> tabs;
 
   String labelOf(String code) => code == 'ar' ? arLabel : enLabel;
@@ -119,21 +92,10 @@ class _Copy {
     arName: 'العربية',
     arSub: 'واجهة عربية — من اليمين لليسار',
     enName: 'English',
-    enSub: 'English interface — left to right',
-    subHead: 'لغة الترجمة المفضلة',
-    subNote: 'تُعرض الترجمة بهذا الترتيب: الأولى متى توفّرت، وإلا اللي بعدها. '
-        'اضغط لغة لرفعها للأولى.',
-    first: 'الأولى',
-    second: 'الثانية',
-    promote: 'اجعلها الأولى',
-    contentHead: 'لغة محتوى المانغا والمانهوا',
-    arContent: 'فصول مترجمة للعربية',
-    enContent: 'فصول مترجمة للإنجليزية',
+    enSub: 'قريباً — الواجهة العربية حالياً',
     arLabel: 'العربية',
     enLabel: 'English',
     toastUi: 'لغة الواجهة: العربية',
-    toastSubPrefix: 'الترجمة الأولى: ',
-    toastContentPrefix: 'لغة المحتوى: ',
     tabs: ['الرئيسية', 'الموسم', 'المجتمع', 'مكتبتي', 'المزيد'],
   );
 
@@ -145,39 +107,47 @@ class _Copy {
     arSub: 'Arabic interface — right to left',
     enName: 'English',
     enSub: 'English interface — left to right',
-    subHead: 'Preferred subtitle language',
-    subNote: 'Subtitles follow this order: the first when available, otherwise '
-        'the next. Tap a language to make it first.',
-    first: 'First',
-    second: 'Second',
-    promote: 'Make first',
-    contentHead: 'Manga & manhwa content language',
-    arContent: 'Chapters translated into Arabic',
-    enContent: 'Chapters translated into English',
     arLabel: 'Arabic',
     enLabel: 'English',
     toastUi: 'Interface language: English',
-    toastSubPrefix: 'First subtitles: ',
-    toastContentPrefix: 'Content language: ',
     tabs: ['Home', 'Season', 'Community', 'Library', 'More'],
   );
 }
 
 /// The language settings screen.
 class ReferenceLanguageScreen extends StatefulWidget {
-  const ReferenceLanguageScreen({super.key, this.onBack});
+  const ReferenceLanguageScreen({super.key, this.onBack, this.onLocaleChanged});
 
   /// Called by the round back button; the shell pops the route.
   final VoidCallback? onBack;
 
+  /// Applies the chosen interface language app-wide (main sets the
+  /// locale and persists it). Null in isolated previews/tests, where
+  /// the choice is still persisted through Prefs.
+  final ValueChanged<String>? onLocaleChanged;
+
   @override
-  State<ReferenceLanguageScreen> createState() => _ReferenceLanguageScreenState();
+  State<ReferenceLanguageScreen> createState() =>
+      _ReferenceLanguageScreenState();
 }
 
 class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
+  // Arabic is the only interface language that exists; English is
+  // shown disabled («قريباً») until a real translation ships, and a
+  // stored 'en' from the old option is reset to Arabic.
   String _ui = 'ar';
-  List<String> _subOrder = ['ar', 'en'];
-  String _content = 'ar';
+
+  @override
+  void initState() {
+    super.initState();
+    if (Prefs.locale != 'ar') {
+      Prefs.saveLocale('ar');
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => widget.onLocaleChanged?.call('ar'),
+      );
+    }
+  }
+
   String? _toast;
   Timer? _toastTimer;
 
@@ -200,19 +170,9 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
   void _setUi(String code) {
     if (_ui == code) return;
     setState(() => _ui = code);
+    Prefs.saveLocale(code);
+    widget.onLocaleChanged?.call(code);
     _showToast(_t.toastUi);
-  }
-
-  void _promote(String code) {
-    if (_subOrder.first == code) return;
-    setState(() => _subOrder = [code, code == 'ar' ? 'en' : 'ar']);
-    _showToast('${_t.toastSubPrefix}${_t.labelOf(code)}');
-  }
-
-  void _setContent(String code) {
-    if (_content == code) return;
-    setState(() => _content = code);
-    _showToast('${_t.toastContentPrefix}${_t.labelOf(code)}');
   }
 
   @override
@@ -258,43 +218,27 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
         _appHead(t),
         _menu(
           t,
-          first: true,
           headIcon: _Ic.languages,
           head: t.uiHead,
           val: t.labelOf(_ui),
           opts: [
-            _opt(t, selected: _ui == 'ar', name: t.arName, sub: t.arSub,
-                onTap: () => _setUi('ar')),
-            _opt(t, selected: _ui == 'en', name: t.enName, sub: t.enSub,
-                onTap: () => _setUi('en')),
-          ],
-        ),
-        _menu(
-          t,
-          headIcon: _Ic.captions,
-          head: t.subHead,
-          val: t.labelOf(_subOrder.first),
-          note: t.subNote,
-          opts: [
-            for (var i = 0; i < _subOrder.length; i++)
-              _rankOpt(
+            _opt(
+              t,
+              selected: _ui == 'ar',
+              name: t.arName,
+              sub: t.arSub,
+              onTap: () => _setUi('ar'),
+            ),
+            Opacity(
+              opacity: 0.45,
+              child: _opt(
                 t,
-                code: _subOrder[i],
-                index: i,
-                onTap: () => _promote(_subOrder[i]),
+                selected: false,
+                name: t.enName,
+                sub: t.enSub,
+                onTap: () {},
               ),
-          ],
-        ),
-        _menu(
-          t,
-          headIcon: _Ic.bookOpen,
-          head: t.contentHead,
-          val: t.labelOf(_content),
-          opts: [
-            _opt(t, selected: _content == 'ar', name: t.arLabel, sub: t.arContent,
-                onTap: () => _setContent('ar')),
-            _opt(t, selected: _content == 'en', name: t.enLabel, sub: t.enContent,
-                onTap: () => _setContent('en')),
+            ),
           ],
         ),
       ],
@@ -467,81 +411,11 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
                 width: 26,
                 height: 26,
                 alignment: Alignment.center,
-                decoration: const BoxDecoration(color: _accent, shape: BoxShape.circle),
-                child: _RefIcon(_Ic.check, size: 15, color: _white),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// .opt with a .rank and the promote affordance: the subtitle order rows.
-  Widget _rankOpt(
-    _Copy t, {
-    required String code,
-    required int index,
-    required VoidCallback onTap,
-  }) {
-    final first = index == 0;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 58),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-        decoration: BoxDecoration(
-          color: first ? _selected : null,
-          borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        ),
-        child: Row(
-          children: [
-            // .rank
-            Container(
-              width: 26,
-              height: 26,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: first ? _accent : AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: first ? null : Border.all(color: _lineSoft),
-              ),
-              child: Text(
-                '${index + 1}',
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  fontFamily: AnivioType.latinFace,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: first ? _white : _muted,
+                decoration: const BoxDecoration(
+                  color: _accent,
+                  shape: BoxShape.circle,
                 ),
-              ),
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: _optMain(t.labelOf(code), first ? t.first : t.second),
-            ),
-            const SizedBox(width: 13),
-            // .promote: every row but the first offers it.
-            Opacity(
-              opacity: first ? 0 : 1,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _RefIcon(_Ic.chevronUp, size: 15, color: _accent2),
-                  const SizedBox(width: 3),
-                  Text(
-                    t.promote,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      height: 15 / 12.5,
-                      color: _accent2,
-                    ),
-                  ),
-                ],
+                child: _RefIcon(_Ic.check, size: 15, color: _white),
               ),
             ),
           ],
@@ -613,7 +487,6 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
       ),
     );
   }
-
 }
 
 /// One icon from the reference's own path table.
@@ -639,8 +512,16 @@ class _RefIcon extends StatelessWidget {
 
 /// One CSS radial gradient over the given area: an ellipse of the given radii
 /// at the given fraction, fading out at [stop].
-void _paintGlow(Canvas canvas, Size s, double cx, double cy, double rx, double ry,
-    Color colour, double stop) {
+void _paintGlow(
+  Canvas canvas,
+  Size s,
+  double cx,
+  double cy,
+  double rx,
+  double ry,
+  Color colour,
+  double stop,
+) {
   final sy = ry / rx;
   final centre = Offset(cx * s.width, cy * s.height / sy);
   final matrix = Matrix4.diagonal3Values(1, sy, 1).storage;
@@ -662,7 +543,8 @@ class _PageGlow extends StatelessWidget {
   const _PageGlow();
 
   @override
-  Widget build(BuildContext context) => const CustomPaint(painter: _PageGlowPainter());
+  Widget build(BuildContext context) =>
+      const CustomPaint(painter: _PageGlowPainter());
 }
 
 class _PageGlowPainter extends CustomPainter {
@@ -671,13 +553,40 @@ class _PageGlowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    _paintGlow(canvas, size, 0.92, -0.04, 430, 300, _accent.withValues(alpha: .26), .64);
+    _paintGlow(
+      canvas,
+      size,
+      0.92,
+      -0.04,
+      430,
+      300,
+      _accent.withValues(alpha: .26),
+      .64,
+    );
     canvas.restore();
     canvas.save();
-    _paintGlow(canvas, size, -0.14, 0.46, 360, 330, _accent.withValues(alpha: .12), .64);
+    _paintGlow(
+      canvas,
+      size,
+      -0.14,
+      0.46,
+      360,
+      330,
+      _accent.withValues(alpha: .12),
+      .64,
+    );
     canvas.restore();
     canvas.save();
-    _paintGlow(canvas, size, 1.08, 0.98, 440, 360, _accent2.withValues(alpha: .15), .64);
+    _paintGlow(
+      canvas,
+      size,
+      1.08,
+      0.98,
+      440,
+      360,
+      _accent2.withValues(alpha: .15),
+      .64,
+    );
     canvas.restore();
   }
 

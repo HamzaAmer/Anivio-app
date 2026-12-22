@@ -1,5 +1,5 @@
 // Approved player flow (2026-12-14): pre-play «مشاهدة»/«تحميل»,
-// download in place with progress/pause/cancel, then «تم التحميل» /
+// download in place with progress/pause/cancel, then «تم التنزيل» /
 // «مشاهدة الآن» from disk; portrait simple only, landscape full;
 // rotation preserves position/state. Fakes only.
 import 'dart:async';
@@ -39,6 +39,7 @@ class _FakeDownloads extends ChangeNotifier implements DownloadEngine {
     final item = _active.removeAt(0);
     item
       ..downloadedMB = item.sizeMB
+      ..hardsub = true
       ..filePath = '/tmp/ep${item.unit}.mp4';
     _completed.add(item);
     notifyListeners();
@@ -53,6 +54,9 @@ class _FakeDownloads extends ChangeNotifier implements DownloadEngine {
     required String url,
     Map<String, String> headers = const {},
     String? quality,
+    bool hardsub = false,
+    String? subtitleSrt,
+    String? masterUrl,
   }) async {
     calls.add('enqueue:$episode:$url:${headers['Cookie']}');
     final item = DownloadItem(
@@ -93,7 +97,12 @@ class _FakeDownloads extends ChangeNotifier implements DownloadEngine {
   }
 
   @override
-  DownloadItem? completedFor(DownloadKind kind, String title, num unit) {
+  DownloadItem? completedFor(
+    DownloadKind kind,
+    String title,
+    num unit, {
+    int? mediaId,
+  }) {
     for (final i in _completed) {
       if (i.kind == kind && i.title == title && i.unit == unit) return i;
     }
@@ -129,7 +138,12 @@ class _FakeDownloads extends ChangeNotifier implements DownloadEngine {
     required List<ChapterPage> pages,
   }) async => null;
   @override
-  bool deleteCompletedFor(DownloadKind kind, String title, num unit) => false;
+  bool deleteCompletedFor(
+    DownloadKind kind,
+    String title,
+    num unit, {
+    int? mediaId,
+  }) => false;
 }
 
 void main() {
@@ -179,7 +193,7 @@ void main() {
     expect(find.byKey(const ValueKey('watchButton')), findsOneWidget);
     expect(find.byKey(const ValueKey('downloadEpisode')), findsOneWidget);
     expect(find.text('مشاهدة'), findsOneWidget);
-    expect(find.text('تحميل'), findsOneWidget);
+    expect(find.text('تنزيل'), findsOneWidget);
     expect(find.textContaining('720p'), findsWidgets);
     expect(backend.opened, isEmpty);
     await t.tap(find.byKey(const ValueKey('watchButton')));
@@ -215,7 +229,7 @@ void main() {
     expect(find.byKey(const ValueKey('downloadEpisode')), findsOneWidget);
   });
 
-  testWidgets('completed download: تم التحميل then مشاهدة الآن from disk', (
+  testWidgets('completed download: تم التنزيل then مشاهدة الآن from disk', (
     t,
   ) async {
     final (backend, downloads) = await pump(t);
@@ -224,7 +238,7 @@ void main() {
     downloads.completeActive();
     await t.pump();
     expect(find.byKey(const ValueKey('downloadedLabel')), findsOneWidget);
-    expect(find.textContaining('تم التحميل'), findsOneWidget);
+    expect(find.textContaining('تم التنزيل'), findsOneWidget);
     expect(find.text('مشاهدة الآن'), findsOneWidget);
     expect(find.byKey(const ValueKey('downloadEpisode')), findsNothing);
     await t.tap(find.byKey(const ValueKey('watchButton')));
@@ -232,40 +246,42 @@ void main() {
     expect(backend.opened.single.url, '/tmp/ep1.mp4');
   });
 
-  testWidgets('portrait simple only; landscape full; rotation keeps state', (
-    t,
-  ) async {
-    final (backend, _) = await pump(t);
-    await t.tap(find.byKey(const ValueKey('watchButton')));
-    await t.pump();
-    backend.setPosition(const Duration(minutes: 5));
-    await t.pump();
-    // Portrait: rotate + seek + pause/±10 only.
-    expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
-    expect(find.byKey(const ValueKey('scrubBar')), findsOneWidget);
-    expect(find.byKey(const ValueKey('playPause')), findsOneWidget);
-    expect(find.byKey(const ValueKey('gearButton')), findsNothing);
-    expect(find.byKey(const ValueKey('episodesButton')), findsNothing);
-    expect(find.byKey(const ValueKey('watchTogether')), findsNothing);
-    expect(find.byKey(const ValueKey('lockPlayer')), findsNothing);
+  testWidgets(
+    'portrait controls reachable; landscape full; rotation keeps state',
+    (t) async {
+      final (backend, _) = await pump(t);
+      await t.tap(find.byKey(const ValueKey('watchButton')));
+      await t.pump();
+      backend.setPosition(const Duration(minutes: 5));
+      await t.pump();
+      // Portrait: rotate + seek + pause/±10, and episodes/gear/lock/
+      // together reachable without rotating (Batch2 medium fix).
+      expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('scrubBar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('playPause')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gearButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('episodesButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('watchTogether')), findsOneWidget);
+      expect(find.byKey(const ValueKey('lockPlayer')), findsOneWidget);
 
-    // Rotate to landscape (same State/backend): full pinned chrome,
-    // position preserved, nothing re-opened.
-    t.view.physicalSize = const Size(874, 402);
-    await t.pump();
-    expect(find.byKey(const ValueKey('gearButton')), findsOneWidget);
-    expect(find.byKey(const ValueKey('episodesButton')), findsOneWidget);
-    expect(find.byKey(const ValueKey('watchTogether')), findsOneWidget);
-    expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
-    expect(backend.opened, hasLength(1));
-    expect(backend.position, const Duration(minutes: 5));
-    expect(backend.playing, isTrue);
+      // Rotate to landscape (same State/backend): full pinned chrome,
+      // position preserved, nothing re-opened.
+      t.view.physicalSize = const Size(874, 402);
+      await t.pump();
+      expect(find.byKey(const ValueKey('gearButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('episodesButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('watchTogether')), findsOneWidget);
+      expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
+      expect(backend.opened, hasLength(1));
+      expect(backend.position, const Duration(minutes: 5));
+      expect(backend.playing, isTrue);
 
-    // Back to portrait: simple again, still same position/state.
-    t.view.physicalSize = const Size(402, 874);
-    await t.pump();
-    expect(find.byKey(const ValueKey('gearButton')), findsNothing);
-    expect(backend.position, const Duration(minutes: 5));
-    expect(backend.opened, hasLength(1));
-  });
+      // Back to portrait: controls still there, same position/state.
+      t.view.physicalSize = const Size(402, 874);
+      await t.pump();
+      expect(find.byKey(const ValueKey('gearButton')), findsOneWidget);
+      expect(backend.position, const Duration(minutes: 5));
+      expect(backend.opened, hasLength(1));
+    },
+  );
 }

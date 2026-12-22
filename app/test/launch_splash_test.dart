@@ -23,7 +23,7 @@ void main() {
     expect(find.text('أهلاً بك في'), findsOneWidget);
     expect(
       find.text(
-        'أنمي ومانجا ومانهوا بترجمة عربية،\n'
+        'أنمي ومانغا ومانهوا بترجمة عربية،\n'
         'ومكتبتك وتقدمك معك وين ما كنت.',
       ),
       findsNothing,

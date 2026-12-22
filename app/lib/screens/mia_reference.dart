@@ -30,11 +30,19 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../data/app_state.dart'
-    show authGateway, miaRepo, recordProgress, supabase;
+    show
+        authGateway,
+        lastEpisode,
+        miaRepo,
+        recordProgress,
+        restoreLastEpisode,
+        supabase,
+        syncRepo;
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart' show historyStore;
 import '../data/reading_progress.dart' show readingProgress;
 import '../data/mia_preferences.dart';
+import '../data/prefs.dart' show Prefs;
 import '../data/mia_conversation_store.dart';
 import '../data/mia_repository.dart';
 import '../data/models.dart' show Media;
@@ -46,12 +54,13 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
 import 'nav_args.dart';
 
 class _Msg {
-  const _Msg(
+  _Msg(
     this.text, {
     this.mine = false,
     this.error = false,
@@ -70,7 +79,11 @@ class _Msg {
   final String? retryText;
 
   /// Newest reply only: Mia writes it word by word (Sumi-e).
-  final bool animate;
+  /// Cleared when the writing finishes, so it never replays.
+  bool animate;
+
+  /// Writing progress (0..1) for resume after scrolling away.
+  double writingProgress = 0;
 }
 
 /// One archived conversation for the history drawer, persisted
@@ -110,7 +123,7 @@ const List<(String, String)> _suggs = [
   ('mia-clock', 'لخّص لي وين وقفت'),
   ('mia-spark-single', 'رشّح لي حسب ذوقي'),
   ('mia-shield', 'اشرح لي شخصية بلا حرق'),
-  ('mia-book', 'أكمل المانجا من وين وقف الأنمي'),
+  ('mia-book', 'أكمل المانغا من وين وقف الأنمي'),
   ('mia-moon', 'شن نشاهد الليلة حسب وقتي؟'),
   ('mia-warn', 'من هو العملاق المدرع في Attack on Titan؟'),
 ];
@@ -166,6 +179,28 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   List<_Msg> _messages = const [];
   String? _conversationId;
   bool _busy = false;
+
+  /// Questions sent while a reply is in flight: queued, never
+  /// silently erased. Drained one at a time as replies land.
+  final List<
+    ({
+      String text,
+      MiaReveal? reveal,
+      List<MiaProgress>? progressOverride,
+      bool echo,
+      int gen,
+      String convKey,
+      String? conversationId,
+      MiaScreenContext? context,
+    })
+  >
+  _queue = [];
+  static const int _maxQueued = 3;
+
+  /// Bumped on every conversation switch, so a reply that lands
+  /// after the user moved on is delivered to its own conversation
+  /// instead of mixing into the one now on screen.
+  int _convGen = 0;
   bool _listening = false;
   String? _voiceNote;
 
@@ -284,15 +319,22 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   /// work already under discussion stays as context.
   MiaScreenContext? _contextFor(String text) {
     if (!_settings.useLibrary) return _context;
-    final lower = text.toLowerCase();
+    // Exact whole-phrase title match, longest title wins: a
+    // substring hit inside another word must not hijack the
+    // spoiler cap onto the wrong work.
+    ListEntry? best;
     for (final e in myList.entries) {
-      if (e.title.isNotEmpty && lower.contains(e.title.toLowerCase())) {
-        return MiaScreenContext(
-          workId: '${e.id}',
-          medium: e.manga ? 'manga' : 'anime',
-          titleEn: e.title,
-        );
+      if (miaTitleMentioned(text, e.title) &&
+          (best == null || e.title.length > best.title.length)) {
+        best = e;
       }
+    }
+    if (best != null) {
+      return MiaScreenContext(
+        workId: '${best.id}',
+        medium: best.medium,
+        titleEn: best.title,
+      );
     }
     return _context;
   }
@@ -340,18 +382,113 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     );
   }
 
-  Future<void> _ask(
+  /// Deliver [msgs] to the conversation identified by [convKey]
+  /// (which is no longer on screen): append to its history entry
+  /// and persist it there. The visible conversation is untouched.
+  void _deliverToPast(
+    String convKey,
+    List<_Msg> msgs, {
+    String? serverId,
+    MiaScreenContext? context,
+    num? cap,
+    String? capMedium,
+  }) {
+    final at = _past.indexWhere(
+      (p) => p.conversationId == convKey || p.conversationId == serverId,
+    );
+    final base = at >= 0 ? _past[at] : null;
+    final id = serverId ?? base?.conversationId ?? convKey;
+    final merged = _PastConversation(
+      messages: [...?base?.messages, ...msgs],
+      conversationId: id,
+      context: context ?? base?.context,
+      cap: cap ?? base?.cap,
+      capMedium: capMedium ?? base?.capMedium,
+    );
+    if (at >= 0) _past.removeAt(at);
+    _past.insert(0, merged);
+    unawaited(
+      _store.save(
+        MiaStoredConversation(
+          id: id,
+          messages: [
+            for (final m in merged.messages)
+              MiaStoredMessage(
+                text: m.text,
+                mine: m.mine,
+                error: m.error,
+                reply: m.reply,
+              ),
+          ],
+          updatedAt: DateTime.now(),
+          context: merged.context,
+          cap: merged.cap,
+          capMedium: merged.capMedium,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// Returns false only when the question was NOT accepted (empty,
+  /// or the queue is full) — the composer then keeps the text
+  /// instead of clearing it into the void.
+  Future<bool> _ask(
     String q, {
     MiaReveal? reveal,
     List<MiaProgress>? progressOverride,
     bool echo = true,
+    int? targetGen,
+    String? targetConvKey,
+    String? targetConversationId,
+    MiaScreenContext? targetContext,
+    bool hasTarget = false,
   }) async {
     final text = q.trim();
-    if (text.isEmpty || _busy) return;
+    if (text.isEmpty) return false;
+    if (_busy) {
+      if (_queue.length >= _maxQueued) {
+        _showToast('عندك أسئلة في الانتظار، استنى رد ميا أولاً');
+        return false;
+      }
+      _queue.add((
+        text: text,
+        reveal: reveal,
+        progressOverride: progressOverride,
+        echo: echo,
+        // Bound to the conversation it was typed in: if the user
+        // switches meanwhile, it still asks (and answers) there.
+        gen: targetGen ?? _convGen,
+        convKey: targetConvKey ?? _currentId,
+        conversationId: hasTarget ? targetConversationId : _conversationId,
+        context: hasTarget ? targetContext : _context,
+      ));
+      _showToast('انحط سؤالك في الانتظار، ميا بترد عليه بعد هذا');
+      return true;
+    }
     _busy = true;
+    final gen = targetGen ?? _convGen;
+    final convKey = targetConvKey ?? _currentId;
+    final startConversationId = hasTarget
+        ? targetConversationId
+        : _conversationId;
+    var echoed = false;
+    bool isCurrent() => gen == _convGen;
+    void localAnswer(String replyAr) {
+      if (isCurrent()) {
+        _localExchange(text, replyAr, echo: echo);
+      } else {
+        _deliverToPast(convKey, [
+          if (echo) _Msg(text, mine: true),
+          _Msg(replyAr),
+        ]);
+      }
+      echoed = true;
+    }
+
     try {
       await _settingsReady;
-      if (!mounted) return;
+      if (!mounted) return true;
       _lastQuestion = text;
 
       // «رشّح لي حسب ذوقي»: the phrase alone carries no genre, so the
@@ -367,23 +504,23 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       if (reveal == null && miaIsTasteRequest(text)) {
         taste = true;
         if (!_settings.useLibrary) {
-          _localExchange(
-            text,
+          localAnswer(
             'استخدام المكتبة والتقدم مقفول في إعداداتي، فما نقدرش نرشح حسب ذوقك. فعّله من إعدادات ميا، أو قولّي نوع تحبه زي أكشن أو دراما ونرشح لك منه.',
-            echo: echo,
           );
-          return;
+          return true;
         }
-        final plan = miaTastePlan(myList.entries);
+        // Library first; the first-run genre picks are the
+        // fallback signal for a fresh account.
+        final plan =
+            miaTastePlan(myList.entries) ??
+            miaFavoriteGenrePlan(Prefs.favoriteGenres);
         if (plan == null) {
-          _localExchange(
-            text,
+          localAnswer(
             myList.count == 0
                 ? 'مكتبتك فاضية توا، فما عنديش ذوق نقيس عليه. ضيف أعمال تحبها لمكتبتك ونرشح لك حسبها، أو قولّي نوع تحبه زي أكشن أو دراما ونرشح لك منه طول.'
                 : 'أعمال مكتبتك ما عندهاش أنواع مسجلة عندي توا، فما نقدرش نستنتج ذوقك منها. قولّي نوع تحبه زي أكشن أو دراما ونرشح لك منه.',
-            echo: echo,
           );
-          return;
+          return true;
         }
         tastePlan = plan;
         sentText = plan.sentMessage;
@@ -392,7 +529,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         progressOverride = const [];
       }
 
-      final context = taste ? null : _contextFor(text);
+      final context = taste
+          ? null
+          : (hasTarget && !isCurrent() ? targetContext : _contextFor(text));
 
       // Reveal requests: guest and reveal-off are answered honestly
       // on the spot and never sent; otherwise the warning sheet
@@ -400,23 +539,19 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       // decision §22.9). Protection itself stays always-on.
       if (miaAsksReveal(text) && reveal == null) {
         if (_guest) {
-          _localExchange(
-            text,
+          localAnswer(
             'كشف الحرق وحمايته يحتاجوا حساب، لأنهم يعتمدوا على تقدمك المسجل. سجّل دخولك ونكملوا من وين وقفت.',
-            echo: echo,
           );
-          return;
+          return true;
         }
         if (!_settings.allowReveal) {
-          _localExchange(
-            text,
+          localAnswer(
             'كشف الحرق مقفول في إعداداتي، فما نعرضش الكشف ولا نكشف أي إجابة. لو تبي تسمح بيه لإجابة واحدة بعد تحذير وتأكيد، فعّله من إعدادات ميا.',
-            echo: echo,
           );
-          return;
+          return true;
         }
         final upTo = miaRevealUpTo(text);
-        if (context != null && upTo != null && upTo > 0) {
+        if (context != null && upTo != null && upTo > 0 && isCurrent()) {
           setState(() {
             if (echo) _messages = [..._messages, _Msg(text, mine: true)];
             _pendingReveal = MiaReveal(
@@ -427,26 +562,25 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             _pendingRevealQuestion = text;
           });
           _scrollToEnd();
-          return;
+          return true;
         }
       }
       if (reveal != null && !_settings.allowReveal) {
-        _localExchange(
-          text,
-          'كشف الحرق مقفول في إعداداتي، فما نكشفش الإجابة هذي.',
-          echo: echo,
-        );
-        return;
+        localAnswer('كشف الحرق مقفول في إعداداتي، فما نكشفش الإجابة هذي.');
+        return true;
       }
 
-      setState(() {
-        if (echo) _messages = [..._messages, _Msg(text, mine: true)];
-        _voiceNote = null;
-      });
-      _scrollToEnd();
+      if (isCurrent()) {
+        setState(() {
+          if (echo) _messages = [..._messages, _Msg(text, mine: true)];
+          _voiceNote = null;
+        });
+        echoed = true;
+        _scrollToEnd();
+      }
       Future<MiaReply> send(String message) => _repo.chat(
         message,
-        conversationId: _conversationId,
+        conversationId: startConversationId,
         intent: intentOverride,
         screenContext: context,
         reveal: reveal,
@@ -460,7 +594,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         allowReveal: _settings.allowReveal,
       );
       var reply = await send(sentText);
-      if (!mounted) return;
+      if (!mounted) return true;
       if (taste) {
         reply = _withoutLibraryCards(reply);
         // Paired genres match strictly and only top cards ship, so
@@ -468,23 +602,35 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         // broader — each top genre alone — before answering.
         for (final fallback in tastePlan?.fallbackMessages ?? const []) {
           if (reply.cards.isNotEmpty) break;
-          _conversationId = reply.conversationId;
+          if (isCurrent()) _conversationId = reply.conversationId;
           final retry = await send(fallback);
-          if (!mounted) return;
+          if (!mounted) return true;
           reply = _withoutLibraryCards(retry);
         }
       }
-      _conversationId = reply.conversationId;
-      if (reply.cards.isNotEmpty) {
-        final c = reply.cards.first;
-        _context = MiaScreenContext(
-          workId: c.workId,
-          medium: c.medium,
-          titleEn: c.titleEn,
+      final replyContext = reply.cards.isNotEmpty
+          ? MiaScreenContext(
+              workId: reply.cards.first.workId,
+              medium: reply.cards.first.medium,
+              titleEn: reply.cards.first.titleEn,
+            )
+          : context;
+      if (!isCurrent()) {
+        _deliverToPast(
+          convKey,
+          [
+            if (echo && !echoed) _Msg(text, mine: true),
+            _Msg(reply.text, reply: reply),
+          ],
+          serverId: reply.conversationId,
+          context: replyContext,
+          cap: reply.spoiler.cap,
+          capMedium: reply.spoiler.medium ?? context?.medium,
         );
-      } else if (context != null) {
-        _context = context;
+        return true;
       }
+      _conversationId = reply.conversationId;
+      if (replyContext != null) _context = replyContext;
       setState(() {
         if (reply.spoiler.cap != null) {
           _cap = reply.spoiler.cap;
@@ -497,31 +643,60 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         if (reply.spoiler.askFirst && !_guest) _askProgressOpen = true;
       });
     } on MiaFailure catch (f) {
-      if (!mounted) return;
-      setState(() {
-        _messages = [
-          ..._messages,
-          _Msg(f.messageAr, error: true, retryText: f.retryable ? text : null),
-        ];
-      });
+      if (!mounted) return true;
+      final msg = _Msg(
+        f.messageAr,
+        error: true,
+        retryText: f.retryable ? text : null,
+      );
+      if (isCurrent()) {
+        setState(() => _messages = [..._messages, msg]);
+      } else {
+        _deliverToPast(convKey, [
+          if (echo && !echoed) _Msg(text, mine: true),
+          msg,
+        ]);
+      }
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _messages = [
-          ..._messages,
-          _Msg(
-            'تعذّر الوصول لميا توا. حاول مرة ثانية.',
-            error: true,
-            retryText: text,
-          ),
-        ];
-      });
+      if (!mounted) return true;
+      final msg = _Msg(
+        'تعذّر الوصول لميا توا. حاول مرة ثانية.',
+        error: true,
+        retryText: text,
+      );
+      if (isCurrent()) {
+        setState(() => _messages = [..._messages, msg]);
+      } else {
+        _deliverToPast(convKey, [
+          if (echo && !echoed) _Msg(text, mine: true),
+          msg,
+        ]);
+      }
     } finally {
-      _persistCurrent();
+      if (isCurrent()) _persistCurrent();
       _busy = false;
       if (mounted) setState(() {});
-      _scrollToEnd();
+      if (isCurrent()) _scrollToEnd();
+      // Drain the queue: the next waiting question goes out now,
+      // in whichever conversation is on screen at send time.
+      if (_queue.isNotEmpty && mounted) {
+        final next = _queue.removeAt(0);
+        unawaited(
+          _ask(
+            next.text,
+            reveal: next.reveal,
+            progressOverride: next.progressOverride,
+            echo: next.echo,
+            targetGen: next.gen,
+            targetConvKey: next.convKey,
+            targetConversationId: next.conversationId,
+            targetContext: next.context,
+            hasTarget: true,
+          ),
+        );
+      }
     }
+    return true;
   }
 
   String get _currentId =>
@@ -594,6 +769,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   }
 
   void _newConversation() {
+    _convGen++;
     _archiveCurrent();
     setState(() {
       _messages = const [];
@@ -605,11 +781,16 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       _cap = null;
       _capMedium = null;
       _askProgressOpen = false;
+      _pendingReveal = null;
+      _pendingRevealQuestion = null;
+      _pendingWrite = null;
+      _pendingWriteCard = null;
       _historyOpen = false;
     });
   }
 
   void _restoreConversation(_PastConversation past) {
+    _convGen++;
     _archiveCurrent();
     setState(() {
       _past.remove(past);
@@ -634,10 +815,10 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
 
   /// The library work behind the empty-state context card for the
   /// selected medium: current first, then on-hold/planned/completed.
-  /// Manhwa shares the local manga pool (no separate local type yet).
+  /// Manhwa is its own pool, from the entry's real country data —
+  /// a manga never stands in for a manhwa (or the reverse).
   ListEntry? get _ctxEntry {
-    final manga = _ctxMedium != 'anime';
-    final pool = myList.entries.where((e) => e.manga == manga).toList();
+    final pool = myList.entries.where((e) => e.medium == _ctxMedium).toList();
     if (pool.isEmpty) return null;
     int rank(ListEntry e) => switch (e.status) {
       'watching' || 'reading' => 0,
@@ -770,7 +951,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     setState(() {
       _undo = revert == null ? null : (undoToken, revert);
       _undoText = action.kind == 'add_to_library'
-          ? 'تمام، ضفته لقائمتك'
+          ? 'تمام، ضفته لمكتبتك'
           : 'تمام، حدّثت تقدمك';
       if (revert == null) {
         _messages = [..._messages, _Msg(_undoText!)];
@@ -795,6 +976,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         ListEntry(
           id: id,
           manga: manga,
+          manhwa:
+              (action.medium ?? card?.medium) == 'manhwa' ||
+              (before?.manhwa ?? false),
           title: title,
           cover: cover,
           status: before?.status ?? 'planned',
@@ -812,19 +996,57 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     }
     if (action.kind == 'update_progress' && action.position != null) {
       final before = myList.of(id);
+      final position = action.position!;
+      // Capture everything recordProgress is about to touch, so
+      // undo cancels the write itself — the dated event, the
+      // watched/read mark, the resume pointer and the synced
+      // progress row — not just the library entry.
+      final wasMarked = manga
+          ? historyStore.isRead(id, position)
+          : historyStore.isWatched(id, position.toInt());
+      final prevHighest = manga
+          ? historyStore.highestRead(id)
+          : historyStore.highestWatched(id);
+      final prevPointer = lastEpisode.value[id];
       await recordProgress(
-        Media(title, cover, id: id, manga: manga),
+        Media(
+          title,
+          cover,
+          id: id,
+          manga: manga,
+          country: (action.medium ?? card?.medium) == 'manhwa' ? 'KR' : null,
+        ),
         manga: manga,
-        position: '${action.position}',
+        position: '$position',
         // The user confirmed this progress themselves: mark exactly
         // this unit completed, never the following ones.
         completed: true,
       );
       return () async {
+        if (!wasMarked) {
+          if (manga) {
+            await historyStore.setRead(id, position, false);
+          } else {
+            await historyStore.setWatched(id, position.toInt(), false);
+          }
+        }
+        if (!manga) await restoreLastEpisode(id, prevPointer);
         if (before == null) {
           await myList.remove(id);
         } else {
           await myList.set(before);
+        }
+        // Synced progress back to what it was: the previous
+        // highest completed unit, or no row at all.
+        if (syncRepo.available) {
+          try {
+            final kind = manga ? 'chapter' : 'episode';
+            if (prevHighest == null || prevHighest == 0) {
+              await syncRepo.removeProgress(id, kind);
+            } else {
+              await syncRepo.saveProgress(id, kind, '$prevHighest');
+            }
+          } catch (_) {}
         }
       };
     }
@@ -846,7 +1068,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     await undo.$2();
     if (mounted) {
       setState(() {
-        _messages = [..._messages, const _Msg('تمام، تراجعت عن الإجراء.')];
+        _messages = [..._messages, _Msg('تمام، تراجعت عن الإجراء.')];
       });
       _scrollToEnd();
     }
@@ -854,6 +1076,11 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
 
   // -------------------------------------------------------------- voice
 
+  /// Android always answers no, without asking the native side:
+  /// speech_to_text cannot fail closed at recogniser creation there
+  /// (the default recogniser may send audio to a network service),
+  /// so the mic stays closed and RECORD_AUDIO is not declared.
+  /// iOS answers from SFSpeechRecognizer.supportsOnDeviceRecognition.
   Future<bool> _onDeviceVoiceAvailable() async {
     if (defaultTargetPlatform == TargetPlatform.android) return false;
     try {
@@ -884,8 +1111,14 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     final local = await _onDeviceVoiceAvailable();
     if (!mounted) return;
     if (!local) {
+      // Same honest state as search: on Android the mic is stopped
+      // in this version (on-device recognition cannot be guaranteed
+      // there — see _onDeviceVoiceAvailable), not merely "missing"
+      // on this device. Nothing was initialised, no audio captured.
       setState(
-        () => _voiceNote = 'التعرّف الصوتي على الجهاز غير متاح، فما بنفتح المايك — الصوت ما يطلع من جهازك.',
+        () => _voiceNote = defaultTargetPlatform == TargetPlatform.android
+            ? 'التعرّف الصوتي على الجهاز متوقف على أندرويد في هذا الإصدار، فما بنفتح المايك — الصوت ما يطلع من جهازك.'
+            : 'التعرّف الصوتي على الجهاز غير متاح، فما بنفتح المايك — الصوت ما يطلع من جهازك.',
       );
       return;
     }
@@ -971,6 +1204,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                   // Same padding, order and bottom spacing per item.
                   child: ListView.builder(
                     controller: _scroll,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
                     itemCount:
                         (_messages.isEmpty ? 1 : 0) +
@@ -1026,10 +1261,13 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   /// soft black body, crimson edges, cream face, sakura antenna —
   /// the same character in the header, greeting and every message.
   /// While a reply streams she thinks; idle otherwise.
-  Widget _miaCore(double size, {bool shadow = false}) {
+  Widget _miaCore(double size, {bool shadow = false, bool announce = false}) {
     return MiaCharacter(
       state: _busy ? MiaCharacterState.thinking : MiaCharacterState.idle,
       size: size,
+      // Beside every bubble she is decoration; only the header
+      // avatar announces her, once.
+      semanticLabel: announce ? 'ميا، مساعدة Anivio' : null,
     );
   }
 
@@ -1037,7 +1275,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        _miaCore(44, shadow: true),
+        _miaCore(44, shadow: true, announce: true),
         PositionedDirectional(
           bottom: -3,
           start: -3,
@@ -1147,25 +1385,37 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
                     children: [
-                      Text(
-                        'ميا',
-                        style: _ar(
-                          18,
-                          FontWeight.w900,
-                          AnivioColour.ink,
-                          height: 1.15,
+                      // Flexible + ellipsis: at large text scales the
+                      // name row is squeezed by the header actions and
+                      // must shrink instead of overflowing. At normal
+                      // scale nothing changes.
+                      Flexible(
+                        child: Text(
+                          'ميا',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _ar(
+                            18,
+                            FontWeight.w900,
+                            AnivioColour.ink,
+                            height: 1.15,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 7),
-                      Text(
-                        'Mia',
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                          fontFamily: AnivioType.latinFace,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          height: 1.15,
-                          color: AnivioColour.accent2,
+                      Flexible(
+                        child: Text(
+                          'Mia',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            fontFamily: AnivioType.latinFace,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            height: 1.15,
+                            color: AnivioColour.accent2,
+                          ),
                         ),
                       ),
                     ],
@@ -1272,7 +1522,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     final medium = _capMedium ?? _context!.medium;
     final mediumAr = medium == 'anime'
         ? 'أنمي'
-        : (medium == 'manga' ? 'مانجا' : 'مانهوا');
+        : (medium == 'manga' ? 'مانغا' : 'مانهوا');
     final unit = medium == 'anime' ? 'الحلقة' : 'الفصل';
     Widget dot() => Container(
       width: 4,
@@ -1489,7 +1739,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   Widget _ctxCard(ListEntry entry) {
     final progress = _ctxProgress(entry);
     final mediumAr = switch (_ctxMedium) {
-      'manga' => 'المانجا',
+      'manga' => 'المانغا',
       'manhwa' => 'المانهوا',
       _ => 'الأنمي',
     };
@@ -1540,7 +1790,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           _seg(
             options: const [
               ('anime', 'mia-tv', 'أنمي'),
-              ('manga', 'mia-book', 'مانجا'),
+              ('manga', 'mia-book', 'مانغا'),
               ('manhwa', 'mia-phone', 'مانهوا'),
             ],
             selected: _ctxMedium,
@@ -1773,6 +2023,12 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             text: m.text,
             style: _ar(15, FontWeight.w400, AnivioColour.ink, height: 1.75),
             animate: m.animate,
+            initialProgress: m.writingProgress,
+            onProgress: (v) => m.writingProgress = v,
+            onDone: () {
+              m.animate = false;
+              m.writingProgress = 1;
+            },
           ),
           if (m.reply != null) _tags(m.reply!),
         ],
@@ -2353,6 +2609,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           children: [
             AnivioPressable(
               key: const ValueKey('miaMic'),
+              semanticLabel: _listening ? 'إيقاف الاستماع' : 'سؤال صوتي',
+              toggled: _listening,
               onTap: _toggleMic,
               behavior: HitTestBehavior.opaque,
               child: Container(
@@ -2386,37 +2644,46 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                   borderRadius: BorderRadius.circular(22),
                   border: Border.all(color: _line),
                 ),
-                child: TextField(
+                child: AnivioAutoDirection(
                   controller: _draft,
-                  textInputAction: TextInputAction.send,
-                  maxLines: 4,
-                  minLines: 1,
-                  onSubmitted: (v) {
-                    _ask(v);
-                    _draft.clear();
-                  },
-                  cursorColor: AnivioColour.accent,
-                  strutStyle: const StrutStyle(
-                    fontSize: 15,
-                    height: 1.55,
-                    forceStrutHeight: true,
-                  ),
-                  style: _ar(
-                    15,
-                    FontWeight.w400,
-                    AnivioColour.ink,
-                    height: 1.55,
-                  ),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                    hintText: 'اسأل ميا عن أنمي أو مانجا أو مانهوا…',
-                    hintStyle: _ar(
+                  child: TextField(
+                    controller: _draft,
+                    maxLength: 2000,
+                    buildCounter: (
+                      _, {
+                      required currentLength,
+                      required isFocused,
+                      maxLength,
+                    }) => null,
+                    textInputAction: TextInputAction.send,
+                    maxLines: 4,
+                    minLines: 1,
+                    onSubmitted: (v) async {
+                      if (await _ask(v)) _draft.clear();
+                    },
+                    cursorColor: AnivioColour.accent,
+                    strutStyle: const StrutStyle(
+                      fontSize: 15,
+                      height: 1.55,
+                      forceStrutHeight: true,
+                    ),
+                    style: _ar(
                       15,
                       FontWeight.w400,
-                      AnivioColour.faint,
+                      AnivioColour.ink,
                       height: 1.55,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                      hintText: 'اسأل ميا عن أنمي أو مانغا أو مانهوا…',
+                      hintStyle: _ar(
+                        15,
+                        FontWeight.w400,
+                        AnivioColour.faint,
+                        height: 1.55,
+                      ),
                     ),
                   ),
                 ),
@@ -2425,10 +2692,11 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             const SizedBox(width: 8),
             AnivioPressable(
               key: const ValueKey('miaSend'),
+              semanticLabel: 'إرسال السؤال',
               onTap: canSend
-                  ? () {
-                      _ask(_draft.text);
-                      _draft.clear();
+                  ? () async {
+                      final text = _draft.text;
+                      if (await _ask(text)) _draft.clear();
                     }
                   : null,
               behavior: HitTestBehavior.opaque,
@@ -3136,7 +3404,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       children: [
         _sheetTitle(
           action.kind == 'add_to_library' ? 'mia-bookmark' : 'mia-pen',
-          action.kind == 'add_to_library' ? 'نضيفه لقائمتك؟' : 'نحدّث تقدمك؟',
+          action.kind == 'add_to_library' ? 'نضيفه لمكتبتك؟' : 'نحدّث تقدمك؟',
         ),
         _sheetSub(action.labelAr.isNotEmpty ? action.labelAr : (title ?? '')),
         Row(

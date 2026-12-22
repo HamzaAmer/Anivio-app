@@ -190,7 +190,7 @@ void main() {
     expect(light.anivio.faint, AnivioColors.lightFaint);
   });
 
-  testWidgets('Apple switch is 51x31 and toggles', (t) async {
+  testWidgets('Apple switch paints 51x31 in a 51x44 hit area and toggles', (t) async {
     var value = false;
     await t.pumpWidget(
       MaterialApp(
@@ -208,7 +208,7 @@ void main() {
         ),
       ),
     );
-    expect(t.getSize(find.byKey(const ValueKey('sw'))), const Size(51, 31));
+    expect(t.getSize(find.byKey(const ValueKey('sw'))), const Size(51, 44));
     await t.tap(find.byKey(const ValueKey('sw')));
     await t.pump(const Duration(milliseconds: 350));
     expect(value, isTrue);

@@ -16,6 +16,7 @@ class DetailsArgs {
     this.manga = false,
     this.cover,
     this.altTitles = const [],
+    this.country,
   });
 
   factory DetailsArgs.fromMedia(Media m) => DetailsArgs(
@@ -24,6 +25,7 @@ class DetailsArgs {
     manga: m.manga,
     cover: m.cover,
     altTitles: m.altTitles,
+    country: m.country,
   );
 
   /// AniList media id. Null for a backend-only work (found in the
@@ -42,6 +44,9 @@ class DetailsArgs {
   /// rows open the reader instead of the player.
   final bool manga;
 
+  /// Country of origin when known ('KR' = manhwa).
+  final String? country;
+
   /// Cover URL or asset path, when the caller already has one.
   final String? cover;
 }
@@ -55,6 +60,9 @@ class PlayerArgs {
     this.cover,
     this.localFile,
     this.localQuality,
+    this.localSubtitlePath,
+    this.localAudioPath,
+    this.localHardsub = false,
     this.altTitles = const [],
     this.roomCode,
     this.resolvedHits = const [],
@@ -76,6 +84,17 @@ class PlayerArgs {
 
   /// Quality tier the downloaded file actually is ('720p', …).
   final String? localQuality;
+
+  /// Saved Arabic SRT beside a downloaded softsub episode.
+  final String? localSubtitlePath;
+
+  /// Separate audio file of a downloaded HLS episode.
+  final String? localAudioPath;
+
+  /// Arabic subtitles are burned into the downloaded file. False
+  /// with no [localSubtitlePath] means the download has no Arabic
+  /// track to show — never claim otherwise.
+  final bool localHardsub;
 
   /// Every other name AniList gives the work (romaji, native,
   /// synonyms), when the caller knows them (details screen). Arabic
@@ -170,7 +189,7 @@ class HomeCategoryArgs {
   /// The section head's icon name (see anivio_icons.dart).
   final String icon;
 
-  /// Which home chip the section came from ('مانجا', 'مانهوا',
+  /// Which home chip the section came from ('مانغا', 'مانهوا',
   /// 'أفلام', 'أنمي'), so two sections sharing a title stay distinct.
   final String? subtitle;
 

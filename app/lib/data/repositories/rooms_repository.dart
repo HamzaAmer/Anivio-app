@@ -37,18 +37,32 @@ class Room {
   final bool isPublic;
 
   /// Where the host's playback should be right now: the broadcast
-  /// position, advanced by wall-clock while playing.
-  int get livePositionSeconds => playing
-      ? positionSeconds + DateTime.now().difference(playbackUpdatedAt).inSeconds
-      : positionSeconds;
+  /// position, advanced by wall-clock while playing. The host
+  /// broadcasts every few seconds; a stamp older than 20s means
+  /// the host is gone, so the position stops advancing instead of
+  /// chasing a ghost "playing" room forever.
+  int get livePositionSeconds {
+    if (!playing) return positionSeconds;
+    final elapsed = DateTime.now().difference(playbackUpdatedAt).inSeconds;
+    return positionSeconds + (elapsed > 20 ? 0 : elapsed);
+  }
 
-  Room copyWith({int? memberCount, bool? joined, bool? isPublic}) => Room(
+  /// Host has not broadcast recently: treat the room as paused.
+  bool get hostStale =>
+      playing && DateTime.now().difference(playbackUpdatedAt).inSeconds > 20;
+
+  Room copyWith({
+    int? memberCount,
+    bool? joined,
+    bool? isPublic,
+    int? episode,
+  }) => Room(
     id: id,
     hostId: hostId,
     title: title,
     mediaId: mediaId,
     mediaTitle: mediaTitle,
-    episode: episode,
+    episode: episode ?? this.episode,
     code: code,
     playing: playing,
     positionSeconds: positionSeconds,
@@ -128,9 +142,13 @@ class RoomsRepository implements RoomsSource {
   bool get signedIn => _sb.signedIn;
   @override
   String get me => _sb.session?.userId ?? '';
+
+  /// The public author name: the account's display name, else
+  /// «مستخدم». The email address (or its local part) is never
+  /// published as an author name.
   String get _name {
-    final e = _sb.session?.email ?? '';
-    return e.contains('@') ? e.split('@').first : 'user';
+    final n = _sb.session?.displayName?.trim() ?? '';
+    return n.isNotEmpty ? n : 'مستخدم';
   }
 
   static const _cols =
@@ -192,7 +210,8 @@ class RoomsRepository implements RoomsSource {
         return await _sb.select('rooms', query: 'select=$cols&$suffix');
       } on ApiException catch (e) {
         final m = e.message.toLowerCase();
-        final schemaGap = e.code == 'PGRST200' ||
+        final schemaGap =
+            e.code == 'PGRST200' ||
             e.code == 'PGRST204' ||
             e.code == '42703' ||
             m.contains('relationship') ||
@@ -231,14 +250,71 @@ class RoomsRepository implements RoomsSource {
 
   @override
   Future<List<Room>> rooms() => _guard(() async {
-    final rows = await _selectRooms('order=created_at.desc&limit=30');
-    // Private rooms are never listed for outsiders: only the host
-    // and joined members see them; everyone else needs the code.
-    return [
-      for (final r in rows)
-        if (_parse(r) case final room?)
-          if (room.isPublic || room.hostId == me || room.joined) room,
-    ];
+    // Server-side filtering first: ask only for public rooms and my
+    // own, then fetch private rooms I joined by id. A private room
+    // (and its code) is never sent to an outsider's client to be
+    // filtered locally — RLS (migration 0013) enforces the same
+    // boundary on the server.
+    try {
+      final mine = me.isEmpty
+          ? 'is_public.eq.true'
+          : 'or=(is_public.eq.true,host_id.eq.$me)';
+      final rows = await _sb.select(
+        'rooms',
+        query: 'select=$_cols&$mine&order=created_at.desc&limit=30',
+      );
+      final rooms = <String, Room>{};
+      for (final r in rows) {
+        final room = _parse(r);
+        if (room != null) rooms[room.id] = room;
+      }
+      if (me.isNotEmpty) {
+        final memberRows = await _sb.select(
+          'room_members',
+          query: 'select=room_id&user_id=eq.$me',
+        );
+        final missing = [
+          for (final r in memberRows)
+            if (r is Map && r['room_id'] is String)
+              if (!rooms.containsKey(r['room_id'])) r['room_id'] as String,
+        ];
+        if (missing.isNotEmpty) {
+          final joinedRows = await _sb.select(
+            'rooms',
+            query:
+                'select=$_cols&id=in.(${missing.join(',')})'
+                '&order=created_at.desc&limit=30',
+          );
+          for (final r in joinedRows) {
+            if (_parse(r) case final room?) {
+              rooms[room.id] = room.copyWith(joined: true);
+            }
+          }
+        }
+      }
+      final list = rooms.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list.take(30).toList();
+    } on ApiException catch (e) {
+      // Pre-0012 database (no is_public column): fall back to the
+      // legacy select; the PRV code prefix still marks private
+      // rooms and they stay unlisted for outsiders. This path ends
+      // once migrations 0012+0013 are applied.
+      final m = e.message.toLowerCase();
+      final schemaGap =
+          e.code == 'PGRST200' ||
+          e.code == 'PGRST204' ||
+          e.code == '42703' ||
+          m.contains('relationship') ||
+          m.contains('is_public');
+      if (!schemaGap) rethrow;
+      final rows = await _selectRooms('order=created_at.desc&limit=30');
+      return [
+        for (final r in rows)
+          if (_parse(r) case final room?)
+            if (room.isPublic || room.hostId == me || room.joined) room,
+      ];
+    }
   });
 
   @override
@@ -289,7 +365,8 @@ class RoomsRepository implements RoomsSource {
           // is_public column not migrated yet (0012): the PRV code
           // prefix still keeps a private room unlisted.
           final m = e.message.toLowerCase();
-          if (e.code != 'PGRST204' && e.code != '42703' &&
+          if (e.code != 'PGRST204' &&
+              e.code != '42703' &&
               !m.contains('is_public')) {
             rethrow;
           }
@@ -314,10 +391,16 @@ class RoomsRepository implements RoomsSource {
     if (!RegExp(r'^[A-Z0-9]{4,12}$').hasMatch(normalized)) {
       throw ApiException('رمز الغرفة غير صحيح');
     }
-    final result = await _sb.rpc('join_room_by_code', {'room_code': normalized});
-    final room = result is List && result.isNotEmpty ? _parse(result.first) : null;
+    final result = await _sb.rpc('join_room_by_code', {
+      'room_code': normalized,
+    });
+    final room = result is List && result.isNotEmpty
+        ? _parse(result.first)
+        : null;
     if (room == null) {
-      throw ApiException('ما لقينا غرفة بهذا الرمز — تأكد منه وحاول مرة ثانية.');
+      throw ApiException(
+        'ما لقينا غرفة بهذا الرمز — تأكد منه وحاول مرة ثانية.',
+      );
     }
     return room.copyWith(joined: true);
   });
@@ -346,9 +429,15 @@ class RoomsRepository implements RoomsSource {
   });
 
   @override
-  Future<void> leave(Room room) => _guard(
-    () => _sb.delete('room_members', 'room_id=eq.${room.id}&user_id=eq.$me'),
-  );
+  Future<void> leave(Room room) => _guard(() async {
+    if (room.hostId == me && me.isNotEmpty) {
+      // Host leaving closes the room (members/messages cascade):
+      // no ghost room left "playing" at a fake position.
+      await _sb.delete('rooms', 'id=eq.${room.id}&host_id=eq.$me');
+    } else {
+      await _sb.delete('room_members', 'room_id=eq.${room.id}&user_id=eq.$me');
+    }
+  });
 
   @override
   Future<List<RoomMessage>> messages(String roomId, {required int episode}) =>

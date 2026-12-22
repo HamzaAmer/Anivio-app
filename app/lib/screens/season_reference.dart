@@ -6,20 +6,23 @@
 // each render in the design system with a retry where one makes sense.
 //
 // Data is AniList through [SeasonSource] (injected; tests pass a fake).
-// Reminder bells are a local persisted mark via Prefs — there is no push
-// infrastructure yet, so marking one schedules nothing; the mark is what
-// a future notification pass will read.
+// Reminder bells schedule a real local notification for 09:00 on the
+// release date (season_reminder.dart); the bell only marks when the
+// schedule succeeded — no date or no permission, no promise.
 //
 // Tokens: app/lib/design/anivio_tokens.dart. Icons: anivio_icons.dart.
 // Flat fallback surfaces (#141418 / #26262e), no gradients, no shadows,
 // simple fades only.
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/api/api_client.dart' show ApiClient, ApiException;
-import '../data/app_state.dart' show genreNames;
+import '../data/app_state.dart' show genreNames, tabRetapTick;
 import '../data/models.dart';
 import '../data/prefs.dart';
+import '../data/season_reminder.dart';
 import '../data/sources/anilist_source.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
@@ -54,7 +57,7 @@ List<(String, String?)> get _genres {
 /// Upcoming tabs: label, AniList type, countryOfOrigin (manhwa = KR manga).
 const List<(String, String, String?)> _upcomingTabs = [
   ('أنمي', 'ANIME', null),
-  ('مانجا', 'MANGA', 'JP'),
+  ('مانغا', 'MANGA', 'JP'),
   ('مانهوا', 'MANGA', 'KR'),
 ];
 
@@ -66,6 +69,8 @@ class ReferenceSeasonScreen extends StatefulWidget {
     this.source,
     this.now,
     this.onOpenDetails,
+    this.reminderScheduler,
+    this.reminderCanceller,
   });
 
   /// Season/upcoming data. Null builds the real AniList source; the shell
@@ -77,6 +82,11 @@ class ReferenceSeasonScreen extends StatefulWidget {
 
   /// Poster / upcoming-row tap: opens details for that work.
   final OpenDetails? onOpenDetails;
+
+  /// Test seams for the scheduled local notification. Null uses
+  /// [SeasonReminder] (real OS schedule + permission).
+  final Future<bool> Function(Media work, DateTime when)? reminderScheduler;
+  final Future<void> Function(int mediaId)? reminderCanceller;
 
   @override
   State<ReferenceSeasonScreen> createState() => _ReferenceSeasonScreenState();
@@ -94,6 +104,8 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
   String? _genre;
 
   _Load _state = _Load.loading;
+  String? _toast;
+  Timer? _toastTimer;
   List<Media> _works = const [];
 
   /// The season/year/sort/genre [_works] belongs to. A failed refresh
@@ -111,7 +123,10 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
   /// (works, ended): ended only when every queried season returned
   /// a short page — a merged «الكل» page can exceed one season's
   /// page size while individual seasons still have more.
-  Future<(List<Media>, bool)> _fetchSeasonPage(int page) async {
+  /// (works, ended, partial): partial = some season of «الكل»
+  /// failed, so the grid is incomplete and must say so — and
+  /// never declare the end while a season is missing.
+  Future<(List<Media>, bool, bool)> _fetchSeasonPage(int page) async {
     if (!_allSeasons) {
       final works = await _source.season(
         season: _season,
@@ -120,10 +135,12 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
         genre: _genre,
         page: page,
       );
-      return (works, works.length < 30);
+      return (works, works.length < 30, false);
     }
     // One season failing/slow must not blank the whole «الكل» grid:
-    // partial results populate, skeleton never sticks.
+    // partial results populate, skeleton never sticks — but the
+    // failure is reported, not hidden behind an empty list.
+    var failures = 0;
     final lists = await Future.wait([
       for (final s in SeasonKind.values)
         _source
@@ -135,10 +152,16 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
               page: page,
             )
             .timeout(const Duration(seconds: 25))
-            .catchError((_) => <Media>[]),
+            .catchError((_) {
+              failures++;
+              return <Media>[];
+            }),
     ]);
-    if (lists.every((l) => l.isEmpty) && page == 1) {
-      throw StateError('season all empty');
+    if (failures == SeasonKind.values.length) {
+      throw StateError('season all failed');
+    }
+    if (lists.every((l) => l.isEmpty) && page == 1 && failures == 0) {
+      return (const <Media>[], true, false);
     }
     final out = <Media>[];
     final seen = <int?>{};
@@ -147,7 +170,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
         if (i < list.length && seen.add(list[i].id)) out.add(list[i]);
       }
     }
-    return (out, lists.every((l) => l.length < 30));
+    return (
+      out,
+      failures == 0 && lists.every((l) => l.length < 30),
+      failures > 0,
+    );
   }
 
   /// Endless season grid + upcoming rows: pages append on scroll,
@@ -157,6 +184,9 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
   bool _seasonMoreBusy = false;
   bool _seasonMoreFailed = false;
   bool _seasonEnded = false;
+
+  /// «الكل» with a season missing: the grid says so, with retry.
+  bool _seasonPartial = false;
   final Map<int, int> _upPage = {};
   final Set<int> _upEnded = {};
   final Set<int> _upMoreFailed = {};
@@ -176,13 +206,25 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     _season = seasonOf(now);
     _year = now.year;
     _scroll.addListener(_onScroll);
+    tabRetapTick.addListener(_onTabRetap);
     genreNames.addListener(_rebuild);
     _loadSeason();
     _loadUpcoming(0);
   }
 
+  void _onTabRetap() {
+    if (tabRetapTick.value.tab != 1 || !_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   @override
   void dispose() {
+    _toastTimer?.cancel();
+    tabRetapTick.removeListener(_onTabRetap);
     genreNames.removeListener(_rebuild);
     _scroll.dispose();
     super.dispose();
@@ -210,11 +252,12 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     final gen = _gen;
     setState(() => _seasonMoreBusy = true);
     try {
-      final (works, ended) = await _fetchSeasonPage(_seasonPage + 1);
+      final (works, ended, partial) = await _fetchSeasonPage(_seasonPage + 1);
       if (!mounted || gen != _gen) return;
       setState(() {
         _seasonPage++;
         _seasonEnded = ended;
+        _seasonPartial = _seasonPartial || partial;
         final have = {for (final m in _works) m.id};
         _works = [
           ..._works,
@@ -276,12 +319,13 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     final keepStale = _worksKey == key && _works.isNotEmpty;
     if (!keepStale) setState(() => _state = _Load.loading);
     try {
-      final (works, ended) = await _fetchSeasonPage(1);
+      final (works, ended, partial) = await _fetchSeasonPage(1);
       if (!mounted || gen != _gen) return;
       setState(() {
         _works = works;
         _seasonPage = 1;
         _seasonEnded = ended;
+        _seasonPartial = partial;
         _seasonMoreFailed = false;
         _worksKey = key;
         _state = works.isEmpty ? _Load.empty : _Load.ready;
@@ -345,8 +389,15 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     _loadSeason();
   }
 
+  /// Sane year bounds: AniList seasons start in the 1960s, and
+  /// two years ahead is as far as announced seasons go.
+  int get _minYear => 1960;
+  int get _maxYear => _now.year + 2;
+
   void _pickYear(int delta) {
-    setState(() => _year += delta);
+    final next = (_year + delta).clamp(_minYear, _maxYear);
+    if (next == _year) return;
+    setState(() => _year = next);
     _loadSeason();
   }
 
@@ -373,45 +424,83 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
       textDirection: TextDirection.rtl,
       child: Material(
         color: AnivioColour.bg,
-        child: SafeArea(
-          bottom: false,
-          child: SakuraRefresh(
-            onRefresh: () async {
-              await Future.wait([_loadSeason(), _loadUpcoming(_upTab)]);
-              return true;
-            },
-            // Slivers: the season grid and the upcoming rows both
-            // grow page by page, and as eager Wrap/Column children
-            // every accumulated poster/row rebuilt on each append
-            // (and on every reminder toggle). Same padding
-            // (18/10/18/122), same controller, same refresh.
-            child: CustomScrollView(
-              controller: _scroll,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.only(top: 10, left: 18, right: 18),
-                  sliver: SliverList.list(
-                    children: [
-                      _head(),
-                      _seasonSelector(),
-                      _sortRow(),
-                      _genreRow(),
-                    ],
-                  ),
+        child: Stack(
+          children: [
+            SafeArea(
+              bottom: false,
+              child: SakuraRefresh(
+                onRefresh: () async {
+                  await Future.wait([_loadSeason(), _loadUpcoming(_upTab)]);
+                  return true;
+                },
+                // Slivers: the season grid and the upcoming rows both
+                // grow page by page, and as eager Wrap/Column children
+                // every accumulated poster/row rebuilt on each append
+                // (and on every reminder toggle). Same padding
+                // (18/10/18/122), same controller, same refresh.
+                child: CustomScrollView(
+                  controller: _scroll,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.only(
+                        top: 10,
+                        left: 18,
+                        right: 18,
+                      ),
+                      sliver: SliverList.list(
+                        children: [
+                          _head(),
+                          _seasonSelector(),
+                          _sortRow(),
+                          _genreRow(),
+                        ],
+                      ),
+                    ),
+                    _pad(_seasonBodySlivers()),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      sliver: SliverList.list(
+                        children: [_upcomingHead(), _upcomingTabsRow()],
+                      ),
+                    ),
+                    _pad(_upcomingBodySlivers()),
+                    const SliverToBoxAdapter(child: SizedBox(height: 122)),
+                  ],
                 ),
-                _pad(_seasonBodySlivers()),
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  sliver: SliverList.list(
-                    children: [_upcomingHead(), _upcomingTabsRow()],
-                  ),
-                ),
-                _pad(_upcomingBodySlivers()),
-                const SliverToBoxAdapter(child: SizedBox(height: 122)),
-              ],
+              ),
             ),
-          ),
+            if (_toast != null)
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: 110,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFFFF),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        _toast!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF111111),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -519,7 +608,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
   Widget _seasonSelector() {
     return Row(
       children: [
-        _stepButton('chevron-right', () => _pickYear(-1)),
+        _stepButton(
+          'chevron-right',
+          _year <= _minYear ? null : () => _pickYear(-1),
+          'السنة السابقة',
+        ),
         const SizedBox(width: 8),
         Text(
           '$_year',
@@ -532,7 +625,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
           ),
         ),
         const SizedBox(width: 8),
-        _stepButton('chevron-left', () => _pickYear(1)),
+        _stepButton(
+          'chevron-left',
+          _year >= _maxYear ? null : () => _pickYear(1),
+          'السنة التالية',
+        ),
         const SizedBox(width: 12),
         Expanded(
           child: Wrap(
@@ -553,19 +650,24 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     );
   }
 
-  Widget _stepButton(String icon, VoidCallback onTap) {
+  Widget _stepButton(String icon, VoidCallback? onTap, String label) {
     return AnivioPressable(
       onTap: onTap,
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: _surface,
-          shape: BoxShape.circle,
-          border: Border.all(color: _surfaceBorder),
-        ),
-        child: Center(
-          child: AnivioIcon(icon, size: 18, color: AnivioColour.ink),
+      semanticLabel: label,
+      expandHitTarget: true,
+      child: Opacity(
+        opacity: onTap == null ? 0.35 : 1,
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: _surface,
+            shape: BoxShape.circle,
+            border: Border.all(color: _surfaceBorder),
+          ),
+          child: Center(
+            child: AnivioIcon(icon, size: 18, color: AnivioColour.ink),
+          ),
         ),
       ),
     );
@@ -624,9 +726,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
   Widget _chip(String label, bool on, VoidCallback onTap) {
     return AnivioPressable(
       onTap: onTap,
+      semanticLabel: label,
+      selected: on,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        constraints: const BoxConstraints(minHeight: 38),
+        constraints: const BoxConstraints(minHeight: 44),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         decoration: BoxDecoration(
           color: on ? AnivioColour.accent : _surface,
@@ -653,6 +757,18 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     return _fadeSliver(ValueKey(_state), switch (_state) {
       _Load.loading => [SliverToBoxAdapter(child: _gridLoading())],
       _Load.ready => [
+        if (_seasonPartial)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: _notice(
+                'triangle-alert',
+                'جزء من السنة ما وصلش',
+                'موسم أو أكثر فشل تحميله، فالقائمة ناقصة توا.',
+                onRetry: _loadSeason,
+              ),
+            ),
+          ),
         _posterGrid(_works),
         if (_seasonMoreFailed)
           SliverToBoxAdapter(
@@ -688,6 +804,41 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
               child: Text(
                 'وصلت لآخر أعمال الموسم',
                 textAlign: TextAlign.center,
+              ),
+            ),
+          )
+        else if (_works.isNotEmpty)
+          // Reachable pagination: the next season page loads from
+          // here, without scrolling through «قادم قريباً» first.
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 24),
+              child: Center(
+                child: AnivioPressable(
+                  onTap: _loadMoreSeason,
+                  semanticLabel: 'حمّل المزيد من أعمال الموسم',
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 22),
+                    decoration: BoxDecoration(
+                      color: _surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: _surfaceBorder),
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      child: Text(
+                        'حمّل المزيد',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          color: AnivioColour.accent2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1096,7 +1247,7 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
               if (id != null)
                 AnivioPressable(
                   key: ValueKey('reminder-$id'),
-                  onTap: () => setState(() => Prefs.toggleReminder(id)),
+                  onTap: () => _toggleReminder(work),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
                     width: 42,
@@ -1122,6 +1273,51 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
         ),
       ),
     );
+  }
+
+  void _showToast(String text) {
+    setState(() => _toast = text);
+    _toastTimer?.cancel();
+    _toastTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (mounted && _toast == text) setState(() => _toast = null);
+    });
+  }
+
+  /// Bell tap: schedule/cancel the real local notification. The
+  /// mark flips only when the schedule actually happened.
+  Future<void> _toggleReminder(Media work) async {
+    final id = work.id;
+    if (id == null) return;
+    if (Prefs.reminderOn(id)) {
+      Prefs.toggleReminder(id);
+      await (widget.reminderCanceller?.call(id) ??
+          SeasonReminder.instance.cancel(id));
+      if (mounted) setState(() {});
+      _showToast('انلغى تذكير ${work.name}');
+      return;
+    }
+    final when = seasonReminderTime(startDate: work.startDate, now: _now);
+    if (when == null) {
+      _showToast('تاريخ الإصدار مش معلن بالكامل — ما نقدرش نجدولوا تذكير');
+      return;
+    }
+    final scheduled =
+        await (widget.reminderScheduler?.call(work, when) ??
+            SeasonReminder.instance.schedule(
+              mediaId: id,
+              title: work.name,
+              when: when,
+            ));
+    if (!mounted) return;
+    if (!scheduled) {
+      _showToast(
+        'الإشعارات مقفلة — فعّلها من إعدادات الجهاز عشان يوصلك التذكير',
+      );
+      return;
+    }
+    Prefs.toggleReminder(id);
+    setState(() {});
+    _showToast('بنذكّرك يوم صدور ${work.name}');
   }
 
   /// "12 Jan 2027 · بعد 23 يوم" — or an honest "date not announced" when

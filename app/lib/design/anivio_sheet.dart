@@ -16,6 +16,21 @@ import 'package:material_ui/material_ui.dart' show Material, MaterialType;
 /// sheet is the topmost thing on screen and every option is reachable.
 final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
 
+/// Dismiss callbacks of the sheets currently open, innermost last.
+///
+/// Sheets are built inside their screens, not as routes, so the
+/// Android back gesture cannot reach them through the Navigator:
+/// the shell asks here first and closes the top sheet instead of
+/// popping the screen under it (or exiting the app).
+final List<void Function()> _sheetDismissStack = [];
+
+/// Closes the innermost open sheet, if any. True when one closed.
+bool anivioDismissTopSheet() {
+  if (_sheetDismissStack.isEmpty) return false;
+  _sheetDismissStack.last();
+  return true;
+}
+
 /// Wraps one open bottom sheet (or the search voice overlay, which has
 /// the same bottom-anchored cancel control) and reports it to
 /// [anivioOpenSheetCount] for as long as it is mounted. Mounting is
@@ -28,9 +43,14 @@ final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
 /// 300ms slide/fade, and it ignores pointers from that moment, so
 /// sheet options are tappable even while it is still sliding away.
 class AnivioSheetChromeGate extends StatefulWidget {
-  const AnivioSheetChromeGate({super.key, required this.child});
+  const AnivioSheetChromeGate({super.key, required this.child, this.onDismiss});
 
   final Widget child;
+
+  /// How the Android back gesture closes this sheet, when it is not
+  /// a route the Navigator can pop (dialog-route sheets leave this
+  /// null: back pops their route instead).
+  final void Function()? onDismiss;
 
   @override
   State<AnivioSheetChromeGate> createState() => _AnivioSheetChromeGateState();
@@ -39,6 +59,8 @@ class AnivioSheetChromeGate extends StatefulWidget {
 class _AnivioSheetChromeGateState extends State<AnivioSheetChromeGate> {
   bool _counted = false;
   bool _disposed = false;
+
+  void _dismiss() => widget.onDismiss?.call();
 
   @override
   void initState() {
@@ -49,6 +71,7 @@ class _AnivioSheetChromeGateState extends State<AnivioSheetChromeGate> {
       if (_disposed) return;
       _counted = true;
       anivioOpenSheetCount.value++;
+      if (widget.onDismiss != null) _sheetDismissStack.add(_dismiss);
     });
   }
 
@@ -57,6 +80,7 @@ class _AnivioSheetChromeGateState extends State<AnivioSheetChromeGate> {
     _disposed = true;
     if (_counted) {
       _counted = false;
+      _sheetDismissStack.remove(_dismiss);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         anivioOpenSheetCount.value--;
       });
@@ -503,6 +527,7 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
       child: DefaultTextStyle.merge(
         style: const TextStyle(decoration: TextDecoration.none),
         child: AnivioSheetChromeGate(
+          onDismiss: _scrimTap,
           child: Stack(
             children: [
               Positioned.fill(

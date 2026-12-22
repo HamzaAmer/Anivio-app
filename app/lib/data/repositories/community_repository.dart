@@ -63,6 +63,17 @@ abstract interface class CommunitySource {
   Future<List<AppNotification>> notifications({int offset = 0, int limit = 50});
   Future<void> markAllRead();
   Future<void> markRead(String id);
+
+  /// One post by id (notification deep-link). Default: unknown.
+  Future<Post?> postById(String id) async => null;
+
+  /// Moderation (tables/RLS from migration 0005, same rows the DM
+  /// repository writes). Defaults report unsupported honestly.
+  Future<void> reportPost(String postId, {String reason = ''}) async =>
+      throw StateError('report unsupported');
+  Future<void> blockUser(String userId) async =>
+      throw StateError('block unsupported');
+  Future<Set<String>> blockedUserIds() async => const {};
 }
 
 /// Community posts, replies, likes and notifications. Rules live in RLS (0002 migration).
@@ -79,9 +90,13 @@ class CommunityRepository implements CommunitySource {
   bool get signedIn => _sb.signedIn;
   @override
   String get me => _sb.session?.userId ?? '';
+
+  /// The public author name: the account's display name, else
+  /// «مستخدم». The email address (or its local part) is never
+  /// published as an author name.
   String get _name {
-    final e = _sb.session?.email ?? '';
-    return e.contains('@') ? e.split('@').first : 'user';
+    final n = _sb.session?.displayName?.trim() ?? '';
+    return n.isNotEmpty ? n : 'مستخدم';
   }
 
   static String _author(dynamic v) =>
@@ -96,26 +111,78 @@ class CommunityRepository implements CommunitySource {
     if (id is! String || body is! String || body.trim().isEmpty) return null;
     final likes = r['post_likes'] is List ? r['post_likes'] as List : const [];
     final replies = r['replies'] is List ? r['replies'] as List : const [];
+    // Two embed shapes: legacy rows (one per like/reply) and the
+    // count embed ([{'count': n}]). Both parse; only counts are
+    // requested now, so no liker ids cross the wire to be counted.
+    int embeddedCount(List rows) {
+      if (rows.length == 1 && rows.first is Map) {
+        final c = (rows.first as Map)['count'];
+        if (c is num) return c.toInt();
+      }
+      return rows.length;
+    }
+
     return Post(
       id,
       '${r['user_id'] ?? ''}',
       _author(r['author_name']),
       body,
       _date(r['created_at']),
-      likes.length,
+      embeddedCount(likes),
       likes.any((l) => l is Map && l['user_id'] == me),
-      replies.length,
+      embeddedCount(replies),
     );
   }
 
   @override
   Future<List<Post>> feed({int offset = 0, int limit = 50}) async {
+    // Counts only — never every liker's id just to count them.
+    // «Liked by me» is one small query over this page's posts.
     final rows = await _sb.select(
       'posts',
       query:
-          'select=id,user_id,author_name,body,created_at,post_likes(user_id),replies(id)&order=created_at.desc&limit=$limit&offset=$offset',
+          'select=id,user_id,author_name,body,created_at,post_likes(count),replies(count)&order=created_at.desc&limit=$limit&offset=$offset',
     );
-    return [for (final r in rows) ?parsePost(r, me)];
+    final posts = [for (final r in rows) ?parsePost(r, me)];
+    if (posts.isEmpty || me.isEmpty) return posts;
+    try {
+      final mine = await _sb.select(
+        'post_likes',
+        query:
+            'select=post_id&user_id=eq.$me&post_id=in.(${posts.map((p) => p.id).join(',')})',
+      );
+      final liked = {for (final r in mine) '${r['post_id']}'};
+      return [
+        for (final p in posts)
+          liked.contains(p.id) ? p.copyWith(liked: true) : p,
+      ];
+    } catch (_) {
+      return posts;
+    }
+  }
+
+  @override
+  Future<void> reportPost(String postId, {String reason = ''}) =>
+      _sb.insert('reports', {
+        'reporter_id': me,
+        'target_type': 'post',
+        'target_id': postId,
+        'reason': reason,
+        'evidence': '',
+      });
+
+  @override
+  Future<void> blockUser(String userId) =>
+      _sb.insert('user_blocks', {'blocker_id': me, 'blocked_id': userId});
+
+  @override
+  Future<Set<String>> blockedUserIds() async {
+    if (me.isEmpty) return const {};
+    final rows = await _sb.select(
+      'user_blocks',
+      query: 'select=blocked_id&blocker_id=eq.$me',
+    );
+    return {for (final r in rows) '${r['blocked_id']}'};
   }
 
   @override
@@ -175,7 +242,9 @@ class CommunityRepository implements CommunitySource {
   }) async {
     final rows = await _sb.select(
       'notifications',
-      query: 'select=*&order=created_at.desc&limit=$limit&offset=$offset',
+      // Scoped to this user in the query itself, not RLS alone.
+      query:
+          'select=*&user_id=eq.$me&order=created_at.desc&limit=$limit&offset=$offset',
     );
     return [
       for (final r in rows)
@@ -192,10 +261,27 @@ class CommunityRepository implements CommunitySource {
   }
 
   @override
-  Future<void> markAllRead() =>
-      _sb.patch('notifications', 'read=eq.false', {'read': true});
+  Future<void> markAllRead() => _sb.patch(
+    'notifications',
+    'user_id=eq.$me&read=eq.false',
+    {'read': true},
+  );
 
   @override
   Future<void> markRead(String id) =>
-      _sb.patch('notifications', 'id=eq.$id', {'read': true});
+      _sb.patch('notifications', 'id=eq.$id&user_id=eq.$me', {'read': true});
+
+  @override
+  Future<Post?> postById(String id) async {
+    final rows = await _sb.select(
+      'posts',
+      query:
+          'select=id,user_id,author_name,body,created_at,post_likes(count),replies(count)&id=eq.${Uri.encodeComponent(id)}&limit=1',
+    );
+    for (final r in rows) {
+      final post = parsePost(r, me);
+      if (post != null) return post;
+    }
+    return null;
+  }
 }

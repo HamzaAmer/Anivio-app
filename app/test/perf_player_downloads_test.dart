@@ -118,6 +118,9 @@ class _FakeDownloads extends ChangeNotifier implements DownloadEngine {
     required String url,
     Map<String, String> headers = const {},
     String? quality,
+    bool hardsub = false,
+    String? subtitleSrt,
+    String? masterUrl,
   }) async => null;
   @override
   Future<DownloadItem?> enqueueChapter({
@@ -128,10 +131,10 @@ class _FakeDownloads extends ChangeNotifier implements DownloadEngine {
     required List<ChapterPage> pages,
   }) async => null;
   @override
-  DownloadItem? completedFor(DownloadKind kind, String title, num unit) =>
+  DownloadItem? completedFor(DownloadKind kind, String title, num unit, {int? mediaId}) =>
       null;
   @override
-  bool deleteCompletedFor(DownloadKind kind, String title, num unit) => false;
+  bool deleteCompletedFor(DownloadKind kind, String title, num unit, {int? mediaId}) => false;
 }
 
 void main() {

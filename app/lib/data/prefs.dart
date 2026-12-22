@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import 'account_scope.dart';
 import 'app_state.dart';
 
 /// Small on-device settings: theme, language, AI button position, the More
@@ -29,9 +30,35 @@ class Prefs {
   static bool markWatched90 = true;
   static bool syncProgress = true;
 
+  /// Playback & quality settings, read by the player on open.
+  static String defaultQuality = 'auto'; // auto | 480p | 720p | 1080p
+  static double defaultSpeed = 1;
+  static bool resumePlayback = true;
+  static bool showSubtitles = true;
+  static double subtitleSize = 16; // settings sizes: 13 / 16 / 20
+
   /// AniList ids the user marked with the season screen's reminder bell.
   /// A local mark only (see the class doc): no push is sent for these.
+  /// Per-account: the marks are one account's follows, not the
+  /// device's; [reloadSeasonReminders] re-reads them on switch.
   static Set<int> seasonReminders = {};
+
+  static String get _seasonRemindersKey =>
+      AccountScope.key('pref_season_reminders');
+
+  /// Genres picked in the first-run walkthrough (Arabic labels),
+  /// persisted on this device and read back by the walkthrough
+  /// summary and Mia's taste fallback. Install-level, not account
+  /// data: the walkthrough runs before any sign-in.
+  static List<String> favoriteGenres = [];
+
+  static Future<void> saveFavoriteGenres(List<String> genres) async {
+    favoriteGenres = List.of(genres);
+    try {
+      final p = _p ??= await SharedPreferences.getInstance();
+      await p.setStringList('favorite_genres_v1', favoriteGenres);
+    } catch (_) {}
+  }
 
   static bool _themeListenerOn = false;
 
@@ -44,6 +71,10 @@ class Prefs {
       aiLeft = p.getBool('ai_left') ?? false;
       aiYFrac = p.getDouble('ai_y');
       locale = p.getString('locale');
+      if (locale != null && locale != 'ar') {
+        locale = 'ar';
+        await p.setString('locale', 'ar');
+      }
       profileId = p.getString('profile');
       activeProfileId.value = profileId;
       notifyNewEpisodes = p.getBool('pref_notify_new_episodes') ?? true;
@@ -52,11 +83,20 @@ class Prefs {
       dataSaver = p.getBool('pref_data_saver') ?? false;
       markWatched90 = p.getBool('pref_mark_watched_90') ?? true;
       syncProgress = p.getBool('pref_sync_progress') ?? true;
+      final q = p.getString('pref_default_quality');
+      defaultQuality = const {'auto', '480p', '720p', '1080p'}.contains(q)
+          ? q!
+          : 'auto';
+      defaultSpeed = p.getDouble('pref_default_speed') ?? 1;
+      resumePlayback = p.getBool('pref_resume_playback') ?? true;
+      showSubtitles = p.getBool('pref_show_subtitles') ?? true;
+      subtitleSize = p.getDouble('pref_subtitle_size') ?? 16;
       seasonReminders = {
         for (final s
-            in p.getStringList('pref_season_reminders') ?? const <String>[])
+            in p.getStringList(_seasonRemindersKey) ?? const <String>[])
           if (int.tryParse(s) != null) int.parse(s),
       };
+      favoriteGenres = p.getStringList('favorite_genres_v1') ?? const [];
       // New installs default dark; a saved choice wins.
       final t = p.getString('theme');
       themeModeN.value = t == null
@@ -91,7 +131,13 @@ class Prefs {
 
   static void saveLocale(String code) {
     locale = code;
-    _p?.setString('locale', code);
+    if (_p != null) {
+      _p!.setString('locale', code);
+    } else {
+      SharedPreferences.getInstance()
+          .then((p) => (_p = p).setString('locale', code))
+          .catchError((_) => false);
+    }
   }
 
   static void setNotifyNewEpisodes(bool v) {
@@ -124,6 +170,47 @@ class Prefs {
     _p?.setBool('pref_data_saver', v);
   }
 
+  static void setDefaultQuality(String v) {
+    defaultQuality = v;
+    _p?.setString('pref_default_quality', v);
+  }
+
+  static void setDefaultSpeed(double v) {
+    defaultSpeed = v;
+    _p?.setDouble('pref_default_speed', v);
+  }
+
+  static void setResumePlayback(bool v) {
+    resumePlayback = v;
+    _p?.setBool('pref_resume_playback', v);
+  }
+
+  static void setShowSubtitles(bool v) {
+    showSubtitles = v;
+    _p?.setBool('pref_show_subtitles', v);
+  }
+
+  static void setSubtitleSize(double v) {
+    subtitleSize = v;
+    _p?.setDouble('pref_subtitle_size', v);
+  }
+
+  /// Re-reads the per-account season reminder marks after an
+  /// account switch, so the bell never shows the previous
+  /// account's follows.
+  static Future<void> reloadSeasonReminders() async {
+    try {
+      final p = _p ??= await SharedPreferences.getInstance();
+      seasonReminders = {
+        for (final s
+            in p.getStringList(_seasonRemindersKey) ?? const <String>[])
+          if (int.tryParse(s) != null) int.parse(s),
+      };
+    } catch (_) {
+      seasonReminders = {};
+    }
+  }
+
   static bool reminderOn(int mediaId) => seasonReminders.contains(mediaId);
 
   /// Flips the reminder mark for [mediaId], persists it, and returns the
@@ -135,7 +222,7 @@ class Prefs {
     } else {
       seasonReminders.remove(mediaId);
     }
-    _p?.setStringList('pref_season_reminders', [
+    _p?.setStringList(_seasonRemindersKey, [
       for (final id in seasonReminders) '$id',
     ]);
     return on;

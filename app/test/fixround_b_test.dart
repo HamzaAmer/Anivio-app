@@ -152,6 +152,7 @@ void main() {
         poster: '',
         episode: 10,
         url: 'https://cdn.example/ep/index.m3u8',
+        hardsub: true,
         headers: const {'Cookie': 'session=abc'},
         quality: '720p',
       );
@@ -192,18 +193,21 @@ void main() {
         poster: '',
         episode: 1,
         url: 'https://cdn.example/bad1.mp4',
+      hardsub: true,
       );
       await engine.enqueueEpisode(
         title: 'Bad Two',
         poster: '',
         episode: 2,
         url: 'https://cdn.example/bad2.mp4',
+      hardsub: true,
       );
       await engine.enqueueEpisode(
         title: 'Good',
         poster: '',
         episode: 3,
         url: 'https://cdn.example/good.mp4',
+      hardsub: true,
       );
       await allDone.future.timeout(const Duration(seconds: 10));
       final failures = events.whereType<DownloadFailed>().toList();
@@ -233,6 +237,7 @@ void main() {
         poster: '',
         episode: 1,
         url: 'https://cdn.example/stuck.mp4',
+      hardsub: true,
       );
       final event = (await failed.timeout(const Duration(seconds: 10)))
           as DownloadFailed;

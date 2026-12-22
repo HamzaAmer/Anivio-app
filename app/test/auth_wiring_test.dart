@@ -528,7 +528,8 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.enterText(find.byType(TextField).last, 'hamzah2');
       await t.pump();
-      await t.pump(const Duration(milliseconds: 100));
+      // Availability check is debounced 400ms.
+      await t.pump(const Duration(milliseconds: 500));
       expect(find.text('@hamzah2 متاح'), findsOneWidget);
       await t.tap(find.text('حفظ اسم المستخدم'));
       await t.pump();
@@ -545,7 +546,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.enterText(find.byType(TextField).last, 'someone');
       await t.pump();
-      await t.pump(const Duration(milliseconds: 100));
+      await t.pump(const Duration(milliseconds: 500));
       expect(find.text('هذا الاسم مستخدم — جرّب غيره'), findsOneWidget);
     });
 
@@ -624,7 +625,9 @@ void main() {
       await t.tap(find.text('حذف الحساب'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
-      await t.enterText(find.byType(TextField).last, 'حذف');
+      await t.enterText(find.byType(TextField).first, 'حذف');
+      // Email accounts must also prove the password.
+      await t.enterText(find.byType(TextField).last, 'secret-pass');
       await t.pump();
       final hold = await t.startGesture(t.getCenter(find.text('حذف حسابي نهائياً')));
       await t.pump();
@@ -685,7 +688,19 @@ void main() {
       expect(find.text('hamza@example.com'), findsWidgets);
       await t.ensureVisible(find.text('تسجيل الخروج'));
       await t.pump();
+      // A plain tap only opens the Hold sheet; signing out needs
+      // the full hold.
       await t.tap(find.text('تسجيل الخروج'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(auth.calls, isNot(contains('signOut')));
+      final hold = await t.startGesture(
+        t.getCenter(find.text('تسجيل الخروج').last),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 2600));
+      await t.pump(const Duration(milliseconds: 1500));
+      await hold.up();
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       expect(auth.calls, contains('signOut'));

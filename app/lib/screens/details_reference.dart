@@ -14,7 +14,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart'
-    show InputBorder, InputDecoration, Material, TextField;
+    show InputBorder, InputDecoration, Material, TextField, TextInputAction;
 
 import '../data/app_state.dart';
 import '../data/arabic_source.dart';
@@ -28,6 +28,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
+import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/sakura_loading.dart';
@@ -128,7 +129,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   Timer? _incompleteRetry;
   String? _synopsisAr;
   List<int> _episodes = const [];
-  bool _episodesArabic = true;
+
+  /// Null until the listing answers: rows must not claim Arabic
+  /// subtitles before that is actually known.
+  bool? _episodesArabic;
 
   /// Last resolved episode listing, with the exact backend
   /// matches behind it. Handed to the player on episode tap so
@@ -141,9 +145,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   String? _freshUnit;
 
   _Sheet _sheet = _Sheet.none;
+
+  /// Destructive-action confirmation (heart remove, comment
+  /// delete): title/body/label + the action, shown as its own
+  /// sheet above everything. Nothing destructive runs on one tap.
+  ({String title, String body, String label, Future<void> Function() run})?
+  _confirm;
   String _commentUnit = '1';
   List<EpisodeComment>? _commentList;
   bool _commentsFailed = false;
+
+  /// Post/delete failure: shown inline, never hides the list.
+  String? _commentActionError;
+  int _commentGen = 0;
   int _commentPage = 0;
   bool _commentsMoreBusy = false;
   bool _commentsMoreFailed = false;
@@ -306,11 +320,13 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final total = _manga ? d.chapters : d.episodes;
     if ((entry.genres.isEmpty && d.genres.isNotEmpty) ||
         (entry.totalUnits == null && total != null) ||
+        (!entry.manhwa && d.country == 'KR') ||
         (entry.cover.isEmpty && (d.cover ?? '').isNotEmpty)) {
       myList.set(
         ListEntry(
           id: entry.id,
           manga: entry.manga,
+          manhwa: entry.manhwa || d.country == 'KR',
           title: entry.title,
           cover: entry.cover.isEmpty ? (d.cover ?? '') : entry.cover,
           status: entry.status,
@@ -421,7 +437,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           setState(() {
             _episodes = _mergeEpisodes(_episodes, listing.numbers);
             if (listing.hits.isNotEmpty) _listing = listing;
-            _episodesArabic = _episodesArabic || listing.arabic;
+            _episodesArabic = (_episodesArabic ?? false) || listing.arabic;
             _unitsState = _Units.ready;
           });
           if (!listing.complete) {
@@ -510,7 +526,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       setState(() {
         _episodes = _mergeEpisodes(_episodes, listing.numbers);
         if (listing.hits.isNotEmpty) _listing = listing;
-        _episodesArabic = _episodesArabic || listing.arabic;
+        _episodesArabic = (_episodesArabic ?? false) || listing.arabic;
         _unitsState = _Units.ready;
         _freshUnit = (before != null && newest > before) ? '$newest' : null;
       });
@@ -542,7 +558,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         )
         .timeout(const Duration(seconds: 35), onTimeout: () => null);
     if (!mounted) return;
-    if (text == null || text.isEmpty) {
+    // Arabic only in the Arabic UI: a Latin answer is a failure
+    // with retry, never a story shown in English.
+    if (text == null ||
+        text.isEmpty ||
+        !RegExp(r'[\u0600-\u06ff]').hasMatch(text)) {
       setState(() => _synopsisFailed = true);
       return;
     }
@@ -571,6 +591,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       ListEntry(
         id: id,
         manga: _manga,
+        manhwa: detail.country == 'KR' || widget.args?.country == 'KR',
         title: detail.title,
         cover: detail.cover ?? widget.args?.cover ?? '',
         status: status,
@@ -725,6 +746,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               ),
             ),
             if (_sheet != _Sheet.none) _sheetView(),
+            if (_confirm != null) _confirmView(),
           ],
         ),
       ),
@@ -775,6 +797,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 ),
                 const Spacer(),
                 AnivioPressable(
+                  semanticLabel: 'التعليقات',
                   onTap: _mediaId == null ? null : () => _openComments('1'),
                   // Dimmed until the detail loads: visibly disabled,
                   // not a dead-looking tap target.
@@ -785,11 +808,30 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 ),
                 const SizedBox(width: 9),
                 AnivioPressable(
+                  semanticLabel: _entry == null
+                      ? 'أضف لمكتبتي'
+                      : 'إزالة من مكتبتي',
                   // Library/status key on the AniList id: disabled
                   // for a backend-only work (no fabricated id).
                   onTap: _detail == null || _mediaId == null
                       ? null
-                      : () => _setStatus(_entry == null ? 'planned' : null),
+                      : () {
+                          if (_entry == null) {
+                            _setStatus('planned');
+                          } else {
+                            // Removing drops the saved status too:
+                            // confirm first, never one-tap delete.
+                            setState(
+                              () => _confirm = (
+                                title: 'إزالة من مكتبتك؟',
+                                body:
+                                    'بينحذف العمل من مكتبتك بحالته الحالية «${statusAr(_entry!.status, manga: _manga)}». تقدمك يبقى مسجل.',
+                                label: 'إزالة',
+                                run: () => _setStatus(null),
+                              ),
+                            );
+                          }
+                        },
                   child: Opacity(
                     opacity: _detail == null || _mediaId == null ? 0.35 : 1,
                     child: _heroIcon('heart', filled: _entry != null),
@@ -797,6 +839,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 ),
                 const SizedBox(width: 9),
                 AnivioPressable(
+                  semanticLabel: 'حالة العمل في مكتبتك',
                   onTap: _detail == null || _mediaId == null
                       ? null
                       : () => setState(() => _sheet = _Sheet.status),
@@ -991,7 +1034,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     'SPECIAL' => 'حلقة خاصة',
     'OVA' => 'أوفا',
     'ONA' => 'أونا',
-    'MANGA' => 'مانجا',
+    'MANGA' => 'مانغا',
     'NOVEL' => 'رواية',
     'ONE_SHOT' => 'ون شوت',
     _ => format,
@@ -1030,9 +1073,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               ),
             ),
             const SizedBox(width: 9),
-            // Flexible so a long vote count ellipsizes on narrow
-            // screens instead of overflowing the row; loose fit
-            // keeps the exact layout when it fits.
             Flexible(
               child: Text(
                 d.voteCount > 0
@@ -1094,34 +1134,39 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         children: [
           Expanded(
             child: AnivioPressable(
-              onTap: () => setState(() => _sheet = _Sheet.rating),
+              onTap: _mediaId == null
+                  ? null
+                  : () => setState(() => _sheet = _Sheet.rating),
               behavior: HitTestBehavior.opaque,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 54),
-                decoration: BoxDecoration(
-                  color: AnivioColour.accent,
-                  borderRadius: BorderRadius.circular(17),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AnivioIcon(
-                      'star',
-                      size: 19,
-                      color: anivioTone(0xFFFFFFFF),
-                      filled: true,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      rating == null ? 'قيّم' : 'قيّمته $rating',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s15_5,
-                        fontWeight: FontWeight.w900,
+              child: Opacity(
+                opacity: _mediaId == null ? 0.35 : 1,
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 54),
+                  decoration: BoxDecoration(
+                    color: AnivioColour.accent,
+                    borderRadius: BorderRadius.circular(17),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnivioIcon(
+                        'star',
+                        size: 19,
                         color: anivioTone(0xFFFFFFFF),
+                        filled: true,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Text(
+                        rating == null ? 'قيّم' : 'قيّمته $rating',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: AnivioType.s15_5,
+                          fontWeight: FontWeight.w900,
+                          color: anivioTone(0xFFFFFFFF),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1129,7 +1174,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: AnivioPressable(
-              onTap: () => setState(() => _sheet = _Sheet.status),
+              onTap: _mediaId == null
+                  ? null
+                  : () => setState(() => _sheet = _Sheet.status),
               behavior: HitTestBehavior.opaque,
               child: AnivioSurface(
                 spec: AnivioMaterial.panel,
@@ -1148,7 +1195,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                       Flexible(
                         child: Text(
                           status == null
-                              ? 'أضف لقائمتي'
+                              ? 'أضف لمكتبتي'
                               : statusAr(status, manga: _manga),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1189,8 +1236,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final shown = _synOpen || !long
         ? synopsis
         : '${synopsis.substring(0, 300)}…';
-    final latinSynopsis =
-        synopsis.isNotEmpty && !RegExp(r'[\u0600-\u06ff]').hasMatch(synopsis);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1205,12 +1250,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         else ...[
           Text(
             shown,
-            textDirection: latinSynopsis ? TextDirection.ltr : null,
-            textAlign: latinSynopsis ? TextAlign.left : null,
             style: TextStyle(
-              fontFamily: latinSynopsis
-                  ? AnivioType.latinFace
-                  : AnivioType.arabicFace,
+              fontFamily: AnivioType.arabicFace,
               fontSize: AnivioType.s14_5,
               height: 1.95,
               color: anivioTone(0xFFCFCCD2),
@@ -1422,7 +1463,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           spacing: 16,
           runSpacing: 6,
           children: [
-            _legend(const Color(0xFF34D399), 'لا يوجد'),
+            _legend(const Color(0xFF8F8B96), 'غير معروف'),
             _legend(const Color(0xFFFBBF24), 'خفيف / أحياناً'),
             _legend(const Color(0xFFF87171), 'واضح / متكرر'),
           ],
@@ -1455,13 +1496,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   Widget _classRow((String, int) row, {required bool last}) {
     final (label, rank) = row;
+    // No tag is absence of evidence, not evidence of absence:
+    // unknown in grey, never a green "none".
     final verdict = rank == 0
-        ? 'لا يوجد'
+        ? 'غير معروف'
         : rank < 60
         ? 'خفيف'
         : 'واضح';
     final colour = rank == 0
-        ? const Color(0xFF34D399)
+        ? const Color(0xFF8F8B96)
         : rank < 60
         ? const Color(0xFFFBBF24)
         : const Color(0xFFF87171);
@@ -1635,18 +1678,29 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         (
           r.media,
           switch (r.relationType) {
-            'PREQUEL' || 'PARENT' => 'السابق',
+            'PREQUEL' => 'السابق',
             'SEQUEL' => 'التالي',
+            'PARENT' => 'العمل الأصلي',
             'SIDE_STORY' => 'قصة جانبية',
             'SPIN_OFF' => 'عمل فرعي',
-            _ => 'نسخة أخرى',
+            'ADAPTATION' => 'اقتباس',
+            'SOURCE' => 'المصدر',
+            'ALTERNATIVE' => 'نسخة بديلة',
+            'COMPILATION' => 'تجميع',
+            'CONTAINS' => 'يضم',
+            'CHARACTER' => 'شخصيات مشتركة',
+            'OTHER' => 'عمل مرتبط',
+            _ => 'عمل مرتبط',
           },
         ),
     ]..sort((a, b) => (a.$1.year ?? 9999).compareTo(b.$1.year ?? 9999));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionHead('أنمي ذات صلة', 'الأجزاء والمواسم بالترتيب'),
+        _sectionHead(
+          _manga ? 'أعمال ذات صلة' : 'أنمي ذات صلة',
+          'الأجزاء والمواسم بالترتيب',
+        ),
         // No name chain above the posters (Hamza, 2026-12-20): the
         // long titles crowded the section; badges + one-line poster
         // titles identify each part.
@@ -1783,7 +1837,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   String _sourceAr(String source) => switch (source) {
     'ORIGINAL' => 'أصلي',
-    'MANGA' => 'مانجا',
+    'MANGA' => 'مانغا',
     'LIGHT_NOVEL' => 'رواية خفيفة',
     'VISUAL_NOVEL' => 'رواية مرئية',
     'VIDEO_GAME' => 'لعبة فيديو',
@@ -2226,7 +2280,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     required bool seen,
     bool isFresh = false,
     required VoidCallback? onTap,
-    required VoidCallback onComment,
+    required VoidCallback? onComment,
     VoidCallback? onToggleSeen,
   }) {
     return AnivioPressable(
@@ -2325,12 +2379,25 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               const SizedBox(width: 12),
               AnivioPressable(
                 onTap: onComment,
-                child: _roundIcon('message-circle', false),
+                semanticLabel: 'تعليقات $title',
+                expandHitTarget: true,
+                child: Opacity(
+                  opacity: onComment == null ? 0.35 : 1,
+                  child: _roundIcon('message-circle', false),
+                ),
               ),
               const SizedBox(width: 8),
               AnivioPressable(
                 onTap: onToggleSeen,
-                child: _roundIcon(seen ? 'eye' : 'eye-off', seen),
+                semanticLabel: seen
+                    ? 'إلغاء تعليم $title كمُشاهَد'
+                    : 'تعليم $title كمُشاهَد',
+                toggled: seen,
+                expandHitTarget: true,
+                child: Opacity(
+                  opacity: onToggleSeen == null ? 0.35 : 1,
+                  child: _roundIcon(seen ? 'eye' : 'eye-off', seen),
+                ),
               ),
             ],
           ),
@@ -2347,7 +2414,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       title: last ? 'الحلقة $n والأخيرة' : 'الحلقة $n',
       line: [
         if (d.duration != null) '${d.duration} دقيقة',
-        _episodesArabic ? 'ترجمة عربية' : 'ترجمة بواسطة الإضافات',
+        if (_episodesArabic == true) 'ترجمة عربية',
+        if (_episodesArabic == false) 'ترجمة بواسطة الإضافات',
       ].join(' · '),
       seen: seen,
       onTap: widget.onOpenPlayer == null
@@ -2378,7 +2446,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 ),
               );
             },
-      onComment: () => _openComments('$n'),
+      onComment: _mediaId == null ? null : () => _openComments('$n'),
       onToggleSeen: _mediaId == null
           ? null
           : () => historyStore.setWatched(
@@ -2416,7 +2484,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 resolvedChapters: _chapters,
               ),
             ),
-      onComment: () => _openComments(c.number),
+      onComment: _mediaId == null ? null : () => _openComments(c.number),
       onToggleSeen: _mediaId == null
           ? null
           : () => historyStore.setRead(
@@ -2939,11 +3007,13 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   // --- Sheets (rating, status, comments), design-system radius 28 ---
 
   void _openComments(String unit) {
+    _commentGen++;
     setState(() {
       _sheet = _Sheet.comments;
       _commentUnit = unit;
       _commentList = null;
       _commentsFailed = false;
+      _commentActionError = null;
       _commentPage = 0;
       _commentsMoreFailed = false;
       _commentsEnded = false;
@@ -2953,22 +3023,31 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   Future<void> _loadComments() async {
     final id = _mediaId;
-    if (id == null) return;
+    if (id == null) {
+      // No AniList id: comments cannot key to this work. Say so
+      // instead of loading forever.
+      if (mounted) setState(() => _commentsFailed = true);
+      return;
+    }
     final unit = _commentUnit;
+    final gen = _commentGen;
     try {
       final list = await _comments.list(
         id,
         _manga ? 'chapter' : 'episode',
         unit,
       );
-      if (!mounted || _commentUnit != unit) return;
+      if (!mounted || _commentUnit != unit || gen != _commentGen) return;
       setState(() {
         _commentList = list;
         _commentPage = 0;
         _commentsEnded = list.length < _commentsPer;
+        _commentsFailed = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _commentsFailed = true);
+      if (mounted && gen == _commentGen) {
+        setState(() => _commentsFailed = true);
+      }
     }
   }
 
@@ -2984,6 +3063,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       return;
     }
     final unit = _commentUnit;
+    final gen = _commentGen;
     setState(() => _commentsMoreBusy = true);
     try {
       final more = await _comments.list(
@@ -2992,7 +3072,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         unit,
         page: _commentPage + 1,
       );
-      if (!mounted || _commentUnit != unit) return;
+      if (!mounted || _commentUnit != unit || gen != _commentGen) return;
       setState(() {
         _commentPage++;
         if (more.length < _commentsPer) _commentsEnded = true;
@@ -3004,9 +3084,13 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ];
       });
     } catch (_) {
-      if (mounted) setState(() => _commentsMoreFailed = true);
+      if (mounted && gen == _commentGen) {
+        setState(() => _commentsMoreFailed = true);
+      }
     } finally {
-      if (mounted) setState(() => _commentsMoreBusy = false);
+      if (mounted && gen == _commentGen) {
+        setState(() => _commentsMoreBusy = false);
+      }
     }
   }
 
@@ -3014,21 +3098,128 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final id = _mediaId;
     final body = _commentDraft.text.trim();
     if (id == null || body.isEmpty || _posting) return;
-    setState(() => _posting = true);
+    final unit = _commentUnit;
+    final gen = _commentGen;
+    setState(() {
+      _posting = true;
+      _commentActionError = null;
+    });
     try {
-      await _comments.post(
-        id,
-        _manga ? 'chapter' : 'episode',
-        _commentUnit,
-        body,
-      );
-      _commentDraft.clear();
-      await _loadComments();
+      await _comments.post(id, _manga ? 'chapter' : 'episode', unit, body);
+      if (gen == _commentGen) _commentDraft.clear();
+      if (gen == _commentGen) await _loadComments();
     } catch (_) {
-      if (mounted) setState(() => _commentsFailed = true);
+      // The list stays; only the failed post is reported, and the
+      // draft is kept so nothing typed is lost.
+      if (mounted && gen == _commentGen) {
+        setState(
+          () => _commentActionError = 'ما تمّش نشر تعليقك، حاول مرة ثانية.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _posting = false);
     }
+  }
+
+  /// Destructive confirmation sheet, above the comments sheet.
+  Widget _confirmView() {
+    final confirm = _confirm!;
+    return Positioned.fill(
+      child: AnivioSheetLayer(
+        onDismiss: () => setState(() => _confirm = null),
+        scrimColor: anivioTone(0x9E000000),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            26 + MediaQuery.paddingOf(context).bottom,
+          ),
+          decoration: BoxDecoration(
+            color: anivioTone(0xF018181E),
+            border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _sheetHandle(),
+              const SizedBox(height: 16),
+              _sheetTitle(confirm.title),
+              const SizedBox(height: 10),
+              Text(
+                confirm.body,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s14_5,
+                  height: 1.8,
+                  color: AnivioColour.muted,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: AnivioPressable(
+                      semanticLabel: confirm.label,
+                      onTap: () async {
+                        setState(() => _confirm = null);
+                        await confirm.run();
+                      },
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 50),
+                        decoration: BoxDecoration(
+                          color: AnivioColour.accent,
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        child: Center(
+                          child: Text(
+                            confirm.label,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s15,
+                              fontWeight: FontWeight.w900,
+                              color: anivioTone(0xFFFFFFFF),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AnivioPressable(
+                      semanticLabel: 'إلغاء',
+                      onTap: () => setState(() => _confirm = null),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 50),
+                        decoration: BoxDecoration(
+                          color: rdPanel2,
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(color: rdSurfaceBorder),
+                        ),
+                        child: Center(
+                          child: Text(
+                            'إلغاء',
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s15,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _sheetView() {
@@ -3087,11 +3278,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     // last page. The cache extent keeps the composer (footer)
     // alive a little past the viewport so scrolling up to read
     // does not drop its focus immediately.
-    if (_sheet == _Sheet.comments &&
-        !_commentsFailed &&
-        comments != null &&
-        comments.length > 12) {
+    if (_sheet == _Sheet.comments && comments != null && comments.length > 12) {
       return CustomScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         scrollCacheExtent: const ScrollCacheExtent.pixels(800),
         slivers: [
           SliverToBoxAdapter(
@@ -3122,6 +3311,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       );
     }
     return SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3238,7 +3428,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sheetTitle('حالة العمل في قائمتك'),
+        _sheetTitle('حالة العمل في مكتبتك'),
         const SizedBox(height: 14),
         for (final status in statuses) ...[
           AnivioPressable(
@@ -3279,7 +3469,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ],
         if (current != null)
           AnivioPressable(
-            onTap: () => _setStatus(null),
+            onTap: () => setState(
+              () => _confirm = (
+                title: 'إزالة من مكتبتك؟',
+                body:
+                    'بينحذف العمل من مكتبتك بحالته الحالية «${statusAr(current, manga: _manga)}». تقدمك يبقى مسجل.',
+                label: 'إزالة',
+                run: () => _setStatus(null),
+              ),
+            ),
             behavior: HitTestBehavior.opaque,
             child: Container(
               constraints: const BoxConstraints(minHeight: 54),
@@ -3290,7 +3488,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               ),
               child: Center(
                 child: Text(
-                  'إزالة من قائمتي',
+                  'إزالة من مكتبتي',
                   style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
                     fontSize: AnivioType.s15,
@@ -3311,7 +3509,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _commentsHead(),
-        if (!_commentsFailed && list != null && list.isNotEmpty) ...[
+        if (list != null && list.isNotEmpty) ...[
           for (final c in list) _commentRow(c),
           _commentsMore(list),
         ],
@@ -3330,6 +3528,18 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       children: [
         _sheetTitle('تعليقات ${_manga ? 'الفصل' : 'الحلقة'} $_commentUnit'),
         const SizedBox(height: 14),
+        if (_commentActionError != null) ...[
+          Text(
+            _commentActionError!,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s13_5,
+              fontWeight: FontWeight.w800,
+              color: AnivioColour.accent2,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (_commentsFailed)
           StatePanel.error(
             onRetry: () {
@@ -3410,23 +3620,35 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               border: Border.all(color: rdSurfaceBorder),
             ),
             alignment: Alignment.center,
-            child: TextField(
+            child: AnivioAutoDirection(
               controller: _commentDraft,
-              cursorColor: AnivioColour.accent2,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s14_5,
-                color: AnivioColour.ink,
-              ),
-              decoration: InputDecoration(
-                isDense: true,
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.zero,
-                hintText: 'اكتب تعليقك…',
-                hintStyle: TextStyle(
+              child: TextField(
+                controller: _commentDraft,
+                maxLength: 1000,
+                buildCounter: (
+                  _, {
+                  required currentLength,
+                  required isFocused,
+                  maxLength,
+                }) => null,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _postComment(),
+                cursorColor: AnivioColour.accent2,
+                style: TextStyle(
                   fontFamily: AnivioType.arabicFace,
                   fontSize: AnivioType.s14_5,
-                  color: AnivioColour.faint,
+                  color: AnivioColour.ink,
+                ),
+                decoration: InputDecoration(
+                  isDense: true,
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                  hintText: 'اكتب تعليقك…',
+                  hintStyle: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s14_5,
+                    color: AnivioColour.faint,
+                  ),
                 ),
               ),
             ),
@@ -3497,14 +3719,29 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               if (mine) ...[
                 const SizedBox(width: 8),
                 AnivioPressable(
-                  onTap: () async {
-                    try {
-                      await _comments.remove(c.id);
-                      await _loadComments();
-                    } catch (_) {
-                      if (mounted) setState(() => _commentsFailed = true);
-                    }
-                  },
+                  semanticLabel: 'حذف تعليقي',
+                  expandHitTarget: true,
+                  onTap: () => setState(
+                    () => _confirm = (
+                      title: 'حذف التعليق؟',
+                      body: 'بينحذف تعليقك هذا نهائياً: «${c.body}»',
+                      label: 'حذف',
+                      run: () async {
+                        final gen = _commentGen;
+                        try {
+                          await _comments.remove(c.id);
+                          if (gen == _commentGen) await _loadComments();
+                        } catch (_) {
+                          if (mounted && gen == _commentGen) {
+                            setState(
+                              () => _commentActionError =
+                                  'ما تمّش حذف التعليق، حاول مرة ثانية.',
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  ),
                   child: AnivioIcon(
                     'trash-2',
                     size: 16,

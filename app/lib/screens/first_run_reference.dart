@@ -5,7 +5,7 @@
 // functions produce: the segmented progress bar with the back button and the
 // step count, then the six steps — welcome, the four feature slides with their
 // dots, the language step, the genres step with its counter, the notifications
-// step with the system-style permission alert, and the summary.
+// step with the real OS permission request, and the summary.
 // Tokens: app/lib/design/anivio_tokens.dart. Icons: app/lib/design/anivio_icons.dart.
 //
 // Values this file's CSS states that the token file does not carry are marked
@@ -19,7 +19,9 @@
 // shadow, no crimson glow.
 //
 // The texts are the reference's own Arabic strings; the posters are the app's
-// existing artwork. Nothing is fetched and nothing is stored.
+// existing artwork. Choices are real: Arabic is persisted, genres are
+// saved on the device, and the notification step asks the OS for
+// permission — there is no drawn fake system alert.
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
@@ -27,8 +29,9 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_tokens.dart';
-import '../design/anivio_design_system.dart';
 import '../design/anivio_logo.dart';
+import '../data/prefs.dart' show Prefs;
+import '../data/streak_reminder.dart';
 import 'real_data_widgets.dart' show anivioGenres;
 
 // From the reference CSS.
@@ -41,10 +44,8 @@ Color get _accentSoft => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
 Color get _accentLine => anivioTone(0x59FB7185); // rgba(251,113,133,.35)
 Color get _track => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
 Color get _menuDivider => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
-Color get _alertFill => anivioTone(0xF0202026); // rgba(32,32,38,.94)
 Color get _alertLine => anivioTone(0x24FFFFFF); // rgba(255,255,255,.14)
 Color get _doneFill => anivioTone(0xFF0F3D2C);
-Color get _iosBlue => anivioTone(0xFF0A84FF);
 
 enum _Step { welcome, slides, language, genres, notifications, done }
 
@@ -56,14 +57,14 @@ class _Slide {
 }
 
 const List<_Slide> _slides = [
-  _Slide('captions', 'أنمي مترجم عربي',
-      ''),
-  _Slide('book-open', 'قارئ مانغا ومانهوا',
-      ''),
-  _Slide('refresh-cw', 'مزامنة حساباتك',
-      'اربط حساباتك في Anime Cloud وAnime Slayer وAnime Witcher وانقل تاريخ مشاهدتك وتقدمك.'),
-  _Slide('users', 'شاهد مع أصدقائك',
-      ''),
+  _Slide('captions', 'أنمي مترجم عربي', ''),
+  _Slide('book-open', 'قارئ مانغا ومانهوا', ''),
+  _Slide(
+    'refresh-cw',
+    'مزامنة حساباتك',
+    'اربط حساباتك في Anime Cloud وAnime Slayer وAnime Witcher وانقل تاريخ مشاهدتك وتقدمك.',
+  ),
+  _Slide('users', 'شاهد مع أصدقائك', ''),
 ];
 
 final List<String> _genres = [for (final g in anivioGenres) g.$1];
@@ -95,9 +96,8 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
   _Step _step = _Step.welcome;
   int _slide = 0;
   bool _arabic = true;
-  final Set<String> _picked = {};
+  final Set<String> _picked = {...Prefs.favoriteGenres};
   bool? _notifChoice;
-  bool _asking = false;
   bool _started = false;
   String? _toast;
   bool _toastOn = false;
@@ -112,8 +112,10 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
     duration: const Duration(milliseconds: 320),
     value: 1,
   );
-  late final Animation<double> _stepCurve =
-      CurvedAnimation(parent: _stepAnim, curve: const Cubic(0.22, 1, 0.36, 1));
+  late final Animation<double> _stepCurve = CurvedAnimation(
+    parent: _stepAnim,
+    curve: const Cubic(0.22, 1, 0.36, 1),
+  );
 
   @override
   void dispose() {
@@ -161,8 +163,8 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
   String get _genreCount => _picked.isEmpty
       ? 'لم تختر شيئًا بعد'
       : (_picked.length == 1
-          ? 'اخترت نوعًا واحدًا'
-          : 'اخترت ${_picked.length} أنواع');
+            ? 'اخترت نوعًا واحدًا'
+            : 'اخترت ${_picked.length} أنواع');
 
   @override
   Widget build(BuildContext context) {
@@ -195,7 +197,6 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                 ),
               ),
             ),
-            if (_asking) _alert(),
             PositionedDirectional(
               start: 24,
               end: 24,
@@ -233,7 +234,11 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                   border: Border.all(color: _line),
                 ),
                 child: Center(
-                  child: AnivioIcon('chevron-right', size: 21, color: AnivioColour.ink),
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 21,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             )
@@ -312,28 +317,36 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
         Positioned.fill(
           child: ClipRect(
             child: Opacity(
-            opacity: 0.5,
-            child: Transform.rotate(
-              angle: -4 * 3.14159265 / 180,
-              child: Transform.scale(
-                scale: 1.12,
-                child: GridView.count(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  padding: const EdgeInsets.all(6),
-                  physics: const NeverScrollableScrollPhysics(),
-                  childAspectRatio: 2 / 3,
-                  children: [
-                    for (final p in _collage)
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(17),
-                        child: Image.asset(p, fit: BoxFit.cover),
-                      ),
-                  ],
+              opacity: 0.5,
+              child: Transform.rotate(
+                angle: -4 * 3.14159265 / 180,
+                child: Transform.scale(
+                  scale: 1.12,
+                  child: GridView.count(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    padding: const EdgeInsets.all(6),
+                    physics: const NeverScrollableScrollPhysics(),
+                    childAspectRatio: 2 / 3,
+                    children: [
+                      for (final p in _collage)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(17),
+                          child: Image.asset(
+                            p,
+                            fit: BoxFit.cover,
+                            // A broken poster asset must never throw
+                            // into the walkthrough (CI decodes the
+                            // base64 assets; local tests do not).
+                            errorBuilder: (_, _, _) =>
+                                Container(color: const Color(0xFF1A1216)),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             ),
           ),
         ),
@@ -385,7 +398,10 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                     ),
                     children: [
                       const TextSpan(text: 'Anivio'),
-                      TextSpan(text: '.', style: TextStyle(color: _accent2)),
+                      TextSpan(
+                        text: '.',
+                        style: TextStyle(color: _accent2),
+                      ),
                     ],
                   ),
                 ),
@@ -411,7 +427,8 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
           child: PageView.builder(
             itemCount: _slides.length,
             onPageChanged: (i) => setState(() => _slide = i),
-            itemBuilder: (context, i) => _slideView(_slides[i], active: i == _slide),
+            itemBuilder: (context, i) =>
+                _slideView(_slides[i], active: i == _slide),
           ),
         ),
         Directionality(
@@ -423,7 +440,10 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                 GestureDetector(
                   onTap: () => setState(() => _slide = i),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 3),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 16,
+                      horizontal: 3,
+                    ),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 350),
                       width: i == _slide ? 26 : 8,
@@ -567,7 +587,15 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                   aspectRatio: 2 / 3,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(17),
-                    child: Image.asset(p, fit: BoxFit.cover),
+                    child: Image.asset(
+                      p,
+                      fit: BoxFit.cover,
+                      // A broken poster asset must never throw
+                      // into the walkthrough (CI decodes the
+                      // base64 assets; local tests do not).
+                      errorBuilder: (_, _, _) =>
+                          Container(color: const Color(0xFF1A1216)),
+                    ),
                   ),
                 ),
               ),
@@ -596,8 +624,7 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
               ('ع', anivioTone(0xFF075985)),
               ('ن', anivioTone(0xFF5B21B6)),
             ]) ...[
-              if (a != ('ح', anivioTone(0xFF881337)))
-                const SizedBox(width: 6),
+              if (a != ('ح', anivioTone(0xFF881337))) const SizedBox(width: 6),
               Container(
                 width: 52,
                 height: 52,
@@ -652,7 +679,11 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                       shape: BoxShape.circle,
                     ),
                     child: Center(
-                      child: AnivioIcon('refresh-cw', size: 18, color: _accent2),
+                      child: AnivioIcon(
+                        'refresh-cw',
+                        size: 18,
+                        color: _accent2,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 13),
@@ -690,7 +721,6 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
     );
   }
 
-
   Widget _primaryButton({
     required String label,
     required VoidCallback? onTap,
@@ -713,7 +743,11 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (icon != null) ...[
-                AnivioIcon(icon, size: 18, color: done ? AnivioColour.ok : anivioTone(0xFFFFFFFF)),
+                AnivioIcon(
+                  icon,
+                  size: 18,
+                  color: done ? AnivioColour.ok : anivioTone(0xFFFFFFFF),
+                ),
                 const SizedBox(width: 8),
               ],
               Text(
@@ -727,7 +761,11 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
               ),
               if (trailingIcon != null) ...[
                 const SizedBox(width: 8),
-                AnivioIcon(trailingIcon, size: 18, color: done ? AnivioColour.ok : anivioTone(0xFFFFFFFF)),
+                AnivioIcon(
+                  trailingIcon,
+                  size: 18,
+                  color: done ? AnivioColour.ok : anivioTone(0xFFFFFFFF),
+                ),
               ],
             ],
           ),
@@ -772,7 +810,10 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _stepTitle('اختر لغتك', 'يمكنك تغييرها في أي وقت من المظهر والإعدادات.'),
+          _stepTitle(
+            'اختر لغتك',
+            'العربية هي لغة الواجهة حالياً، وEnglish قادمة قريباً.',
+          ),
           const SizedBox(height: 18),
           Wrap(
             spacing: 8,
@@ -783,16 +824,26 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                 on: _arabic,
                 onTap: () => setState(() => _arabic = true),
               ),
-              _chip(
-                label: 'English',
-                on: !_arabic,
-                latin: true,
-                onTap: () => setState(() => _arabic = false),
+              Opacity(
+                opacity: 0.45,
+                child: _chip(
+                  label: 'English — قريباً',
+                  on: false,
+                  latin: true,
+                  onTap: () {},
+                ),
               ),
             ],
           ),
           const Spacer(),
-          _primaryButton(label: 'متابعة', trailingIcon: 'chevron-left', onTap: _next),
+          _primaryButton(
+            label: 'متابعة',
+            trailingIcon: 'chevron-left',
+            onTap: () {
+              Prefs.saveLocale('ar');
+              _next();
+            },
+          ),
         ],
       ),
     );
@@ -843,22 +894,31 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _stepTitle('ما الأنواع التي تحبها؟',
-                      'اختر واحدًا على الأقل، وسنخصّص اقتراحاتك على ذوقك.'),
+                  _stepTitle(
+                    'ما الأنواع التي تحبها؟',
+                    'اختر واحدًا على الأقل، ونحفظها على جهازك عشان نخصّص اقتراحاتك على ذوقك.',
+                  ),
                   const SizedBox(height: 14),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: count == 0 ? _panel2 : _accentSoft,
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: count == 0 ? _line : _accentLine),
+                      border: Border.all(
+                        color: count == 0 ? _line : _accentLine,
+                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        AnivioIcon('check',
-                            size: 15,
-                            color: count == 0 ? AnivioColour.faint : _accent2),
+                        AnivioIcon(
+                          'check',
+                          size: 15,
+                          color: count == 0 ? AnivioColour.faint : _accent2,
+                        ),
                         const SizedBox(width: 7),
                         Text(
                           _genreCount,
@@ -894,7 +954,12 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
           _primaryButton(
             label: 'متابعة',
             trailingIcon: 'chevron-left',
-            onTap: count == 0 ? null : _next,
+            onTap: count == 0
+                ? null
+                : () {
+                    Prefs.saveFavoriteGenres(_picked.toList());
+                    _next();
+                  },
           ),
         ],
       ),
@@ -908,8 +973,10 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _stepTitle('لا تفوّت حلقة',
-              'ننبّهك عند نزول حلقة جديدة من أعمال تتابعها، وعند دعوات المشاهدة مع الأصدقاء.'),
+          _stepTitle(
+            'لا تفوّت حلقة',
+            'فعّل إذن الإشعارات على جهازك، وبعدها تتحكم في أنواع التنبيهات من الإعدادات.',
+          ),
           const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
@@ -945,7 +1012,7 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'تنبيه واحد عند النزول فقط — بدون إزعاج، ويمكنك إيقافه في أي وقت.',
+                  'بدون إزعاج، ويمكنك إيقافها في أي وقت من الإعدادات.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
@@ -962,36 +1029,39 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                     rise: 16,
                     duration: 400,
                     child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    decoration: BoxDecoration(
-                      color: _panel2,
-                      borderRadius: BorderRadius.circular(AnivioShape.r_row),
-                      border: Border.all(color: _line),
-                    ),
-                    child: Row(
-                      children: [
-                        AnivioIcon(
-                          _notifChoice! ? 'check' : 'bell-off',
-                          size: 20,
-                          color: _notifChoice! ? AnivioColour.ok : AnivioColour.faint,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _notifChoice!
-                                ? 'الإشعارات مفعّلة — سننبّهك بالحلقات الجديدة.'
-                                : 'الإشعارات متوقفة — يمكنك تفعيلها لاحقًا من الإعدادات.',
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: AnivioType.s14,
-                              fontWeight: FontWeight.w800,
-                              color: AnivioColour.ink,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _panel2,
+                        borderRadius: BorderRadius.circular(AnivioShape.r_row),
+                        border: Border.all(color: _line),
+                      ),
+                      child: Row(
+                        children: [
+                          AnivioIcon(
+                            _notifChoice! ? 'check' : 'bell-off',
+                            size: 20,
+                            color: _notifChoice!
+                                ? AnivioColour.ok
+                                : AnivioColour.faint,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _notifChoice! ? 'إذن الإشعارات مفعّل على جهازك.' : 'الإشعارات متوقفة — يمكنك تفعيلها لاحقًا من الإعدادات.',
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: AnivioType.s14,
+                                fontWeight: FontWeight.w800,
+                                color: AnivioColour.ink,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
                   ),
                 ],
               ],
@@ -1001,7 +1071,24 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
           _primaryButton(
             label: 'تفعيل الإشعارات',
             trailingIcon: 'chevron-left',
-            onTap: () => setState(() => _asking = true),
+            onTap: () async {
+              // The real OS permission prompt; the summary reports
+              // what the system actually answered.
+              final granted = await StreakReminder.instance.optIn();
+              if (!mounted) return;
+              setState(() => _notifChoice = granted);
+              _toastMessage(
+                granted
+                    ? 'إذن الإشعارات مفعّل على جهازك.'
+                    : 'الإشعارات متوقفة — تقدر تفعّلها لاحقاً من الإعدادات.',
+              );
+              Future<void>.delayed(const Duration(milliseconds: 900), () {
+                if (mounted) {
+                  setState(() => _toastOn = false);
+                  _next();
+                }
+              });
+            },
           ),
           const SizedBox(height: 10),
           AnivioPressable(
@@ -1029,140 +1116,6 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
     );
   }
 
-  /// The system-style permission alert, drawn as the reference draws it.
-  Widget _alert() {
-    return Positioned.fill(
-      child: Stack(
-        children: [
-          Positioned.fill(child: ColoredBox(color: anivioTone(0x8C000000))),
-          Center(
-            child: _Enter(
-              active: true,
-              fromScale: 1.14,
-              rise: 0,
-              duration: 320,
-              child: Container(
-              width: 300,
-              decoration: BoxDecoration(
-                color: _alertFill,
-                borderRadius: BorderRadius.circular(AnivioRadius.card),
-                border: Border.all(color: _alertLine),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-                    child: Column(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(13),
-                          child: SizedBox(
-                            width: 52,
-                            height: 52,
-                            child: Image.memory(anivioLogoBytes, fit: BoxFit.contain),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'يريد «Anivio» إرسال إشعارات إليك',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s16,
-                            fontWeight: FontWeight.w900,
-                            height: 1.5,
-                            color: AnivioColour.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'قد تشمل الإشعارات تنبيهات وأصواتًا وشارات أيقونات.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s13,
-                            height: 1.75,
-                            fontWeight: FontWeight.w500,
-                            color: AnivioColour.muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(height: 1, color: _alertLine),
-                  SizedBox(
-                    height: 52,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              setState(() {
-                                _asking = false;
-                                _notifChoice = false;
-                              });
-                              _next();
-                            },
-                            child: Center(
-                              child: Text(
-                                'عدم السماح',
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: AnivioType.s15_5,
-                                  fontWeight: FontWeight.w700,
-                                  color: _iosBlue,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Container(width: 1, color: _alertLine),
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              setState(() {
-                                _asking = false;
-                                _notifChoice = true;
-                              });
-                              _toastMessage(
-                                  'الإشعارات مفعّلة — سننبّهك بالحلقات الجديدة.');
-                              Future<void>.delayed(
-                                  const Duration(milliseconds: 1400), () {
-                                if (mounted) {
-                                  setState(() => _toastOn = false);
-                                  _next();
-                                }
-                              });
-                            },
-                            child: Center(
-                              child: Text(
-                                'سماح',
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: AnivioType.s15_5,
-                                  fontWeight: FontWeight.w900,
-                                  color: _iosBlue,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   /// Step 5: the summary of the three choices and the start button.
   Widget _done() {
     return SingleChildScrollView(
@@ -1177,9 +1130,16 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
             child: Container(
               width: 92,
               height: 92,
-              decoration: const BoxDecoration(color: _accent, shape: BoxShape.circle),
+              decoration: const BoxDecoration(
+                color: _accent,
+                shape: BoxShape.circle,
+              ),
               child: Center(
-                child: AnivioIcon('check', size: 44, color: anivioTone(0xFFFFFFFF)),
+                child: AnivioIcon(
+                  'check',
+                  size: 44,
+                  color: anivioTone(0xFFFFFFFF),
+                ),
               ),
             ),
           ),
@@ -1214,52 +1174,37 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
             ),
             child: Column(
               children: [
-                _summaryRow('اللغة', _arabic ? 'العربية' : 'English'),
-                _summaryRow('الأنواع المفضلة',
-                    _picked.isEmpty ? 'لم تختر شيئًا بعد' : _picked.join('، ')),
-                _summaryRow('الإشعارات',
-                    _notifChoice == true ? 'مفعّلة' : 'متوقفة',
-                    last: true),
+                _summaryRow('اللغة', 'العربية'),
+                _summaryRow(
+                  'الأنواع المفضلة',
+                  _picked.isEmpty ? 'لم تختر شيئًا بعد' : _picked.join('، '),
+                ),
+                _summaryRow(
+                  'الإشعارات',
+                  _notifChoice == true ? 'الإذن مفعّل' : 'متوقفة',
+                  last: true,
+                ),
               ],
             ),
           ),
           const SizedBox(height: 22),
           _primaryButton(
-            label: _started ? 'أهلًا بك في Anivio — مشاهدة ممتعة!' : 'ابدأ المشاهدة',
+            label: _started
+                ? 'أهلًا بك في Anivio — مشاهدة ممتعة!'
+                : 'ابدأ المشاهدة',
             done: _started,
             icon: _started ? 'check' : 'play',
             onTap: () {
               if (_started) return;
               setState(() => _started = true);
+              Prefs.saveLocale('ar');
+              Prefs.saveFavoriteGenres(_picked.toList());
               _toastMessage('أهلًا بك في Anivio — مشاهدة ممتعة!');
               Future<void>.delayed(const Duration(milliseconds: 3200), () {
                 if (mounted) setState(() => _toastOn = false);
               });
               if (widget.onDone != null) widget.onDone!();
             },
-          ),
-          const SizedBox(height: 14),
-          AnivioPressable(
-            onTap: () => setState(() {
-              _step = _Step.welcome;
-              _slide = 0;
-              _picked.clear();
-              _notifChoice = null;
-              _started = false;
-            }),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 40),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Text(
-                'إعادة المعاينة من البداية',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s13_5,
-                  fontWeight: FontWeight.w800,
-                  color: AnivioColour.faint,
-                ),
-              ),
-            ),
           ),
         ],
       ),
@@ -1332,9 +1277,7 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
       ),
     );
   }
-
 }
-
 
 /// The reference's entry animations: `popIn` scales up with a slight
 /// overshoot, `riseIn` lifts the element into place. Both fade in, and both
@@ -1372,9 +1315,15 @@ class _Enter extends StatelessWidget {
       builder: (context, t, child) {
         Widget out = child!;
         if (fromScale != null) {
-          out = Transform.scale(scale: fromScale! + (1 - fromScale!) * t, child: out);
+          out = Transform.scale(
+            scale: fromScale! + (1 - fromScale!) * t,
+            child: out,
+          );
         }
-        out = Transform.translate(offset: Offset(0, rise * (1 - t)), child: out);
+        out = Transform.translate(
+          offset: Offset(0, rise * (1 - t)),
+          child: out,
+        );
         return Opacity(opacity: t.clamp(0.0, 1.0), child: out);
       },
       child: child,

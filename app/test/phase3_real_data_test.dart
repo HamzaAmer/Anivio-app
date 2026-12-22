@@ -28,7 +28,6 @@ import 'package:anivio/design/anivio_icons.dart';
 import 'package:anivio/screens/avatar_reference.dart';
 import 'package:anivio/screens/community_reference.dart';
 import 'package:anivio/screens/details_reference.dart';
-import 'package:anivio/screens/discover_reference.dart';
 import 'package:anivio/screens/home_reference.dart';
 import 'package:anivio/screens/library_reference.dart';
 import 'package:anivio/screens/myprofile_reference.dart';
@@ -377,12 +376,20 @@ void main() {
     final headings = [
       'أكمل المشاهدة',
       'رائج الآن',
-      'الأعلى هذا الأسبوع',
+      'الأعلى تقييمًا',
       'أحدث الحلقات',
       'الأكثر شعبية',
     ];
     final tops = [
-      for (final h in headings) t.getTopLeft(find.text(h).first).dy,
+      for (final h in headings)
+        // «الأعلى تقييمًا» is also the hero badge; the row is last.
+        t
+            .getTopLeft(
+              h == 'الأعلى تقييمًا'
+                  ? find.text(h).last
+                  : find.text(h).first,
+            )
+            .dy,
     ];
     for (var i = 1; i < tops.length; i++) {
       expect(tops[i], greaterThan(tops[i - 1]), reason: headings[i]);
@@ -436,83 +443,6 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     expect(_says('ما قدرنا نجيب البيانات'), findsWidgets);
     expect(find.text('حاول مرة ثانية'), findsWidgets);
-  });
-
-  testWidgets('discover browses, filters by genre and searches', (t) async {
-    final browse = FakeBrowseSource()
-      ..browseResults = [fakeMedia(521, 'Popular Work')]
-      ..searchResults = [fakeMedia(523, 'Search Work')];
-    DetailsArgs? details;
-    var ai = false;
-    await _pump(
-      t,
-      ReferenceDiscoverScreen(
-        source: browse,
-        onOpenDetails: (args) => details = args,
-        onOpenAi: () => ai = true,
-      ),
-      height: 2200,
-    );
-    expect(find.text('الأكثر شعبية'), findsOneWidget);
-    expect(find.text('Popular Work'), findsOneWidget);
-
-    browse.browseResults = [fakeMedia(522, 'Action Work')];
-    await _tapText(t, 'أكشن');
-    expect(find.text('تصنيف: أكشن'), findsOneWidget);
-    expect(find.text('Action Work'), findsOneWidget);
-    expect(browse.lastGenre, 'Action');
-
-    await t.enterText(find.byType(TextField), 'Search');
-    await t.pump(const Duration(milliseconds: 500));
-    await t.pump();
-    expect(find.text('نتائج البحث'), findsOneWidget);
-    expect(find.text('Search Work'), findsOneWidget);
-    expect(browse.lastQuery, 'Search');
-
-    await _tapText(t, 'Search Work');
-    expect(details?.id, 523);
-    await _tapText(t, 'اسأل المساعد');
-    expect(ai, isTrue);
-  });
-
-  testWidgets('discover taste heading, error retry and empty state', (t) async {
-    await myList.set(
-      const ListEntry(
-        id: 531,
-        manga: false,
-        title: 'Taste Seed',
-        cover: '',
-        status: 'watching',
-        genres: ['Drama'],
-      ),
-    );
-    final browse = FakeBrowseSource()
-      ..browseResults = [
-        fakeMedia(532, 'Taste Work', genres: ['Drama']),
-      ];
-    await _pump(t, ReferenceDiscoverScreen(source: browse), height: 1800);
-    expect(find.text('اقتراحات ليك'), findsOneWidget);
-    expect(find.text('Taste Work'), findsOneWidget);
-    expect(browse.lastGenre, 'Drama');
-
-    final failing = FakeBrowseSource()..browseError = StateError('down');
-    await _pump(t, ReferenceDiscoverScreen(source: failing), height: 1800);
-    expect(find.text('حاول مرة ثانية'), findsOneWidget);
-    failing
-      ..browseError = null
-      ..browseResults = [fakeMedia(533, 'Recovered Work')];
-    await _tapText(t, 'حاول مرة ثانية');
-    expect(find.text('Recovered Work'), findsOneWidget);
-
-    await _pump(
-      t,
-      ReferenceDiscoverScreen(source: FakeBrowseSource()),
-      height: 1800,
-    );
-    expect(
-      find.text('ما لقينا شيء بهذا الاسم — جرّب كلمة ثانية'),
-      findsOneWidget,
-    );
   });
 
   testWidgets('library filters real entries and continues playback', (t) async {
@@ -652,15 +582,18 @@ void main() {
     expect(historyStore.ratingOf(101), 8);
     expect(find.text('قيّمته 8'), findsOneWidget);
 
-    await _tapText(t, 'أضف لقائمتي');
-    expect(find.text('حالة العمل في قائمتك'), findsOneWidget);
+    await _tapText(t, 'أضف لمكتبتي');
+    expect(find.text('حالة العمل في مكتبتك'), findsOneWidget);
     await _tapText(t, 'أشاهد الآن');
     expect(myList.of(101)?.status, 'watching');
     expect(myList.of(101)?.genres, contains('Action'));
     expect(myList.of(101)?.totalUnits, 12);
 
     await _tapText(t, 'أشاهد الآن');
-    await _tapText(t, 'إزالة من قائمتي');
+    await _tapText(t, 'إزالة من مكتبتي');
+    // Destructive: confirm first, entry still there until then.
+    expect(myList.of(101), isNotNull);
+    await _tapText(t, 'إزالة');
     expect(myList.of(101), isNull);
   });
 
@@ -705,6 +638,8 @@ void main() {
     expect(comments.calls, contains('post:101:episode:1:New comment'));
 
     await _tap(t, _icon('trash-2').first);
+    expect(comments.calls.where((c) => c.startsWith('remove:')), isEmpty);
+    await _tapText(t, 'حذف');
     expect(comments.calls.where((c) => c.startsWith('remove:')), isNotEmpty);
   });
 
@@ -942,6 +877,8 @@ void main() {
       ];
     await _pump(t, ReferenceCommunityScreen(source: source), height: 2000);
     await _tap(t, _icon('trash-2').first);
+    expect(find.text('حذف المنشور؟'), findsOneWidget);
+    await _tapText(t, 'حذف');
     expect(find.text('Delete me'), findsNothing);
     expect(source.calls, contains('delete:p1'));
     await t.pump(const Duration(milliseconds: 2700));
@@ -1205,8 +1142,23 @@ void main() {
     expect(find.text('مزامنة الآن'), findsOneWidget);
     await t.pump(const Duration(milliseconds: 3300));
 
+    // Disconnect is two-step: the tap only arms the inline hold
+    // button; only a full hold actually disconnects.
     await _tapText(t, 'قطع الربط');
     await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('قطع ربط أنمي كلاود'), findsOneWidget);
+    expect(find.text('ربط الحساب واستيراد التقدم'), findsNothing);
+    final hold = find.text('قطع ربط أنمي كلاود');
+    await t.ensureVisible(hold);
+    await t.pump();
+    final gesture = await t.startGesture(t.getCenter(hold));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 2300));
+    await t.pump(const Duration(milliseconds: 1000));
+    await gesture.up();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(importer.calls, contains('disconnect:animecloud'));
     expect(find.text('ربط الحساب واستيراد التقدم'), findsOneWidget);
     final password = t.widget<TextField>(find.byType(TextField).at(1));
     expect(password.controller!.text, isEmpty);

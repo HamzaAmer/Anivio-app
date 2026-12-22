@@ -25,18 +25,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:material_ui/material_ui.dart'
-    show Material, TimeOfDay, showTimePicker;
+import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/account_scope.dart';
+
 import 'package:app_settings/app_settings.dart';
 
 import '../data/notification_preferences.dart';
 import '../data/streak_reminder.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
-import '../design/anivio_sheet.dart';
-import '../design/anivio_design_system.dart';
 
 // From the reference CSS.
 Color get _line => AnivioColour.line; // #232329
@@ -46,8 +44,6 @@ Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
 Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
-Color get _grab => anivioTone(0xFF33333C);
-Color get _scrim => anivioTone(0x9E000000); // rgba(0,0,0,.62)
 
 const Color _white = Color(0xFFFFFFFF);
 Color get _ink => AnivioColour.ink;
@@ -69,23 +65,8 @@ abstract final class _Ic {
       '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>'
       '<circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/>'
       '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>';
-  static const download =
-      '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
-      '<polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>';
-  static const refreshCw =
-      '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>'
-      '<path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74'
-      '-2.74L3 16"/><path d="M8 16H3v5"/>';
-  static const megaphone =
-      '<path d="m3 11 18-5v12L3 14v-3z"/>'
-      '<path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>';
 
-  static const clock =
-      '<circle cx="12" cy="12" r="10"/>'
-      '<polyline points="12 6 12 12 16 14"/>';
   // The bar's five glyphs, from this page's own markup.
-
-
 }
 
 /// One per-type switch, exactly as the reference's state table lists it.
@@ -116,30 +97,12 @@ class _ReferenceNotificationSettingsScreenState
   /// whether the OS denied the permission after opting in.
   bool _streakReminder = false;
   bool _streakDenied = false;
-  String _start = '23:00';
-  String _end = '07:00';
-  // ignore: prefer_final_fields — the sheet writes them once it is saved.
-  String? _editing; // 'start', 'end' or null
 
   final List<_Type> _types = [
     _Type(_Ic.tv, 'حلقات جديدة لأعمال أتابعها', true),
     _Type(_Ic.messagesSquare, 'ردود وإعجاب في المجتمع', true),
     _Type(_Ic.users, 'إشعارات النظام', true),
-    _Type(_Ic.download, 'اكتمال التنزيل', true),
-    _Type(_Ic.refreshCw, 'اكتمال المزامنة', true),
-    _Type(_Ic.megaphone, 'أخبار وتحديثات التطبيق', false),
   ];
-
-  /// The value the platform's own time input prints: 12-hour with PM/AM.
-  String _twelveHour(String v) {
-    final parts = v.split(':');
-    final h = int.parse(parts[0]);
-    final suffix = h < 12 ? 'AM' : 'PM';
-    var h12 = h % 12;
-    if (h12 == 0) h12 = 12;
-    return '$h12:${parts[1]} $suffix';
-  }
-
 
   @override
   void initState() {
@@ -167,13 +130,15 @@ class _ReferenceNotificationSettingsScreenState
   }
 
   void _savePreferences() {
-    unawaited(NotificationPreferences(
-      enabled: _master,
-      episodes: _types[0].on,
-      community: _types[1].on,
-      system: _types[2].on,
-      streakReminder: _streakReminder,
-    ).save());
+    unawaited(
+      NotificationPreferences(
+        enabled: _master,
+        episodes: _types[0].on,
+        community: _types[1].on,
+        system: _types[2].on,
+        streakReminder: _streakReminder,
+      ).save(),
+    );
   }
 
   void _toggleMaster() {
@@ -214,32 +179,6 @@ class _ReferenceNotificationSettingsScreenState
     _savePreferences();
   }
 
-
-  void _closeSheet() => setState(() => _editing = null);
-
-  /// The reference's `<input type=time>` is the platform's own input; this is
-  /// the platform picker standing in for it.
-  Future<void> _pickTime(bool isStart) async {
-    final current = isStart ? _start : _end;
-    final parts = current.split(':');
-    final picked = await showTimePicker(
-      context: context,
-      // The picker is a dialog route on the shell Navigator, under the
-      // capsule; the gate hides the chrome while it is up, like a sheet.
-      builder: (context, child) =>
-          AnivioSheetChromeGate(child: child ?? const SizedBox.shrink()),
-      initialTime: TimeOfDay(
-        hour: int.parse(parts[0]),
-        minute: int.parse(parts[1]),
-      ),
-    );
-    if (picked == null || !mounted) return;
-    final v =
-        '${picked.hour.toString().padLeft(2, '0')}:'
-        '${picked.minute.toString().padLeft(2, '0')}';
-    setState(() => isStart ? _start = v : _end = v);
-  }
-
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -261,8 +200,6 @@ class _ReferenceNotificationSettingsScreenState
                 ),
               ),
             ),
-            if (_editing != null)
-              Positioned.fill(child: AnivioSheetChromeGate(child: _sheet())),
           ],
         ),
       ),
@@ -273,18 +210,12 @@ class _ReferenceNotificationSettingsScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _appHead(
-          title: 'إشعارات داخل التطبيق',
-          onBack: widget.onBack ?? () {},
-        ),
+        _appHead(title: 'إشعارات داخل التطبيق', onBack: widget.onBack ?? () {}),
         _menu([
           _row(
             icon: _Ic.bell,
             label: 'الإشعارات',
-            trailing: _toggle(
-              _master,
-              _toggleMaster,
-            ),
+            trailing: _toggle(_master, _toggleMaster, 'الإشعارات'),
             onTap: _toggleMaster,
             last: true,
           ),
@@ -292,10 +223,10 @@ class _ReferenceNotificationSettingsScreenState
         _menu([
           _row(
             icon: _Ic.bell,
-            label: 'تذكير السلسلة 🔥',
+            label: 'تذكير السلسلة',
             trailing: _toggle(_streakReminder, () {
               unawaited(_toggleStreakReminder());
-            }),
+            }, 'تذكير السلسلة'),
             onTap: () => unawaited(_toggleStreakReminder()),
             last: !_streakDenied,
           ),
@@ -342,13 +273,16 @@ class _ReferenceNotificationSettingsScreenState
               _row(
                 icon: _types[i].icon,
                 label: _types[i].label,
-                trailing: _toggle(_types[i].on, () => _flip(i)),
+                trailing: _toggle(
+                  _types[i].on,
+                  () => _flip(i),
+                  _types[i].label,
+                ),
                 onTap: () => _flip(i),
                 last: i == 2,
               ),
           ]),
         ),
-
       ],
     );
   }
@@ -356,10 +290,7 @@ class _ReferenceNotificationSettingsScreenState
   // ---------------------------------------------------------------- builders --
 
   /// .app-head: the round back button and the name.
-  Widget _appHead({
-    required String title,
-    required VoidCallback onBack,
-  }) {
+  Widget _appHead({required String title, required VoidCallback onBack}) {
     // .app-head's 12px bottom margin collapses with .menu's 12px top margin
     // in the reference, so only the menu's own margin draws that gap.
     return Container(
@@ -424,7 +355,6 @@ class _ReferenceNotificationSettingsScreenState
     );
   }
 
-
   /// .menu .row: a 21px icon, its bold line and whatever trails it.
   Widget _row({
     required String icon,
@@ -469,187 +399,46 @@ class _ReferenceNotificationSettingsScreenState
     return off ? Opacity(opacity: 0.42, child: tappable) : tappable;
   }
 
-
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, VoidCallback onTap) {
-    return GestureDetector(
+  Widget _toggle(bool on, VoidCallback onTap, String label) {
+    return Semantics(
+      toggled: on,
+      label: label,
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: on ? _accent : _toggleOff,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Stack(
-          children: [
-            AnimatedPositionedDirectional(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
-              start: on ? 22 : 2,
-              top: 2,
-              child: Container(
-                width: 27,
-                height: 27,
-                decoration: BoxDecoration(
-                  color: _white,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: anivioKnobRim),
-                ),
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: Container(
+              width: 51,
+              height: 31,
+              decoration: BoxDecoration(
+                color: on ? _accent : _toggleOff,
+                borderRadius: BorderRadius.circular(999),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// .sheet: the time picker the two do-not-disturb rows open.
-  Widget _sheet() {
-    final isStart = _editing == 'start';
-    final value = isStart ? _start : _end;
-    return AnivioSheetLayer(
-      onDismiss: _closeSheet,
-      scrimColor: _scrim,
-      child: Container(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          10,
-          20,
-          20 + MediaQuery.paddingOf(context).bottom,
-        ),
-        decoration: BoxDecoration(
-          color: AnivioColour.panel,
-          border: Border(top: BorderSide(color: _line)),
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AnivioRadius.sheet),
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 5,
-                margin: const EdgeInsets.fromLTRB(0, 2, 0, 14),
-                decoration: BoxDecoration(
-                  color: _grab,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-            Text(
-              isStart ? 'وقت بداية عدم الإزعاج' : 'وقت نهاية عدم الإزعاج',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 18,
-                fontWeight: FontWeight.w900,
-                height: 21 / 18,
-                color: _ink,
-              ),
-            ),
-            const SizedBox(height: 16),
-            // .sheet input[type=time]: the value in the number face. The
-            // reference leans on the platform's own time input, so this
-            // opens the platform picker.
-            GestureDetector(
-              onTap: () => _pickTime(isStart),
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                height: 60,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: AnivioColour.panel2,
-                  borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                  border: Border.all(color: _line2),
-                ),
-                // The input is direction:ltr in the reference, so its own
-                // clock sits at the right edge.
-                child: Row(
-                  textDirection: TextDirection.ltr,
-                  children: [
-                    Expanded(
-                      child: Center(
-                        child: Text(
-                          _twelveHour(value),
-                          textDirection: TextDirection.ltr,
-                          style: TextStyle(
-                            fontFamily: AnivioType.latinFace,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            color: _ink,
-                          ),
-                        ),
-                      ),
-                    ),
-                    _RefIcon(_Ic.clock, size: 20, color: _ink),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: _closeSheet,
-                    behavior: HitTestBehavior.opaque,
+              child: Stack(
+                children: [
+                  AnimatedPositionedDirectional(
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOut,
+                    start: on ? 22 : 2,
+                    top: 2,
                     child: Container(
-                      constraints: const BoxConstraints(minHeight: 50),
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 13,
-                      ),
+                      width: 27,
+                      height: 27,
                       decoration: BoxDecoration(
-                        color: _accent,
-                        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                      ),
-                      child: Text(
-                        'حفظ',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                          color: _white,
-                        ),
+                        color: _white,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: anivioKnobRim),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                GestureDetector(
-                  onTap: _closeSheet,
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 50),
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 13,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AnivioColour.panel2,
-                      borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                      border: Border.all(color: _line2),
-                    ),
-                    child: Text(
-                      'إلغاء',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        color: _ink,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );

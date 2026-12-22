@@ -141,6 +141,15 @@ class SupabaseAuthGateway implements AuthGateway {
   Future<void> deleteAccount({String? password}) async {
     if (!_sb.signedIn) throw ApiException('not signed in');
     final address = _sb.session?.email;
+    // An email/password account must prove the password before the
+    // destructive RPC; only a proven passwordless (Google) account
+    // may delete on the strength of its recent session alone.
+    if (password == null || password.isEmpty) {
+      final user = await _sb.currentUser();
+      if (user == null || !user.passwordlessOnly) {
+        throw ApiException('password required', code: 'password_required');
+      }
+    }
     if (password != null && password.isNotEmpty) {
       if (address == null) throw ApiException('not signed in');
       // Re-authenticate: a wrong password throws here and nothing is deleted.
@@ -174,10 +183,11 @@ String authErrorMessageAr(AuthErrorKind kind) => switch (kind) {
   AuthErrorKind.emailNotConfirmed =>
     'بريدك ما تأكدش بعد — افتح رسالة التأكيد في بريدك وبعدها سجّل دخولك',
   AuthErrorKind.wrongCredentials =>
-    'البريد أو كلمة المرور مش صحيحة، تأكد وحاول مرة ثانية',
+    'البريد أو كلمة السر مش صحيحة، تأكد وحاول مرة ثانية',
   AuthErrorKind.alreadyRegistered => 'هذا البريد مسجّل من قبل — سجّل دخولك بيه',
-  AuthErrorKind.invalidEmail => 'البريد الإلكتروني مش صحيح، تأكد منه وحاول مرة ثانية',
-  AuthErrorKind.weakPassword => 'كلمة المرور ضعيفة، جرّب وحدة أقوى',
+  AuthErrorKind.invalidEmail =>
+    'البريد الإلكتروني مش صحيح، تأكد منه وحاول مرة ثانية',
+  AuthErrorKind.weakPassword => 'كلمة السر ضعيفة، جرّب وحدة أقوى',
   AuthErrorKind.rateLimited =>
     'محاولات هلبا في وقت قصير، استنى شوية وحاول مرة ثانية',
   AuthErrorKind.offline =>

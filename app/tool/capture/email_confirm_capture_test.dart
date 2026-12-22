@@ -68,11 +68,7 @@ void main() {
 
   const states = <EmailConfirmState, String>{
     EmailConfirmState.sent: 'sent',
-    EmailConfirmState.pending: 'pending',
     EmailConfirmState.change: 'change',
-    EmailConfirmState.success: 'success',
-    EmailConfirmState.expired: 'expired',
-    EmailConfirmState.offline: 'offline',
   };
 
   for (final entry in states.entries) {

@@ -139,8 +139,12 @@ class HlsHeaderProxy {
     // prime(): mpv's first request is this master, and fetching it
     // only then stacked a second playlist RTT before the variant
     // playlist prime() had already warmed.
-    unawaited(_fetchPlaylistBytes(Uri.parse(masterUrl), Uri.parse(variantUrl))
-        .catchError((_) => null));
+    unawaited(
+      _fetchPlaylistBytes(
+        Uri.parse(masterUrl),
+        Uri.parse(variantUrl),
+      ).catchError((_) => null),
+    );
     final master = base64UrlEncode(utf8.encode(masterUrl));
     final variant = base64UrlEncode(utf8.encode(variantUrl));
     return 'http://127.0.0.1:${_server.port}/hls/master.m3u8'
@@ -307,9 +311,12 @@ class HlsHeaderProxy {
       await _servePlaylistBytes(request, bytes);
       return;
     }
-    final fetched = await _fetchUpstream(method, upstream,
-        range: request.headers.value(HttpHeaders.rangeHeader),
-        ifRange: request.headers.value(HttpHeaders.ifRangeHeader));
+    final fetched = await _fetchUpstream(
+      method,
+      upstream,
+      range: request.headers.value(HttpHeaders.rangeHeader),
+      ifRange: request.headers.value(HttpHeaders.ifRangeHeader),
+    );
     final response = fetched.response;
     final finalUri = fetched.uri;
     final contentType = response.headers.contentType?.mimeType ?? '';
@@ -350,16 +357,22 @@ class HlsHeaderProxy {
   }
 
   Future<({HttpClientResponse response, Uri uri})> _fetchUpstream(
-    String method, Uri uri, {String? range, String? ifRange}
-  ) async {
+    String method,
+    Uri uri, {
+    String? range,
+    String? ifRange,
+  }) async {
     var current = uri;
     for (var redirects = 0; redirects <= 8; redirects++) {
       final outgoing = await _client.openUrl(method, current);
       outgoing.followRedirects = false;
       final sameOrigin = _credentialOrigin?.origin == current.origin;
       _headers.forEach((name, value) {
-        final sensitive = {'cookie', 'authorization', 'proxy-authorization'}
-            .contains(name.toLowerCase());
+        final sensitive = {
+          'cookie',
+          'authorization',
+          'proxy-authorization',
+        }.contains(name.toLowerCase());
         if (!sensitive || (sameOrigin && current.scheme == 'https')) {
           outgoing.headers.set(name, value);
         }
@@ -368,8 +381,11 @@ class HlsHeaderProxy {
       outgoing.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
       outgoing.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       if (range != null) outgoing.headers.set(HttpHeaders.rangeHeader, range);
-      if (ifRange != null) outgoing.headers.set(HttpHeaders.ifRangeHeader, ifRange);
-      final response = await outgoing.close().timeout(const Duration(seconds: 30));
+      if (ifRange != null)
+        outgoing.headers.set(HttpHeaders.ifRangeHeader, ifRange);
+      final response = await outgoing.close().timeout(
+        const Duration(seconds: 30),
+      );
       final location = response.headers.value(HttpHeaders.locationHeader);
       if (!response.isRedirect || location == null) {
         return (response: response, uri: current);

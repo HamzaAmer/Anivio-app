@@ -163,3 +163,21 @@ List<Media> appendSearchPage(List<Media> shown, List<Media> page) {
   final seen = <String>{for (final m in shown) ..._keysOf(m)};
   return [...shown, ..._fresh(seen, page)];
 }
+
+/// Incremental dedupe for endless search paging: the identity-key
+/// set is built once from the first page and only the new page is
+/// keyed after that, instead of re-keying and re-copying every
+/// shown result on each append (quadratic in the accumulated grid).
+class SearchDedupe {
+  final Set<String> _seen = {};
+
+  /// Starts over from [shown] (first page / new query).
+  void reset(Iterable<Media> shown) {
+    _seen
+      ..clear()
+      ..addAll([for (final m in shown) ..._keysOf(m)]);
+  }
+
+  /// The works in [page] not already shown; records their keys.
+  List<Media> fresh(List<Media> page) => _fresh(_seen, page);
+}

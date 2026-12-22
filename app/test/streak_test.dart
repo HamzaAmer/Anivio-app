@@ -132,7 +132,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('تذكير السلسلة 🔥'), findsOneWidget);
+    expect(find.text('تذكير السلسلة'), findsOneWidget);
     expect(find.textContaining('الساعة 8 مساءً'), findsOneWidget);
   });
 }

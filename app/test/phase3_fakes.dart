@@ -337,10 +337,14 @@ class FakeCommunitySource implements CommunitySource {
     int offset = 0,
     int limit = 50,
   }) async {
-    calls.add('notifications');
+    calls.add('notifications:$offset:$limit');
     final e = notificationsError;
     if (e != null) throw e;
-    return [...notificationsList];
+    if (offset >= notificationsList.length) return const [];
+    final end = offset + limit > notificationsList.length
+        ? notificationsList.length
+        : offset + limit;
+    return notificationsList.sublist(offset, end);
   }
 
   @override
@@ -363,6 +367,36 @@ class FakeCommunitySource implements CommunitySource {
           n,
     ];
   }
+
+  final Set<String> blocked = {};
+  Object? moderationError;
+
+  @override
+  Future<Post?> postById(String id) async {
+    calls.add('postById:$id');
+    for (final p in posts) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  @override
+  Future<void> reportPost(String postId, {String reason = ''}) async {
+    calls.add('report:$postId:$reason');
+    final e = moderationError;
+    if (e != null) throw e;
+  }
+
+  @override
+  Future<void> blockUser(String userId) async {
+    calls.add('block:$userId');
+    final e = moderationError;
+    if (e != null) throw e;
+    blocked.add(userId);
+  }
+
+  @override
+  Future<Set<String>> blockedUserIds() async => {...blocked};
 }
 
 class FakeCommentsSource implements CommentsSource {

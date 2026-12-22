@@ -35,12 +35,8 @@ class EpisodeListing {
   /// paid for (measured ~5s of the watch-button wait).
   final List<TitleHit> hits;
 
-  EpisodeListing withHits(List<TitleHit> hits) => EpisodeListing(
-    numbers,
-    arabic: arabic,
-    complete: complete,
-    hits: hits,
-  );
+  EpisodeListing withHits(List<TitleHit> hits) =>
+      EpisodeListing(numbers, arabic: arabic, complete: complete, hits: hits);
 
   /// False while slower backend sources are still finishing behind
   /// this response (progressive listing): show these episodes now,
@@ -194,12 +190,9 @@ class BackendArabicSource implements ArabicSource {
       if (inFlight != null) return inFlight.then(view);
     }
     final future =
-        _resolveAnimeFresh(
-          title,
-          altTitle,
-          altTitles,
-          includeRaw: true,
-        ).then((hits) {
+        _resolveAnimeFresh(title, altTitle, altTitles, includeRaw: true).then((
+          hits,
+        ) {
           // Empty answers stay uncached: they may be a transient
           // upstream hiccup, and honest-empty must stay fresh.
           if (hits.isNotEmpty) _resolveCache[key] = (DateTime.now(), hits);
@@ -355,10 +348,7 @@ class BackendArabicSource implements ArabicSource {
       forceRefresh: forceRefresh,
     );
     if (arabicListing != null) return arabicListing.withHits(resolved);
-    final rawListing = await _firstListing(
-      raw,
-      forceRefresh: forceRefresh,
-    );
+    final rawListing = await _firstListing(raw, forceRefresh: forceRefresh);
     return rawListing?.withHits(resolved);
   }
 

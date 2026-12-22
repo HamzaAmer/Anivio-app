@@ -80,7 +80,11 @@ LiquidGlassSpec liquidGlassSpec({
 }) {
   final s = style.clamp(0, 2);
   final dark = brightness == Brightness.dark;
-  final blur = const [0.0, 24.0, 10.0][s]; // 1 fake: no blur, 3 saturation, 4 shader
+  final blur = const [
+    0.0,
+    24.0,
+    10.0,
+  ][s]; // 1 fake: no blur, 3 saturation, 4 shader
   final sheen = const [0.10, 0.14, 0.08][s];
   if (base != null) {
     // Frosted tint of the chosen fill: near-opaque when داكن, clearly
@@ -274,10 +278,26 @@ class FrostedBase extends StatelessWidget {
       const lumR = 0.2126, lumG = 0.7152, lumB = 0.0722;
       blur = ColorFiltered(
         colorFilter: const ColorFilter.matrix([
-          lumR + (1 - lumR) * sat, lumG - lumG * sat, lumB - lumB * sat, 0, 0,
-          lumR - lumR * sat, lumG + (1 - lumG) * sat, lumB - lumB * sat, 0, 0,
-          lumR - lumR * sat, lumG - lumG * sat, lumB + (1 - lumB) * sat, 0, 0,
-          0, 0, 0, 1, 0,
+          lumR + (1 - lumR) * sat,
+          lumG - lumG * sat,
+          lumB - lumB * sat,
+          0,
+          0,
+          lumR - lumR * sat,
+          lumG + (1 - lumG) * sat,
+          lumB - lumB * sat,
+          0,
+          0,
+          lumR - lumR * sat,
+          lumG - lumG * sat,
+          lumB + (1 - lumB) * sat,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
         ]),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: spec.blur, sigmaY: spec.blur),

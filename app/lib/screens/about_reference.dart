@@ -191,18 +191,22 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
                       ),
                     ),
                     if (rows[i].value != null)
-                      Text(
-                        rows[i].value!,
-                        textDirection: rows[i].valueLtr
-                            ? TextDirection.ltr
-                            : null,
-                        style: TextStyle(
-                          fontFamily: rows[i].valueLtr
-                              ? AnivioType.latinFace
-                              : AnivioType.arabicFace,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AnivioColour.muted,
+                      Flexible(
+                        child: Text(
+                          rows[i].value!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textDirection: rows[i].valueLtr
+                              ? TextDirection.ltr
+                              : null,
+                          style: TextStyle(
+                            fontFamily: rows[i].valueLtr
+                                ? AnivioType.latinFace
+                                : AnivioType.arabicFace,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AnivioColour.muted,
+                          ),
                         ),
                       ),
                   ],

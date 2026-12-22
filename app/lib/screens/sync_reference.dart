@@ -33,6 +33,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
+import '../design/hold_confirm.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
 import 'real_data_widgets.dart';
@@ -80,7 +81,7 @@ List<_Service> get _services => [
     ImportProvider.animeCloud,
     'أنمي كلاود',
     'Anime Cloud',
-    'سجل المشاهدة وقائمة المفضلة',
+    'سجل المشاهدة ومكتبتك',
     'سجّل دخولك بحسابك في أنمي كلاود، وبنجيب سجل مشاهدتك ونعرضه عليك للمراجعة قبل الاستيراد. حسابك من كلاود الجديد بجوجل أو Patreon؟ هذا نظام حسابات مختلف وما يرتبطش هنا بعد؛ الربط الحالي لحسابات كلاود القديم بالبريد وكلمة السر.',
     'البريد الإلكتروني',
   ),
@@ -106,12 +107,12 @@ List<_Service> get _services => [
     ImportProvider.animeWitcher,
     'أنمي ويتشر',
     'Anime Witcher',
-    'قائمتك وآخر ما شاهدته',
-    'سجّل دخولك بحسابك في أنمي ويتشر، وبنجيب قائمتك وآخر ما شاهدته ونعرضه عليك للمراجعة قبل الاستيراد.',
+    'مكتبتك وآخر ما شاهدته',
+    'سجّل دخولك بحسابك في أنمي ويتشر، وبنجيب مكتبتك وآخر ما شاهدته ونعرضه عليك للمراجعة قبل الاستيراد.',
     'البريد الإلكتروني',
     googleTitle: 'حسابك في ويتشر مربوط بجوجل؟',
     googleSteps: [
-      'ما فيش زر جوجل هنا، لأن ويتشر ما يعطيش طريقة ربط مباشرة لتطبيق ثاني — لكن حسابك نفسه يشتغل، وقائمتك وتقدمك ما يضيعوش.',
+      'ما فيش زر جوجل هنا، لأن ويتشر ما يعطيش طريقة ربط مباشرة لتطبيق ثاني — لكن حسابك نفسه يشتغل، ومكتبتك وتقدمك ما يضيعوش.',
       'افتح تطبيق أنمي ويتشر وسجّل دخولك بجوجل زي العادة.',
       'من داخل ويتشر عيّن كلمة سر لحسابك (تغيير كلمة السر).',
       'ارجع هنا واربط ببريد جوجل نفسه وكلمة السر اللي عيّنتها — نفس حسابك، ونفس سجلّك.',
@@ -157,6 +158,10 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
   /// Disconnect is the only operation still owned by this screen;
   /// fetch/match/apply belong to the background [ImportJob].
   String? _disconnectingId;
+
+  /// Card whose قطع الربط is armed: the Hold button shows inline
+  /// and only a full hold disconnects.
+  String? _confirmDisconnectId;
 
   late final ImportJob _job = widget.job ?? sharedImportJob;
 
@@ -255,9 +260,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
     });
   }
 
-  String _errorText(Object e) => e is ImportException
-      ? e.message
-      : 'صار خطأ وما تمّتش العملية، تأكد من اتصالك وحاول مرة ثانية.';
+  String _errorText(Object e) => importErrorAr(e);
 
   /// Starts connect (when [connectFirst]) + fetch + match as a
   /// background job and returns immediately: the user can leave
@@ -297,6 +300,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
     }
     setState(() {
       _disconnectingId = s.id;
+      _confirmDisconnectId = null;
       _errors.remove(s.id);
     });
     try {
@@ -666,10 +670,26 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
                   : () => _fetchReview(s, connectFirst: false),
             ),
           const SizedBox(height: 10),
-          _secondaryButton(
-            'قطع الربط',
-            onTap: busy || jobBusy ? null : () => _disconnect(s),
-          ),
+          if (_confirmDisconnectId == s.id) ...[
+            HoldConfirmButton(
+              label: 'قطع ربط ${s.arabic}',
+              enabled: !busy && !jobBusy,
+              busy: disconnecting,
+              busyLabel: 'جارٍ قطع الربط…',
+              onConfirmed: () => _disconnect(s),
+            ),
+            const SizedBox(height: 10),
+            _secondaryButton(
+              'إلغاء',
+              onTap: () => setState(() => _confirmDisconnectId = null),
+            ),
+          ] else
+            _secondaryButton(
+              'قطع الربط',
+              onTap: busy || jobBusy
+                  ? null
+                  : () => setState(() => _confirmDisconnectId = s.id),
+            ),
         ] else ...[
           if (s.googleTitle != null) ...[
             _googleGuide(s),
@@ -678,7 +698,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
           _field(s.loginHint, controller: _logins[s.id]!, enabled: !busy),
           const SizedBox(height: 10),
           _field(
-            'كلمة المرور',
+            'كلمة السر',
             controller: _passwords[s.id]!,
             password: true,
             enabled: !busy,

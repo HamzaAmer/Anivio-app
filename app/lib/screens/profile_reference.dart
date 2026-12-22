@@ -24,7 +24,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material, ThemeMode;
 
 import '../data/app_state.dart'
-    show authGateway, refreshAfterSignOut, themeModeN, userTick;
+    show authGateway, refreshAfterSignOut, tabRetapTick, themeModeN, userTick;
 import '../data/auth_gateway.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
@@ -34,6 +34,8 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
+import '../design/anivio_sheet.dart';
+import '../design/hold_confirm.dart';
 import 'real_data_widgets.dart';
 
 /// One row of a menu; values are filled from real state where shown.
@@ -108,6 +110,7 @@ class ReferenceProfileScreen extends StatefulWidget {
 }
 
 class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
+  final ScrollController _scroll = ScrollController();
   void _openRow(_Row row) {
     final route = row.route;
     if (route == null) return;
@@ -121,9 +124,14 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
   AuthGateway get _auth => widget.auth ?? authGateway;
   bool get _signedIn => _auth.signedIn;
 
-  /// The account's display name once the server has told us; until then the
-  /// email's local part, never the reference's placeholder person.
+  /// The account's display name once the server has told us; until
+  /// then «حسابك» — never the email's local part.
   String? _displayName;
+
+  /// The logout Hold sheet is open; a plain tap on the row only
+  /// opens it, signing out needs the full hold.
+  bool _logoutSheet = false;
+  bool _loggingOut = false;
 
   /// How many import accounts are actually connected; null while the
   /// secure store has not answered (the row then shows no value rather
@@ -191,18 +199,37 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
     downloadEngine.start();
     downloadEngine.addListener(_rebuild);
     themeModeN.addListener(_rebuild);
-    userTick.addListener(_loadName);
+    userTick.addListener(_onUserTick);
+    tabRetapTick.addListener(_onTabRetap);
     _loadName();
     _loadConnected();
   }
 
+  void _onTabRetap() {
+    if (tabRetapTick.value.tab != 4 || !_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   @override
   void dispose() {
+    tabRetapTick.removeListener(_onTabRetap);
+    _scroll.dispose();
     historyStore.removeListener(_rebuild);
     downloadEngine.removeListener(_rebuild);
     themeModeN.removeListener(_rebuild);
-    userTick.removeListener(_loadName);
+    userTick.removeListener(_onUserTick);
     super.dispose();
+  }
+
+  void _onUserTick() {
+    _loadName();
+    // Linked-account count refreshes with the account, not only
+    // on first build.
+    _loadConnected();
   }
 
   Future<void> _loadName() async {
@@ -237,9 +264,108 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
   }
 
   Future<void> _logout() async {
-    await _auth.signOut();
+    if (_loggingOut) return;
+    setState(() => _loggingOut = true);
+    try {
+      await _auth.signOut();
+    } catch (_) {
+      // Local session is dropped by signOut even when the server
+      // call fails; the gate below is still the honest end state.
+    }
     refreshAfterSignOut();
-    if (mounted) setState(() => _displayName = null);
+    if (mounted) {
+      setState(() {
+        _displayName = null;
+        _logoutSheet = false;
+        _loggingOut = false;
+      });
+    }
+  }
+
+  Widget _logoutSheetView() {
+    return Positioned.fill(
+      child: AnivioSheetLayer(
+        onDismiss: () => setState(() => _logoutSheet = false),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            30 + MediaQuery.paddingOf(context).bottom,
+          ),
+          decoration: BoxDecoration(
+            color: _surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border.all(color: _surfaceBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: _surfaceBorder,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'تسجيل الخروج؟',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                  color: AnivioColour.ink,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'بتنسجل خروجك على هذا الجهاز، وترجع لشاشة تسجيل الدخول. '
+                'تقدمك ومكتبتك بيبقوا محفوظين في حسابك.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 14,
+                  height: 1.8,
+                  color: AnivioColour.muted,
+                ),
+              ),
+              const SizedBox(height: 20),
+              HoldConfirmButton(
+                label: 'تسجيل الخروج',
+                enabled: !_loggingOut,
+                busy: _loggingOut,
+                busyLabel: 'جارٍ تسجيل الخروج…',
+                onConfirmed: _logout,
+              ),
+              const SizedBox(height: 10),
+              AnivioPressable(
+                onTap: () => setState(() => _logoutSheet = false),
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 50),
+                  alignment: Alignment.center,
+                  child: Text(
+                    'إلغاء',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: AnivioColour.muted,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -257,32 +383,38 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
       textDirection: TextDirection.rtl,
       child: Material(
         color: AnivioColour.bg,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _accountCard(),
-              // Support sits first, right below the profile card
-              // (owner 2026-12-20: «خلي خيارات الدعم فوق»).
-              _menu(const [
-                _Row(
-                  'خيارات الدعم',
-                  icon: 'heart',
-                  subtitle: 'Anivio مجاني — الدعم اختياري',
-                  route: 'support',
-                ),
-              ], index: 3),
-              _menu(_accountRows, index: 0),
-              _menu(_settingsRows, index: 1),
-              _menu([
-                _Row(
-                  _signedIn ? 'تسجيل الخروج' : 'تسجيل الدخول',
-                  icon: 'log-out',
-                ),
-              ], index: 2),
-            ],
-          ),
+        child: Stack(
+          children: [
+            SingleChildScrollView(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _accountCard(),
+                  // Support sits first, right below the profile card
+                  // (owner 2026-12-20: «خلي خيارات الدعم فوق»).
+                  _menu(const [
+                    _Row(
+                      'خيارات الدعم',
+                      icon: 'heart',
+                      subtitle: 'Anivio مجاني — الدعم اختياري',
+                      route: 'support',
+                    ),
+                  ], index: 3),
+                  _menu(_accountRows, index: 0),
+                  _menu(_settingsRows, index: 1),
+                  _menu([
+                    _Row(
+                      _signedIn ? 'تسجيل الخروج' : 'تسجيل الدخول',
+                      icon: 'log-out',
+                    ),
+                  ], index: 2),
+                ],
+              ),
+            ),
+            if (_logoutSheet) _logoutSheetView(),
+          ],
         ),
       ),
     );
@@ -320,10 +452,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 14, bottom: 3),
               child: Text(
-                _signedIn
-                    ? (_displayName ??
-                          (_auth.email?.split('@').first ?? 'حسابك'))
-                    : 'سجّل دخولك',
+                _signedIn ? (_displayName ?? 'حسابك') : 'سجّل دخولك',
                 style: TextStyle(
                   fontFamily: AnivioType.arabicFace,
                   fontSize: 22,
@@ -392,7 +521,9 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
               onTap: rows[i].route != null
                   ? () => _openRow(rows[i])
                   : index == 2
-                  ? (_signedIn ? _logout : widget.onOpenLogin)
+                  ? (_signedIn
+                        ? () => setState(() => _logoutSheet = true)
+                        : widget.onOpenLogin)
                   : null,
               behavior: HitTestBehavior.opaque,
               child: Container(

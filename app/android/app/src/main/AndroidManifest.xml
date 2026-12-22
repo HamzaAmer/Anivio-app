@@ -1,19 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- The search screen's voice layer records the query on the device. -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- No RECORD_AUDIO: on-device speech recognition cannot be
+         guaranteed on Android (the recogniser may send audio to a
+         network service), so the mic stays closed there and the
+         permission is not declared. iOS keeps its usage strings. -->
     <!-- Streak-at-risk local reminder (flutter_local_notifications):
          POST_NOTIFICATIONS is requested in context from the Library /
          notification settings, never at cold start. No exact-alarm
          permission: the reminder schedules inexactly around 20:00. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <!-- Android 11+ package visibility: the recogniser is a separate service. -->
-    <queries>
-        <intent>
-            <action android:name="android.speech.RecognitionService"/>
-        </intent>
-    </queries>
     <application
         android:label="anivio"
         android:name="${applicationName}"

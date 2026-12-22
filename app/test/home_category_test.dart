@@ -163,7 +163,7 @@ void main() {
         args: const HomeCategoryArgs(
           title: 'الأعلى تقييمًا',
           icon: 'star',
-          subtitle: 'مانجا',
+          subtitle: 'مانغا',
           sort: 'SCORE_DESC',
           type: 'MANGA',
         ),
@@ -173,7 +173,7 @@ void main() {
       ),
     );
     expect(find.text('الأعلى تقييمًا'), findsOneWidget);
-    expect(find.text('مانجا'), findsOneWidget);
+    expect(find.text('مانغا'), findsOneWidget);
     expect(find.text('Work 1'), findsOneWidget);
 
     await t.tap(find.text('Work 1'));
@@ -326,15 +326,15 @@ void main() {
       ReferenceHomeScreen(
         source: FakeBrowseSource(),
         onSearch: () => searched = true,
-        onDiscover: () => searched = true,
         onOpenCategory: opened.add,
       ),
       height: 2600,
     );
     _drainBrandIcon(t);
     final more = find.text('المزيد');
-    expect(more, findsNWidgets(4));
-    for (var i = 0; i < 4; i++) {
+    // «الكل» really includes the manga + manhwa rows too.
+    expect(more, findsNWidgets(6));
+    for (var i = 0; i < 6; i++) {
       await t.ensureVisible(more.at(i));
       await t.pump(const Duration(milliseconds: 200));
       await t.tap(more.at(i));
@@ -343,15 +343,18 @@ void main() {
     expect(searched, isFalse);
     expect(opened.map((a) => a.title), [
       'رائج الآن',
-      'الأعلى هذا الأسبوع',
+      'الأعلى تقييمًا',
       'أحدث الحلقات',
       'الأكثر شعبية',
+      'رائج الآن',
+      'رائج الآن',
     ]);
     expect(opened[0].sort, 'TRENDING_DESC');
     expect(opened[1].sort, 'SCORE_DESC');
     expect(opened[2].aired, isTrue);
     expect(opened[3].sort, 'POPULARITY_DESC');
-    expect(opened.every((a) => a.type == 'ANIME'), isTrue);
+    expect(opened.take(4).every((a) => a.type == 'ANIME'), isTrue);
+    expect(opened.skip(4).every((a) => a.type == 'MANGA'), isTrue);
     _drainBrandIcon(t);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 10));
@@ -387,15 +390,15 @@ void main() {
       }
     }
 
-    await tapChipMore('مانجا');
+    await tapChipMore('مانغا');
     await tapChipMore('مانهوا');
     await tapChipMore('أفلام');
 
     expect(
       opened.map((a) => (a.subtitle, a.sort, a.type, a.country, a.format)),
       [
-        ('مانجا', 'POPULARITY_DESC', 'MANGA', null, null),
-        ('مانجا', 'SCORE_DESC', 'MANGA', null, null),
+        ('مانغا', 'POPULARITY_DESC', 'MANGA', null, null),
+        ('مانغا', 'SCORE_DESC', 'MANGA', null, null),
         ('مانهوا', 'POPULARITY_DESC', 'MANGA', 'KR', null),
         ('مانهوا', 'SCORE_DESC', 'MANGA', 'KR', null),
         ('أفلام', 'POPULARITY_DESC', 'ANIME', null, 'MOVIE'),
@@ -465,7 +468,6 @@ void main() {
       ReferenceHomeScreen(
         source: FakeBrowseSource(),
         onSearch: () => searched = true,
-        onDiscover: () => searched = true,
         onOpenLibrary: () => library = true,
       ),
       height: 2600,

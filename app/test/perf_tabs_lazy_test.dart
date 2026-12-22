@@ -391,9 +391,12 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(find.text('User 0'), findsOneWidget);
     expect(find.text('User 79'), findsNothing);
-    // Cached counts: total + community chip both read 80.
-    expect(find.text('80'), findsWidgets);
+    // Honest loaded-only counts: first page is 50 of the 80.
+    expect(find.text('50'), findsWidgets);
 
+    await _jumpToBottom(t);
+    await t.tap(find.text('إشعارات أقدم'));
+    await t.pump(const Duration(seconds: 1));
     await _jumpToBottom(t);
     expect(find.text('User 79'), findsOneWidget);
 
@@ -449,7 +452,7 @@ void main() {
 
     await t.pumpWidget(_app(ReferenceHomeScreen(source: browse)));
     await t.pump(const Duration(milliseconds: 300));
-    await t.tap(find.text('مانجا'));
+    await t.tap(find.text('مانغا'));
     await t.pump(const Duration(milliseconds: 400));
     for (var i = 0; i < 6; i++) {
       await t.drag(find.byType(CustomScrollView), const Offset(0, -1600));

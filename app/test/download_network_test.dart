@@ -39,6 +39,7 @@ void main() {
         poster: '',
         episode: 1,
         url: 'https://media.invalid/video.mp4',
+      hardsub: true,
       );
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(requests, 0);
@@ -77,7 +78,7 @@ void main() {
     try {
       engine.start();
       await engine.enqueueEpisode(title: 'Resume', poster: '', episode: 1,
-          url: 'https://media.invalid/video.mp4');
+          url: 'https://media.invalid/video.mp4', hardsub: true);
       await _until(() => requests == 1);
       firstBody.add([1, 2]);
       await _until(() => engine.active.single.downloadedMB > 0);

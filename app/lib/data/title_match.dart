@@ -110,8 +110,14 @@ List<String> titleCandidates(
 
 /// One backend search hit that matches one of the candidate titles.
 class TitleHit {
-  const TitleHit(this.provider, this.id, this.title,
-      {required this.exact, this.arabic = false, this.raw = false});
+  const TitleHit(
+    this.provider,
+    this.id,
+    this.title, {
+    required this.exact,
+    this.arabic = false,
+    this.raw = false,
+  });
   final String provider;
   final String id;
 
@@ -154,19 +160,25 @@ List<TitleHit> matchTitleHits(List<dynamic> results, List<String> candidates) {
       if (sameTitle(title, c)) isVariant = true;
     }
     const rawProviders = {
-      'consumet_zoro', 'animesdk_animeparadise', 'animesdk_anikoto',
-      'animesdk_megaplay', 'animesdk_allmanga',
+      'consumet_zoro',
+      'animesdk_animeparadise',
+      'animesdk_anikoto',
+      'animesdk_megaplay',
+      'animesdk_allmanga',
     };
     final arabic = r['arabic'] == true || provider == 'arabic_backend';
-    final raw = !arabic &&
+    final raw =
+        !arabic &&
         (r['raw'] == true ||
             (r['raw'] == null && rawProviders.contains(provider)));
     if (isExact) {
-      exact.add(TitleHit(provider, id, title,
-          exact: true, arabic: arabic, raw: raw));
+      exact.add(
+        TitleHit(provider, id, title, exact: true, arabic: arabic, raw: raw),
+      );
     } else if (isVariant) {
-      variant.add(TitleHit(provider, id, title,
-          exact: false, arabic: arabic, raw: raw));
+      variant.add(
+        TitleHit(provider, id, title, exact: false, arabic: arabic, raw: raw),
+      );
     }
   }
   return [...exact, ...variant];
@@ -207,9 +219,9 @@ List<String> searchQueriesFor(List<String> candidates) {
     // Summoner", verified live 2026-12-16). Query-only broadening:
     // matchTitleHits still requires the full candidate title.
     final tail = c.replaceFirst(
-        RegExp(r"^i(?:'m| am)\s+.*?\s+(?:a|an|the)\s+",
-            caseSensitive: false),
-        '');
+      RegExp(r"^i(?:'m| am)\s+.*?\s+(?:a|an|the)\s+", caseSensitive: false),
+      '',
+    );
     if (tail != c && normTitle(tail).length >= 3) add(tail);
     if (c.contains("'") || c.contains('’')) {
       add(c.replaceAll(RegExp(r"['’]"), ''));

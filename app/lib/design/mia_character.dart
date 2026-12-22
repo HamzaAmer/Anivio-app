@@ -49,7 +49,10 @@ class MiaCharacter extends StatefulWidget {
   final Offset gaze;
   final VoidCallback? onTap;
   final bool? reducedMotion;
-  final String semanticLabel;
+
+  /// Null = decorative (message bubbles: she must not announce
+  /// her name again beside every reply).
+  final String? semanticLabel;
 
   @override
   State<MiaCharacter> createState() => _MiaCharacterState();
@@ -134,41 +137,46 @@ class _MiaCharacterState extends State<MiaCharacter>
     widget.onTap?.call();
   }
 
+  Widget _paint(double height) => SizedBox(
+    width: widget.size,
+    height: height,
+    child: AnimatedBuilder(
+      animation: _clock,
+      builder: (context, _) {
+        final now = DateTime.now();
+        final stateAge = now.difference(_stateSince).inMilliseconds / 1000;
+        final tapAge = _tappedAt == null
+            ? 99.0
+            : now.difference(_tappedAt!).inMilliseconds / 1000;
+        return CustomPaint(
+          painter: _MiaPainter(
+            state: widget.state,
+            from: _from,
+            stateAge: stateAge,
+            tapAge: tapAge,
+            time: _reduced ? 0 : now.millisecondsSinceEpoch / 1000,
+            gaze: widget.gaze,
+            reduced: _reduced,
+          ),
+        );
+      },
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final height = widget.size * 384 / 340;
+    if (widget.semanticLabel == null && widget.onTap == null) {
+      return ExcludeSemantics(child: _paint(height));
+    }
     return Semantics(
       button: widget.onTap != null,
       label: widget.semanticLabel,
+      onTap: widget.onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _tap,
-        child: SizedBox(
-          width: widget.size,
-          height: height,
-          child: AnimatedBuilder(
-            animation: _clock,
-            builder: (context, _) {
-              final now = DateTime.now();
-              final stateAge =
-                  now.difference(_stateSince).inMilliseconds / 1000;
-              final tapAge = _tappedAt == null
-                  ? 99.0
-                  : now.difference(_tappedAt!).inMilliseconds / 1000;
-              return CustomPaint(
-                painter: _MiaPainter(
-                  state: widget.state,
-                  from: _from,
-                  stateAge: stateAge,
-                  tapAge: tapAge,
-                  time: _reduced ? 0 : now.millisecondsSinceEpoch / 1000,
-                  gaze: widget.gaze,
-                  reduced: _reduced,
-                ),
-              );
-            },
-          ),
-        ),
+        child: ExcludeSemantics(child: _paint(height)),
       ),
     );
   }

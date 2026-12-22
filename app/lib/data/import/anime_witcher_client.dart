@@ -52,7 +52,11 @@ import 'import_models.dart';
 /// connect screen says so. Nothing here guesses credentials.
 
 class WitcherSession {
-  const WitcherSession({required this.uid, required this.idToken, this.refreshToken});
+  const WitcherSession({
+    required this.uid,
+    required this.idToken,
+    this.refreshToken,
+  });
   final String uid;
   final String idToken;
   final String? refreshToken;
@@ -65,14 +69,16 @@ class AnimeWitcherClient {
     this.loginTimeout = const Duration(seconds: 15),
     String? projectId,
     String? apiKey,
-  })  : _http = client ?? http.Client(),
-        projectId = projectId ?? defaultProjectId,
-        apiKey = apiKey ?? defaultApiKey;
+  }) : _http = client ?? http.Client(),
+       projectId = projectId ?? defaultProjectId,
+       apiKey = apiKey ?? defaultApiKey;
 
   /// Public Firebase project id (from the decompiled app). Override with
   /// --dart-define=WITCHER_FIREBASE_PROJECT_ID=...
-  static const defaultProjectId =
-      String.fromEnvironment('WITCHER_FIREBASE_PROJECT_ID', defaultValue: 'animewitcher-1c66d');
+  static const defaultProjectId = String.fromEnvironment(
+    'WITCHER_FIREBASE_PROJECT_ID',
+    defaultValue: 'animewitcher-1c66d',
+  );
 
   /// Firebase web API key (public client key). NEVER commit a value:
   /// pass --dart-define=WITCHER_FIREBASE_API_KEY=... at build time.
@@ -108,18 +114,26 @@ class AnimeWitcherClient {
 
   Future<WitcherSession> signIn(String email, String password) async {
     _requireConfigured();
-    final uri = Uri.parse('$_identityBase/accounts:signInWithPassword?key=$apiKey');
+    final uri = Uri.parse(
+      '$_identityBase/accounts:signInWithPassword?key=$apiKey',
+    );
     http.Response res;
     // One retry on a network/timeout fault: a single dropped
     // connection must not end the connect. Coded faults keep
     // timeout («طوّل») distinct from unreachable and from wrong
     // credentials.
-    for (var attempt = 0;; attempt++) {
+    for (var attempt = 0; ; attempt++) {
       try {
         res = await _http
-            .post(uri,
-                headers: {'Content-Type': 'application/json'},
-                body: jsonEncode({'email': email, 'password': password, 'returnSecureToken': true}))
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'email': email,
+                'password': password,
+                'returnSecureToken': true,
+              }),
+            )
             .timeout(loginTimeout);
         break;
       } on TimeoutException {
@@ -147,7 +161,7 @@ class AnimeWitcherClient {
           message.contains('INVALID_PASSWORD') ||
           message.contains('EMAIL_NOT_FOUND')) {
         throw ImportException(
-          'البريد أو كلمة المرور غير صحيحة لحساب انمي ويتشر.',
+          'البريد أو كلمة السر غير صحيحة لحساب انمي ويتشر.',
           code: 'invalid-credentials',
         );
       }
@@ -181,7 +195,11 @@ class AnimeWitcherClient {
     if (uid == null || uid.isEmpty || idToken == null || idToken.isEmpty) {
       throw ImportException('رجع خادم انمي ويتشر رداً غير مفهوم.');
     }
-    return WitcherSession(uid: uid, idToken: idToken, refreshToken: _string(body['refreshToken']));
+    return WitcherSession(
+      uid: uid,
+      idToken: idToken,
+      refreshToken: _string(body['refreshToken']),
+    );
   }
 
   /// Refreshes an expired ID token with the stored refresh token
@@ -192,14 +210,20 @@ class AnimeWitcherClient {
   /// full disconnect/reconnect.
   Future<WitcherSession?> refreshSession(WitcherSession session) async {
     final refreshToken = session.refreshToken;
-    if (!isConfigured || refreshToken == null || refreshToken.isEmpty) return null;
+    if (!isConfigured || refreshToken == null || refreshToken.isEmpty)
+      return null;
     http.Response res;
     try {
       res = await _http
           .post(
-            Uri.parse('https://securetoken.googleapis.com/v1/token?key=$apiKey'),
+            Uri.parse(
+              'https://securetoken.googleapis.com/v1/token?key=$apiKey',
+            ),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'grant_type': 'refresh_token', 'refresh_token': refreshToken}),
+            body: jsonEncode({
+              'grant_type': 'refresh_token',
+              'refresh_token': refreshToken,
+            }),
           )
           .timeout(timeout);
     } catch (_) {
@@ -283,7 +307,10 @@ class AnimeWitcherClient {
     final uid = await _resolveUserDocId(session);
 
     // 1. Watched episode ids per anime.
-    final watchedDocs = await _listDocuments(session, 'users/$uid/episodes_watched');
+    final watchedDocs = await _listDocuments(
+      session,
+      'users/$uid/episodes_watched',
+    );
     final episodeSummaries = <String, Map<String, int>>{};
     for (final doc in watchedDocs) {
       final animeDocId = _docId(doc);
@@ -298,30 +325,46 @@ class AnimeWitcherClient {
           continue;
         }
         // Resolve through the episode summary document.
-        final summary = episodeSummaries[animeDocId] ??= await _episodeSummary(session, animeDocId);
+        final summary = episodeSummaries[animeDocId] ??= await _episodeSummary(
+          session,
+          animeDocId,
+        );
         final mapped = summary[rawId];
         if (mapped != null) numbers.add(mapped);
       }
       final current = byAnime[animeDocId];
-      byAnime[animeDocId] = (current ??
-              ImportedAnime(sourceId: animeDocId, titleAr: '', titleEn: ''))
-          .copyWith(watchedEpisodes: {...?current?.watchedEpisodes, ...numbers});
+      byAnime[animeDocId] =
+          (current ??
+                  ImportedAnime(sourceId: animeDocId, titleAr: '', titleEn: ''))
+              .copyWith(
+                watchedEpisodes: {...?current?.watchedEpisodes, ...numbers},
+              );
       if (rawIds.isNotEmpty && numbers.isEmpty) {
         warnings.add('episodes-unresolved:$animeDocId');
-        byAnime[animeDocId] = byAnime[animeDocId]!.copyWith(note: 'episodes-unresolved');
+        byAnime[animeDocId] = byAnime[animeDocId]!.copyWith(
+          note: 'episodes-unresolved',
+        );
       }
     }
 
     // 2. Status list.
     try {
-      for (final doc in await _listDocuments(session, 'users/$uid/user_anime')) {
+      for (final doc in await _listDocuments(
+        session,
+        'users/$uid/user_anime',
+      )) {
         final animeDocId = _animeDocId(doc);
         if (animeDocId == null) continue;
         final status = _statusFromFields(_fields(doc));
         final current = byAnime[animeDocId];
-        byAnime[animeDocId] = (current ??
-                ImportedAnime(sourceId: animeDocId, titleAr: '', titleEn: ''))
-            .copyWith(listStatus: status ?? current?.listStatus);
+        byAnime[animeDocId] =
+            (current ??
+                    ImportedAnime(
+                      sourceId: animeDocId,
+                      titleAr: '',
+                      titleEn: '',
+                    ))
+                .copyWith(listStatus: status ?? current?.listStatus);
       }
     } catch (_) {
       warnings.add('lists-unavailable');
@@ -333,9 +376,14 @@ class AnimeWitcherClient {
         final animeDocId = _animeDocId(doc);
         if (animeDocId == null) continue;
         final current = byAnime[animeDocId];
-        byAnime[animeDocId] = (current ??
-                ImportedAnime(sourceId: animeDocId, titleAr: '', titleEn: ''))
-            .copyWith(favorite: true);
+        byAnime[animeDocId] =
+            (current ??
+                    ImportedAnime(
+                      sourceId: animeDocId,
+                      titleAr: '',
+                      titleEn: '',
+                    ))
+                .copyWith(favorite: true);
       }
     } catch (_) {
       warnings.add('lists-unavailable');
@@ -343,14 +391,22 @@ class AnimeWitcherClient {
 
     // 4. Last watched (anime + date only — no episode, no position).
     try {
-      for (final doc in await _listDocuments(session, 'users/$uid/last_watched')) {
+      for (final doc in await _listDocuments(
+        session,
+        'users/$uid/last_watched',
+      )) {
         final animeDocId = _animeDocId(doc);
         if (animeDocId == null) continue;
         final at = _timestamp(_fields(doc)['date']);
         final current = byAnime[animeDocId];
-        byAnime[animeDocId] = (current ??
-                ImportedAnime(sourceId: animeDocId, titleAr: '', titleEn: ''))
-            .copyWith(lastWatchedAt: at ?? current?.lastWatchedAt);
+        byAnime[animeDocId] =
+            (current ??
+                    ImportedAnime(
+                      sourceId: animeDocId,
+                      titleAr: '',
+                      titleEn: '',
+                    ))
+                .copyWith(lastWatchedAt: at ?? current?.lastWatchedAt);
       }
     } catch (_) {
       warnings.add('lists-unavailable');
@@ -362,26 +418,37 @@ class AnimeWitcherClient {
     final animeList = byAnime.values.toList();
     const batchSize = 6;
     for (var i = 0; i < animeList.length; i += batchSize) {
-      await Future.wait(animeList.skip(i).take(batchSize).map((anime) async {
-        try {
-          final doc = await _getDocument(session, 'anime_list/${anime.sourceId}');
-          if (doc == null) return;
-          final fields = _fields(doc);
-          final titleAr = _string(_decodeValue(fields['name'])) ?? '';
-          final titleEn = _string(_decodeValue(fields['english_name'] ?? fields['name_en'])) ?? '';
-          final malId = _asInt(_decodeValue(fields['mal_id'] ?? fields['malId']));
-          final year = _yearFromDetails(fields['details']);
-          final current = byAnime[anime.sourceId] ?? anime;
-          byAnime[anime.sourceId] = current.copyWith(
-            titleAr: titleAr.isNotEmpty ? titleAr : current.titleAr,
-            titleEn: titleEn.isNotEmpty ? titleEn : current.titleEn,
-            malId: malId ?? current.malId,
-            year: year ?? current.year,
-          );
-        } catch (_) {
-          warnings.add('anime-doc-failed:${anime.sourceId}');
-        }
-      }));
+      await Future.wait(
+        animeList.skip(i).take(batchSize).map((anime) async {
+          try {
+            final doc = await _getDocument(
+              session,
+              'anime_list/${anime.sourceId}',
+            );
+            if (doc == null) return;
+            final fields = _fields(doc);
+            final titleAr = _string(_decodeValue(fields['name'])) ?? '';
+            final titleEn =
+                _string(
+                  _decodeValue(fields['english_name'] ?? fields['name_en']),
+                ) ??
+                '';
+            final malId = _asInt(
+              _decodeValue(fields['mal_id'] ?? fields['malId']),
+            );
+            final year = _yearFromDetails(fields['details']);
+            final current = byAnime[anime.sourceId] ?? anime;
+            byAnime[anime.sourceId] = current.copyWith(
+              titleAr: titleAr.isNotEmpty ? titleAr : current.titleAr,
+              titleEn: titleEn.isNotEmpty ? titleEn : current.titleEn,
+              malId: malId ?? current.malId,
+              year: year ?? current.year,
+            );
+          } catch (_) {
+            warnings.add('anime-doc-failed:${anime.sourceId}');
+          }
+        }),
+      );
     }
 
     return ImportedHistory(
@@ -393,10 +460,16 @@ class AnimeWitcherClient {
   }
 
   /// doc_id -> episode number from the episodes summary document.
-  Future<Map<String, int>> _episodeSummary(WitcherSession session, String animeDocId) async {
+  Future<Map<String, int>> _episodeSummary(
+    WitcherSession session,
+    String animeDocId,
+  ) async {
     final out = <String, int>{};
     try {
-      final doc = await _getDocument(session, 'anime_list/$animeDocId/episodes_summery/summery');
+      final doc = await _getDocument(
+        session,
+        'anime_list/$animeDocId/episodes_summery/summery',
+      );
       if (doc == null) return out;
       final episodes = _arrayMaps(_fields(doc)['episodes']);
       for (var i = 0; i < episodes.length; i++) {
@@ -463,18 +536,25 @@ class AnimeWitcherClient {
 
   /// Lists every document in a collection (paged). Throws [ImportException]
   /// on auth failure or HTTP errors; callers decide whether it is fatal.
-  Future<List<Map<String, dynamic>>> _listDocuments(WitcherSession session, String collection) async {
+  Future<List<Map<String, dynamic>>> _listDocuments(
+    WitcherSession session,
+    String collection,
+  ) async {
     final docs = <Map<String, dynamic>>[];
     String? pageToken;
     do {
       final query = <String, String>{'pageSize': '100'};
       if (pageToken != null) query['pageToken'] = pageToken;
-      final uri = Uri.parse('$_firestoreBase/projects/$projectId/databases/(default)/documents/$collection')
-          .replace(queryParameters: query);
+      final uri = Uri.parse(
+        '$_firestoreBase/projects/$projectId/databases/(default)/documents/$collection',
+      ).replace(queryParameters: query);
       final res = await _authorizedGet(session, uri);
       final body = _decodeJson(res);
       if (res.statusCode == 401) {
-        throw ImportException('انتهت جلسة انمي ويتشر. سجّل الدخول مجدداً.', code: 'auth');
+        throw ImportException(
+          'انتهت جلسة انمي ويتشر. سجّل الدخول مجدداً.',
+          code: 'auth',
+        );
       }
       if (res.statusCode == 403) {
         throw ImportException(
@@ -492,12 +572,20 @@ class AnimeWitcherClient {
     return docs;
   }
 
-  Future<Map<String, dynamic>?> _getDocument(WitcherSession session, String path) async {
-    final uri = Uri.parse('$_firestoreBase/projects/$projectId/databases/(default)/documents/$path');
+  Future<Map<String, dynamic>?> _getDocument(
+    WitcherSession session,
+    String path,
+  ) async {
+    final uri = Uri.parse(
+      '$_firestoreBase/projects/$projectId/databases/(default)/documents/$path',
+    );
     final res = await _authorizedGet(session, uri);
     if (res.statusCode == 404) return null;
     if (res.statusCode == 401) {
-      throw ImportException('انتهت جلسة انمي ويتشر. سجّل الدخول مجدداً.', code: 'auth');
+      throw ImportException(
+        'انتهت جلسة انمي ويتشر. سجّل الدخول مجدداً.',
+        code: 'auth',
+      );
     }
     if (res.statusCode == 403) {
       throw ImportException(
@@ -515,12 +603,17 @@ class AnimeWitcherClient {
   /// GETs are idempotent: retry once on a network/timeout fault or
   /// a 5xx before failing, with timeout coded apart from network.
   Future<http.Response> _authorizedGet(WitcherSession session, Uri uri) async {
-    for (var attempt = 0;; attempt++) {
+    for (var attempt = 0; ; attempt++) {
       try {
-        final res = await _http.get(uri, headers: {
-          'Authorization': 'Bearer ${session.idToken}',
-          'Accept': 'application/json',
-        }).timeout(timeout);
+        final res = await _http
+            .get(
+              uri,
+              headers: {
+                'Authorization': 'Bearer ${session.idToken}',
+                'Accept': 'application/json',
+              },
+            )
+            .timeout(timeout);
         if (res.statusCode >= 500 && attempt == 0) continue;
         return res;
       } on TimeoutException {
@@ -571,7 +664,9 @@ class AnimeWitcherClient {
   /// field (with any `anime_list/` prefix stripped), else the doc id.
   static String? _animeDocId(Map<String, dynamic> doc) {
     final fields = _fields(doc);
-    final raw = _string(_decodeValue(fields['anime_doc_id'] ?? fields['animeDocId']));
+    final raw = _string(
+      _decodeValue(fields['anime_doc_id'] ?? fields['animeDocId']),
+    );
     if (raw != null && raw.isNotEmpty) {
       return raw.replaceFirst('anime_list/', '');
     }
@@ -588,13 +683,16 @@ class AnimeWitcherClient {
   /// bool/DateTime/List/Map/null). Unknown shapes yield null.
   static dynamic _decodeValue(dynamic value) {
     if (value is! Map<String, dynamic>) return value;
-    if (value.containsKey('stringValue')) return value['stringValue'] as String?;
-    if (value.containsKey('integerValue')) return int.tryParse('${value['integerValue']}');
+    if (value.containsKey('stringValue'))
+      return value['stringValue'] as String?;
+    if (value.containsKey('integerValue'))
+      return int.tryParse('${value['integerValue']}');
     if (value.containsKey('doubleValue')) {
       final raw = value['doubleValue'];
       return raw is num ? raw.toDouble() : double.tryParse('$raw');
     }
-    if (value.containsKey('booleanValue')) return value['booleanValue'] as bool?;
+    if (value.containsKey('booleanValue'))
+      return value['booleanValue'] as bool?;
     if (value.containsKey('timestampValue')) return _timestamp(value);
     if (value.containsKey('nullValue')) return null;
     if (value.containsKey('arrayValue')) {
@@ -621,7 +719,10 @@ class AnimeWitcherClient {
   static List<String> _arrayStrings(dynamic typedValue) {
     final decoded = _decodeValue(typedValue);
     if (decoded is! List) return const [];
-    return [for (final v in decoded) if (v is String) v];
+    return [
+      for (final v in decoded)
+        if (v is String) v,
+    ];
   }
 
   static List<Map<String, dynamic>> _arrayMaps(dynamic typedValue) {

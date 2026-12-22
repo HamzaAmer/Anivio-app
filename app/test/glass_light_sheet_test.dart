@@ -280,7 +280,7 @@ void main() {
       await t.tap(find.text('افتح'));
       await t.pumpAndSettle();
 
-      expect(find.text('حالة العمل في قائمتك'), findsOneWidget);
+      expect(find.text('حالة العمل في مكتبتك'), findsOneWidget);
       // The sheet's text resolves a decoration-free default style and
       // sits under a transparent Material, not the framework fallback.
       final sheetText = find.text('أشاهد الآن');

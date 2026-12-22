@@ -33,8 +33,7 @@ import 'package:material_ui/material_ui.dart' show Material;
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../data/prefs.dart' show Prefs;
-import '../data/subtitle_addons/subtitle_addons.dart'
-    show SubtitleAddonEngine;
+import '../data/subtitle_addons/subtitle_addons.dart' show SubtitleAddonEngine;
 import 'subtitle_addons_section.dart';
 
 // From the reference CSS.
@@ -70,9 +69,11 @@ abstract final class _Ic {
       '<path d="M13 19l9-7-9-7v14z"/><path d="M2 19l9-7-9-7v14z"/>';
   static const skipForward =
       '<path d="M5 4l10 8-10 8V4z"/><path d="M19 5v14"/>';
-  static const history = '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 '
+  static const history =
+      '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 '
       '2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>';
-  static const leaf = '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 '
+  static const leaf =
+      '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 '
       '2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>'
       '<path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>';
   static const captions =
@@ -83,8 +84,6 @@ abstract final class _Ic {
       '<path d="M12 4v16"/>';
   static const play = '<path d="M6 3l14 9-14 9z"/>';
   // The bar's five glyphs, from this page's own reference markup.
-
-
 }
 
 /// The reference's qualities, speeds and subtitle sizes, in its own order.
@@ -122,23 +121,24 @@ class ReferencePlaybackQualityScreen extends StatefulWidget {
 
 class _ReferencePlaybackQualityScreenState
     extends State<ReferencePlaybackQualityScreen> {
-  /// The reference's own starting values.
-  String _quality = 'auto';
-  String _speed = '1';
-  String _subSize = 'medium';
+  /// Persisted values (Prefs), read by the player on open.
+  String _quality = Prefs.defaultQuality;
+  String _speed = _speedLabel(Prefs.defaultSpeed);
+  String _subSize = Prefs.subtitleSize <= 14
+      ? 'small'
+      : Prefs.subtitleSize >= 18
+      ? 'large'
+      : 'medium';
   final Map<String, bool> _on = {
-    'skipIntro': false,
-    'autoNext': true,
-    'resume': true,
-    'dataSaver': false,
-    'subs': true,
+    'skipIntro': Prefs.skipIntro,
+    'autoNext': Prefs.autoplayNext,
+    'resume': Prefs.resumePlayback,
+    'dataSaver': Prefs.dataSaver,
+    'subs': Prefs.showSubtitles,
   };
 
-  @override
-  void initState() {
-    super.initState();
-    _on['skipIntro'] = Prefs.skipIntro;
-  }
+  static String _speedLabel(double v) =>
+      v == v.truncateToDouble() ? '${v.toInt()}' : '$v';
 
   bool get _dataSaver => _on['dataSaver'] ?? false;
   bool get _subs => _on['subs'] ?? false;
@@ -149,8 +149,9 @@ class _ReferencePlaybackQualityScreenState
   String _subSizeLabel(String s) =>
       _subSizes.firstWhere((e) => e.$1 == s, orElse: () => (s, s, 16)).$2;
 
-  double get _subSizePx =>
-      _subSizes.firstWhere((e) => e.$1 == _subSize, orElse: () => ('', '', 16)).$3;
+  double get _subSizePx => _subSizes
+      .firstWhere((e) => e.$1 == _subSize, orElse: () => ('', '', 16))
+      .$3;
 
   @override
   Widget build(BuildContext context) {
@@ -183,10 +184,7 @@ class _ReferencePlaybackQualityScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _appHead(
-          title: 'التشغيل والجودة',
-          onBack: widget.onBack ?? () {},
-        ),
+        _appHead(title: 'التشغيل والجودة', onBack: widget.onBack ?? () {}),
         _menu(
           top: 0,
           children: [
@@ -203,8 +201,12 @@ class _ReferencePlaybackQualityScreenState
                     num: q.$1 != 'auto',
                     on: _quality == q.$1,
                     // Data saver caps the quality at 480p.
-                    enabled: !(_dataSaver && (q.$1 == '720p' || q.$1 == '1080p')),
-                    onTap: () => setState(() => _quality = q.$1),
+                    enabled:
+                        !(_dataSaver && (q.$1 == '720p' || q.$1 == '1080p')),
+                    onTap: () => setState(() {
+                      _quality = q.$1;
+                      Prefs.setDefaultQuality(q.$1);
+                    }),
                   ),
               ],
             ),
@@ -232,7 +234,10 @@ class _ReferencePlaybackQualityScreenState
                     num: true,
                     on: _speed == s,
                     enabled: true,
-                    onTap: () => setState(() => _speed = s),
+                    onTap: () => setState(() {
+                      _speed = s;
+                      Prefs.setDefaultSpeed(double.parse(s));
+                    }),
                   ),
               ],
             ),
@@ -243,7 +248,10 @@ class _ReferencePlaybackQualityScreenState
           children: [
             _toggleRow('fastForward', 'تخطي المقدمة تلقائيًا', 'skipIntro'),
             _toggleRow(
-                'skipForward', 'التشغيل التلقائي للحلقة التالية', 'autoNext'),
+              'skipForward',
+              'التشغيل التلقائي للحلقة التالية',
+              'autoNext',
+            ),
             _toggleRow('history', 'استئناف من حيث توقفت', 'resume'),
             _toggleRow('leaf', 'وضع توفير البيانات', 'dataSaver'),
           ],
@@ -265,7 +273,10 @@ class _ReferencePlaybackQualityScreenState
                     num: false,
                     on: _subSize == s.$1,
                     enabled: _subs,
-                    onTap: () => setState(() => _subSize = s.$1),
+                    onTap: () => setState(() {
+                      _subSize = s.$1;
+                      Prefs.setSubtitleSize(s.$3);
+                    }),
                   ),
               ],
             ),
@@ -284,10 +295,12 @@ class _ReferencePlaybackQualityScreenState
   Widget _qualityValue() {
     if (_dataSaver) {
       return Text.rich(
-        TextSpan(children: [
-          TextSpan(text: '480p', style: _numStyle),
-          const TextSpan(text: ' · توفير البيانات'),
-        ]),
+        TextSpan(
+          children: [
+            TextSpan(text: '480p', style: _numStyle),
+            const TextSpan(text: ' · توفير البيانات'),
+          ],
+        ),
         textDirection: TextDirection.rtl,
         style: _valStyle,
       );
@@ -299,10 +312,7 @@ class _ReferencePlaybackQualityScreenState
   // ----------------------------------------------------------------- builders --
 
   /// .app-head: the panel with the round back button and the name.
-  Widget _appHead({
-    required String title,
-    required VoidCallback onBack,
-  }) {
+  Widget _appHead({required String title, required VoidCallback onBack}) {
     return Container(
       margin: const EdgeInsets.only(top: 8, bottom: 16),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -365,7 +375,11 @@ class _ReferencePlaybackQualityScreenState
 
   /// .menu > button.head: the panel's own caption row, which takes no taps and
   /// carries the current value at its end.
-  Widget _head({required String icon, required String label, required Widget val}) {
+  Widget _head({
+    required String icon,
+    required String label,
+    required Widget val,
+  }) {
     return Container(
       constraints: const BoxConstraints(minHeight: 58),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
@@ -397,25 +411,38 @@ class _ReferencePlaybackQualityScreenState
 
   /// .menu .val: the quiet value at the end of a caption row.
   Widget _val(String text, {bool num = false}) => Text(
-        text,
-        textDirection: num ? TextDirection.ltr : TextDirection.rtl,
-        style: num ? _valNumStyle : _valStyle,
-      );
+    text,
+    textDirection: num ? TextDirection.ltr : TextDirection.rtl,
+    style: num ? _valNumStyle : _valStyle,
+  );
 
   /// .menu > button: a 20px icon, a bold line and a switch, with the
   /// hairline under every row but the last. Only the data saver keeps an
   /// explanation line, carrying its 480p in the number face.
   Widget _toggleRow(String icon, String label, String key) {
     final on = _on[key] ?? false;
-    final subSpans = TextSpan(children: [
-      const TextSpan(text: 'يحدّ الجودة بـ '),
-      TextSpan(text: '480p', style: _numStyle),
-      const TextSpan(text: ' عشان يقلل استهلاك النت'),
-    ]);
+    final subSpans = TextSpan(
+      children: [
+        const TextSpan(text: 'يحدّ الجودة بـ '),
+        TextSpan(text: '480p', style: _numStyle),
+        const TextSpan(text: ' عشان يقلل استهلاك النت'),
+      ],
+    );
     return GestureDetector(
       onTap: () => setState(() {
         _on[key] = !on;
-        if (key == 'skipIntro') Prefs.setSkipIntro(!on);
+        switch (key) {
+          case 'skipIntro':
+            Prefs.setSkipIntro(!on);
+          case 'autoNext':
+            Prefs.setAutoplayNext(!on);
+          case 'resume':
+            Prefs.setResumePlayback(!on);
+          case 'dataSaver':
+            Prefs.setDataSaver(!on);
+          case 'subs':
+            Prefs.setShowSubtitles(!on);
+        }
       }),
       behavior: HitTestBehavior.opaque,
       child: Container(
@@ -461,7 +488,25 @@ class _ReferencePlaybackQualityScreenState
               ),
             ),
             const SizedBox(width: 13),
-            _toggle(on),
+            _toggle(
+              on,
+              label,
+              () => setState(() {
+                _on[key] = !on;
+                switch (key) {
+                  case 'skipIntro':
+                    Prefs.setSkipIntro(!on);
+                  case 'autoNext':
+                    Prefs.setAutoplayNext(!on);
+                  case 'resume':
+                    Prefs.setResumePlayback(!on);
+                  case 'dataSaver':
+                    Prefs.setDataSaver(!on);
+                  case 'subs':
+                    Prefs.setShowSubtitles(!on);
+                }
+              }),
+            ),
           ],
         ),
       ),
@@ -469,28 +514,42 @@ class _ReferencePlaybackQualityScreenState
   }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on) {
-    return Container(
-      width: 51,
-      height: 31,
-      decoration: BoxDecoration(
-        color: on ? _accent : _toggleOff,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Stack(
-        children: [
-          AnimatedPositionedDirectional(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-            start: on ? 22 : 2,
-            top: 2,
-            child: Container(
-              width: 27,
-              height: 27,
-              decoration: BoxDecoration(color: _white, shape: BoxShape.circle, border: Border.all(color: anivioKnobRim)),
+  Widget _toggle(bool on, String label, VoidCallback onTap) {
+    return Semantics(
+      toggled: on,
+      label: label,
+      onTap: onTap,
+      child: SizedBox(
+        height: 44,
+        child: Center(
+          child: Container(
+            width: 51,
+            height: 31,
+            decoration: BoxDecoration(
+              color: on ? _accent : _toggleOff,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Stack(
+              children: [
+                AnimatedPositionedDirectional(
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOut,
+                  start: on ? 22 : 2,
+                  top: 2,
+                  child: Container(
+                    width: 27,
+                    height: 27,
+                    decoration: BoxDecoration(
+                      color: _white,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: anivioKnobRim),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -644,7 +703,10 @@ class _ReferencePlaybackQualityScreenState
                   child: Opacity(
                     opacity: _subs ? 1 : 0,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
                         color: _captionChip,
                         borderRadius: BorderRadius.circular(8),
@@ -670,15 +732,14 @@ class _ReferencePlaybackQualityScreenState
     );
   }
 
-
   static String _iconPath(String name) => switch (name) {
-        'fastForward' => _Ic.fastForward,
-        'skipForward' => _Ic.skipForward,
-        'history' => _Ic.history,
-        'leaf' => _Ic.leaf,
-        'captions' => _Ic.captions,
-        _ => _Ic.captions,
-      };
+    'fastForward' => _Ic.fastForward,
+    'skipForward' => _Ic.skipForward,
+    'history' => _Ic.history,
+    'leaf' => _Ic.leaf,
+    'captions' => _Ic.captions,
+    _ => _Ic.captions,
+  };
 }
 
 /// .num inside a line: the number face, taking the size and colour around it.
@@ -723,8 +784,16 @@ class _RefIcon extends StatelessWidget {
 
 /// One CSS radial gradient over the given area: an ellipse of the given radii
 /// at the given fraction, fading out at [stop].
-void _paintGlow(Canvas canvas, Size s, double cx, double cy, double rx, double ry,
-    Color colour, double stop) {
+void _paintGlow(
+  Canvas canvas,
+  Size s,
+  double cx,
+  double cy,
+  double rx,
+  double ry,
+  Color colour,
+  double stop,
+) {
   final sy = ry / rx;
   final centre = Offset(cx * s.width, cy * s.height / sy);
   final shader = ui.Gradient.radial(
@@ -744,7 +813,8 @@ class _PageGlow extends StatelessWidget {
   const _PageGlow();
 
   @override
-  Widget build(BuildContext context) => const CustomPaint(painter: _PageGlowPainter());
+  Widget build(BuildContext context) =>
+      const CustomPaint(painter: _PageGlowPainter());
 }
 
 class _PageGlowPainter extends CustomPainter {
@@ -753,11 +823,38 @@ class _PageGlowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size s) {
     // 430px 300px at 92% -4%, rgba(225,29,72,.26)
-    _paintGlow(canvas, s, 0.92, -0.04, 430, 300, _accent.withValues(alpha: .26), .64);
+    _paintGlow(
+      canvas,
+      s,
+      0.92,
+      -0.04,
+      430,
+      300,
+      _accent.withValues(alpha: .26),
+      .64,
+    );
     // 360px 330px at -14% 46%, rgba(225,29,72,.12)
-    _paintGlow(canvas, s, -0.14, 0.46, 360, 330, _accent.withValues(alpha: .12), .64);
+    _paintGlow(
+      canvas,
+      s,
+      -0.14,
+      0.46,
+      360,
+      330,
+      _accent.withValues(alpha: .12),
+      .64,
+    );
     // 440px 360px at 108% 98%, rgba(251,113,133,.15)
-    _paintGlow(canvas, s, 1.08, 0.98, 440, 360, _accent2.withValues(alpha: .15), .64);
+    _paintGlow(
+      canvas,
+      s,
+      1.08,
+      0.98,
+      440,
+      360,
+      _accent2.withValues(alpha: .15),
+      .64,
+    );
   }
 
   @override
@@ -771,9 +868,27 @@ class _PreviewGlow extends CustomPainter {
   @override
   void paint(Canvas canvas, Size s) {
     // 340px 180px at 85% -20%, rgba(225,29,72,.38)
-    _paintGlow(canvas, s, 0.85, -0.20, 340, 180, _accent.withValues(alpha: .38), .65);
+    _paintGlow(
+      canvas,
+      s,
+      0.85,
+      -0.20,
+      340,
+      180,
+      _accent.withValues(alpha: .38),
+      .65,
+    );
     // 300px 200px at 0% 115%, rgba(251,113,133,.20)
-    _paintGlow(canvas, s, 0.0, 1.15, 300, 200, _accent2.withValues(alpha: .20), .65);
+    _paintGlow(
+      canvas,
+      s,
+      0.0,
+      1.15,
+      300,
+      200,
+      _accent2.withValues(alpha: .20),
+      .65,
+    );
   }
 
   @override

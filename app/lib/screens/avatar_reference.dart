@@ -140,9 +140,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
   bool get _hasCustom => _customUrl.isNotEmpty;
   bool get _customValid {
     final uri = Uri.tryParse(_customUrl);
-    return uri != null &&
-        (uri.scheme == 'https' || uri.scheme == 'http') &&
-        uri.host.isNotEmpty;
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
   }
 
   Future<void> _save() async {
@@ -190,7 +188,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
             children: [
               _head(),
               _preview(),
-              _label('رابط صورة مخصصة ', 'Custom avatar URL — اختياري'),
+              _label('رابط صورة مخصصة ', 'اختياري — يبدأ بـ https://'),
               _urlField(),
               if (_error != null)
                 Padding(
@@ -302,9 +300,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
           ),
           const SizedBox(height: 11),
           Text(
-            _auth.signedIn
-                ? (_name ?? _auth.email?.split('@').first ?? 'حسابك')
-                : 'ملفك على هذا الجهاز',
+            _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 19,

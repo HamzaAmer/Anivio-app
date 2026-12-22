@@ -95,6 +95,15 @@ class SyncRepository {
     ..._pfRow,
   }, onConflict: _conflict);
 
+  /// Deletes the synced progress row (Mia undo of a progress write
+  /// that created it): the undo must reach the server, not just
+  /// the local sets, or the next sync resurrects the position.
+  Future<void> removeProgress(int mediaId, String kind) => _enqueue({
+    'table': 'progress',
+    'delete':
+        'media_id=eq.$mediaId&kind=eq.${Uri.encodeQueryComponent(kind)}$_pf',
+  });
+
   Future<List<Map<String, dynamic>>> progressRows() async {
     final rows = await _sb.selectAll(
       'progress',

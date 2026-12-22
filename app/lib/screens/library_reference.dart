@@ -15,7 +15,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
-import '../data/app_state.dart' show anilistSource, lastEpisode, lastSyncAt;
+import '../data/app_state.dart'
+    show anilistSource, lastEpisode, lastSyncAt, tabRetapTick;
+import '../data/account_scope.dart';
 import '../data/history_store.dart';
 import '../data/my_list.dart';
 import '../data/reading_progress.dart';
@@ -55,8 +57,12 @@ class ReferenceLibraryScreen extends StatefulWidget {
 }
 
 class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
+  final ScrollController _scroll = ScrollController();
   String _filter = 'all';
   final Map<int, ReadingPosition?> _readPos = {};
+
+  /// Account the [_readPos] cache belongs to (see home).
+  int _readPosScope = AccountScope.revision;
 
   /// Rows whose progress-bar reveal already played. With lazy
   /// rows a row scrolled far away is disposed and rebuilt on
@@ -71,6 +77,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     myList.addListener(_rebuild);
     lastEpisode.addListener(_rebuild);
     historyStore.addListener(_rebuild);
+    tabRetapTick.addListener(_onTabRetap);
     _loadReadPositions();
     // Rows stored without a poster get one from AniList by id and
     // keep it (persisted); placeholder only when none exists.
@@ -82,8 +89,19 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     );
   }
 
+  void _onTabRetap() {
+    if (tabRetapTick.value.tab != 3 || !_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   @override
   void dispose() {
+    tabRetapTick.removeListener(_onTabRetap);
+    _scroll.dispose();
     myList.removeListener(_rebuild);
     lastEpisode.removeListener(_rebuild);
     historyStore.removeListener(_rebuild);
@@ -102,6 +120,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
   }
 
   Future<void> _loadReadPositions({bool force = false}) async {
+    if (_readPosScope != AccountScope.revision) {
+      _readPosScope = AccountScope.revision;
+      _readPos.clear();
+      force = true;
+    }
     var changed = false;
     for (final e in myList.entries.where((e) => e.manga)) {
       if (!force && _readPos.containsKey(e.id)) continue;
@@ -118,6 +141,8 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     'reading' => e.status == 'reading',
     'done' => e.status == 'completed',
     'plan' => e.status == 'planned',
+    'onhold' => e.status == 'onhold',
+    'dropped' => e.status == 'dropped',
     _ => true,
   };
 
@@ -170,6 +195,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
           // 8 top / 122 bottom scroll padding is kept as sliver
           // padding + the closing spacer.
           child: CustomScrollView(
+            controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverPadding(
@@ -257,6 +283,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
             ),
           ),
           AnivioPressable(
+            semanticLabel: 'الحسابات والمزامنة',
             onTap: widget.onOpenSync,
             child: Container(
               width: 44,
@@ -285,7 +312,8 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     final stats = [
       ('${myList.count}', 'عمل في مكتبتي'),
       ('$episodesWatched', 'حلقة شاهدتها'),
-      ('$streakDays', 'يوم متتالي 🔥'),
+      ('${historyStore.chaptersRead}', 'فصل قرأته'),
+      ('$streakDays', 'يوم متتالي'),
     ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -345,6 +373,8 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
       ('reading', 'أقرأ الآن'),
       ('done', 'مكتمل'),
       ('plan', 'أشاهدها لاحقاً'),
+      ('onhold', 'متوقف مؤقتاً'),
+      ('dropped', 'تركته'),
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -355,9 +385,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
           for (final f in filters)
             AnivioPressable(
               onTap: () => setState(() => _filter = f.$1),
+              semanticLabel: f.$2,
+              selected: _filter == f.$1,
               behavior: HitTestBehavior.opaque,
               child: Container(
-                constraints: const BoxConstraints(minHeight: 38),
+                constraints: const BoxConstraints(minHeight: 44),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 8,

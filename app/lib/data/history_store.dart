@@ -99,7 +99,15 @@ class HistoryStore extends ChangeNotifier {
 
   Future<void> load({bool force = false}) async {
     if (_loaded && !force) return;
-    if (force) { _events.clear(); _watched.clear(); _unwatched.clear(); _read.clear(); _ratings.clear(); avatarIndex = null; avatarUrl = null; }
+    if (force) {
+      _events.clear();
+      _watched.clear();
+      _unwatched.clear();
+      _read.clear();
+      _ratings.clear();
+      avatarIndex = null;
+      avatarUrl = null;
+    }
     _loaded = true;
     try {
       final revision = AccountScope.revision;
@@ -373,7 +381,10 @@ class HistoryStore extends ChangeNotifier {
 
   Future<void> setAvatar({int? index, String? url}) async {
     avatarIndex = index;
-    avatarUrl = (url == null || url.trim().isEmpty) ? null : url.trim();
+    // https-only: a cleartext custom avatar is never stored/loaded.
+    avatarUrl = (url == null || !url.trim().startsWith('https://'))
+        ? null
+        : url.trim();
     notifyListeners();
     try {
       final revision = AccountScope.revision;
@@ -403,9 +414,11 @@ class HistoryStore extends ChangeNotifier {
     for (final e in _events) {
       if (e.manga) continue;
       final d = _day(e.at);
-      final ago = DateTime.utc(today.year, today.month, today.day)
-          .difference(DateTime.utc(d.year, d.month, d.day))
-          .inDays;
+      final ago = DateTime.utc(
+        today.year,
+        today.month,
+        today.day,
+      ).difference(DateTime.utc(d.year, d.month, d.day)).inDays;
       if (ago >= 0 && ago < days) counts[days - 1 - ago]++;
     }
     return counts;

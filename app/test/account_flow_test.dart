@@ -45,6 +45,7 @@ Future<FakeAuthGateway> _boot(WidgetTester t,
       debugShowCheckedModeBanner: false,
       home: ReferenceAccountScreen(
         initialState: state,
+        email: 'hamza@example.com',
         auth: auth,
         onEmailConfirmPending: onEmailConfirmPending,
       ),
@@ -69,7 +70,7 @@ void main() {
     await _tap(t, find.text('دخول'));
     await t.pump();
     // Mia preview: one error box under the fields.
-    expect(find.text('أدخل كلمة المرور'), findsOneWidget);
+    expect(find.text('أدخل كلمة السر'), findsOneWidget);
 
     await t.enterText(find.byType(TextField).first, 'not-an-address');
     await t.pump();
@@ -106,7 +107,7 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('البريد أو كلمة المرور مش صحيحة، تأكد وحاول مرة ثانية'),
+    expect(find.text('البريد أو كلمة السر مش صحيحة، تأكد وحاول مرة ثانية'),
         findsOneWidget);
     expect(find.text('المتابعة إلى Anivio'), findsNothing);
   });
@@ -174,7 +175,7 @@ void main() {
     await t.pump();
     await t.enterText(find.byType(TextField).at(2), 'short');
     await t.pump();
-    expect(find.text('كلمة المرور لازم تكون 8 أحرف على الأقل'), findsOneWidget);
+    expect(find.text('كلمة السر لازم تكون 8 أحرف على الأقل'), findsOneWidget);
 
     await t.enterText(find.byType(TextField).at(2), 'secret123');
     await t.pump();
@@ -223,10 +224,9 @@ void main() {
     await t.pump();
     expect(find.text('أدخل الرمز المكوّن من 6 أرقام'), findsOneWidget);
 
-    for (var i = 0; i < 6; i++) {
-      await t.enterText(find.byType(TextField).at(i), '${i + 1}');
-      await t.pump();
-    }
+    // Pasting the whole code spreads it across the six boxes.
+    await t.enterText(find.byType(TextField).first, '123456');
+    await t.pump();
     await _tap(t, find.text('تأكيد الرمز'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 1200));
@@ -261,7 +261,7 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 1300));
     await t.pump(const Duration(milliseconds: 400));
-    expect(find.text('تم تغيير كلمة المرور'), findsOneWidget);
+    expect(find.text('تم تغيير كلمة السر'), findsOneWidget);
     expect(auth.calls, containsAllInOrder(['updatePassword', 'signOut']));
   });
 

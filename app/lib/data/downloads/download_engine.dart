@@ -5,8 +5,7 @@
 // and drives it with the commands below. It never touches files, timers or a
 // network itself. The real implementation is RealDownloadEngine
 // (real_download_engine.dart): HTTP downloads into the app documents
-// directory with a persisted registry. SimulatedDownloadEngine remains
-// only as a test/preview double and is never the screen's default.
+// directory with a persisted registry.
 import 'package:flutter/foundation.dart';
 
 import '../typed_models.dart';
@@ -28,8 +27,11 @@ class DownloadItem {
     this.mediaId,
     num? unit,
     this.filePath,
-  })  : speed = baseSpeed,
-        unit = unit ?? no;
+    this.subtitlePath,
+    this.audioPath,
+    this.hardsub = false,
+  }) : speed = baseSpeed,
+       unit = unit ?? no;
 
   /// Stable id inside the engine. A real engine keeps it stable across
   /// restarts so a download can be resumed.
@@ -38,7 +40,10 @@ class DownloadItem {
   final String poster;
   final DownloadKind kind;
   final int no;
-  final String? quality;
+
+  /// Quality tier; mutable because an HLS master only reveals the
+  /// real tier of the chosen variant once the playlist is read.
+  String? quality;
 
   /// Total size in MB, and how much of it is on the device. Mutable:
   /// a real download only learns the total from the response headers.
@@ -64,9 +69,30 @@ class DownloadItem {
   /// On-device file (episode) or directory (chapter pages) once known.
   String? filePath;
 
+  /// Saved Arabic subtitle file (SRT) for a softsub episode download.
+  /// Null only for hardsub (burned-in) episodes or legacy downloads
+  /// made before subtitles were preserved — those must never be
+  /// presented as Arabic-subtitled.
+  String? subtitlePath;
+
+  /// Separate audio file for an HLS download whose audio was its own
+  /// rendition. Playback attaches it; without it the video is silent.
+  String? audioPath;
+
+  /// Arabic subtitles are burned into the downloaded video itself.
+  bool hardsub;
+
+  /// True when this download can honestly play with Arabic subtitles:
+  /// burned in, or a saved Arabic subtitle file rides along.
+  bool get hasArabicSubtitles => hardsub || subtitlePath != null;
+
   /// True when the last attempt failed; [error] says why, in Arabic.
   bool failed = false;
   String? error;
+
+  /// True while [sizeMB] is an estimate (HLS segment extrapolation),
+  /// not a measured total. UI labels it with ≈; exact at completion.
+  bool sizeEstimated = false;
 
   /// Chapter page progress (0/0 for episodes).
   int pagesDone = 0;
@@ -77,8 +103,14 @@ class DownloadItem {
     return kind == DownloadKind.episode ? 'الحلقة $n' : 'الفصل $n';
   }
 
-  double get progress =>
-      sizeMB <= 0 ? 0 : (downloadedMB / sizeMB).clamp(0.0, 1.0);
+  double get progress {
+    // Chapters: real page fraction. Byte sizes are only known as
+    // pages land, so downloaded/size read 100% from the first page.
+    if (kind == DownloadKind.chapter && pagesTotal > 0) {
+      return (pagesDone / pagesTotal).clamp(0.0, 1.0);
+    }
+    return sizeMB <= 0 ? 0 : (downloadedMB / sizeMB).clamp(0.0, 1.0);
+  }
 
   /// Seconds left at the current speed; 0 when it is not running.
   double get remainingSeconds {
@@ -164,8 +196,7 @@ class DownloadCancelled extends DownloadEvent {
   final DownloadItem item;
 }
 
-/// Emitted by a real engine when the bytes stop coming. The simulation never
-/// emits it.
+/// Emitted by a real engine when the bytes stop coming.
 class DownloadFailed extends DownloadEvent {
   const DownloadFailed(this.item, this.reason);
   final DownloadItem item;
@@ -230,7 +261,18 @@ abstract class DownloadEngine implements Listenable {
   /// real engine downloads and concatenates into one playable file —
   /// an HLS-only episode is downloadable, never "unavailable".
   /// [headers] are forwarded as-is on every request, playlist and
-  /// segments included (MediaFire session cookies are load-bearing).
+  /// segments included (MediaFire session cookies are load-bearing;
+  /// they are kept in memory only, never persisted).
+  ///
+  /// Arabic subtitles must survive the download (Arabic-only rule):
+  /// pass [hardsub] when they are burned into the video, or
+  /// [subtitleSrt] with the Arabic SRT to save beside the file.
+  /// Neither means the download would be raw video — callers must
+  /// block it honestly instead of enqueueing.
+  /// [masterUrl] is the HLS master playlist when [url] is a
+  /// video-only variant; the engine then picks the variant for the
+  /// download-quality setting and fetches the separate audio
+  /// rendition too, never a silent file.
   /// Returns the item, or the existing one when this episode is
   /// already downloaded/queued.
   Future<DownloadItem?> enqueueEpisode({
@@ -241,8 +283,10 @@ abstract class DownloadEngine implements Listenable {
     required String url,
     Map<String, String> headers = const {},
     String? quality,
-  }) async =>
-      throw UnimplementedError('enqueueEpisode');
+    bool hardsub = false,
+    String? subtitleSrt,
+    String? masterUrl,
+  }) async => throw UnimplementedError('enqueueEpisode');
 
   /// Queues one chapter's page images for download.
   Future<DownloadItem?> enqueueChapter({
@@ -251,18 +295,46 @@ abstract class DownloadEngine implements Listenable {
     required String poster,
     required num chapter,
     required List<ChapterPage> pages,
-  }) async =>
-      throw UnimplementedError('enqueueChapter');
+  }) async => throw UnimplementedError('enqueueChapter');
 
   /// The completed download for one unit, when it is on the device.
-  DownloadItem? completedFor(DownloadKind kind, String title, num unit) =>
-      null;
+  /// Identity is [mediaId] when both sides know it — two different
+  /// works can share a title; the title is only the fallback for
+  /// legacy items/callers without an id.
+  DownloadItem? completedFor(
+    DownloadKind kind,
+    String title,
+    num unit, {
+    int? mediaId,
+  }) => null;
 
   /// Deletes the completed download for one unit, if any (auto-delete
   /// after watching). Returns true when something was deleted.
-  bool deleteCompletedFor(DownloadKind kind, String title, num unit) =>
-      false;
+  bool deleteCompletedFor(
+    DownloadKind kind,
+    String title,
+    num unit, {
+    int? mediaId,
+  }) => false;
 
   /// Stops work and releases whatever the engine holds.
   void dispose();
+}
+
+/// Whether [item] is the download for ([kind], [title], [unit],
+/// [mediaId]). When both the item and the caller know the AniList
+/// id, the id decides — same-title works never collide. The title
+/// only matches legacy items saved without an id.
+bool downloadMatches(
+  DownloadItem item,
+  DownloadKind kind,
+  String title,
+  num unit, {
+  int? mediaId,
+}) {
+  if (item.kind != kind || item.unit != unit) return false;
+  if (mediaId != null && item.mediaId != null) {
+    return item.mediaId == mediaId;
+  }
+  return item.title == title;
 }

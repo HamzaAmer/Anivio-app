@@ -29,8 +29,8 @@ class Strings {
     'askAssistant': 'اسأل المساعد',
     'notSureWhat': 'مش عارف شن تشاهد؟',
     'notSureWhatBody': 'قول للمساعد الذكي مزاجك الليلة، وهو يقترح عليك عمل يناسبك من مكتبتك وذوقك.',
-    'goodMorning': 'صباح الخير 👋',
-    'goodEvening': 'مساء الخير 👋',
+    'goodMorning': 'صباح الخير',
+    'goodEvening': 'مساء الخير',
     'homeAsk': 'شن بنشاهدوا الليلة؟',
     'movies': 'أفلام',
     'topThisWeek': 'الأعلى هذا الأسبوع',
@@ -47,7 +47,7 @@ class Strings {
     'trending': 'رائج هذا الأسبوع',
     'language': 'English',
     'watchNow': 'شاهد الآن',
-    'myList': 'قائمتي',
+    'myList': 'مكتبتي',
     'continueReading': 'متابعة القراءة',
     'resume': 'أكمل القراءة',
     'seeAll': 'عرض الكل',
@@ -98,7 +98,8 @@ class Strings {
     'loadingCh': 'جارٍ تحميل الفصول…',
     'credit': '',
     // ---- Workstream 2: manga chapters fix (English-fallback note) ----
-    'chaptersInEnglish': 'الفصول المتاحة لهذا العنوان بالإنجليزية — لا توجد ترجمة عربية بعد.',
+    'chaptersInEnglish':
+        'الفصول المتاحة لهذا العنوان بالإنجليزية — لا توجد ترجمة عربية بعد.',
     // ---- Arabic subtitles (feature/arabic-subs-priority) ----
     // Honest label on the detail screen: Arabic when the backend has this
     // title on an Arabic source, English-only when it does not.
@@ -139,8 +140,8 @@ class Strings {
     'searchEpisodes': 'ابحث عن حلقة…',
     'lockedHint': 'اضغط زر القفل لفتح الشاشة',
     'watchedEp': 'شوهدت',
-    'forgotPassword': 'نسيت كلمة المرور؟',
-    'resetTitle': 'استعادة كلمة المرور',
+    'forgotPassword': 'نسيت كلمة السر؟',
+    'resetTitle': 'استعادة كلمة السر',
     'resetHint': 'أدخل بريدك وسنرسل لك رابط الاستعادة.',
     'email': 'البريد الإلكتروني',
     'sendLink': 'إرسال الرابط',
@@ -148,10 +149,10 @@ class Strings {
     'resetFail': 'تعذّر الإرسال. تحقق من البريد والاتصال.',
     'newPassword': 'كلمة مرور جديدة',
     'newPasswordTitle': 'كلمة مرور جديدة',
-    'savePassword': 'حفظ كلمة المرور',
-    'passwordShort': 'كلمة المرور 6 أحرف على الأقل.',
-    'passwordSaved': 'تم تغيير كلمة المرور.',
-    'passwordFail': 'تعذّر تغيير كلمة المرور. اطلب رابطاً جديداً.',
+    'savePassword': 'حفظ كلمة السر',
+    'passwordShort': 'كلمة السر 6 أحرف على الأقل.',
+    'passwordSaved': 'تم تغيير كلمة السر.',
+    'passwordFail': 'تعذّر تغيير كلمة السر. اطلب رابطاً جديداً.',
     // Player quality switching (feature/player-quality-switching).
     'autoAdaptive': 'تلقائي (متكيف)',
     'switchingQuality': 'جارٍ تبديل الجودة…',
@@ -173,9 +174,12 @@ class Strings {
     'loadingSynopsis': 'جارٍ تحميل القصة…',
     // --- AI + login fixes (feature/ai-login-fixes) ---
     'loginInvalidInput': 'أدخل بريداً صحيحاً وكلمة مرور من 6 أحرف على الأقل.',
-    'loginNotConfigured': 'تسجيل الدخول غير متاح: لم يُضبط الخادم في هذا الإصدار.',
-    'loginEmailNotConfirmed': 'لم يتم تأكيد البريد بعد. افتح رابط التأكيد في بريدك ثم حاول مجدداً.',
-    'loginWrongCredentials': 'بيانات الدخول غير صحيحة. تحقق من البريد وكلمة المرور.',
+    'loginNotConfigured':
+        'تسجيل الدخول غير متاح: لم يُضبط الخادم في هذا الإصدار.',
+    'loginEmailNotConfirmed':
+        'لم يتم تأكيد البريد بعد. افتح رابط التأكيد في بريدك ثم حاول مجدداً.',
+    'loginWrongCredentials':
+        'بيانات الدخول غير صحيحة. تحقق من البريد وكلمة السر.',
     'loginOffline': 'لا يوجد اتصال بالإنترنت. تحقق من الشبكة وحاول مجدداً.',
     'loginUnknown': 'تعذّر الدخول. تحقق من البيانات والاتصال.',
     'loginConfirmEmail': 'تم إنشاء الحساب. أكّد بريدك ثم سجّل الدخول.',
@@ -229,7 +233,8 @@ class Strings {
     'contChaptersError': 'تعذّر تحميل الفصول. حاول مرة أخرى.',
     // --- Import / sync (feature/import-sync) ---
     'importAccounts': 'الحسابات',
-    'importCardDesc': 'زامن سجل المشاهدة وحالات قوائمك والمفضلة من {app} إلى Anivio.',
+    'importCardDesc':
+        'زامن سجل المشاهدة وحالات قوائمك والمفضلة من {app} إلى Anivio.',
     'importConnectAccount': 'ربط الحساب',
     'importConnectApp': 'ربط {app}',
     'importSyncNow': 'مزامنة الآن',
@@ -246,7 +251,8 @@ class Strings {
     'importCloud': 'Anime Cloud',
     'importConfirm': 'تأكيد الاستيراد',
     'importConfirmed': 'مؤكدة',
-    'importConflictAnivioWins': 'تعارض: حالتك الحالية في Anivio تُحفَظ ولا تُستبدل',
+    'importConflictAnivioWins':
+        'تعارض: حالتك الحالية في Anivio تُحفَظ ولا تُستبدل',
     'importConnect': 'اتصال',
     'importConnected': 'متصل',
     'importDetailsBudget': 'وصلنا إلى حدّ جلب التفاصيل لبعض العناوين',
@@ -273,7 +279,7 @@ class Strings {
     'importNotConfiguredHint': 'هذا الاتصال يحتاج مفتاحاً يُضاف وقت البناء، وهو غير موجود في هذه النسخة.',
     'importNotConnected': 'غير متصل',
     'importNotTransfers': 'ما الذي لا ينتقل',
-    'importPassword': 'كلمة المرور',
+    'importPassword': 'كلمة السر',
     'importPickMatch': 'اختر المقابل',
     'importPrivacy': 'بيانات دخولك تُحفظ في التخزين الآمن على جهازك فقط، وتُرسل إلى خدمة ذلك التطبيق فقط، ولا تُسجَّل أبداً.',
     'importReimport': 'إعادة الاستيراد دورياً',
@@ -286,7 +292,8 @@ class Strings {
     // The provider names stay out of this line: Latin runs inside an Arabic
     // sentence get reordered by bidi and read as gibberish. The three cards
     // below name them.
-    'importSubtitle': 'انقل حلقاتك المشاهَدة وقوائمك من التطبيقات الثلاثة إلى Anivio.',
+    'importSubtitle':
+        'انقل حلقاتك المشاهَدة وقوائمك من التطبيقات الثلاثة إلى Anivio.',
     'importSuggested': 'اقتراح',
     'importSuggestedIs': 'الاقتراح:',
     'importTitle': 'استيراد سجل المشاهدة',
@@ -301,8 +308,10 @@ class Strings {
     'importUsername': 'اسم المستخدم',
     'importWarningGeneric': 'حدثت مشكلة أثناء جلب بعض البيانات',
     'importWitcher': 'Anime Witcher',
-    'importWitcherAccountNote': 'استعمل البريد الإلكتروني الذي سجّلت به في Anime Witcher.',
-    'importWitcherNotConfigured': 'الاتصال بانمي ويتشر مش مضبوط في هذا الإصدار.',
+    'importWitcherAccountNote':
+        'استعمل البريد الإلكتروني الذي سجّلت به في Anime Witcher.',
+    'importWitcherNotConfigured':
+        'الاتصال بانمي ويتشر مش مضبوط في هذا الإصدار.',
     // --- comments-in-episode (feature/comments-in-episode) ---
     'comments': 'التعليقات',
   };
@@ -325,8 +334,8 @@ class Strings {
     'askAssistant': 'Ask the assistant',
     'notSureWhat': 'Not sure what to watch?',
     'notSureWhatBody': 'Tell the assistant your mood tonight and it will suggest something that fits you.',
-    'goodMorning': 'Good morning 👋',
-    'goodEvening': 'Good evening 👋',
+    'goodMorning': 'Good morning',
+    'goodEvening': 'Good evening',
     'homeAsk': 'What are we watching tonight?',
     'movies': 'Movies',
     'topThisWeek': 'Top this week',
@@ -394,10 +403,12 @@ class Strings {
     'loadingCh': 'Loading chapters…',
     'credit': '',
     // ---- Workstream 2: manga chapters fix (English-fallback note) ----
-    'chaptersInEnglish': 'Chapters for this title are in English — no Arabic translation yet.',
+    'chaptersInEnglish':
+        'Chapters for this title are in English — no Arabic translation yet.',
     // ---- Arabic subtitles (feature/arabic-subs-priority) ----
     'arabicSubsEmbedded': 'Arabic subtitles are embedded in the video',
-    'noArabicSubs': 'No Arabic subtitles for this title — English subtitles only',
+    'noArabicSubs':
+        'No Arabic subtitles for this title — English subtitles only',
     // ---- /Workstream 2 ----
     // ---- Manga chapters: merged Arabic + English lists ----
     'chaptersMixed': 'Chapters are shown in Arabic and English — some chapters exist in only one language.',
@@ -438,7 +449,8 @@ class Strings {
     'resetHint': 'Enter your email and we will send a reset link.',
     'email': 'Email',
     'sendLink': 'Send link',
-    'resetSent': 'If the email is registered, a link was sent. Open it on this phone.',
+    'resetSent':
+        'If the email is registered, a link was sent. Open it on this phone.',
     'resetFail': 'Could not send. Check the email and your connection.',
     'newPassword': 'New password',
     'newPasswordTitle': 'New password',
@@ -449,7 +461,8 @@ class Strings {
     // Player quality switching (feature/player-quality-switching).
     'autoAdaptive': 'Auto (adaptive)',
     'switchingQuality': 'Switching quality…',
-    'qualitySwitchFailed': 'Could not switch quality — back to the previous one',
+    'qualitySwitchFailed':
+        'Could not switch quality — back to the previous one',
     'tryLowerQuality': 'Try a lower quality',
     'sleepEndOfEpisode': 'End of episode',
     'sleepEndShort': 'End of ep',
@@ -467,9 +480,11 @@ class Strings {
     'loadingSynopsis': 'Loading the synopsis…',
     // --- AI + login fixes (feature/ai-login-fixes) ---
     'loginInvalidInput': 'Enter a valid email and a password of 6+ characters.',
-    'loginNotConfigured': 'Sign-in unavailable: no server is set up in this build.',
+    'loginNotConfigured':
+        'Sign-in unavailable: no server is set up in this build.',
     'loginEmailNotConfirmed': 'Email not confirmed yet. Open the confirmation link in your email, then try again.',
-    'loginWrongCredentials': 'Wrong email or password. Check your details and try again.',
+    'loginWrongCredentials':
+        'Wrong email or password. Check your details and try again.',
     'loginOffline': 'No internet connection. Check your network and try again.',
     'loginUnknown': 'Could not sign in. Check your details and connection.',
     'loginConfirmEmail': 'Account created. Confirm your email, then sign in.',
@@ -538,16 +553,19 @@ class Strings {
     'importCloud': 'Anime Cloud',
     'importConfirm': 'Confirm import',
     'importConfirmed': 'confirmed',
-    'importConflictAnivioWins': 'Conflict: your current Anivio status is kept, not replaced',
+    'importConflictAnivioWins':
+        'Conflict: your current Anivio status is kept, not replaced',
     'importConnect': 'Connect',
     'importConnected': 'Connected',
-    'importDetailsBudget': 'The details-fetch limit was reached for some titles',
+    'importDetailsBudget':
+        'The details-fetch limit was reached for some titles',
     'importDetailsFailed': 'Details for some titles could not be fetched',
     'importDisconnect': 'Disconnect',
     'importDone': 'Import done',
     'importEmail': 'Email',
     'importEpisodes': 'episodes',
-    'importEpisodesUnresolved': 'Some episodes could not be matched to episode numbers',
+    'importEpisodesUnresolved':
+        'Some episodes could not be matched to episode numbers',
     'importEmptyCredentials': 'Enter your login details first.',
     'importEmptyHistory': 'No watch history was found in this account. If you do watch in this app, make sure you signed in with the right account.',
     'importError': 'Import failed. Please try again.',
@@ -560,16 +578,19 @@ class Strings {
     'importMatchedTitle': 'Matched by title & year',
     'importNoBackup': 'No backup found in Anime Cloud',
     'importNoResults': 'No results',
-    'importNoResume': 'Resume position inside an episode — these apps do not store it',
+    'importNoResume':
+        'Resume position inside an episode — these apps do not store it',
     'importNotConfigured': 'Not configured',
-    'importNotConfiguredHint': 'This connection needs a build-time key that is not set in this build.',
+    'importNotConfiguredHint':
+        'This connection needs a build-time key that is not set in this build.',
     'importNotConnected': 'Not connected',
     'importNotTransfers': 'What does not transfer',
     'importPassword': 'Password',
     'importPickMatch': 'Pick the match',
     'importPrivacy': 'Your credentials stay in secure storage on your device only, are sent only to that app service, and are never logged.',
     'importReimport': 'Re-import periodically',
-    'importReimportHint': 'Fetch the history from this app again from time to time',
+    'importReimportHint':
+        'Fetch the history from this app again from time to time',
     'importReview': 'Review import',
     'importSignIn': 'Sign in',
     'importSkipped': 'titles skipped',
@@ -584,14 +605,17 @@ class Strings {
     'importTitlesUnavailable': 'Some titles could not be loaded',
     'importTransfers': 'What transfers',
     'importTransfersFavorites': 'Favorites',
-    'importTransfersLists': 'List statuses (watching, completed, plan to watch…)',
+    'importTransfersLists':
+        'List statuses (watching, completed, plan to watch…)',
     'importTransfersWatched': 'Watched episodes',
     'importUnmatched': 'Unmatched',
     'importUsername': 'Username',
     'importWarningGeneric': 'Something went wrong while fetching some data',
     'importWitcher': 'Anime Witcher',
-    'importWitcherAccountNote': 'Use the email address you registered with in Anime Witcher.',
-    'importWitcherNotConfigured': 'Anime Witcher connection is not set up in this build.',
+    'importWitcherAccountNote':
+        'Use the email address you registered with in Anime Witcher.',
+    'importWitcherNotConfigured':
+        'Anime Witcher connection is not set up in this build.',
     // --- comments-in-episode (feature/comments-in-episode) ---
     'comments': 'Comments',
   };

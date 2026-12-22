@@ -3,7 +3,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'account_scope.dart';
 
 class ReadingPosition {
-  const ReadingPosition(this.chapterId, this.chapterNumber, this.scrollFraction);
+  const ReadingPosition(
+    this.chapterId,
+    this.chapterNumber,
+    this.scrollFraction,
+  );
   final String chapterId, chapterNumber;
   final double scrollFraction; // 0..1 of the chapter's scroll extent
 }
@@ -12,13 +16,16 @@ class ReadingPosition {
 class ReadingProgressStore {
   ReadingProgressStore([SharedPreferences? prefs]) : _prefs = prefs;
   SharedPreferences? _prefs;
-  Future<SharedPreferences> get _p async => _prefs ??= await SharedPreferences.getInstance();
+  Future<SharedPreferences> get _p async =>
+      _prefs ??= await SharedPreferences.getInstance();
 
   String _k(int mediaId) => AccountScope.key('read_pos_$mediaId');
 
   Future<void> save(int mediaId, ReadingPosition pos) async {
     final key = _k(mediaId);
-    final f = pos.scrollFraction.isNaN ? 0.0 : pos.scrollFraction.clamp(0.0, 1.0);
+    final f = pos.scrollFraction.isNaN
+        ? 0.0
+        : pos.scrollFraction.clamp(0.0, 1.0);
     await (await _p).setString(key, '${pos.chapterId}|${pos.chapterNumber}|$f');
   }
 

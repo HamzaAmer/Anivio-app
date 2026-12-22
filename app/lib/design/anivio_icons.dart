@@ -157,6 +157,7 @@ class AnivioIcon extends StatelessWidget {
     required this.color,
     this.filled = false,
     this.strokeWidth = 2,
+    this.semanticLabel,
   });
 
   final String name;
@@ -164,6 +165,10 @@ class AnivioIcon extends StatelessWidget {
   final Color color;
   final bool filled;
   final double strokeWidth;
+
+  /// Null (the default) = decorative: the surrounding control
+  /// carries the label, so the glyph itself stays silent.
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -178,11 +183,18 @@ class AnivioIcon extends StatelessWidget {
         'fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" '
         'stroke-width="$strokeWidth" stroke-linecap="round" stroke-linejoin="round">'
         '$inner</svg>';
-    return SvgPicture.string(
+    final picture = SvgPicture.string(
       svg,
       width: size,
       height: size,
       colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+    );
+    final label = semanticLabel;
+    if (label == null) return ExcludeSemantics(child: picture);
+    return Semantics(
+      label: label,
+      image: true,
+      child: ExcludeSemantics(child: picture),
     );
   }
 }

@@ -11,12 +11,17 @@ class UsernameRepository {
   /// Current username, or null if none is chosen yet.
   Future<String?> mine() async {
     if (!_sb.signedIn) return null;
-    final rows = await _sb.select('profiles', query: 'select=username&id=eq.${_sb.session!.userId}');
+    final rows = await _sb.select(
+      'profiles',
+      query: 'select=username&id=eq.${_sb.session!.userId}',
+    );
     if (rows.isEmpty) return null;
     return (rows.first as Map)['username'] as String?;
   }
 
-  Future<bool> available(String name) async => (await _sb.rpc('username_available', {'u': name.toLowerCase()})) == true;
+  Future<bool> available(String name) async =>
+      (await _sb.rpc('username_available', {'u': name.toLowerCase()})) == true;
 
-  Future<void> set(String name) => _sb.rpc('set_username', {'u': name.toLowerCase()});
+  Future<void> set(String name) =>
+      _sb.rpc('set_username', {'u': name.toLowerCase()});
 }

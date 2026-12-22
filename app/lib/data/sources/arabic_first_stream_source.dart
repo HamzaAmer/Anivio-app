@@ -244,18 +244,15 @@ class ArabicFirstStreamSource implements StreamSource {
       // winner still yields to an Arabic answer within 1.5s.
       Object? lastError;
       final arabicDone = Completer<bool>();
-      final rawIndex = (arabicHits.isNotEmpty && rawHits.isNotEmpty)
-          ? 1
-          : -1;
+      final rawIndex = (arabicHits.isNotEmpty && rawHits.isNotEmpty) ? 1 : -1;
       final futures = <Future<(BackendStreamSource, List<Episode>)?>>[
         for (var i = 0; i < attempts.length; i++)
           () async {
             final inner = attempts[i];
             if (i == rawIndex) {
               final arabicWon = await Future.any([
-                Future<void>.delayed(
-                  const Duration(milliseconds: 1500),
-                ).then((_) => false),
+                Future<void>.delayed(const Duration(milliseconds: 1500))
+                    .then((_) => false),
                 arabicDone.future,
               ]);
               if (arabicWon) return null;
@@ -286,7 +283,10 @@ class ArabicFirstStreamSource implements StreamSource {
           winner = first;
         } else if (first != null) {
           winner = await futures.first
-              .timeout(const Duration(milliseconds: 1500), onTimeout: () => null)
+              .timeout(
+                const Duration(milliseconds: 1500),
+                onTimeout: () => null,
+              )
               .then((arabic) => arabic ?? first);
         } else {
           for (final f in futures.skip(1)) {

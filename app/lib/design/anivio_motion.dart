@@ -90,12 +90,32 @@ class AnivioPressable extends StatefulWidget {
     this.onTap,
     this.behavior = HitTestBehavior.opaque,
     this.scale = 0.97,
+    this.semanticLabel,
+    this.selected,
+    this.toggled,
+    this.expandHitTarget = false,
   });
 
   final Widget child;
   final VoidCallback? onTap;
   final HitTestBehavior behavior;
   final double scale;
+
+  /// Screen-reader label. When set, the child's own semantics are
+  /// excluded so the control announces once, as one button. When
+  /// null, visible text inside still announces, under a button node.
+  final String? semanticLabel;
+
+  /// Selected state (tabs, chips, filters) for assistive tech.
+  final bool? selected;
+
+  /// Toggled state (switch-like controls) for assistive tech.
+  final bool? toggled;
+
+  /// Grow the hit area to at least 44x44 without changing the
+  /// painted child (centred). For small icon buttons where the
+  /// surrounding layout has room.
+  final bool expandHitTarget;
 
   @override
   State<AnivioPressable> createState() => _AnivioPressableState();
@@ -113,18 +133,35 @@ class _AnivioPressableState extends State<AnivioPressable> {
   Widget build(BuildContext context) {
     // A Listener rather than onTapDown: the scale starts the moment the finger
     // lands, instead of waiting out the tap deadline.
-    return Listener(
-      onPointerDown: widget.onTap == null ? null : (_) => _set(true),
-      onPointerUp: widget.onTap == null ? null : (_) => _set(false),
-      onPointerCancel: widget.onTap == null ? null : (_) => _set(false),
-      child: GestureDetector(
-        behavior: widget.behavior,
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _down ? widget.scale : 1,
-          duration: Duration(milliseconds: _down ? 90 : 180),
-          curve: _down ? Curves.easeOut : Curves.easeOutCubic,
-          child: widget.child,
+    Widget child = AnimatedScale(
+      scale: _down ? widget.scale : 1,
+      duration: Duration(milliseconds: _down ? 90 : 180),
+      curve: _down ? Curves.easeOut : Curves.easeOutCubic,
+      child: widget.child,
+    );
+    if (widget.expandHitTarget) {
+      child = ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      );
+    }
+    return Semantics(
+      button: true,
+      enabled: widget.onTap != null,
+      label: widget.semanticLabel,
+      selected: widget.selected,
+      toggled: widget.toggled,
+      onTap: widget.onTap,
+      child: Listener(
+        onPointerDown: widget.onTap == null ? null : (_) => _set(true),
+        onPointerUp: widget.onTap == null ? null : (_) => _set(false),
+        onPointerCancel: widget.onTap == null ? null : (_) => _set(false),
+        child: GestureDetector(
+          behavior: widget.behavior,
+          onTap: widget.onTap,
+          child: widget.semanticLabel == null
+              ? child
+              : ExcludeSemantics(child: child),
         ),
       ),
     );

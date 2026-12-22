@@ -41,6 +41,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
+import '../design/anivio_text_direction.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
 import 'nav_args.dart';
@@ -189,7 +190,20 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
           : null);
 
   /// The last search's works (unfiltered; chips/sort apply on top).
-  List<_Work> _found = const [];
+  /// Appended in place on paging (with [_dedupe] keying only the new
+  /// page); [_foundVersion] versions it for the matches cache.
+  final List<_Work> _found = [];
+  int _foundVersion = 0;
+  final SearchDedupe _dedupe = SearchDedupe();
+
+  void _setFound(List<Media> items) {
+    _found
+      ..clear()
+      ..addAll([for (final m in items) _Work(m)]);
+    _dedupe.reset(items);
+    _foundVersion++;
+  }
+
   bool _failed = false;
 
   /// Endless results: AniList search pages append as the user
@@ -200,6 +214,18 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   bool _moreBusy = false;
   bool _moreFailed = false;
   bool _moreEnded = false;
+
+  /// Auto-fill under a rare filter pages at most this many times
+  /// on its own; past that the user asks explicitly, so a filter
+  /// with almost no matches cannot page the whole catalog alone.
+  static const int _maxAutoFillPages = 5;
+  int _autoFillPages = 0;
+  bool get _filterCapped =>
+      (_type != null || _genre != null) &&
+      !_moreEnded &&
+      !_moreFailed &&
+      _matches.length < 12 &&
+      _autoFillPages >= _maxAutoFillPages;
   static const int _searchPer = 24;
   bool _offline = false;
   int _gen = 0;
@@ -415,12 +441,11 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     });
   }
 
-  /// Filter/sort cache: [_found] is replaced (never mutated) on
-  /// every publish/append, so identity + the three chip values are
-  /// a sound key. Rebuilds from typing, toasts or myList changes
-  /// no longer re-filter and re-sort the whole accumulated grid.
+  /// Filter/sort cache keyed by [_foundVersion] + the three chip
+  /// values. Rebuilds from typing, toasts or myList changes no
+  /// longer re-filter and re-sort the whole accumulated grid.
   List<_Work>? _matchesCache;
-  List<_Work>? _matchesFound;
+  int _matchesVersion = -1;
   _WorkType? _matchesType;
   String? _matchesGenre;
   int _matchesSort = -1;
@@ -428,7 +453,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   List<_Work> get _matches {
     final cached = _matchesCache;
     if (cached != null &&
-        identical(_matchesFound, _found) &&
+        _matchesVersion == _foundVersion &&
         _matchesType == _type &&
         _matchesGenre == _genre &&
         _matchesSort == _sort) {
@@ -436,7 +461,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     }
     final list = _computeMatches();
     _matchesCache = list;
-    _matchesFound = _found;
+    _matchesVersion = _foundVersion;
     _matchesType = _type;
     _matchesGenre = _genre;
     _matchesSort = _sort;
@@ -485,13 +510,25 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     if (query.isEmpty) return;
     final gen = ++_gen;
     setState(() {
-      _q.text = value;
+      // Never write the trimmed query back over the user's text: the
+      // debounced search runs 520ms after a keystroke, so assigning
+      // here deleted a trailing space (and reset the cursor) whenever
+      // Hamza paused between "one" and "piece". Only a genuinely new
+      // programmatic query (recent/suggestion tap, voice) replaces the
+      // field, with the cursor parked at its end.
+      if (_q.text.trim() != query) {
+        _q.value = TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length),
+        );
+      }
       _state = SearchScreenState.loading;
       _failed = false;
       _searchedQuery = query;
       _searchPage = 1;
       _moreFailed = false;
       _moreEnded = false;
+      _autoFillPages = 0;
     });
     // AniList and the backend manga catalog race concurrently and
     // merge (see search_merge.dart): AniList cannot match an Arabic
@@ -540,7 +577,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       setState(() {
         final a = anilist;
         if (a != null) _moreEnded = a.length < _searchPer;
-        _found = [for (final m in merged) _Work(m)];
+        _setFound(merged);
         _state =
             then ??
             (_found.isEmpty
@@ -630,8 +667,29 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     if (_state != SearchScreenState.results) return;
     if (_moreBusy || _moreEnded || _moreFailed) return;
     if (_matches.length >= 12) return;
+    if (_autoFillPages >= _maxAutoFillPages) return;
+    _autoFillPages++;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadMoreResults();
+    });
+  }
+
+  /// Clearing the field cancels whatever search is in flight:
+  /// the generation bump makes its answer land nowhere, and the
+  /// screen returns to idle with no stale results behind it.
+  void _clearSearch() {
+    _suggestTimer?.cancel();
+    _gen++;
+    _q.clear();
+    setState(() {
+      _state = SearchScreenState.idle;
+      _setFound(const []);
+      _searchedQuery = '';
+      _failed = false;
+      _moreBusy = false;
+      _moreFailed = false;
+      _moreEnded = false;
+      _autoFillPages = 0;
     });
   }
 
@@ -645,12 +703,13 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       _searchPage = 1;
       _moreEnded = false;
       _moreFailed = false;
+      _autoFillPages = 0;
     });
     try {
       final (items, ended) = await _fetchResultsPage(1);
       if (!mounted || gen != _gen) return;
       setState(() {
-        _found = [for (final m in items) _Work(m)];
+        _setFound(items);
         _moreEnded = ended;
         _state = _found.isEmpty
             ? SearchScreenState.empty
@@ -684,12 +743,8 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
         _moreEnded = ended;
         // Title-aware: a work the backend surfaced (no AniList id)
         // must not reappear when its AniList twin pages in later.
-        _found = [
-          for (final m in appendSearchPage([
-            for (final w in _found) w.media,
-          ], items))
-            _Work(m),
-        ];
+        _found.addAll([for (final m in _dedupe.fresh(items)) _Work(m)]);
+        _foundVersion++;
       });
     } catch (_) {
       if (mounted && gen == _gen) setState(() => _moreFailed = true);
@@ -790,8 +845,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
           AnivioPressable(
             onTap: () {
               if (_q.text.isNotEmpty) {
-                _q.clear();
-                setState(() => _state = SearchScreenState.idle);
+                _clearSearch();
                 return;
               }
               if (widget.onBack != null) {
@@ -853,10 +907,15 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
           AnivioIcon('search', size: 20, color: AnivioColour.faint),
           const SizedBox(width: 10),
           Expanded(
-            child: Directionality(
-              textDirection: TextDirection.rtl,
-              child: TextField(
+            // Paragraph direction follows the first strong letter:
+            // English titles read LTR so a trailing space stays
+            // visible with the cursor after it; Arabic stays RTL.
+            child: AnivioAutoDirection(
+              controller: _q,
+              builder: (direction) => TextField(
                 controller: _q,
+                textDirection: direction,
+                textAlign: anivioAlignForDirection(direction),
                 onChanged: _onQueryChanged,
                 textInputAction: TextInputAction.search,
                 onSubmitted: (v) => _run(v, remember: true),
@@ -886,10 +945,9 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
           ),
           if (hasText)
             AnivioPressable(
-              onTap: () {
-                _q.clear();
-                setState(() => _state = SearchScreenState.idle);
-              },
+              onTap: _clearSearch,
+              semanticLabel: 'مسح البحث',
+              expandHitTarget: true,
               child: Container(
                 width: 38,
                 height: 38,
@@ -906,6 +964,8 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
           const SizedBox(width: 8),
           AnivioPressable(
             onTap: _startVoice,
+            semanticLabel: 'بحث صوتي',
+            expandHitTarget: true,
             child: Container(
               width: 38,
               height: 38,
@@ -1357,7 +1417,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     const types = <(_WorkType?, String)>[
       (null, 'الكل'),
       (_WorkType.anime, 'أنمي'),
-      (_WorkType.manga, 'مانجا'),
+      (_WorkType.manga, 'مانغا'),
       (_WorkType.manhwa, 'مانهوا'),
     ];
     const sorts = <String>['الأكثر صلة', 'الأعلى تقييماً', 'الأحدث'];
@@ -1375,7 +1435,10 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                     label: t.$2,
                     on: _type == t.$1,
                     onTap: () {
-                      setState(() => _type = t.$1);
+                      setState(() {
+                        _type = t.$1;
+                        _autoFillPages = 0;
+                      });
                       _maybeFillFiltered();
                     },
                   ),
@@ -1391,7 +1454,10 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                     on: _genre == null,
                     small: true,
                     onTap: () {
-                      setState(() => _genre = null);
+                      setState(() {
+                        _genre = null;
+                        _autoFillPages = 0;
+                      });
                       _maybeFillFiltered();
                     },
                   ),
@@ -1402,7 +1468,10 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                       on: _genre == g,
                       small: true,
                       onTap: () {
-                        setState(() => _genre = g);
+                        setState(() {
+                          _genre = g;
+                          _autoFillPages = 0;
+                        });
                         _maybeFillFiltered();
                       },
                     ),
@@ -1446,6 +1515,19 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                 ),
               ],
             ),
+            if (_sort != 0 && !_moreEnded)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  'الترتيب على النتائج المحمّلة توا، ويتحدث كل ما حمّلت المزيد.',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s12_5,
+                    fontWeight: FontWeight.w700,
+                    color: AnivioColour.faint,
+                  ),
+                ),
+              ),
             if (found.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(
@@ -1472,7 +1554,11 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                           color: AnivioColour.ink,
                         ),
                       ),
-                      TextSpan(text: ' عملًا عن «${_q.text.trim()}»'),
+                      TextSpan(
+                        text: _moreEnded
+                            ? ' عملًا عن «${_q.text.trim()}»'
+                            : ' عملًا من النتائج المحمّلة عن «${_q.text.trim()}»',
+                      ),
                     ],
                   ),
                 ),
@@ -1483,7 +1569,8 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       if (found.isEmpty &&
           (_type != null || _genre != null) &&
           !_moreEnded &&
-          !_moreFailed)
+          !_moreFailed &&
+          !_filterCapped)
         _pad(
           const SliverToBoxAdapter(
             child: Padding(
@@ -1497,11 +1584,113 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
             ),
           ),
         )
+      else if (found.isEmpty && _filterCapped)
+        _pad(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 24),
+              child: Column(
+                children: [
+                  Text(
+                    'ما لقينا شيء بالفلتر هذا في اللي حمّلناه، ووقفنا التحميل التلقائي هنا.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13_5,
+                      fontWeight: FontWeight.w700,
+                      color: AnivioColour.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  AnivioPressable(
+                    onTap: () {
+                      setState(() => _autoFillPages = 0);
+                      _loadMoreResults();
+                    },
+                    semanticLabel: 'ابحث في المزيد من النتائج',
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      decoration: BoxDecoration(
+                        color: _panel2,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: _line),
+                      ),
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          'دوّر في المزيد',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s14,
+                            fontWeight: FontWeight.w900,
+                            color: _accent2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        )
       else if (found.isEmpty)
         _pad(SliverToBoxAdapter(child: _empty()))
       else ...[
         _pad(_resultsGrid(found)),
-        if (_moreFailed)
+        if (_filterCapped && !_moreBusy)
+          _pad(
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: Column(
+                  children: [
+                    Text(
+                      'الفلتر هذا نادر، وقفنا التحميل التلقائي هنا عشان ما نصفحوش الكتالوج كله.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s13_5,
+                        fontWeight: FontWeight.w700,
+                        color: AnivioColour.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    AnivioPressable(
+                      onTap: () {
+                        setState(() => _autoFillPages = 0);
+                        _loadMoreResults();
+                      },
+                      semanticLabel: 'حمّل المزيد من النتائج',
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        decoration: BoxDecoration(
+                          color: _panel2,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: _line),
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            'حمّل المزيد',
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s14,
+                              fontWeight: FontWeight.w900,
+                              color: _accent2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else if (_moreFailed)
           _pad(
             SliverToBoxAdapter(
               child: Padding(
@@ -1583,8 +1772,10 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   }) {
     return AnivioPressable(
       onTap: onTap,
+      semanticLabel: label,
+      selected: on,
       child: Container(
-        constraints: BoxConstraints(minHeight: small ? 36 : 38),
+        constraints: const BoxConstraints(minHeight: 44),
         padding: EdgeInsets.symmetric(
           horizontal: small ? 13 : 16,
           vertical: small ? 6 : 8,
@@ -1851,6 +2042,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   Widget _voiceOverlay() {
     return Positioned.fill(
       child: AnivioSheetChromeGate(
+        onDismiss: _stopVoice,
         // Tap the empty area or drag down to cancel listening, the
         // same dismissal as every sheet; the cancel pill stays.
         child: GestureDetector(

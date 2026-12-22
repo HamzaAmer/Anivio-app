@@ -27,6 +27,7 @@ import '../data/app_state.dart';
 import '../data/downloads/download_engine.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
+import '../data/prefs.dart';
 import '../data/progress_marking.dart';
 import '../data/reading_progress.dart';
 import '../data/typed_models.dart';
@@ -57,6 +58,25 @@ List<int> readerPrefetchIndices(
     for (var i = cur + 1; i <= math.min(count - 1, cur + ahead); i++) i,
     for (var i = cur - 1; i >= math.max(0, cur - behind); i--) i,
   ];
+}
+
+/// Page-mode auto-scroll interval: one page per reading beat.
+/// (The old 40ms tick flipped a whole chapter in a second and
+/// marked it read.)
+const readerAutoPageInterval = Duration(milliseconds: 3500);
+
+/// Page a tap/drag at [dx] on the page bar means. The bar fills
+/// from the reading-start edge: right in RTL, left in LTR, and the
+/// seek ratio must agree with that fill.
+int readerPageForBarTap({
+  required double dx,
+  required double width,
+  required bool rtl,
+  required int pageCount,
+}) {
+  if (width <= 0 || pageCount <= 0) return 1;
+  final ratio = (rtl ? 1 - dx / width : dx / width).clamp(0.0, 1.0);
+  return (ratio * (pageCount - 1)).round() + 1;
 }
 
 abstract final class _C {
@@ -141,6 +161,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   Timer? _toastTimer;
   Timer? _autoTimer;
   final ScrollController _scroll = ScrollController();
+  ScrollController _chaptersScroll = ScrollController();
   final PageController _paged = PageController();
   SharedPreferences? _prefs;
 
@@ -168,14 +189,35 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     _toastTimer?.cancel();
     _autoTimer?.cancel();
     _scroll.dispose();
+    _chaptersScroll.dispose();
     _paged.dispose();
     _zoomTransform.dispose();
     _downloads.removeListener(_rebuild);
     super.dispose();
   }
 
+  Object? _dlSignature;
+
   void _rebuild() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // Download progress ticks must not rebuild the reader: only a
+    // structural change (this chapter finishing/downloading) does.
+    final signature = (
+      _downloads.completed.length,
+      _downloads.active.length,
+      _downloads.queued.length,
+      _downloads
+          .completedFor(
+            DownloadKind.chapter,
+            _title,
+            _chapterNumber,
+            mediaId: _mediaId,
+          )
+          ?.id,
+    );
+    if (signature == _dlSignature) return;
+    _dlSignature = signature;
+    setState(() {});
   }
 
   // ------------------------------------------------------------ data
@@ -190,6 +232,26 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     }
     // Prefs load beside the chapter work, never in front of it.
     final prefsReady = _loadPrefs();
+    // Downloaded chapter: open from disk first, no network in the
+    // way. The chapter list fills in behind it when the backend
+    // answers; offline, the single downloaded chapter is the list.
+    if (widget.args?.localDir != null) {
+      await prefsReady;
+      if (!mounted) return;
+      _chapters = [
+        Chapter(
+          widget.args?.chapterId ?? 'local',
+          '${widget.args?.chapter ?? 1}',
+          '',
+          0,
+          language: 'ar',
+        ),
+      ];
+      _chapterIndex = 0;
+      await _openChapter(0, resume: true);
+      unawaited(_fillChaptersFromBackend());
+      return;
+    }
     try {
       // Details already resolved this work's chapter list: open the
       // tapped chapter's pages directly instead of re-searching the
@@ -209,18 +271,38 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           : await arabicSource.chapters(_title);
       await prefsReady;
       if (!mounted) return;
-      if (chapters.isEmpty && widget.args?.localDir == null) {
-        setState(() {
-          _loading = false;
-          _unavailable = true;
-        });
+      if (chapters.isEmpty) {
+        // No list from the backend, but a downloaded copy may still
+        // be on disk — read that instead of declaring unavailable.
+        final downloaded = _downloads.completedFor(
+          DownloadKind.chapter,
+          _title,
+          widget.args?.chapter ?? 1,
+          mediaId: _mediaId,
+        );
+        if (downloaded?.filePath == null) {
+          setState(() {
+            _loading = false;
+            _unavailable = true;
+          });
+          return;
+        }
+        _chapters = [
+          Chapter(
+            widget.args?.chapterId ?? 'local',
+            '${widget.args?.chapter ?? 1}',
+            '',
+            0,
+            language: 'ar',
+          ),
+        ];
+        _chapterIndex = 0;
+        await _openChapter(0, resume: true);
         return;
       }
       _chapters = chapters;
       _chapterIndex = _indexOfChapter();
       if (_chapterIndex < 0) {
-        // Downloaded chapter whose title the backend cannot list now:
-        // read it as a single chapter.
         _chapters = [
           Chapter(
             widget.args?.chapterId ?? 'local',
@@ -234,12 +316,70 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       }
       await _openChapter(_chapterIndex, resume: true);
     } catch (_) {
+      // Offline with a downloaded copy: open it; only a genuine
+      // miss shows the failure state (whose retry re-runs _init).
+      final downloaded = _downloads.completedFor(
+        DownloadKind.chapter,
+        _title,
+        widget.args?.chapter ?? 1,
+        mediaId: _mediaId,
+      );
+      if (downloaded?.filePath != null && mounted) {
+        _chapters = [
+          Chapter(
+            widget.args?.chapterId ?? 'local',
+            '${widget.args?.chapter ?? 1}',
+            '',
+            0,
+            language: 'ar',
+          ),
+        ];
+        _chapterIndex = 0;
+        await _openChapter(0, resume: true);
+        return;
+      }
       if (mounted) {
         setState(() {
           _loading = false;
           _failed = true;
         });
       }
+    }
+  }
+
+  /// Behind a downloaded chapter: fill the real chapter list when
+  /// the backend answers, keeping the open chapter current.
+  Future<void> _fillChaptersFromBackend() async {
+    try {
+      final chapters = widget.chaptersLoader != null
+          ? await widget.chaptersLoader!(_title)
+          : await arabicSource.chapters(_title);
+      if (!mounted || chapters.isEmpty) return;
+      final currentNumber = _chapterNumber;
+      setState(() {
+        _chapters = chapters;
+        final at = chapters.indexWhere(
+          (c) => num.tryParse(c.number) == currentNumber,
+        );
+        if (at >= 0) _chapterIndex = at;
+      });
+    } catch (_) {
+      // Offline: the downloaded chapter alone is the honest list.
+    }
+  }
+
+  /// Retry from the failure state. When _init itself failed there
+  /// is no chapter to reopen — re-run _init (the old retry called
+  /// _openChapter(-1) and did nothing).
+  void _retry() {
+    if (_chapters.isEmpty || _chapterIndex < 0) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+      unawaited(_init());
+    } else {
+      unawaited(_openChapter(_chapterIndex, resume: true));
     }
   }
 
@@ -271,8 +411,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     } catch (_) {}
   }
 
-  String get _bookmarkKey =>
-      AccountScope.key('reader_bookmarks_${_mediaId ?? _title}_$_chapterNumber');
+  String get _bookmarkKey => AccountScope.key(
+    'reader_bookmarks_${_mediaId ?? _title}_$_chapterNumber',
+  );
 
   void _loadBookmarks() {
     _bookmarks.clear();
@@ -292,8 +433,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     } catch (_) {}
   }
 
+  int _openGeneration = 0;
+
   Future<void> _openChapter(int index, {bool resume = false}) async {
     if (index < 0 || index >= _chapters.length) return;
+    // Rapid chapter switches: only the last open may land.
+    final generation = ++_openGeneration;
     setState(() {
       _chapterIndex = index;
       _pages = null;
@@ -314,6 +459,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         DownloadKind.chapter,
         _title,
         _chapterNumber,
+        mediaId: _mediaId,
       );
       if (localDir != null &&
           num.tryParse(chapter.number) == widget.args?.chapter) {
@@ -329,7 +475,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           chapterNumber: chapter.number,
         );
       }
-      if (!mounted) return;
+      if (!mounted || generation != _openGeneration) return;
       if (pages.isEmpty) {
         setState(() {
           _loading = false;
@@ -373,7 +519,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         _prefetch(startPage - 1);
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _openGeneration) {
         setState(() {
           _loading = false;
           _failed = true;
@@ -387,7 +533,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     if (!await dir.exists()) return const [];
     final files = <File>[];
     await for (final e in dir.list(followLinks: false)) {
-      if (e is File) files.add(e);
+      // Page images only: a .part leftover is an unfinished page,
+      // never a readable one.
+      if (e is File && !e.path.endsWith('.part')) files.add(e);
     }
     files.sort((a, b) => a.path.compareTo(b.path));
     return [
@@ -418,7 +566,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// Following chapters are never marked by this.
   void _maybeMarkRead({double? scrollFraction}) {
     if (_pageCount == 0) return;
-    if (!chapterReachedCompletion(
+    // «تعليم عند 90%» off: only the actual last page / very end
+    // marks the chapter read.
+    if (!Prefs.markWatched90) {
+      final atEnd = scrollFraction != null
+          ? scrollFraction >= 0.999
+          : _page >= _pageCount;
+      if (!atEnd) return;
+    } else if (!chapterReachedCompletion(
       page: _page,
       pageCount: _pageCount,
       scrollFraction: scrollFraction,
@@ -555,7 +710,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         title: 'تعذّر تحميل الفصل',
         body: 'تحقق من الاتصال وحاول مجددًا.',
         key: const ValueKey('readerError'),
-        onRetry: () => _openChapter(_chapterIndex, resume: true),
+        onRetry: _retry,
       );
     }
     return _vertical ? _verticalView() : _pagedView();
@@ -1047,7 +1202,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   Widget _topBar() {
     final downloaded =
-        _downloads.completedFor(DownloadKind.chapter, _title, _chapterNumber) !=
+        _downloads.completedFor(
+          DownloadKind.chapter,
+          _title,
+          _chapterNumber,
+          mediaId: _mediaId,
+        ) !=
         null;
     return Positioned(
       top: 0,
@@ -1127,7 +1287,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   Future<void> _downloadChapter() async {
     if (_pages == null || _pages!.isEmpty) return;
-    if (_downloads.completedFor(DownloadKind.chapter, _title, _chapterNumber) !=
+    if (_downloads.completedFor(
+          DownloadKind.chapter,
+          _title,
+          _chapterNumber,
+          mediaId: _mediaId,
+        ) !=
         null) {
       _showToast('الفصل منزّل على جهازك');
       return;
@@ -1350,8 +1515,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   void _seekTo(double dx, double width) {
     if (width <= 0 || _pageCount == 0) return;
-    final ratio = _rtl ? dx / width : 1 - dx / width;
-    final page = (ratio * (_pageCount - 1)).round() + 1;
+    final page = readerPageForBarTap(
+      dx: dx,
+      width: width,
+      rtl: _rtl,
+      pageCount: _pageCount,
+    );
     _setPage(page);
     if (!_vertical && _paged.hasClients) {
       _paged.jumpToPage(_page - 1);
@@ -1459,17 +1628,33 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     _autoTimer?.cancel();
     _autoTimer = null;
     if (!_auto) return;
-    _autoTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
-      if (_vertical) {
+    if (_vertical) {
+      _autoTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
         if (!_scroll.hasClients) return;
         final max = _scroll.position.maxScrollExtent;
-        if (_scroll.offset >= max) return;
+        if (_scroll.offset >= max) {
+          _stopAuto();
+          return;
+        }
         _scroll.jumpTo((_scroll.offset + 1.4).clamp(0, max));
-      } else {
-        if (_page >= _pageCount) return;
+      });
+    } else {
+      // Page mode: one page per reading beat, stopping at the end
+      // (the old 40ms tick flipped the chapter in a second).
+      _autoTimer = Timer.periodic(readerAutoPageInterval, (_) {
+        if (_page >= _pageCount) {
+          _stopAuto();
+          return;
+        }
         _turn(true);
-      }
-    });
+      });
+    }
+  }
+
+  void _stopAuto() {
+    _autoTimer?.cancel();
+    _autoTimer = null;
+    if (mounted && _auto) setState(() => _auto = false);
   }
 
   void _toggleBookmark() {
@@ -1482,7 +1667,18 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  void _openSheet(String name) => setState(() => _sheet = name);
+  void _openSheet(String name) {
+    if (name == 'chapters') {
+      // Park the list at the current chapter (newest first, so its
+      // row sits at length-1-index; ~64px per row), with context.
+      _chaptersScroll.dispose();
+      final row = _chapters.length - 1 - _chapterIndex;
+      _chaptersScroll = ScrollController(
+        initialScrollOffset: row <= 1 ? 0 : (row - 1) * 64.0,
+      );
+    }
+    setState(() => _sheet = name);
+  }
 
   void _showToast(String text) {
     _toastTimer?.cancel();
@@ -1742,7 +1938,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     };
     final media = MediaQuery.of(context);
     final keyboard = media.viewInsets.bottom;
-    final available = media.size.height -
+    final available =
+        media.size.height -
         keyboard -
         (keyboard > 0 ? media.viewPadding.top + 12 : 0);
     return Positioned(
@@ -1751,82 +1948,87 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       // Built outside AnivioSheetLayer, so lift it above the
       // keyboard the same way the layer does.
       bottom: keyboard,
-      child: AnivioSheetDrag(
+      child: AnivioSheetChromeGate(
         onDismiss: () => _openSheet(''),
-        child: AnivioSheetKeyboardReveal(
-          child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: (media.size.height * 0.86)
-                .clamp(0.0, available < 0 ? 0.0 : available),
-          ),
-          child: Container(
-            decoration: const BoxDecoration(
-              color: _C.sheetBg,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-              border: Border(top: BorderSide(color: Color(0x1FFFFFFF))),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(0, 10, 0, 2),
-                  child: SizedBox(
-                    width: 42,
-                    height: 5,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color(0x47FFFFFF),
-                        borderRadius: BorderRadius.all(Radius.circular(3)),
-                      ),
-                    ),
-                  ),
+        child: AnivioSheetDrag(
+          onDismiss: () => _openSheet(''),
+          child: AnivioSheetKeyboardReveal(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: (media.size.height * 0.86).clamp(
+                  0.0,
+                  available < 0 ? 0.0 : available,
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(text: title),
-                              if (sub.isNotEmpty)
-                                TextSpan(
-                                  text: '  $sub',
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: _C.muted,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          style: const TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w900,
-                            color: _C.txt,
+              ),
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: _C.sheetBg,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+                  border: Border(top: BorderSide(color: Color(0x1FFFFFFF))),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(0, 10, 0, 2),
+                      child: SizedBox(
+                        width: 42,
+                        height: 5,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0x47FFFFFF),
+                            borderRadius: BorderRadius.all(Radius.circular(3)),
                           ),
                         ),
                       ),
-                      _iconButton('x', onTap: () => _openSheet('')),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: switch (_sheet) {
-                    'chapters' => _chaptersBody(),
-                    _ => SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
-                      child: _sheet == 'bookmarks'
-                          ? _bookmarksBody()
-                          : _settingsBody(),
                     ),
-                  },
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(text: title),
+                                  if (sub.isNotEmpty)
+                                    TextSpan(
+                                      text: '  $sub',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: _C.muted,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              style: const TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w900,
+                                color: _C.txt,
+                              ),
+                            ),
+                          ),
+                          _iconButton('x', onTap: () => _openSheet('')),
+                        ],
+                      ),
+                    ),
+                    Flexible(
+                      child: switch (_sheet) {
+                        'chapters' => _chaptersBody(),
+                        _ => SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
+                          child: _sheet == 'bookmarks'
+                              ? _bookmarksBody()
+                              : _settingsBody(),
+                        ),
+                      },
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
           ),
         ),
       ),
@@ -1865,12 +2067,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     // exact shrink-wrapped column and sheet sizing.
     if (_chapters.length > 20) {
       return ListView.builder(
+        controller: _chaptersScroll,
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
         itemCount: _chapters.length,
         itemBuilder: (context, i) => rowAt(i),
       );
     }
     return SingleChildScrollView(
+      controller: _chaptersScroll,
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1882,10 +2086,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   Widget _chapterRow(Chapter c, int index, Set<num> readNumbers) {
     final current = index == _chapterIndex;
     final n = num.tryParse(c.number);
+    // Read means actually read (dated event / marked this session),
+    // never merely "before the current chapter".
     final read =
         !current &&
         n != null &&
-        (n < _chapterNumber || readNumbers.contains(n));
+        (readNumbers.contains(n) || _markedRead.contains(c.id));
     final state = current ? 'now' : (read ? 'read' : 'new');
     return GestureDetector(
       key: ValueKey('chapter${c.number}'),
@@ -2025,14 +2231,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         _group(
           'sliders-horizontal',
           'التكبير',
-          _toggleRow(
-            'النقر المزدوج للتكبير',
-            _doubleTapZoom,
-            (v) {
-              setState(() => _doubleTapZoom = v);
-              _prefs?.setBool('reader_double_tap_zoom', v);
-            },
-          ),
+          _toggleRow('النقر المزدوج للتكبير', _doubleTapZoom, (v) {
+            setState(() => _doubleTapZoom = v);
+            _prefs?.setBool('reader_double_tap_zoom', v);
+          }),
         ),
       ],
     );
@@ -2190,11 +2392,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  Widget _toggleRow(
-    String title,
-    bool on,
-    ValueChanged<bool> onPick,
-  ) {
+  Widget _toggleRow(String title, bool on, ValueChanged<bool> onPick) {
     return GestureDetector(
       onTap: () => onPick(!on),
       behavior: HitTestBehavior.opaque,

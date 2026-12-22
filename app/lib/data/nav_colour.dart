@@ -13,8 +13,9 @@ enum NavColour { glass, dark, black, crimson }
 
 /// The one value every bar reads. The approved default is solid black with
 /// the glass off; `glass` is only ever a choice the user made in Appearance.
-final ValueNotifier<NavColour> navColourN =
-    ValueNotifier<NavColour>(NavColour.black);
+final ValueNotifier<NavColour> navColourN = ValueNotifier<NavColour>(
+  NavColour.black,
+);
 
 /// The four swatch colours the Appearance screen already shows, and the only
 /// colours the bar takes from this setting. They are that screen's own values,
@@ -28,11 +29,11 @@ const Color navSwatchCrimson = Color(0xFF9F1239);
 
 /// The surface behind the bar's tabs for a choice, or null for the bar's own.
 Color? navBarFill(NavColour c) => switch (c) {
-      NavColour.glass => null,
-      NavColour.dark => navSwatchDark,
-      NavColour.black => navSwatchBlack,
-      NavColour.crimson => navSwatchCrimson,
-    };
+  NavColour.glass => null,
+  NavColour.dark => navSwatchDark,
+  NavColour.black => navSwatchBlack,
+  NavColour.crimson => navSwatchCrimson,
+};
 
 /// Remembers the choice on the device, next to the rest of the small settings.
 class NavColourSetting {

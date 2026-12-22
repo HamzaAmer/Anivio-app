@@ -12,12 +12,15 @@
 // an app restart comes back queued with its partial file, so resume
 // continues where it stopped. Two downloads run at a time.
 //
-// HLS episodes download too: the playlist's segments (AES-128
-// decrypted when keyed, init segment first for fMP4) are concatenated
-// into one .ts/.mp4 file media_kit plays from disk. An HLS-only
-// episode is never reported "unavailable". Segment-level resume is
-// not tracked, so resuming an HLS download restarts it — progress
-// says so honestly instead of pretending to continue.
+// HLS episodes download too: the master variant for the download
+// quality setting (never silently the highest bandwidth), its
+// separate audio rendition when it has one, and the playlist's
+// segments (AES-128 decrypted when keyed, init segment first for
+// fMP4) concatenated into one .ts/.mp4 file media_kit plays from
+// disk. Segment progress is persisted, so pause/restart resumes
+// from the last finished segment. Softsub episodes save their
+// Arabic SRT beside the file; a download that cannot preserve
+// Arabic subtitles is refused, never completed raw.
 //
 // No state is infinite: playlist/segment/page requests time out, a
 // file stream that stops delivering bytes times out, a host that
@@ -41,11 +44,37 @@ import '../typed_models.dart';
 import 'download_engine.dart';
 
 class _Job {
-  _Job(this.item, {this.url, this.headers = const {}, this.pages = const []});
+  _Job(
+    this.item, {
+    this.url,
+    this.headers = const {},
+    this.pages = const [],
+    this.masterUrl,
+    this.subtitleSrt,
+  });
   final DownloadItem item;
   final String? url;
   final Map<String, String> headers;
   final List<ChapterPage> pages;
+
+  /// HLS master playlist when [url] is a video-only variant: the
+  /// engine downloads from the master (quality choice + separate
+  /// audio rendition) instead of the silent variant alone.
+  final String? masterUrl;
+
+  /// Arabic SRT to save beside the episode file. Persisted in the
+  /// registry until written (it is subtitle text, not a secret), so
+  /// a restart mid-download does not lose the Arabic track.
+  String? subtitleSrt;
+
+  /// HLS segment resume state: segments already concatenated into
+  /// the partial file, and the playlist identity they belong to.
+  /// Persisted so pause/restart resumes instead of restarting.
+  int hlsSegmentsDone = 0;
+  int hlsSegmentsTotal = 0;
+  String? hlsPlaylistKey;
+  bool hlsInitDone = false;
+  int hlsAudioSegmentsDone = 0;
   StreamSubscription<List<int>>? sub;
   IOSink? sink;
   bool cancelled = false;
@@ -73,7 +102,8 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     this.requestTimeout = const Duration(seconds: 30),
     this.stallTimeout = const Duration(seconds: 45),
   }) : _wifiAvailable = wifiAvailable ?? _deviceWifi,
-       _wifiChanges = wifiChanges ?? Connectivity().onConnectivityChanged.map(_isWifi),
+       _wifiChanges =
+           wifiChanges ?? Connectivity().onConnectivityChanged.map(_isWifi),
        _ownsClient = client == null,
        _client = client ?? http.Client();
 
@@ -114,7 +144,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     if (!_settings.wifiOnly || wifi) {
       final pending = _networkPaused.toList();
       _networkPaused.clear();
-      for (final id in pending) { resume(id); }
+      for (final id in pending) {
+        resume(id);
+      }
     }
     _fillSlots();
     _changed();
@@ -183,7 +215,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   Future<Directory> _dir() async {
     if (_root != null) return _root!;
     final base = _rootOverride ?? await getApplicationDocumentsDirectory();
-    final suffix = _accountNamespace == null ? '' : '/${Uri.encodeComponent(_accountNamespace)}';
+    final suffix = _accountNamespace == null
+        ? ''
+        : '/${Uri.encodeComponent(_accountNamespace)}';
     final dir = Directory('${base.path}/downloads$suffix');
     await dir.create(recursive: true);
     return _root = dir;
@@ -195,7 +229,10 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   void start() {
     if (_started || _disposed) return;
     _started = true;
-    _networkSubscription = _wifiChanges.listen(_networkChanged, onError: (_) => _networkChanged(false));
+    _networkSubscription = _wifiChanges.listen(
+      _networkChanged,
+      onError: (_) => _networkChanged(false),
+    );
     unawaited(_checkNetwork());
     _loading = _load();
     unawaited(_loading);
@@ -209,7 +246,23 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       if (await file.exists()) {
         final contents = await file.readAsString();
         if (_disposed) return;
-        final j = jsonDecode(contents) as Map<String, dynamic>;
+        Map<String, dynamic>? j;
+        try {
+          j = jsonDecode(contents) as Map<String, dynamic>;
+        } catch (_) {
+          // Corrupt registry: keep the bytes for forensics under a
+          // fresh name (never overwrite), then salvage every item
+          // object that still parses instead of wiping the lot.
+          try {
+            var backup = File('${dir.path}/registry.json.corrupt');
+            var n = 1;
+            while (await backup.exists()) {
+              backup = File('${dir.path}/registry.json.corrupt-${n++}');
+            }
+            await file.rename(backup.path);
+          } catch (_) {}
+          j = {'items': salvageRegistryItems(contents)};
+        }
         _seq = (j['seq'] as num?)?.toInt() ?? 0;
         final s = j['settings'] as Map<String, dynamic>? ?? const {};
         _settings = DownloadSettings(
@@ -220,68 +273,111 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
           notifyOnComplete: s['notifyOnComplete'] != false,
         );
         for (final raw in (j['items'] as List? ?? const [])) {
-          final m = raw as Map<String, dynamic>;
-          final item =
-              DownloadItem(
-                  id: (m['id'] as num).toInt(),
-                  title: '${m['title']}',
-                  poster: '${m['poster'] ?? ''}',
-                  kind: m['kind'] == 'chapter'
-                      ? DownloadKind.chapter
-                      : DownloadKind.episode,
-                  no: (m['unit'] as num).toInt(),
-                  unit: m['unit'] as num,
-                  quality: m['quality'] as String?,
-                  sizeMB: (m['sizeMB'] as num?)?.toDouble() ?? 0,
-                  downloadedMB: (m['downloadedMB'] as num?)?.toDouble() ?? 0,
-                  mediaId: (m['mediaId'] as num?)?.toInt(),
-                  filePath: m['filePath'] as String?,
-                )
-                ..pagesDone = (m['pagesDone'] as num?)?.toInt() ?? 0
-                ..pagesTotal = (m['pagesTotal'] as num?)?.toInt() ?? 0;
-          final pages = [
-            for (final p in (m['pages'] as List? ?? const []))
-              ChapterPage(
-                index: ((p as Map)['index'] as num).toInt(),
-                url: '${p['url']}',
-                headers: Map<String, String>.from(
-                  (p['headers'] as Map?) ?? const {},
-                ),
-              ),
-          ];
-          _jobs[item.id] = _Job(
+          // One malformed item must not take the rest down with it.
+          try {
+            await _loadItem(raw);
+          } catch (_) {
+            continue;
+          }
+          if (_disposed) return;
+        }
+      }
+      // Never reuse an id whose file is still on disk (corrupt or
+      // salvaged registry, orphan files): overwriting an old
+      // download with a new one destroys it silently.
+      _seq = await _highestUsedSeq(dir, _seq);
+    } catch (_) {
+      // A corrupt registry must not brick downloads. Salvage above
+      // keeps what it can; the files stay on disk either way.
+    }
+    await _measureOther();
+    if (_disposed) return;
+    _fillSlots();
+    notifyListeners();
+  }
+
+  Future<int> _highestUsedSeq(Directory dir, int floor) async {
+    var highest = floor;
+    for (final item in [..._active, ..._queued, ..._completed]) {
+      if (item.id > highest) highest = item.id;
+    }
+    try {
+      await for (final e in dir.list(followLinks: false)) {
+        final name = e.path.split('/').last;
+        final m = RegExp(r'^(?:ep|ch)_(\d+)').firstMatch(name);
+        final n = m == null ? null : int.tryParse(m.group(1)!);
+        if (n != null && n > highest) highest = n;
+      }
+    } catch (_) {}
+    return highest;
+  }
+
+  Future<void> _loadItem(dynamic raw) async {
+    final m = raw as Map<String, dynamic>;
+    final item =
+        DownloadItem(
+            id: (m['id'] as num).toInt(),
+            title: '${m['title']}',
+            poster: '${m['poster'] ?? ''}',
+            kind: m['kind'] == 'chapter'
+                ? DownloadKind.chapter
+                : DownloadKind.episode,
+            no: (m['unit'] as num).toInt(),
+            unit: m['unit'] as num,
+            quality: m['quality'] as String?,
+            sizeMB: (m['sizeMB'] as num?)?.toDouble() ?? 0,
+            downloadedMB: (m['downloadedMB'] as num?)?.toDouble() ?? 0,
+            mediaId: (m['mediaId'] as num?)?.toInt(),
+            filePath: m['filePath'] as String?,
+            subtitlePath: m['subtitlePath'] as String?,
+            audioPath: m['audioPath'] as String?,
+            hardsub: m['hardsub'] == true,
+          )
+          ..sizeEstimated = m['sizeEstimated'] == true
+          ..pagesDone = (m['pagesDone'] as num?)?.toInt() ?? 0
+          ..pagesTotal = (m['pagesTotal'] as num?)?.toInt() ?? 0;
+    final pages = [
+      for (final p in (m['pages'] as List? ?? const []))
+        ChapterPage(
+          index: ((p as Map)['index'] as num).toInt(),
+          url: '${p['url']}',
+          headers: Map<String, String>.from((p['headers'] as Map?) ?? const {}),
+        ),
+    ];
+    final job =
+        _Job(
             item,
             url: m['url'] as String?,
             headers: Map<String, String>.from(
               (m['headers'] as Map?) ?? const {},
             ),
             pages: pages,
-          );
-          if (m['state'] == 'completed') {
-            // A completed item whose file vanished is not completed.
-            final path = item.filePath;
-            if (path != null &&
-                (await File(path).exists() || await Directory(path).exists())) {
-              _completed.add(item);
-            } else {
-              _jobs.remove(item.id);
-            }
-          } else {
-            // Interrupted mid-download: back to the queue with its
-            // partial file; resume continues with a Range request.
-            item.paused = false;
-            _queued.add(item);
-          }
-        }
+            masterUrl: m['masterUrl'] as String?,
+            subtitleSrt: m['subtitleSrt'] as String?,
+          )
+          ..hlsSegmentsDone = (m['hlsSegmentsDone'] as num?)?.toInt() ?? 0
+          ..hlsSegmentsTotal = (m['hlsSegmentsTotal'] as num?)?.toInt() ?? 0
+          ..hlsPlaylistKey = m['hlsPlaylistKey'] as String?
+          ..hlsInitDone = m['hlsInitDone'] == true
+          ..hlsAudioSegmentsDone =
+              (m['hlsAudioSegmentsDone'] as num?)?.toInt() ?? 0;
+    _jobs[item.id] = job;
+    if (m['state'] == 'completed') {
+      // A completed item whose file vanished is not completed.
+      final path = item.filePath;
+      if (path != null &&
+          (await File(path).exists() || await Directory(path).exists())) {
+        _completed.add(item);
+      } else {
+        _jobs.remove(item.id);
       }
-    } catch (_) {
-      // A corrupt registry must not brick downloads: start empty. The
-      // files stay on disk and the storage screen still measures them.
+    } else {
+      // Interrupted mid-download: back to the queue with its
+      // partial file; resume continues with a Range request (file)
+      // or from the saved segment count (HLS).
+      item.paused = false;
+      _queued.add(item);
     }
-    await _measureOther();
-    if (_disposed) return;
-    _fillSlots();
-    notifyListeners();
   }
 
   Future<void> _measureOther() async {
@@ -329,17 +425,36 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
           'unit': item.unit,
           'quality': item.quality,
           'sizeMB': item.sizeMB,
+          'sizeEstimated': item.sizeEstimated,
           'downloadedMB': item.downloadedMB,
           'mediaId': item.mediaId,
           'filePath': item.filePath,
           'pagesDone': item.pagesDone,
           'pagesTotal': item.pagesTotal,
+          'subtitlePath': item.subtitlePath,
+          'audioPath': item.audioPath,
+          'hardsub': item.hardsub,
           'state': state,
           'url': job?.url,
-          'headers': job?.headers ?? const {},
+          'masterUrl': job?.masterUrl,
+          'subtitleSrt': job?.subtitleSrt,
+          'hlsSegmentsDone': job?.hlsSegmentsDone ?? 0,
+          'hlsSegmentsTotal': job?.hlsSegmentsTotal ?? 0,
+          'hlsPlaylistKey': job?.hlsPlaylistKey,
+          'hlsInitDone': job?.hlsInitDone ?? false,
+          'hlsAudioSegmentsDone': job?.hlsAudioSegmentsDone ?? 0,
+          // Session cookies / auth headers are load-bearing in
+          // memory but must never sit in plaintext on disk. A
+          // restart resume without them may fail honestly; the
+          // user re-downloads from the player for fresh headers.
+          'headers': persistedHeaders(job?.headers ?? const {}),
           'pages': [
             for (final p in job?.pages ?? const <ChapterPage>[])
-              {'index': p.index, 'url': p.url, 'headers': p.headers},
+              {
+                'index': p.index,
+                'url': p.url,
+                'headers': persistedHeaders(p.headers),
+              },
           ],
         };
       }
@@ -384,9 +499,14 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
 
   // --------------------------------------------------------------- enqueue
 
-  DownloadItem? _existing(DownloadKind kind, String title, num unit) {
+  DownloadItem? _existing(
+    DownloadKind kind,
+    String title,
+    num unit, {
+    int? mediaId,
+  }) {
     for (final item in [..._active, ..._queued, ..._completed]) {
-      if (item.kind == kind && item.title == title && item.unit == unit) {
+      if (downloadMatches(item, kind, title, unit, mediaId: mediaId)) {
         return item;
       }
     }
@@ -394,9 +514,14 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   }
 
   @override
-  DownloadItem? completedFor(DownloadKind kind, String title, num unit) {
+  DownloadItem? completedFor(
+    DownloadKind kind,
+    String title,
+    num unit, {
+    int? mediaId,
+  }) {
     for (final item in _completed) {
-      if (item.kind == kind && item.title == title && item.unit == unit) {
+      if (downloadMatches(item, kind, title, unit, mediaId: mediaId)) {
         return item;
       }
     }
@@ -412,6 +537,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     required String url,
     Map<String, String> headers = const {},
     String? quality,
+    bool hardsub = false,
+    String? subtitleSrt,
+    String? masterUrl,
   }) async {
     start();
     await _loading;
@@ -419,14 +547,51 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     if (url.trim().isEmpty) {
       throw const DownloadFailureException('لا يوجد رابط لتنزيل هذه الحلقة');
     }
-    final existing = _existing(DownloadKind.episode, title, episode);
-    if (existing != null) return existing;
+    // Arabic-only: a download with neither burned-in Arabic nor a
+    // saved Arabic subtitle file would be raw video. Refuse it
+    // here too, not only in the player, so no caller can create one.
+    if (!hardsub && (subtitleSrt == null || subtitleSrt.trim().isEmpty)) {
+      throw const DownloadFailureException(
+        'ما قدرناش نحفظوا الترجمة العربية مع التنزيل — جرّب التشغيل أولًا ثم التنزيل',
+      );
+    }
+    final existing = _existing(
+      DownloadKind.episode,
+      title,
+      episode,
+      mediaId: mediaId,
+    );
+    if (existing != null) {
+      // A legacy download made before subtitles were preserved:
+      // attach the Arabic track to it instead of re-downloading.
+      if (!existing.hasArabicSubtitles) {
+        existing.hardsub = hardsub;
+        final job = _jobs[existing.id];
+        if (job != null) {
+          job.subtitleSrt = subtitleSrt;
+          if (_completed.contains(existing)) {
+            await _writeSubtitleFile(existing, job);
+          }
+        }
+        _changed(save: true);
+      }
+      return existing;
+    }
     final dir = await _dir();
     // An HLS playlist becomes one concatenated .ts file on disk
     // (renamed .mp4 after download when it carried an fMP4 init).
-    final ext = isHlsUrl(url) ? '.ts' : _extensionOf(url, fallback: '.mp4');
+    final ext = isHlsUrl(masterUrl ?? url)
+        ? '.ts'
+        : _extensionOf(url, fallback: '.mp4');
+    // Fresh id whose files do not exist yet — never overwrite an
+    // older download that a salvaged registry forgot.
+    int id;
+    do {
+      id = ++_seq;
+    } while (await File('${dir.path}/ep_$id$ext').exists() ||
+        await File('${dir.path}/ep_$id.srt').exists());
     final item = DownloadItem(
-      id: ++_seq,
+      id: id,
       title: title,
       poster: poster,
       kind: DownloadKind.episode,
@@ -435,13 +600,32 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       quality: quality,
       sizeMB: 0,
       mediaId: mediaId,
-      filePath: '${dir.path}/ep_$_seq$ext',
+      filePath: '${dir.path}/ep_$id$ext',
+      hardsub: hardsub,
     );
-    _jobs[item.id] = _Job(item, url: url, headers: headers);
+    _jobs[item.id] = _Job(
+      item,
+      url: url,
+      headers: headers,
+      masterUrl: masterUrl,
+      subtitleSrt: subtitleSrt,
+    );
     _queued.add(item);
     _fillSlots();
     _changed(save: true);
     return item;
+  }
+
+  /// Writes the job's Arabic SRT beside the episode file and points
+  /// the item at it. No-op for hardsub / already-written tracks.
+  Future<void> _writeSubtitleFile(DownloadItem item, _Job job) async {
+    final srt = job.subtitleSrt;
+    if (item.hardsub || srt == null || srt.trim().isEmpty) return;
+    final dir = await _dir();
+    final path = '${dir.path}/ep_${item.id}.srt';
+    await File(path).writeAsString(srt, flush: true);
+    item.subtitlePath = path;
+    job.subtitleSrt = null;
   }
 
   @override
@@ -455,11 +639,20 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     start();
     await _loading;
     if (_disposed) throw StateError('download account changed');
-    final existing = _existing(DownloadKind.chapter, title, chapter);
+    final existing = _existing(
+      DownloadKind.chapter,
+      title,
+      chapter,
+      mediaId: mediaId,
+    );
     if (existing != null) return existing;
     final dir = await _dir();
+    int id;
+    do {
+      id = ++_seq;
+    } while (await Directory('${dir.path}/ch_$id').exists());
     final item = DownloadItem(
-      id: ++_seq,
+      id: id,
       title: title,
       poster: poster,
       kind: DownloadKind.chapter,
@@ -467,7 +660,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       unit: chapter,
       sizeMB: 0,
       mediaId: mediaId,
-      filePath: '${dir.path}/ch_$_seq',
+      filePath: '${dir.path}/ch_$id',
     )..pagesTotal = pages.length;
     _jobs[item.id] = _Job(item, pages: pages);
     _queued.add(item);
@@ -490,8 +683,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   /// [active] so its card (with retry) remains visible, but it must
   /// not hold a slot hostage: the queue behind it would otherwise
   /// sit in "preparing" forever.
-  int get _running =>
-      _active.where((i) => !i.paused && !i.failed).length;
+  int get _running => _active.where((i) => !i.paused && !i.failed).length;
 
   void _fillSlots() {
     if (_disposed || (_settings.wifiOnly && !_wifiAllowed)) return;
@@ -567,7 +759,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       job.interrupt!.complete();
     }
     unawaited(job.sub?.cancel());
-    unawaited(job.sink?.close());
+    _closeSinkQuietly(job.sink);
     _active.remove(job.item);
     _queued.remove(job.item);
     _jobs.remove(id);
@@ -620,24 +812,30 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
   }
 
   @override
-  bool deleteCompletedFor(DownloadKind kind, String title, num unit) {
-    final item = completedFor(kind, title, unit);
+  bool deleteCompletedFor(
+    DownloadKind kind,
+    String title,
+    num unit, {
+    int? mediaId,
+  }) {
+    final item = completedFor(kind, title, unit, mediaId: mediaId);
     if (item == null) return false;
     deleteCompleted(item.id);
     return true;
   }
 
   Future<void> _deleteFiles(DownloadItem item) async {
-    final path = item.filePath;
-    if (path == null) return;
-    try {
-      final file = File(path);
-      if (await file.exists()) await file.delete();
-    } catch (_) {}
-    try {
-      final dir = Directory(path);
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } catch (_) {}
+    for (final path in [item.filePath, item.subtitlePath, item.audioPath]) {
+      if (path == null) continue;
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+      try {
+        final dir = Directory(path);
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } catch (_) {}
+    }
   }
 
   // -------------------------------------------------------------- settings
@@ -701,6 +899,14 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         await _downloadChapter(job, generation);
       }
       if (stale() || job.cancelled || item.paused || _disposed) return;
+      if (item.kind == DownloadKind.episode) {
+        await _writeSubtitleFile(item, job);
+        if (!item.hasArabicSubtitles) {
+          throw const DownloadFailureException(
+            'اكتمل الملف بلا ترجمة عربية محفوظة — ما اعتمدناهش، حاول مجددًا',
+          );
+        }
+      }
       _active.remove(item);
       item.finishing = false;
       item.speed = 0;
@@ -778,7 +984,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     final url = job.url;
     final path = item.filePath;
     if (url == null || path == null) throw StateError('no url');
-    if (isHlsUrl(url)) {
+    if (job.masterUrl != null || isHlsUrl(url)) {
       await _downloadHls(job, generation);
       return;
     }
@@ -789,7 +995,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     final request = http.Request('GET', Uri.parse(url))
       ..headers.addAll(_headersFor(url, job.headers));
     if (existing > 0) request.headers['Range'] = 'bytes=$existing-';
-    final response = await (job.client ?? _client).send(request).timeout(requestTimeout);
+    final response = await (job.client ?? _client)
+        .send(request)
+        .timeout(requestTimeout);
     if (_isPlaylist(response)) {
       // An HLS playlist behind a URL that does not end in .m3u8:
       // read it and download its segments instead of saving the
@@ -824,8 +1032,13 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     final total = response.contentLength == null
         ? null
         : existing + response.contentLength!;
-    if (total != null) item.sizeMB = total / _mb;
+    if (total != null) {
+      item.sizeMB = total / _mb;
+      item.sizeEstimated = false;
+    }
     item.downloadedMB = existing / _mb;
+    // No content-length: sizeMB is only a growing lower bound.
+    item.sizeEstimated = total == null;
 
     final sink = file.openWrite(
       mode: append ? FileMode.append : FileMode.write,
@@ -911,11 +1124,14 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     item.downloadedMB = item.sizeMB;
   }
 
-  /// HLS: fetch the playlist (following a master to its best
-  /// variant), then every segment in order, concatenated into the
-  /// item's file. Headers ride on playlist, key and segment
-  /// requests alike. Progress is by bytes with the total estimated
-  /// from segments done; the final size is exact.
+  /// HLS: fetch the playlist (following a master to the variant for
+  /// the download-quality setting — never silently the highest
+  /// bandwidth), then every segment in order, concatenated into the
+  /// item's file. A separate audio rendition is downloaded to its
+  /// own file; if it cannot be fetched the download fails honestly
+  /// instead of completing silent. Headers ride on playlist, key
+  /// and segment requests alike. Segment progress is persisted, so
+  /// pause/restart resumes from the last finished segment.
   Future<void> _downloadHls(
     _Job job,
     int generation, {
@@ -923,15 +1139,34 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     String? playlistUrl,
   }) async {
     final item = job.item;
-    var url = playlistUrl ?? job.url!;
+    var url = job.masterUrl ?? playlistUrl ?? job.url!;
     var body = playlistBody;
     HlsPlaylist? playlist;
+    String? audioPlaylistUrl;
     for (var hop = 0; hop < 3; hop++) {
       body ??= await _fetchText(job, url);
       playlist = parseHlsPlaylist(body, Uri.parse(url));
       body = null;
       if (!playlist.isMaster) break;
-      url = playlist.variantUri.toString();
+      final variant = chooseHlsVariant(
+        playlist.variants,
+        wantQuality: _settings.quality,
+      );
+      if (variant == null) {
+        throw const DownloadFailureException(
+          'قائمة تشغيل الحلقة غير صالحة — جرّب جودة أخرى',
+        );
+      }
+      if (variant.height != null) item.quality = '${variant.height}p';
+      audioPlaylistUrl = playlist.audioRenditionFor(variant)?.toString();
+      if (audioPlaylistUrl == null && variant.looksVideoOnly) {
+        // Video-only variant with no audio rendition to fetch:
+        // completing would hand the user a silent episode.
+        throw const DownloadFailureException(
+          'هذا المصدر صوته منفصل وما قدرناش نجيبوه — جرّب جودة أخرى',
+        );
+      }
+      url = variant.uri.toString();
       playlist = null;
     }
     if (playlist == null || playlist.isMaster) {
@@ -952,16 +1187,33 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     final path = item.filePath!;
     final file = File(path);
     await file.parent.create(recursive: true);
-    // Restart from zero: segment-level resume is not tracked, and a
-    // partial concatenation cannot be appended to safely.
-    final sink = file.openWrite(mode: FileMode.write);
+    final totalSegments = playlist.segments.length;
+    final key =
+        '$url|$totalSegments|${playlist.segments.first.uri}|'
+        '${playlist.segments.last.uri}';
+    final canResume =
+        job.hlsPlaylistKey == key &&
+        job.hlsSegmentsDone > 0 &&
+        job.hlsSegmentsDone <= totalSegments &&
+        await file.exists() &&
+        await file.length() > 0;
+    if (!canResume) {
+      job.hlsSegmentsDone = 0;
+      job.hlsInitDone = false;
+      job.hlsAudioSegmentsDone = 0;
+    }
+    job.hlsPlaylistKey = key;
+    job.hlsSegmentsTotal = totalSegments;
+    final sink = file.openWrite(
+      mode: canResume ? FileMode.append : FileMode.write,
+    );
     job.sink = sink;
     final keys = <String, List<int>>{};
-    var bytes = 0;
+    var bytes = canResume ? await file.length() : 0;
     final startedAt = DateTime.now();
-    final totalSegments = playlist.segments.length;
+    final resumedBytes = bytes;
     try {
-      if (playlist.initUri != null) {
+      if (playlist.initUri != null && !job.hlsInitDone) {
         final init = await _fetchBytes(
           job,
           playlist.initUri.toString(),
@@ -970,9 +1222,12 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         );
         sink.add(init);
         bytes += init.length;
+        job.hlsInitDone = true;
       }
-      for (var i = 0; i < totalSegments; i++) {
-        if (item.paused || job.cancelled || generation != job.generation) return;
+      for (var i = job.hlsSegmentsDone; i < totalSegments; i++) {
+        if (item.paused || job.cancelled || generation != job.generation) {
+          return;
+        }
         final segment = playlist.segments[i];
         var data = await _fetchBytes(
           job,
@@ -980,32 +1235,40 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
           rangeLength: segment.byteRangeLength,
           rangeOffset: segment.byteRangeOffset,
         );
-        if (item.paused || job.cancelled || generation != job.generation) return;
+        if (item.paused || job.cancelled || generation != job.generation) {
+          return;
+        }
         if (segment.keyUri != null) {
-          final key = keys[segment.keyUri.toString()] ??=
-              await _fetchBytes(job, segment.keyUri.toString());
-          if (key.length != 16) {
+          final k = keys[segment.keyUri.toString()] ??= await _fetchBytes(
+            job,
+            segment.keyUri.toString(),
+          );
+          if (k.length != 16) {
             throw const DownloadFailureException(
               'مفتاح فك تشفير الحلقة غير صالح — جرّب جودة أخرى',
             );
           }
-          data = await _decryptSegment(data, key, segment);
+          data = await _decryptSegment(data, k, segment);
         }
         sink.add(data);
+        await sink.flush();
         bytes += data.length;
+        job.hlsSegmentsDone = i + 1;
         item.downloadedMB = bytes / _mb;
         // Estimated total from segments done; exact at the end.
         final estimate = bytes * totalSegments / (i + 1) / _mb;
         item.sizeMB = estimate < item.downloadedMB
             ? item.downloadedMB
             : estimate;
+        item.sizeEstimated = true;
         final elapsed =
             DateTime.now().difference(startedAt).inMilliseconds / 1000;
         if (elapsed > 0.5) {
-          item.speed = bytes / _mb / elapsed;
+          item.speed = (bytes - resumedBytes) / _mb / elapsed;
           item.baseSpeed = item.speed;
         }
         _progressChanged();
+        if ((i + 1) % 5 == 0) unawaited(_save());
       }
     } finally {
       try {
@@ -1015,6 +1278,8 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         // Pause/cancel already closed it.
       }
       if (job.sink == sink) job.sink = null;
+      // Persist segment progress on pause/failure too.
+      unawaited(_save());
     }
     if (item.paused || job.cancelled || generation != job.generation) return;
     if (bytes == 0) {
@@ -1022,8 +1287,17 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         'وصل ملف فارغ من المصدر — حاول مجددًا',
       );
     }
+    // Separate audio rendition: fetch it whole (segment-resumed)
+    // before this download may call itself complete.
+    if (audioPlaylistUrl != null) {
+      await _downloadHlsAudio(job, generation, audioPlaylistUrl);
+      if (item.paused || job.cancelled || generation != job.generation) {
+        return;
+      }
+    }
     item.downloadedMB = bytes / _mb;
     item.sizeMB = item.downloadedMB;
+    item.sizeEstimated = false;
     if (playlist.initUri != null && path.endsWith('.ts')) {
       // fMP4 content: name it for what it is.
       final mp4Path = '${path.substring(0, path.length - 3)}.mp4';
@@ -1036,6 +1310,100 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         // The .ts name still plays; renaming is cosmetic.
       }
     }
+  }
+
+  /// The separate audio rendition of an HLS download, concatenated
+  /// beside the video with the same segment-resume bookkeeping.
+  Future<void> _downloadHlsAudio(
+    _Job job,
+    int generation,
+    String playlistUrl,
+  ) async {
+    final item = job.item;
+    final body = await _fetchText(job, playlistUrl);
+    final playlist = parseHlsPlaylist(body, Uri.parse(playlistUrl));
+    if (playlist.isMaster || playlist.segments.isEmpty) {
+      throw const DownloadFailureException(
+        'صوت الحلقة المنفصل غير متاح — جرّب جودة أخرى',
+      );
+    }
+    if (playlist.unsupportedEncryption) {
+      throw const DownloadFailureException(
+        'صوت الحلقة محمي ولا يمكن تنزيله — جرّب جودة أخرى',
+      );
+    }
+    final dir = await _dir();
+    final audioPath = '${dir.path}/ep_${item.id}_audio.ts';
+    final file = File(audioPath);
+    final canResume =
+        job.hlsAudioSegmentsDone > 0 &&
+        job.hlsAudioSegmentsDone <= playlist.segments.length &&
+        await file.exists() &&
+        await file.length() > 0;
+    if (!canResume) job.hlsAudioSegmentsDone = 0;
+    final sink = file.openWrite(
+      mode: canResume ? FileMode.append : FileMode.write,
+    );
+    job.sink = sink;
+    final keys = <String, List<int>>{};
+    try {
+      if (playlist.initUri != null && !canResume) {
+        sink.add(
+          await _fetchBytes(
+            job,
+            playlist.initUri.toString(),
+            rangeLength: playlist.initRangeLength,
+            rangeOffset: playlist.initRangeOffset,
+          ),
+        );
+      }
+      for (
+        var i = job.hlsAudioSegmentsDone;
+        i < playlist.segments.length;
+        i++
+      ) {
+        if (item.paused || job.cancelled || generation != job.generation) {
+          return;
+        }
+        final segment = playlist.segments[i];
+        var data = await _fetchBytes(
+          job,
+          segment.uri.toString(),
+          rangeLength: segment.byteRangeLength,
+          rangeOffset: segment.byteRangeOffset,
+        );
+        if (segment.keyUri != null) {
+          final k = keys[segment.keyUri.toString()] ??= await _fetchBytes(
+            job,
+            segment.keyUri.toString(),
+          );
+          if (k.length != 16) {
+            throw const DownloadFailureException(
+              'مفتاح فك تشفير صوت الحلقة غير صالح — جرّب جودة أخرى',
+            );
+          }
+          data = await _decryptSegment(data, k, segment);
+        }
+        sink.add(data);
+        await sink.flush();
+        job.hlsAudioSegmentsDone = i + 1;
+        if ((i + 1) % 5 == 0) unawaited(_save());
+      }
+    } finally {
+      try {
+        await sink.flush();
+        await sink.close();
+      } catch (_) {}
+      if (job.sink == sink) job.sink = null;
+      unawaited(_save());
+    }
+    if (item.paused || job.cancelled || generation != job.generation) return;
+    if (!await file.exists() || await file.length() == 0) {
+      throw const DownloadFailureException(
+        'وصل صوت الحلقة فارغًا — حاول مجددًا',
+      );
+    }
+    item.audioPath = audioPath;
   }
 
   Future<String> _fetchText(_Job job, String url) async {
@@ -1116,7 +1484,9 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
     if (dirPath == null) throw StateError('no dir');
     final dir = Directory(dirPath);
     await dir.create(recursive: true);
+    item.pagesTotal = job.pages.length;
     var bytes = 0;
+    var done = 0;
     for (var i = 0; i < job.pages.length; i++) {
       if (item.paused || job.cancelled || generation != job.generation) return;
       final page = job.pages[i];
@@ -1124,33 +1494,69 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
       final file = File(
         '${dir.path}/page_${(i + 1).toString().padLeft(4, '0')}$ext',
       );
-      if (await file.exists() && await file.length() > 0) {
+      if (await _isUsablePage(file)) {
         bytes += await file.length();
-        item.pagesDone = i + 1;
+        done++;
+        item.pagesDone = done;
+        item.downloadedMB = bytes / _mb;
         continue;
       }
+      // A leftover partial/HTML page is not a page: drop it and
+      // fetch again instead of counting it done.
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
       final response = await (job.client ?? _client)
           .get(Uri.parse(page.url), headers: page.headers)
           .timeout(requestTimeout);
+      if (item.paused || job.cancelled || generation != job.generation) return;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw StateError('HTTP ${response.statusCode}');
       }
-      if (_isHtml(response)) {
+      if (_isHtml(response) || response.bodyBytes.isEmpty) {
         throw const DownloadFailureException(
           'المصدر ردّ بصفحة بدل صفحة من الفصل — حاول مجددًا',
         );
       }
-      await file.writeAsBytes(response.bodyBytes, flush: true);
+      // Write to .part first, rename when whole: an interrupted
+      // write can never be mistaken for a finished page.
+      final part = File('${file.path}.part');
+      await part.writeAsBytes(response.bodyBytes, flush: true);
+      await part.rename(file.path);
       bytes += response.bodyBytes.length;
-      item.pagesDone = i + 1;
+      done++;
+      item.pagesDone = done;
       item.downloadedMB = bytes / _mb;
-      // Total size is only known once every page is in; until then the
-      // size shown is what is on disk, and progress reads by pages.
+      // Total size is only known once every page is in; progress
+      // reads by pages (DownloadItem.progress), not fake bytes.
       item.sizeMB = item.downloadedMB;
+      item.sizeEstimated = false;
       _progressChanged();
+      unawaited(_save());
+    }
+    if (done < job.pages.length) {
+      throw const DownloadFailureException(
+        'الفصل ما اكتملش — حاول مجددًا للاستئناف',
+      );
     }
     item.downloadedMB = bytes / _mb;
     item.sizeMB = item.downloadedMB;
+    item.sizeEstimated = false;
+  }
+
+  /// A page file that can be read offline: exists, non-empty, and
+  /// not an HTML error page saved under an image name.
+  static Future<bool> _isUsablePage(File file) async {
+    try {
+      if (!await file.exists() || await file.length() == 0) return false;
+      final head = await file.openRead(0, 64).first;
+      final text = String.fromCharCodes(head.where((b) => b < 128))
+          .trimLeft()
+          .toLowerCase();
+      return !text.startsWith('<!doctype') && !text.startsWith('<html');
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> eraseLocalData() async {
@@ -1162,6 +1568,14 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         if (job.task != null) job.task!,
     ]);
     if (await dir.exists()) await dir.delete(recursive: true);
+  }
+
+  /// Closing a sink with writes still bound throws synchronously;
+  /// pause/cancel/dispose must never take the app down with it.
+  static void _closeSinkQuietly(IOSink? sink) {
+    try {
+      unawaited(sink?.close().catchError((Object _) {}));
+    } catch (_) {}
   }
 
   @override
@@ -1177,7 +1591,7 @@ class RealDownloadEngine extends ChangeNotifier implements DownloadEngine {
         job.interrupt!.complete();
       }
       unawaited(job.sub?.cancel());
-      unawaited(job.sink?.close());
+      _closeSinkQuietly(job.sink);
     }
     if (_ownsClient) _client.close();
     _events.close();
@@ -1226,12 +1640,137 @@ class HlsSegment {
   final List<int>? keyIv;
 }
 
-/// A parsed HLS playlist: either a master (best variant chosen by
-/// bandwidth) or a media playlist (segments in order).
+/// One variant stream of an HLS master playlist.
+class HlsVariant {
+  const HlsVariant({
+    required this.uri,
+    this.bandwidth = 0,
+    this.height,
+    this.audioGroup,
+    this.codecs = '',
+  });
+  final Uri uri;
+  final int bandwidth;
+
+  /// RESOLUTION height when declared ('720p' tier); null = unknown,
+  /// never invented.
+  final int? height;
+  final String? audioGroup;
+  final String codecs;
+
+  /// Declared codecs carry no audio codec: this variant alone is
+  /// silent unless a separate audio rendition rides with it.
+  bool get looksVideoOnly {
+    if (codecs.isEmpty) return false;
+    final c = codecs.toLowerCase();
+    return !c.contains('mp4a') &&
+        !c.contains('aac') &&
+        !c.contains('ac-3') &&
+        !c.contains('ec-3') &&
+        !c.contains('opus') &&
+        !c.contains('mp3');
+  }
+}
+
+/// The variant a download uses for [wantQuality] ('720p', …): the
+/// highest real tier at/under the setting, else the lowest above
+/// it. Unknown-height variants rank by bandwidth only when no
+/// variant declares a height. Never silently the top bandwidth
+/// when the user asked for a smaller download.
+HlsVariant? chooseHlsVariant(
+  List<HlsVariant> variants, {
+  required String wantQuality,
+}) {
+  if (variants.isEmpty) return null;
+  final want = int.tryParse(wantQuality.replaceAll('p', '')) ?? 720;
+  final known = variants.where((v) => v.height != null).toList()
+    ..sort((a, b) => a.height!.compareTo(b.height!));
+  if (known.isNotEmpty) {
+    HlsVariant? best;
+    for (final v in known) {
+      if (v.height! <= want) best = v;
+    }
+    return best ?? known.first;
+  }
+  final byBandwidth = [...variants]
+    ..sort((a, b) => a.bandwidth.compareTo(b.bandwidth));
+  // No heights declared: the middle-low rendition is the honest
+  // data-respecting pick, not the fattest stream.
+  return byBandwidth[(byBandwidth.length - 1) ~/ 2];
+}
+
+/// Headers safe to persist in the registry: everything except
+/// session cookies and auth credentials, which stay in memory.
+Map<String, String> persistedHeaders(Map<String, String> headers) => {
+  for (final e in headers.entries)
+    if (!const {
+      'cookie',
+      'authorization',
+      'proxy-authorization',
+      'x-api-key',
+    }.contains(e.key.toLowerCase()))
+      e.key: e.value,
+};
+
+/// Salvages item objects from a corrupt registry: scans the items
+/// array for balanced `{...}` objects and keeps every one that
+/// still parses as a download item. Pure, for tests.
+List<Map<String, dynamic>> salvageRegistryItems(String contents) {
+  final itemsAt = contents.indexOf('"items"');
+  final start = itemsAt < 0 ? 0 : contents.indexOf('[', itemsAt);
+  if (start < 0) return const [];
+  final out = <Map<String, dynamic>>[];
+  var depth = 0;
+  var objectStart = -1;
+  var inString = false;
+  var escaped = false;
+  for (var i = start; i < contents.length; i++) {
+    final ch = contents[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == r'\') {
+        escaped = true;
+      } else if (ch == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    switch (ch) {
+      case '"':
+        inString = true;
+      case '{':
+        if (depth == 0) objectStart = i;
+        depth++;
+      case '}':
+        depth--;
+        if (depth == 0 && objectStart >= 0) {
+          try {
+            final decoded = jsonDecode(contents.substring(objectStart, i + 1));
+            if (decoded is Map<String, dynamic> &&
+                decoded['id'] is num &&
+                decoded['title'] != null &&
+                decoded['unit'] is num) {
+              out.add(decoded);
+            }
+          } catch (_) {}
+          objectStart = -1;
+        }
+      case ']':
+        if (depth == 0) return out;
+    }
+  }
+  return out;
+}
+
+/// A parsed HLS playlist: either a master (variants + audio
+/// renditions) or a media playlist (segments in order).
 class HlsPlaylist {
   const HlsPlaylist({
     required this.isMaster,
     this.variantUri,
+    this.variants = const [],
+    this.audioRenditions = const {},
     this.segments = const [],
     this.initUri,
     this.initRangeLength,
@@ -1239,7 +1778,13 @@ class HlsPlaylist {
     this.unsupportedEncryption = false,
   });
   final bool isMaster;
+
+  /// Best-bandwidth variant, kept for existing callers/tests.
   final Uri? variantUri;
+  final List<HlsVariant> variants;
+
+  /// Audio group id -> rendition playlist URI (EXT-X-MEDIA).
+  final Map<String, Uri> audioRenditions;
   final List<HlsSegment> segments;
 
   /// fMP4 init segment (EXT-X-MAP), written before the segments.
@@ -1250,6 +1795,21 @@ class HlsPlaylist {
   /// A key method other than NONE/AES-128 (e.g. SAMPLE-AES): the
   /// honest answer is a per-source failure, not a corrupt file.
   final bool unsupportedEncryption;
+
+  /// The separate audio playlist for [variant], when its audio
+  /// group has a rendition with its own URI.
+  Uri? audioRenditionFor(HlsVariant variant) {
+    final group = variant.audioGroup;
+    if (group != null && audioRenditions.containsKey(group)) {
+      return audioRenditions[group];
+    }
+    // One unnamed rendition and a video-only variant: that is the
+    // audio, whatever the group bookkeeping says.
+    if (variant.looksVideoOnly && audioRenditions.length == 1) {
+      return audioRenditions.values.first;
+    }
+    return null;
+  }
 }
 
 Map<String, String> _hlsAttributes(String text) {
@@ -1295,9 +1855,14 @@ List<int>? _parseIv(String? text) {
 /// pin master-variant choice, key/IV and byte-range handling.
 HlsPlaylist parseHlsPlaylist(String body, Uri base) {
   final segments = <HlsSegment>[];
+  final variants = <HlsVariant>[];
+  final audioRenditions = <String, Uri>{};
   Uri? variantUri;
   var variantBandwidth = -1;
   int? pendingBandwidth;
+  int? pendingHeight;
+  String? pendingAudioGroup;
+  var pendingCodecs = '';
   var sequence = 0;
   Uri? keyUri;
   List<int>? keyIv;
@@ -1314,6 +1879,18 @@ HlsPlaylist parseHlsPlaylist(String body, Uri base) {
     if (line.startsWith('#EXT-X-STREAM-INF')) {
       final attrs = _hlsAttributes(line);
       pendingBandwidth = int.tryParse(attrs['BANDWIDTH'] ?? '') ?? 0;
+      final res = attrs['RESOLUTION'] ?? '';
+      pendingHeight = int.tryParse(res.split('x').last.trim());
+      pendingAudioGroup = attrs['AUDIO'];
+      pendingCodecs = attrs['CODECS'] ?? '';
+      continue;
+    }
+    if (line.startsWith('#EXT-X-MEDIA:')) {
+      final attrs = _hlsAttributes(line);
+      if ((attrs['TYPE'] ?? '').toUpperCase() == 'AUDIO' &&
+          attrs['URI'] != null) {
+        audioRenditions[attrs['GROUP-ID'] ?? ''] = base.resolve(attrs['URI']!);
+      }
       continue;
     }
     if (line.startsWith('#EXT-X-MEDIA-SEQUENCE')) {
@@ -1354,11 +1931,23 @@ HlsPlaylist parseHlsPlaylist(String body, Uri base) {
     if (line.startsWith('#')) continue;
     final uri = base.resolve(line);
     if (pendingBandwidth != null) {
+      variants.add(
+        HlsVariant(
+          uri: uri,
+          bandwidth: pendingBandwidth,
+          height: pendingHeight,
+          audioGroup: pendingAudioGroup,
+          codecs: pendingCodecs,
+        ),
+      );
       if (pendingBandwidth > variantBandwidth) {
         variantBandwidth = pendingBandwidth;
         variantUri = uri;
       }
       pendingBandwidth = null;
+      pendingHeight = null;
+      pendingAudioGroup = null;
+      pendingCodecs = '';
       continue;
     }
     int? rangeLength;
@@ -1383,6 +1972,8 @@ HlsPlaylist parseHlsPlaylist(String body, Uri base) {
   return HlsPlaylist(
     isMaster: variantUri != null,
     variantUri: variantUri,
+    variants: variants,
+    audioRenditions: audioRenditions,
     segments: segments,
     initUri: initUri,
     initRangeLength: initRangeLength,
