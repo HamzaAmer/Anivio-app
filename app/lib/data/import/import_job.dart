@@ -130,8 +130,9 @@ class ImportJob extends ChangeNotifier {
         importer.onProgress = (label) {
           if (revision != AccountScope.revision ||
               _provider != provider ||
-              !isRunning)
+              !isRunning) {
             return;
+          }
           _label = label;
           if (label.startsWith('جارٍ مطابقة')) {
             _phase = ImportJobPhase.matching;
@@ -148,8 +149,9 @@ class ImportJob extends ChangeNotifier {
         matched = await importer.matchHistory(history);
         if (revision != AccountScope.revision) return;
       } finally {
-        if (revision == AccountScope.revision && importer is ImportService)
+        if (revision == AccountScope.revision && importer is ImportService) {
           importer.onProgress = null;
+        }
       }
       _warnings = history.warnings;
       _reviewItems = [

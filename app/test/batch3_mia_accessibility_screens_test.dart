@@ -68,7 +68,7 @@ void main() {
       );
       expect(e.medium, 'manhwa');
       final back = ListEntry.fromJson(e.toJson());
-      expect(back!.manhwa, isTrue);
+      expect(back.manhwa, isTrue);
       expect(back.medium, 'manhwa');
     });
   });

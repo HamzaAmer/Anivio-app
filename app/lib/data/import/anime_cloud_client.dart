@@ -234,8 +234,9 @@ class AnimeCloudClient {
       for (final row in seen.rows) {
         final epId = _string(row['epID']);
         final animeId = _string(row['animeID']);
-        if (epId == null || epId.isEmpty || animeId == null || animeId.isEmpty)
+        if (epId == null || epId.isEmpty || animeId == null || animeId.isEmpty) {
           continue;
+        }
         seenIds.putIfAbsent(animeId, () => {}).add(epId);
         byAnime.putIfAbsent(
           animeId,
@@ -361,14 +362,16 @@ class AnimeCloudClient {
     if (result is Map<String, dynamic>) {
       for (final key in ['episodes', 'episode', 'eps']) {
         final list = result[key];
-        if (list is List)
+        if (list is List) {
           return list.whereType<Map<String, dynamic>>().toList();
+        }
       }
       // Some responses return the episode list itself under result.
       return const [];
     }
-    if (result is List)
+    if (result is List) {
       return result.whereType<Map<String, dynamic>>().toList();
+    }
     return const [];
   }
 
@@ -426,8 +429,9 @@ class AnimeCloudClient {
 
   static List<Map<String, dynamic>> _resultRows(dynamic body) {
     final result = _resultValue(body);
-    if (result is List)
+    if (result is List) {
       return result.whereType<Map<String, dynamic>>().toList();
+    }
     if (result is Map<String, dynamic>) return [result];
     return const [];
   }

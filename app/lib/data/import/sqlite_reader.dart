@@ -363,8 +363,9 @@ class _Reader {
     var value = 0;
     var p = offset;
     for (var i = 0; i < 8; i++) {
-      if (p >= bytes.length)
+      if (p >= bytes.length) {
         throw SqliteException('Varint runs past the file.');
+      }
       final byte = bytes[p++];
       if (byte & 0x80 == 0) return ((value << 7) | byte, p);
       value = (value << 7) | (byte & 0x7f);
@@ -377,8 +378,9 @@ class _Reader {
     var value = 0;
     var p = offset;
     for (var i = 0; i < 8; i++) {
-      if (p >= buf.length)
+      if (p >= buf.length) {
         throw SqliteException('Varint runs past the record.');
+      }
       final byte = buf[p++];
       if (byte & 0x80 == 0) return ((value << 7) | byte, p);
       value = (value << 7) | (byte & 0x7f);

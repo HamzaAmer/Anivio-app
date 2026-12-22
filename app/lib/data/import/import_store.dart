@@ -194,13 +194,14 @@ class ImportStore {
     int? titles,
     int? episodes,
   }) async {
-    if (scopePrefix == null)
+    if (scopePrefix == null) {
       return scoped().setLastImport(
         p,
         when,
         titles: titles,
         episodes: episodes,
       );
+    }
     await write(p, 'last_import', when.toIso8601String());
     if (titles != null) await write(p, 'last_import_titles', '$titles');
     if (episodes != null) {

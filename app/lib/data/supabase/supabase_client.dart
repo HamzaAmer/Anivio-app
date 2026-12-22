@@ -62,10 +62,12 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
       lower.contains('network is unreachable')) {
     return AuthErrorKind.offline;
   }
-  if (lower.contains('not confirmed') || lower.contains('email_not_confirmed'))
+  if (lower.contains('not confirmed') || lower.contains('email_not_confirmed')) {
     return AuthErrorKind.emailNotConfirmed;
-  if (lower.contains('not signed in') || lower.contains('no session'))
+  }
+  if (lower.contains('not signed in') || lower.contains('no session')) {
     return AuthErrorKind.notSignedIn;
+  }
   if (lower.contains('already registered') ||
       lower.contains('already exists') ||
       lower.contains('email_exists') ||
@@ -85,8 +87,9 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
       lower.contains('over_request_rate_limit')) {
     return AuthErrorKind.rateLimited;
   }
-  if (e is ApiException && (e.status == 400 || e.status == 401))
+  if (e is ApiException && (e.status == 400 || e.status == 401)) {
     return AuthErrorKind.wrongCredentials;
+  }
   return AuthErrorKind.unknown;
 }
 
@@ -477,8 +480,9 @@ class SupabaseClient {
       ),
     );
     session = _toSession(j);
-    if (session == null)
+    if (session == null) {
       throw ApiException('code verification returned no session');
+    }
   }
 
   /// Re-sends an auth email: [type] 'signup' for the confirmation mail,
@@ -664,8 +668,9 @@ class SupabaseClient {
   Future<bool> completeRecovery(Uri link) async {
     if (link.scheme != 'anivio' ||
         link.host != 'login-callback' ||
-        link.fragment.isEmpty)
+        link.fragment.isEmpty) {
       return false;
+    }
     final fragment = Uri.splitQueryString(link.fragment);
     if (fragment['type'] != 'recovery') return false;
     return _validateFragmentSession(fragment);
@@ -675,11 +680,13 @@ class SupabaseClient {
   Future<bool> completeFragmentSession(Uri link) async {
     if (link.scheme != 'anivio' ||
         link.host != 'login-callback' ||
-        link.fragment.isEmpty)
+        link.fragment.isEmpty) {
       return false;
+    }
     final fragment = Uri.splitQueryString(link.fragment);
-    if (!{'signup', 'email_change', 'magiclink'}.contains(fragment['type']))
+    if (!{'signup', 'email_change', 'magiclink'}.contains(fragment['type'])) {
       return false;
+    }
     return _validateFragmentSession(fragment);
   }
 
@@ -693,11 +700,13 @@ class SupabaseClient {
           headers: {'apikey': anonKey, 'Authorization': 'Bearer $token'},
         )
         .timeout(const Duration(seconds: 20));
-    if (revision != _sessionRevision || response.statusCode != 200)
+    if (revision != _sessionRevision || response.statusCode != 200) {
       return false;
+    }
     final user = jsonDecode(response.body);
-    if (user is! Map || user['id'] is! String || (user['id'] as String).isEmpty)
+    if (user is! Map || user['id'] is! String || (user['id'] as String).isEmpty) {
       return false;
+    }
     session = AuthSession(
       accessToken: token,
       refreshToken: fragment['refresh_token'] ?? '',

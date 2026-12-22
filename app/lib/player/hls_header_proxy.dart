@@ -381,8 +381,9 @@ class HlsHeaderProxy {
       outgoing.headers.set(HttpHeaders.acceptLanguageHeader, 'en-US,en;q=0.9');
       outgoing.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       if (range != null) outgoing.headers.set(HttpHeaders.rangeHeader, range);
-      if (ifRange != null)
+      if (ifRange != null) {
         outgoing.headers.set(HttpHeaders.ifRangeHeader, ifRange);
+      }
       final response = await outgoing.close().timeout(
         const Duration(seconds: 30),
       );

@@ -166,13 +166,14 @@ class DmRepository {
     for (final r in rows) {
       final m = r as Map;
       String? preview;
-      if (m['last_body'] != null)
+      if (m['last_body'] != null) {
         preview = await _open(
           m['last_body'],
           m['last_nonce'],
           m['last_sender_pk'],
           m['last_recipient_pk'],
         );
+      }
       out.add(
         DmThread(
           m['conversation_id'] as String,

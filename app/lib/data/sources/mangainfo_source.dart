@@ -45,8 +45,9 @@ class MangainfoSource implements AnimeBreakpointLookup {
         '${titles['romaji'] ?? ''}',
         for (final o in (titles['other'] as List? ?? [])) '$o',
       ];
-      if (names.any((n) => n.isNotEmpty && _norm(n) == want))
+      if (names.any((n) => n.isNotEmpty && _norm(n) == want)) {
         return m['slug'] as String;
+      }
     }
     return null;
   }

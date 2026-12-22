@@ -184,8 +184,9 @@ class MyList extends ChangeNotifier {
       if (sync) editRevision++;
       notifyListeners();
       await _save();
-      if (sync && revision == AccountScope.revision)
+      if (sync && revision == AccountScope.revision) {
         await onEdit?.call(id, null);
+      }
     }
   }
 

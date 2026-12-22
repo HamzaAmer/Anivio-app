@@ -210,8 +210,9 @@ class AnimeWitcherClient {
   /// full disconnect/reconnect.
   Future<WitcherSession?> refreshSession(WitcherSession session) async {
     final refreshToken = session.refreshToken;
-    if (!isConfigured || refreshToken == null || refreshToken.isEmpty)
+    if (!isConfigured || refreshToken == null || refreshToken.isEmpty) {
       return null;
+    }
     http.Response res;
     try {
       res = await _http
@@ -683,16 +684,19 @@ class AnimeWitcherClient {
   /// bool/DateTime/List/Map/null). Unknown shapes yield null.
   static dynamic _decodeValue(dynamic value) {
     if (value is! Map<String, dynamic>) return value;
-    if (value.containsKey('stringValue'))
+    if (value.containsKey('stringValue')) {
       return value['stringValue'] as String?;
-    if (value.containsKey('integerValue'))
+    }
+    if (value.containsKey('integerValue')) {
       return int.tryParse('${value['integerValue']}');
+    }
     if (value.containsKey('doubleValue')) {
       final raw = value['doubleValue'];
       return raw is num ? raw.toDouble() : double.tryParse('$raw');
     }
-    if (value.containsKey('booleanValue'))
+    if (value.containsKey('booleanValue')) {
       return value['booleanValue'] as bool?;
+    }
     if (value.containsKey('timestampValue')) return _timestamp(value);
     if (value.containsKey('nullValue')) return null;
     if (value.containsKey('arrayValue')) {

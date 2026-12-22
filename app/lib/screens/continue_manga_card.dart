@@ -259,8 +259,9 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
   /// The main action for the offered state. Unknown with no chapter yet
   /// opens the picker; everything else opens the reader at the chapter.
   Widget _primaryButton(Strings s, ContinuationOffer offer, String? eff) {
-    if (offer.overtook)
+    if (offer.overtook) {
       return _primaryBtn(s.t('contStartFirst'), () => _open('1'));
+    }
     if (offer.confidence == ContinuationConfidence.unknown && eff == null) {
       return _primaryBtn(s.t('contPickChapter'), _togglePicker);
     }
