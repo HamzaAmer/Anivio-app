@@ -19,7 +19,6 @@ import 'package:anivio/data/skip_intro.dart';
 import 'package:anivio/data/mia_repository.dart';
 import 'package:anivio/data/repositories/comments_repository.dart';
 import 'package:anivio/data/typed_models.dart';
-import 'package:anivio/design/anivio_icons.dart';
 import 'package:anivio/player/player_backend.dart';
 import 'package:anivio/player/stream_source.dart';
 import 'package:anivio/screens/mia_reference.dart';
@@ -397,33 +396,34 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
     }
 
-    testWidgets('pages load with counter and end card offers next', (t) async {
+    testWidgets('pages load; transition page flows into next chapter', (t) async {
       await pumpReader(t);
       expect(find.text('Test Manga'), findsOneWidget);
       expect(find.textContaining('/ 3'), findsOneWidget);
-      await t.scrollUntilVisible(find.text('خلصت الفصل'), 300);
+      await t.scrollUntilVisible(find.text('انتهى الفصل 1'), 300);
       expect(find.text('الفصل التالي'), findsOneWidget);
+      // Scrolling through the black transition page to the bottom
+      // opens the next chapter directly (seamless flow).
       await t.ensureVisible(find.text('الفصل التالي'));
       await t.pump();
-      await t.drag(find.byType(Scrollable).first, const Offset(0, -220));
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -400));
       await t.pump(const Duration(milliseconds: 600));
-      await t.tap(find.text('الفصل التالي'));
-      // The page's double-tap-zoom recogniser holds the tap arena
-      // until its timeout.
-      await t.pump(const Duration(milliseconds: 400));
       await t.pump(const Duration(milliseconds: 50));
       expect(find.textContaining('الفصل 2'), findsWidgets);
     });
 
-    testWidgets('mode switch to paged and chapter sheet switch', (t) async {
+    testWidgets('mode switch to paged and chapter dropdown switch', (t) async {
       await pumpReader(t, mediaId: 4302);
-      await t.tap(find.text('عمودي'));
+      // Mode lives in the settings sheet behind the bottom gear.
+      await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
       await t.pump();
-      expect(find.text('صفحات'), findsOneWidget);
-      final list = find.byWidgetPredicate(
-        (w) => w is AnivioIcon && w.name == 'list',
-      );
-      await t.tap(list.first);
+      await t.tap(find.text('صفحات'));
+      await t.pump();
+      // Close the sheet via its backdrop, then switch chapter from
+      // the top chapter-title pill dropdown.
+      await t.tapAt(const Offset(200, 120));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('readerChapterPill')));
       await t.pump();
       await t.tap(find.byKey(const ValueKey('chapter2')));
       await t.pump();
@@ -434,15 +434,19 @@ void main() {
     testWidgets('tap toggles chrome; double-tap zoom exits on tap', (t) async {
       await pumpReader(t, mediaId: 4305);
       await t.pump(const Duration(seconds: 2));
-      expect(find.text('Test Manga'), findsOneWidget);
-      // Accidental tap hides chrome only; next tap brings it back
-      // (never a stuck black screen).
+      bool topChromeHidden() => t
+          .widget<IgnorePointer>(find.byKey(const ValueKey('readerTopChrome')))
+          .ignoring;
+      expect(topChromeHidden(), isFalse);
+      // Accidental centre tap hides chrome (page pill stays); next
+      // centre tap brings it back (never a stuck black screen).
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 400));
-      expect(find.text('Test Manga'), findsNothing);
+      expect(topChromeHidden(), isTrue);
+      expect(find.byKey(const ValueKey('readerPagePill')), findsOneWidget);
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 1000));
-      expect(find.text('Test Manga'), findsOneWidget);
+      expect(topChromeHidden(), isFalse);
       // Double-tap opens zoom on that page; one tap exits at once.
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 60));
@@ -452,7 +456,7 @@ void main() {
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 100));
       expect(find.textContaining('للإغلاق'), findsNothing);
-      expect(find.text('Test Manga'), findsOneWidget);
+      expect(topChromeHidden(), isFalse);
     });
 
     testWidgets('no Arabic chapters is honestly unavailable', (t) async {

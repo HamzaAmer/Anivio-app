@@ -1,0 +1,257 @@
+// Reader v2 chrome (PR1): floating glass chapter pill + dropdown,
+// share-only … menu, floating bottom bar, scroll-hide with jitter
+// threshold, centre-tap override + page pill, settings rows persisted,
+// black chapter-transition page. No source name/URL anywhere.
+import 'package:anivio/data/models.dart';
+import 'package:anivio/data/typed_models.dart';
+import 'package:anivio/screens/nav_args.dart';
+import 'package:anivio/screens/reader_reference.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('ReaderChromeScrollTracker', () {
+    test('jitter under threshold never toggles', () {
+      final tracker = ReaderChromeScrollTracker();
+      expect(tracker.add(10), isNull);
+      expect(tracker.add(-8), isNull); // direction change resets
+      expect(tracker.add(12), isNull);
+      expect(tracker.add(-12), isNull);
+    });
+
+    test('sustained down hides, sustained up shows', () {
+      final tracker = ReaderChromeScrollTracker();
+      expect(tracker.add(20), isNull);
+      expect(tracker.add(20), isFalse); // crossed 28 downward
+      expect(tracker.add(-20), isNull);
+      expect(tracker.add(-20), isTrue); // crossed 28 upward
+    });
+
+    test('reset clears accumulation', () {
+      final tracker = ReaderChromeScrollTracker();
+      tracker.add(25);
+      tracker.reset();
+      expect(tracker.add(25), isNull);
+    });
+  });
+
+  group('reader v2 chrome', () {
+    List<Chapter> chapters() => const [
+      Chapter('src|ch1', '1', '', 0, language: 'ar'),
+      Chapter('src|ch2', '2', 'البداية', 0, language: 'ar'),
+      Chapter('src|ch3', '3', '', 0, language: 'ar'),
+    ];
+
+    Future<void> pumpReader(
+      WidgetTester t, {
+      int mediaId = 9101,
+      int chapter = 2,
+      Map<String, Object> prefs = const {},
+    }) async {
+      t.view.physicalSize = const Size(402, 874);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      SharedPreferences.setMockInitialValues({
+        'reader_hint_seen': true,
+        ...prefs,
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: ReferenceReaderScreen(
+            args: ReaderArgs(
+              mediaId: mediaId,
+              title: 'Test Manga',
+              chapter: chapter,
+            ),
+            onBack: () {},
+            chaptersLoader: (_) async => chapters(),
+            pagesLoader: (c) async => [
+              for (var i = 0; i < 4; i++)
+                ChapterPage(index: i, url: 'https://x/${c.number}/$i.jpg'),
+            ],
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+    }
+
+    bool chromeHidden(WidgetTester t) => t
+        .widget<IgnorePointer>(find.byKey(const ValueKey('readerTopChrome')))
+        .ignoring;
+
+    testWidgets('floating chrome: pill, gear, bookmark, prev/next, slider', (
+      t,
+    ) async {
+      await pumpReader(t);
+      expect(find.byKey(const ValueKey('readerChapterPill')), findsOneWidget);
+      expect(find.text('Test Manga'), findsOneWidget);
+      expect(find.textContaining('الفصل 2'), findsWidgets);
+      expect(find.byKey(const ValueKey('readerMoreMenu')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerSettingsGear')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerBookmark')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerPrevChapter')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerNextChapter')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerSliderPill')), findsOneWidget);
+      expect(find.textContaining('/ 4'), findsOneWidget);
+      expect(chromeHidden(t), isFalse);
+    });
+
+    testWidgets('chapter pill dropdown checks current and switches', (t) async {
+      await pumpReader(t, mediaId: 9102);
+      await t.tap(find.byKey(const ValueKey('readerChapterPill')));
+      await t.pump();
+      expect(find.textContaining('الفصول'), findsOneWidget);
+      // Current chapter row carries the check; tapping another opens it.
+      await t.tap(find.byKey(const ValueKey('chapter3')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.textContaining('الفصل 3'), findsWidgets);
+      expect(find.textContaining('الفصول'), findsNothing);
+    });
+
+    testWidgets('… menu is share only, no source or web entry', (t) async {
+      String? copied;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await pumpReader(t, mediaId: 9103);
+      await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
+      await t.pump();
+      expect(find.byKey(const ValueKey('readerShare')), findsOneWidget);
+      expect(find.text('مشاركة'), findsOneWidget);
+      expect(find.textContaining('http'), findsNothing);
+      expect(find.textContaining('المتصفح'), findsNothing);
+      expect(find.textContaining('src|'), findsNothing);
+      await t.tap(find.byKey(const ValueKey('readerShare')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.text('نُسخ عنوان الفصل للمشاركة'), findsOneWidget);
+      expect(copied, 'Test Manga — الفصل 2 — البداية');
+    });
+
+    testWidgets('prev/next chapter buttons move between chapters', (t) async {
+      await pumpReader(t, mediaId: 9104);
+      await t.tap(find.byKey(const ValueKey('readerNextChapter')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.textContaining('الفصل 3'), findsWidgets);
+      // At the last chapter, next is an honest toast, not a dead tap.
+      await t.tap(find.byKey(const ValueKey('readerNextChapter')));
+      await t.pump();
+      expect(find.text('هذا آخر فصل عربي متاح حتى الآن'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('readerPrevChapter')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.textContaining('الفصل 2'), findsWidgets);
+    });
+
+    testWidgets('scroll down hides ALL chrome incl. page pill, up shows', (
+      t,
+    ) async {
+      await pumpReader(t, mediaId: 9105);
+      // Centre-tap hide first: page pill survives a tap hide…
+      await t.tapAt(const Offset(200, 300));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(chromeHidden(t), isTrue);
+      expect(find.byKey(const ValueKey('readerPagePill')), findsOneWidget);
+      // …but scrolling down hides everything, pill included.
+      await t.drag(find.byType(ListView), const Offset(0, -260));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(chromeHidden(t), isTrue);
+      expect(find.byKey(const ValueKey('readerPagePill')), findsNothing);
+      // Scrolling up brings the chrome back.
+      await t.drag(find.byType(ListView), const Offset(0, 260));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(chromeHidden(t), isFalse);
+    });
+
+    testWidgets('settings rows are real and persisted', (t) async {
+      await pumpReader(t, mediaId: 9106);
+      await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.text('وضع القراءة'), findsOneWidget);
+      expect(find.text('الدوران'), findsOneWidget);
+      expect(find.text('مناطق اللمس'), findsOneWidget);
+      expect(find.text('خلفية القارئ'), findsOneWidget);
+
+      // Rotation + tap zones persist.
+      await t.tap(find.text('أفقي'));
+      await t.pump();
+      await t.tap(find.text('معكوس'));
+      await t.pump();
+
+      // Side padding slider persists a percentage.
+      await t.scrollUntilVisible(
+        find.text('الحشو الجانبي'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await t.pump();
+      final slider = find.byKey(const ValueKey('readerSidePaddingSlider'));
+      await t.tapAt(t.getCenter(slider) + const Offset(-40, 0));
+      await t.pump();
+      expect(find.text('0%'), findsNothing);
+
+      // Border crop + scroll-hide toggles persist.
+      await t.scrollUntilVisible(
+        find.text('قص حدود الصورة'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await t.pump();
+      await t.tap(find.text('يزيل الإطارات حول الصفحة'));
+      await t.pump();
+      await t.scrollUntilVisible(
+        find.text('إخفاء الأدوات عند التمرير'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await t.pump();
+      await t.tap(find.text('النزول يخفي كل شيء والصعود يظهره'));
+      await t.pump();
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('reader_rotation'), 'landscape');
+      expect(prefs.getString('reader_tap_zones'), 'reverse');
+      expect(prefs.getDouble('reader_side_padding'), greaterThan(0));
+      expect(prefs.getBool('reader_border_crop'), isTrue);
+      expect(prefs.getBool('reader_scroll_hide'), isFalse);
+    });
+
+    testWidgets('scroll-hide off: scrolling keeps chrome', (t) async {
+      await pumpReader(t, mediaId: 9107, prefs: {'reader_scroll_hide': false});
+      await t.drag(find.byType(ListView), const Offset(0, -320));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(chromeHidden(t), isFalse);
+    });
+
+    testWidgets('black transition page names the next chapter', (t) async {
+      await pumpReader(t, mediaId: 9108, chapter: 3);
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('readerTransition')),
+        400,
+      );
+      await t.pump();
+      expect(find.text('انتهى الفصل 3'), findsOneWidget);
+      expect(find.text('هذا آخر فصل عربي متاح حتى الآن'), findsWidgets);
+      expect(find.text('آخر فصل متاح'), findsOneWidget);
+      expect(find.text('قائمة الفصول'), findsOneWidget);
+    });
+  });
+}
