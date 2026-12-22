@@ -81,6 +81,10 @@ Widget _screen(FakeSeason fake, {OpenDetails? onOpenDetails}) => MaterialApp(
     source: fake,
     now: () => _now,
     onOpenDetails: onOpenDetails,
+    // The bell now schedules a real local notification; tests fake
+    // the OS schedule succeeding.
+    reminderScheduler: (_, _) async => true,
+    reminderCanceller: (_) async {},
   ),
 );
 

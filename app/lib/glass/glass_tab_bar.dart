@@ -207,14 +207,14 @@ class _GlassTabBarState extends State<GlassTabBar>
                             if (style == 2)
                               Positioned.fill(
                                 child: LiquidGlass(
-                                appearance: AppGlass.neutral(
-                                  b,
-                                  style: style,
-                                  base: fill,
-                                ),
-                                shape: LiquidRoundedSuperellipse(
-                                  borderRadius: barRadius,
-                                ),
+                                  appearance: AppGlass.neutral(
+                                    b,
+                                    style: style,
+                                    base: fill,
+                                  ),
+                                  shape: LiquidRoundedSuperellipse(
+                                    borderRadius: barRadius,
+                                  ),
                                   child: const SizedBox.expand(),
                                 ),
                               ),
@@ -258,73 +258,87 @@ class _GlassTabBarState extends State<GlassTabBar>
                     top: 0,
                     width: slot,
                     height: barH,
-                    child: AnimatedBuilder(
-                      animation: Listenable.merge([
-                        _pos,
-                        navColourN,
-                        liquidGlassN,
-                        liquidGlassStyleN,
-                      ]),
-                      builder: (context, _) {
-                        final on = (_pos.value - i).abs() < 0.5;
-                        // Icon ink follows the surface actually painted:
-                        // solid fills and dark glass carry white icons;
-                        // light glass (a pale frosted tint in light
-                        // mode) carries ink. The fill is composited over
-                        // the app background to judge it.
-                        final base = navBarFill(navColourN.value);
-                        final Color surface;
-                        if (!liquidGlassN.value) {
-                          surface = base ?? navSwatchBlack;
-                        } else {
-                          final fill = liquidGlassSpec(
-                            style: liquidGlassStyleN.value,
-                            brightness: b,
-                            base: base,
-                          ).fill;
-                          surface = Color.alphaBlend(
-                            fill,
-                            b == Brightness.dark
-                                ? const Color(0xFF050505)
-                                : const Color(0xFFF6F3EE),
-                          );
-                        }
-                        final ink = surface.computeLuminance() > 0.35
-                            ? AppColors.lightInk
-                            : const Color(0xFFFFFFFF);
-                        final color = on
-                            ? const Color(0xFFFFFFFF)
-                            : ink.withValues(alpha: 0.62);
-                        final icon = SvgPicture.asset(
-                          'assets/hero/${_tabs[i].icon}.svg',
-                          width: 23,
-                          height: 23,
-                          colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-                        );
-                        if (!widget.showLabels) return Center(child: icon);
-                        // .bottomnav button: icon over a 10.5 label, gap 2.
-                        return Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            icon,
-                            const SizedBox(height: 2),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                _tabs[i].label,
-                                maxLines: 1,
-                                softWrap: false,
-                                style: TextStyle(
-                                  color: color,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  decoration: TextDecoration.none,
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
+                    child: Semantics(
+                      button: true,
+                      selected: i == widget.index,
+                      label: _tabs[i].label,
+                      onTap: () {
+                        widget.onChanged(i);
+                        _settle(i);
                       },
+                      child: ExcludeSemantics(
+                        child: AnimatedBuilder(
+                          animation: Listenable.merge([
+                            _pos,
+                            navColourN,
+                            liquidGlassN,
+                            liquidGlassStyleN,
+                          ]),
+                          builder: (context, _) {
+                            final on = (_pos.value - i).abs() < 0.5;
+                            // Icon ink follows the surface actually painted:
+                            // solid fills and dark glass carry white icons;
+                            // light glass (a pale frosted tint in light
+                            // mode) carries ink. The fill is composited over
+                            // the app background to judge it.
+                            final base = navBarFill(navColourN.value);
+                            final Color surface;
+                            if (!liquidGlassN.value) {
+                              surface = base ?? navSwatchBlack;
+                            } else {
+                              final fill = liquidGlassSpec(
+                                style: liquidGlassStyleN.value,
+                                brightness: b,
+                                base: base,
+                              ).fill;
+                              surface = Color.alphaBlend(
+                                fill,
+                                b == Brightness.dark
+                                    ? const Color(0xFF050505)
+                                    : const Color(0xFFF6F3EE),
+                              );
+                            }
+                            final ink = surface.computeLuminance() > 0.35
+                                ? AppColors.lightInk
+                                : const Color(0xFFFFFFFF);
+                            final color = on
+                                ? const Color(0xFFFFFFFF)
+                                : ink.withValues(alpha: 0.62);
+                            final icon = SvgPicture.asset(
+                              'assets/hero/${_tabs[i].icon}.svg',
+                              width: 23,
+                              height: 23,
+                              colorFilter: ColorFilter.mode(
+                                color,
+                                BlendMode.srcIn,
+                              ),
+                            );
+                            if (!widget.showLabels) return Center(child: icon);
+                            // .bottomnav button: icon over a 10.5 label, gap 2.
+                            return Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                icon,
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _tabs[i].label,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: TextStyle(
+                                      color: color,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      decoration: TextDecoration.none,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
                     ),
                   ),
               ],

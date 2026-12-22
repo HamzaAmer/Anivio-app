@@ -163,15 +163,15 @@ void main() {
     _expectChrome(t, hidden: false);
 
     await _tapText(t, 'Wired Season Show');
-    await _tapText(t, 'أضف لقائمتي');
-    expect(find.text('حالة العمل في قائمتك'), findsOneWidget);
+    await _tapText(t, 'أضف لمكتبتي');
+    expect(find.text('حالة العمل في مكتبتك'), findsOneWidget);
     _expectChrome(t, hidden: true);
 
     // The last option sits where the capsule bar was; the tap must
     // land on the sheet, not the bar.
     await _tapText(t, 'تركته');
     expect(myList.of(42)?.status, 'dropped');
-    expect(find.text('حالة العمل في قائمتك'), findsNothing);
+    expect(find.text('حالة العمل في مكتبتك'), findsNothing);
     _expectChrome(t, hidden: false);
     expect(anivioOpenSheetCount.value, 0);
   });
@@ -182,37 +182,27 @@ void main() {
     await _pumpShell(t);
     _expectChrome(t, hidden: false);
 
-    // Home's sections are a lazy sliver list (lag fix): the first
-    // poster row sits below the hero, so no PosterCard is built until
-    // the page scrolls toward it. Scroll home until one builds, then
-    // bring it fully into view for the long-press.
-    await t.scrollUntilVisible(
-      find.byType(PosterCard),
-      300,
-      scrollable: find
-          .descendant(
-            of: find.byWidgetPredicate(
-              (w) =>
-                  w is CustomScrollView && w.scrollDirection == Axis.vertical,
-            ),
-            matching: find.byWidgetPredicate(
-              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-            ),
-          )
-          .first,
-    );
+    // Poster rows are lazy slivers below the hero: scroll them in.
+    for (
+      var i = 0;
+      i < 6 && find.byType(PosterCard).evaluate().isEmpty;
+      i++
+    ) {
+      await t.drag(find.byType(CustomScrollView).first, const Offset(0, -500));
+      await t.pump(const Duration(milliseconds: 300));
+    }
     final poster = find.byType(PosterCard).first;
     await t.ensureVisible(poster);
     await t.pump();
     await t.longPress(poster);
     await t.pump();
     await t.pump(const Duration(milliseconds: 350));
-    expect(find.text('حالة العمل في قائمتك'), findsOneWidget);
+    expect(find.text('حالة العمل في مكتبتك'), findsOneWidget);
     _expectChrome(t, hidden: true);
 
     await _tapText(t, 'تركته');
     expect(myList.of(42)?.status, 'dropped');
-    expect(find.text('حالة العمل في قائمتك'), findsNothing);
+    expect(find.text('حالة العمل في مكتبتك'), findsNothing);
     // The dialog route's reverse transition must finish before the
     // gate unmounts and releases the chrome.
     await t.pump(const Duration(milliseconds: 400));

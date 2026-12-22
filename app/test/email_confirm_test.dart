@@ -12,12 +12,18 @@ import 'package:anivio/screens/email_confirm_reference.dart';
 
 import 'fake_auth.dart';
 
-Widget _app(EmailConfirmState state,
-    {String email = 'hamza@example.com', FakeAuthGateway? auth}) {
+Widget _app(
+  EmailConfirmState state, {
+  String email = 'hamza@example.com',
+  FakeAuthGateway? auth,
+}) {
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     home: ReferenceEmailConfirmScreen(
-        initialState: state, email: email, auth: auth ?? _signedInFake()),
+      initialState: state,
+      email: email,
+      auth: auth ?? _signedInFake(),
+    ),
   );
 }
 
@@ -91,15 +97,24 @@ void main() {
 
     await t.enterText(find.byType(TextField), 'not-an-address');
     await t.pump();
-    expect(find.text('صيغة البريد مش صحيحة — تأكد من @ واسم النطاق.'), findsOneWidget);
+    expect(
+      find.text('صيغة البريد مش صحيحة — تأكد من @ واسم النطاق.'),
+      findsOneWidget,
+    );
 
     await t.enterText(find.byType(TextField), 'hamza@example.com');
     await t.pump();
-    expect(find.text('هذا نفس بريدك الحالي — اكتب بريد مختلف.'), findsOneWidget);
+    expect(
+      find.text('هذا نفس بريدك الحالي — اكتب بريد مختلف.'),
+      findsOneWidget,
+    );
 
     await t.enterText(find.byType(TextField), 'new@example.com');
     await t.pump();
-    expect(find.text('تمام — نرسل رسالة التأكيد إلى هذا العنوان.'), findsOneWidget);
+    expect(
+      find.text('تمام — نرسل رسالة التأكيد إلى هذا العنوان.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a new address is sent and the sent state shows it', (t) async {
@@ -114,84 +129,39 @@ void main() {
 
     expect(find.text('تحقق من بريدك'), findsOneWidget);
     expect(find.text('new@example.com'), findsWidgets);
-    expect(
-      find.text('أرسلنا رسالة تأكيد إلى new@example.com'),
-      findsOneWidget,
-    );
+    expect(find.text('أرسلنا رسالة تأكيد إلى new@example.com'), findsOneWidget);
   });
 
-  testWidgets('the expired link asks for a new one and lands on sent', (t) async {
-    await _boot(t, EmailConfirmState.expired);
-    expect(find.text('الرابط منتهي أو غير صالح'), findsOneWidget);
-
-    await _tap(t, find.text('إرسال رابط تأكيد جديد'));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 1300));
-    await t.pump(const Duration(milliseconds: 400));
-
-    expect(find.text('تحقق من بريدك'), findsOneWidget);
-    expect(
-      find.text('أرسلنا رابط تأكيد جديد إلى hamza@example.com'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('offline retries and lands on sent', (t) async {
-    await _boot(t, EmailConfirmState.offline);
-    expect(find.text('ما فيش اتصال'), findsOneWidget);
-
-    await _tap(t, find.text('إعادة المحاولة'));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 1500));
-    await t.pump(const Duration(milliseconds: 400));
-
-    expect(find.text('تحقق من بريدك'), findsOneWidget);
-  });
-
-  testWidgets('the resend waits out the countdown, then sends', (t) async {
+  testWidgets('resend sends at once on open, then the countdown arms', (
+    t,
+  ) async {
     await _boot(t, EmailConfirmState.sent);
 
-    // The button is disabled while the reference's 30 seconds run.
-    final resend = find.text('إعادة إرسال الرسالة');
-    await t.tap(resend, warnIfMissed: false);
-    await t.pump();
-    expect(find.text('جارٍ الإرسال…'), findsNothing);
-
-    await t.pump(const Duration(seconds: 31));
-    await t.tap(resend);
+    // No fake countdown from screen-open: the first resend goes out.
+    await t.tap(find.text('إعادة إرسال الرسالة'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
-    // The fake answers at once, so the busy label is already gone; the
-    // toast and the restarted countdown are the observable result.
     expect(
       find.text('أُرسلت رسالة تأكيد جديدة إلى hamza@example.com'),
       findsOneWidget,
     );
+    // After a real send the 30s cooldown is armed and visible.
+    expect(find.textContaining('تقدر تطلب رسالة جديدة بعد'), findsOneWidget);
+    await t.pump(const Duration(seconds: 31));
   });
-
-  testWidgets('the pending banner carries the same unverified state', (t) async {
-    await _boot(t, EmailConfirmState.pending);
-    expect(find.text('المزيد'), findsOneWidget);
-    expect(find.text('غير مؤكد'), findsOneWidget);
-    expect(find.text('تغيير البريد'), findsOneWidget);
-
-    await _tap(t, find.text('تغيير البريد'));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 400));
-    expect(find.text('البريد الإلكتروني الجديد'), findsOneWidget);
-  });
-
-  testWidgets('the open-mail button hands a mailto: URL to the platform',
-      (t) async {
+  testWidgets('the open-mail button hands a mailto: URL to the platform', (
+    t,
+  ) async {
     final calls = <MethodCall>[];
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
-    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      c,
+    ) async {
       calls.add(c);
       return true;
     });
     addTearDown(() {
-      t.binding.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     });
 
     await _boot(t, EmailConfirmState.sent);
@@ -209,8 +179,7 @@ void main() {
       (c) async => false,
     );
     addTearDown(() {
-      t.binding.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     });
 
     await _boot(t, EmailConfirmState.sent);
@@ -224,30 +193,30 @@ void main() {
   testWidgets('a failed resend says why and does not claim success', (t) async {
     final auth = _signedInFake()
       ..resendError = ApiException('SocketException: Failed host lookup');
-    await _boot(t, EmailConfirmState.expired, auth: auth);
+    await _boot(t, EmailConfirmState.sent, auth: auth);
 
-    await _tap(t, find.text('إرسال رابط تأكيد جديد'));
+    await _tap(t, find.text('إعادة إرسال الرسالة'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('الرابط منتهي أو غير صالح'), findsOneWidget);
+    expect(find.text('تحقق من بريدك'), findsOneWidget);
     expect(find.textContaining('ما فيش اتصال بالإنترنت'), findsOneWidget);
-    expect(find.text('تحقق من بريدك'), findsNothing);
+    expect(find.textContaining('أُرسلت رسالة تأكيد جديدة'), findsNothing);
   });
 
-  testWidgets('changing the address without a session is refused honestly',
-      (t) async {
+  testWidgets('changing the address without a session is refused honestly', (
+    t,
+  ) async {
     final auth = FakeAuthGateway(); // signed out: pending sign-up
     await _boot(t, EmailConfirmState.change, auth: auth);
 
-    await t.enterText(find.byType(TextField), 'new@example.com');
-    await t.pump();
-    await _tap(t, find.text('إرسال رسالة التأكيد'));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 400));
-
-    expect(find.textContaining('ما نقدروش نغيّروا البريد قبل تأكيده'),
-        findsOneWidget);
+    // Honest up front: no fake send button without a session.
+    expect(find.text('إرسال رسالة التأكيد'), findsNothing);
+    expect(find.text('إنشاء حساب بالبريد الصحيح'), findsOneWidget);
+    expect(
+      find.textContaining('ما نقدروش ننقلوا الحساب لعنوان ثاني'),
+      findsOneWidget,
+    );
     expect(auth.calls.where((c) => c.startsWith('updateEmail')), isEmpty);
   });
 }

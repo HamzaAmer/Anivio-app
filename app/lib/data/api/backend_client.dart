@@ -75,11 +75,14 @@ class BackendClient {
     // Block bodies on purpose: Map.remove returns the stored future,
     // and an arrow body would make this cleanup future adopt (and
     // re-report) that future's error as unhandled.
-    future.then((_) {
-      _inFlightGets.remove(key);
-    }, onError: (_) {
-      _inFlightGets.remove(key);
-    });
+    future.then(
+      (_) {
+        _inFlightGets.remove(key);
+      },
+      onError: (_) {
+        _inFlightGets.remove(key);
+      },
+    );
     return future;
   }
 
@@ -94,7 +97,8 @@ class BackendClient {
       try {
         return await _api.getJson(url, timeout: timeout ?? _backendTimeout);
       } on ApiException catch (e) {
-        final retryable = e.status == null || e.status == 429 || (e.status ?? 0) >= 500;
+        final retryable =
+            e.status == null || e.status == 429 || (e.status ?? 0) >= 500;
         if (!retryable || attempt >= (attempts ?? _maxAttempts)) rethrow;
         await Future.delayed(_retryDelay);
       }
@@ -144,15 +148,11 @@ class BackendClient {
   }) async {
     if (!isConfigured) return false;
     try {
-      final res = await _api.postJson(
-        _url('/analytics/ping'),
-        {
-          'platform': platform,
-          'app_version': appVersion,
-          'first_seen': firstSeen,
-        },
-        timeout: _backendTimeout,
-      );
+      final res = await _api.postJson(_url('/analytics/ping'), {
+        'platform': platform,
+        'app_version': appVersion,
+        'first_seen': firstSeen,
+      }, timeout: _backendTimeout);
       return res is Map && res['stored'] == true;
     } catch (_) {
       return false;
@@ -172,8 +172,10 @@ class BackendClient {
 
   Future<List<dynamic>> searchAnime(String q, {bool includeRaw = false}) async {
     final res = (await _get(
-      _url('/anime/search?q=${Uri.encodeQueryComponent(q)}'
-          '${includeRaw ? '&include_raw=true' : ''}'),
+      _url(
+        '/anime/search?q=${Uri.encodeQueryComponent(q)}'
+        '${includeRaw ? '&include_raw=true' : ''}',
+      ),
     )) as List<dynamic>;
     // Stable partition: Arabic-family hits first, the rest in backend order.
     final arabic = <dynamic>[];

@@ -180,7 +180,9 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
     await t.pump(const Duration(milliseconds: 200));
     expect(source.calls, contains('markRead:n1'));
-    await t.tap(find.text('فتح المجتمع'));
+    // The notification names its post, so the action opens it
+    // (falls back to the community tab without a post handler).
+    await t.tap(find.text('فتح المنشور'));
     await t.pump();
     expect(communityOpened, isTrue);
   });

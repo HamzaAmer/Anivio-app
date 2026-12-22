@@ -35,8 +35,8 @@
 // Episodes/gear pill and retry — never a bare black box.
 //
 // Approved player flow (2026-12-14): before playback the player area
-// shows «مشاهدة» / «تحميل». Download runs in place (progress, pause,
-// cancel) through the real download engine, then «تم التحميل» /
+// shows «مشاهدة» / «تنزيل». Download runs in place (progress, pause,
+// cancel) through the real download engine, then «تم التنزيل» /
 // «مشاهدة الآن» plays the local file. Portrait playing is simple only
 // (rotate, seek bar, pause, ±10); landscape is the full pinned chrome
 // above. Rotation keeps the same backend/state, so position and pause
@@ -48,6 +48,7 @@
 // fake presence.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -79,12 +80,14 @@ import '../data/repositories/comments_repository.dart';
 import '../data/repositories/rooms_repository.dart';
 import '../data/sources/arabic_first_stream_source.dart';
 import '../data/subtitle_addons/subtitle_addons.dart';
+import '../data/title_match.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_design_system.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
 import '../player/player_backend.dart';
 import '../player/player_chrome_widgets.dart';
@@ -100,12 +103,20 @@ import 'nav_args.dart';
 PlayableStream playerDefaultVariant(
   List<PlayableStream> variants, {
   required bool dataSaver,
+  String preferredQuality = 'auto',
 }) {
   int tier(PlayableStream v) =>
       int.tryParse(v.quality.replaceAll('p', '')) ?? 9999;
   final playable = variants.where((v) => !v.isMkv).toList();
   final pool = playable.isEmpty ? variants : playable;
   if (!dataSaver) {
+    // The user's default-quality setting wins when that real tier is
+    // actually served; otherwise the fast-start order below applies.
+    if (preferredQuality != 'auto') {
+      for (final v in pool) {
+        if (v.qualityKey == preferredQuality) return v;
+      }
+    }
     // Fast start: 720p/adaptive first. A 1080p MediaFire MP4 can
     // take a minute to first frame on a phone connection (Frieren
     // ep1 measured 32s for 64KB server-side) — 1080p stays one tap
@@ -118,7 +129,17 @@ PlayableStream playerDefaultVariant(
     return pool.first;
   }
   final capped = pool.where((v) => tier(v) <= 480).toList();
-  if (capped.isNotEmpty) return capped.first;
+  if (capped.isNotEmpty) {
+    // Highest tier still under the cap, whatever order they came in.
+    return capped.reduce((a, b) => tier(a) >= tier(b) ? a : b);
+  }
+  // No tier under the cap: an adaptive stream can step down to the
+  // connection, a fixed 1080p cannot — prefer adaptive, else the
+  // lowest real tier served. Data saver never opens 1080p while a
+  // smaller/adaptive copy exists.
+  for (final v in pool) {
+    if (v.isAdaptive) return v;
+  }
   return pool.reduce((a, b) => tier(a) <= tier(b) ? a : b);
 }
 
@@ -131,6 +152,13 @@ PlayableStream? playerDownloadVariant(
   List<PlayableStream> variants, {
   required String wantQuality,
 }) {
+  // A copy whose Arabic subtitles can be preserved (hardsub or a
+  // soft Arabic track) always beats a raw copy at a nicer tier:
+  // the download must not lose the Arabic track.
+  final arabic = variants.where((v) => v.isArabic).toList();
+  if (arabic.isNotEmpty && arabic.length < variants.length) {
+    return playerDownloadVariant(arabic, wantQuality: wantQuality);
+  }
   int tier(PlayableStream v) =>
       int.tryParse(v.quality.replaceAll('p', '')) ?? 9999;
   final wantTier = int.tryParse(wantQuality.replaceAll('p', '')) ?? 720;
@@ -313,7 +341,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   bool _chrome = true;
   bool _locked = false;
   _Sheet? _sheet;
-  bool _subsOn = true;
+  bool _subsOn = Prefs.showSubtitles;
 
   /// Addon Arabic track resolved for the current episode, reused
   /// across variant switches/CC toggles so addons are asked once.
@@ -322,7 +350,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   bool _addonTried = false;
   // Subtitle control sheet (approved preview): size / background /
   // position, applied live to the soft-sub track rendering.
-  double _subSize = 15;
+  double _subSize = Prefs.subtitleSize;
   double _subBg = 0.62;
   int _subPos = 0; // 0 bottom, 1 middle, 2 top
   int? _resumeBannerSecs;
@@ -476,6 +504,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     }
     _commentDraft.dispose();
     _partyPoll?.cancel();
+    // Leaving the player leaves the room; a host leaving closes it
+    // instead of leaving a ghost behind.
+    final partyRoom = _partyRoom;
+    if (partyRoom != null) {
+      unawaited(_rooms.leave(partyRoom).catchError((Object _) {}));
+    }
     _partyCode.dispose();
     _partyDraft.dispose();
     SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
@@ -624,6 +658,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   }
 
   void _saveResume() {
+    if (!Prefs.resumePlayback) return;
     if (_accountRevision != AccountScope.revision) return;
     final p = _prefs;
     if (p == null || _eps.isEmpty) return;
@@ -658,7 +693,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         return tier.first;
       }
     }
-    return playerDefaultVariant(_variants, dataSaver: Prefs.dataSaver);
+    return playerDefaultVariant(
+      _variants,
+      dataSaver: Prefs.dataSaver,
+      preferredQuality: Prefs.defaultQuality,
+    );
   }
 
   List<String> get _qualityKeys {
@@ -677,6 +716,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   }
 
   Future<void> _loadEpisode({bool play = true}) async {
+    // A resume banner belongs to its episode only; never carry a
+    // stale one across an episode switch.
+    _resumeBannerSecs = null;
+    _resumeBannerDismissed = false;
     _addonTried = false;
     _addonTrack = null;
     _addonTrackEpisode = null;
@@ -692,21 +735,18 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     _upNextDismissed = false;
     _resetUpNext();
     if (_isLocal) {
-      _variants = [
-        PlayableStream(
-          url: widget.args!.localFile!,
-          audio: AudioKind.sub,
-          quality: widget.args!.localQuality ?? '',
-          hardsub: true,
-        ),
-      ];
+      _variants = [_localStream()];
     } else {
       _variants = await _source
           .streams(_eps[_i])
           .timeout(const Duration(seconds: 95));
       if (_variants.isEmpty) throw const NoArabicSourceException();
     }
-    final start = playerDefaultVariant(_variants, dataSaver: Prefs.dataSaver);
+    final start = playerDefaultVariant(
+      _variants,
+      dataSaver: Prefs.dataSaver,
+      preferredQuality: Prefs.defaultQuality,
+    );
     _quality = start.qualityKey;
     _provider = start.provider.isEmpty ? null : start.provider;
     if (!play) return; // Pre-play choice: resolved, not opened.
@@ -733,7 +773,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
 
   Future<void> _prepareArabicSubtitle(PlayableStream s) async {
     if (_subsOn && !s.hardsub && !s.subtitles.any((t) => t.lang == 'ar')) {
-      if (await _addonArabicTrack() == null) throw const _SubtitleLoadException();
+      if (await _addonArabicTrack() == null) {
+        throw const _SubtitleLoadException();
+      }
     }
   }
 
@@ -750,8 +792,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     await _b.open(s);
     if (_b.error != null) throw StateError('stream open failed');
     await _applySub(s);
+    _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
     await _b.play();
-    final resume = _resumeSecs.remove(_eps[_i].number);
+    if (Prefs.defaultSpeed != 1) await _b.setRate(Prefs.defaultSpeed);
+    final resume = Prefs.resumePlayback
+        ? _resumeSecs.remove(_eps[_i].number)
+        : null;
     if (resume != null && resume > 30 && !_resumeBannerDismissed) {
       _resumeBannerSecs = resume;
     }
@@ -825,6 +871,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       String? imdbId;
       int? kitsuId;
       int? malId;
+      int? season;
       final mediaId = _mediaId;
       if (mediaId != null && backendClient.isConfigured) {
         try {
@@ -834,16 +881,30 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           imdbId = ids['imdb_id'] as String?;
           kitsuId = (ids['kitsu_id'] as num?)?.toInt();
           malId = (ids['mal_id'] as num?)?.toInt();
+          season =
+              (ids['season'] as num?)?.toInt() ??
+              (ids['season_number'] as num?)?.toInt();
         } catch (_) {
           // Mapping unavailable: addons that accept an AniList id
           // can still answer; the rest are skipped honestly.
         }
       }
+      // Correct season for IMDb-style ids: the backend mapping when
+      // it knows, else the season marker in the work's own titles
+      // ("Season 2" / "2nd Season" / trailing number). Never a
+      // fixed season 1 for a sequel — that fetched the wrong
+      // season's subtitles.
+      season ??= [
+        _title,
+        ...?widget.args?.altTitles,
+        ...?widget.altTitles,
+      ].map((t) => canonicalTitle(t).$2).fold<int>(1, (a, b) => a > b ? a : b);
       final autoTranslate = await engine.store.autoTranslateEnabled();
       _addonTrack = await engine
           .arabicTrackFor(
             SubtitleQuery.episode(
               episode: episode,
+              season: season,
               imdbId: imdbId,
               kitsuId: kitsuId,
               malId: malId,
@@ -918,7 +979,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // this episode watched, even if the user exits before the
     // engine's own completed event. Below it — half an episode —
     // nothing is marked.
-    if (_eps.isNotEmpty &&
+    // «تعليم كمُشاهدة عند 90%» off: the threshold does not mark;
+    // only the engine's real completion does.
+    if (Prefs.markWatched90 &&
+        _eps.isNotEmpty &&
         episodeReachedCompletion(
           position: _b.position,
           duration: _b.duration,
@@ -1030,6 +1094,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         DownloadKind.episode,
         _title,
         _eps[_i].number,
+        mediaId: _mediaId,
       );
     }
   }
@@ -1143,6 +1208,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     final next = target;
     final previous = _current;
     final wasPlaying = _b.playing;
+    final rate = _b.rate;
     final pos = _b.position;
     setState(() {
       _switching = true;
@@ -1161,7 +1227,15 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       await _b.open(next);
       if (_b.error != null) throw StateError('stream open failed');
       await _applySub(next);
-      if (wasPlaying) await _b.play();
+      // A fresh open resets rate/style in the engine: restore the
+      // user's speed and subtitle look, and their pause state.
+      _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+      if (rate != 1) await _b.setRate(rate);
+      if (wasPlaying) {
+        await _b.play();
+      } else {
+        await _b.pause();
+      }
       if (mounted) setState(() => _failed = false);
     } catch (_) {
       if (previous != null) {
@@ -1178,7 +1252,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           if (pos > Duration.zero) _pendingResume = pos;
           await _b.open(previous);
           await _applySub(previous);
-          if (wasPlaying) await _b.play();
+          _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+          if (rate != 1) await _b.setRate(rate);
+          if (wasPlaying) {
+            await _b.play();
+          } else {
+            await _b.pause();
+          }
         } catch (_) {}
       }
       _showToast('تعذّر تبديل الجودة');
@@ -1208,6 +1288,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         }
         final candidate = next;
         final pos = _b.position;
+        final rate = _b.rate;
+        final wasPlaying = _b.playing || _started;
         try {
           setState(() {
             _quality = candidate.qualityKey;
@@ -1220,7 +1302,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           await _b.open(candidate);
           if (_b.error != null) throw StateError('stream open failed');
           await _applySub(candidate);
-          await _b.play();
+          _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+          if (rate != 1) await _b.setRate(rate);
+          if (wasPlaying) await _b.play();
           if (pos > const Duration(seconds: 5)) {
             _pendingResume = pos;
           }
@@ -1258,10 +1342,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         await _init();
         return;
       }
+      // Every copy gets a fresh chance, current first — retry used
+      // to reopen only the copy that just failed.
       _triedUrls.clear();
-      final s = _current!;
       _started = true;
-      await _play(s);
+      await _playWithSubtitleFallback(_current!);
     } on NoArabicSourceException {
       if (mounted) setState(() => _unavailable = true);
     } catch (_) {
@@ -1345,9 +1430,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     final ep = _ep;
     if (ep == null) return null;
     for (final item in [..._downloads.active, ..._downloads.queued]) {
-      if (item.kind == DownloadKind.episode &&
-          item.title == _title &&
-          item.unit == ep.number) {
+      if (downloadMatches(
+        item,
+        DownloadKind.episode,
+        _title,
+        ep.number,
+        mediaId: _mediaId,
+      )) {
         return item;
       }
     }
@@ -1357,7 +1446,39 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   DownloadItem? get _dlDone {
     final ep = _ep;
     if (ep == null) return null;
-    return _downloads.completedFor(DownloadKind.episode, _title, ep.number);
+    return _downloads.completedFor(
+      DownloadKind.episode,
+      _title,
+      ep.number,
+      mediaId: _mediaId,
+    );
+  }
+
+  /// The downloaded episode as a playable stream, honestly: hardsub
+  /// only when the download really is burned-in, the saved Arabic
+  /// SRT attached when there is one, and neither claimed when a
+  /// legacy download has no Arabic track (addon Arabic or the
+  /// honest failure then applies, exactly like a raw stream).
+  PlayableStream _localStream([DownloadItem? done]) {
+    final args = widget.args;
+    final subtitlePath = done?.subtitlePath ?? args?.localSubtitlePath;
+    final hardsub = done?.hardsub ?? args?.localHardsub ?? false;
+    return PlayableStream(
+      url: done?.filePath ?? args!.localFile!,
+      audio: AudioKind.sub,
+      quality: done?.quality ?? args?.localQuality ?? '',
+      hardsub: hardsub,
+      rawVideo: !hardsub && subtitlePath == null,
+      externalAudioUrl: done?.audioPath ?? args?.localAudioPath,
+      subtitles: [
+        if (!hardsub && subtitlePath != null)
+          SubtitleTrack(
+            lang: 'ar',
+            label: 'العربية',
+            loadSrt: () => File(subtitlePath).readAsString(),
+          ),
+      ],
+    );
   }
 
   bool get _downloaded => _isLocal || _dlDone != null;
@@ -1377,14 +1498,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     try {
       final done = _dlDone;
       if (!_isLocal && done?.filePath != null) {
-        await _play(
-          PlayableStream(
-            url: done!.filePath!,
-            audio: AudioKind.sub,
-            quality: done.quality ?? '',
-            hardsub: true,
-          ),
-        );
+        await _play(_localStream(done));
       } else {
         // Same Arabic-evidence failover as episode load: a softsub
         // track that cannot load falls to the next Arabic variant,
@@ -1432,13 +1546,17 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     } else {
       _downloads.cancel(item.id);
     }
-    _showToast('أُلغي التحميل');
+    _showToast('أُلغي التنزيل');
   }
 
   Future<void> _downloadCurrent() async {
     final ep = _ep;
     if (ep == null) return;
-    if (_dlDone != null) return; // «تم التحميل» is already on screen.
+    final done = _dlDone;
+    // «تم التنزيل» with its Arabic track is already on screen. A
+    // legacy download without Arabic falls through so the track can
+    // be attached to it below.
+    if (done != null && done.hasArabicSubtitles) return;
     // Already on its way: the in-place progress is the state; resume a
     // paused/failed one instead of enqueueing a duplicate.
     final existing = _dlItem;
@@ -1468,6 +1586,34 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       _showToast('لا مصدر متاح لتنزيل هذه الحلقة بعد');
       return;
     }
+    // Arabic subtitles must survive the download. Hardsub carries
+    // them in the video; a soft Arabic track (the variant's own or
+    // the addons') is fetched now and saved beside the file. If no
+    // Arabic track can be had, the download is blocked honestly —
+    // never a raw file presented as Arabic. This holds even when
+    // the user toggled captions off for playback.
+    String? subtitleSrt;
+    if (!pick.hardsub) {
+      SubtitleTrack? track;
+      for (final t in pick.subtitles) {
+        if (t.lang == 'ar') track = t;
+      }
+      track ??= await _addonArabicTrack();
+      if (track != null) {
+        try {
+          final srt = await track.loadSrt().timeout(
+            const Duration(seconds: 30),
+          );
+          if (containsArabic(srt)) subtitleSrt = srt;
+        } catch (_) {}
+      }
+      if (subtitleSrt == null) {
+        _showToast(
+          'ما قدرناش نحفظوا الترجمة العربية مع التنزيل — شغّل الحلقة أولًا ثم نزّلها',
+        );
+        return;
+      }
+    }
     try {
       await _downloads.enqueueEpisode(
         mediaId: _mediaId,
@@ -1476,9 +1622,15 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         episode: ep.number,
         url: pick.url,
         // Headers forwarded as-is: session cookies are load-bearing
-        // for the file, the playlist and every segment.
+        // for the file, the playlist and every segment. The engine
+        // keeps them in memory only, never in the registry.
         headers: pick.headers,
         quality: pick.qualityKey == 'auto' ? null : pick.qualityKey,
+        hardsub: pick.hardsub,
+        subtitleSrt: subtitleSrt,
+        // Video-only HLS variant: download from the master so the
+        // quality setting and the separate audio rendition apply.
+        masterUrl: pick.masterUrl,
       );
       // No toast: progress now runs in place in the player area.
     } on DownloadFailureException catch (e) {
@@ -1757,7 +1909,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                 ],
               ),
             if (_sheet != null) _backdrop(),
-            if (_sheet != null) _sheetView(),
+            if (_sheet != null)
+              AnivioSheetChromeGate(
+                onDismiss: () {
+                  setState(() => _sheet = null);
+                  _armChromeTimer();
+                },
+                child: _sheetView(),
+              ),
             if (_locked) _lockOverlay(),
             if (_toast != null)
               Positioned(
@@ -1784,8 +1943,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // playing chrome shows per orientation below.
     final prePlay = !_started && !err && !_unavailable;
     final showChrome = !prePlay && (_chrome || err || _unavailable);
-    // Portrait playing is simple only; full chrome is landscape, plus
-    // error/unavailable in either orientation (the way out).
+    // Title block is landscape/error only, but the controls a
+    // viewer needs — back, lock, together, episodes, CC, gear —
+    // are reachable in portrait too, not locked behind rotation.
     final fullChrome = landscape || err || _unavailable;
     // Landscape fills the screen: keep chrome off the notch and the
     // home indicator. Portrait's 16:9 box already sits below the
@@ -1911,78 +2071,74 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (fullChrome)
-                          Positioned(
-                            top: (landscape ? 12 : 8) + safe.top,
-                            left: (landscape ? 18 : 12) + safe.left,
-                            right: (landscape ? 18 : 12) + safe.right,
-                            child: Directionality(
-                              textDirection: TextDirection.rtl,
-                              child: Row(
-                                children: [
-                                  _topButton(
-                                    'chevron-right',
-                                    onTap: widget.onBack,
-                                  ),
-                                  _topButton(
-                                    'lock',
-                                    key: const ValueKey('lockPlayer'),
-                                    onTap: () => setState(() {
-                                      _locked = true;
-                                      _sheet = null;
-                                      _showToast('قُفل المشغّل');
-                                    }),
-                                  ),
-                                  const Spacer(),
-                                  GestureDetector(
-                                    key: const ValueKey('watchTogether'),
-                                    onTap: () => setState(
-                                      () => _sheet = _Sheet.together,
+                        Positioned(
+                          top: (landscape ? 12 : 8) + safe.top,
+                          left: (landscape ? 18 : 12) + safe.left,
+                          right: (landscape ? 18 : 12) + safe.right,
+                          child: Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Row(
+                              children: [
+                                _topButton(
+                                  'chevron-right',
+                                  onTap: widget.onBack,
+                                ),
+                                _topButton(
+                                  'lock',
+                                  key: const ValueKey('lockPlayer'),
+                                  onTap: () => setState(() {
+                                    _locked = true;
+                                    _sheet = null;
+                                    _showToast('قُفل المشغّل');
+                                  }),
+                                ),
+                                const Spacer(),
+                                GestureDetector(
+                                  key: const ValueKey('watchTogether'),
+                                  onTap: () =>
+                                      setState(() => _sheet = _Sheet.together),
+                                  behavior: HitTestBehavior.opaque,
+                                  child: Container(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 40,
                                     ),
-                                    behavior: HitTestBehavior.opaque,
-                                    child: Container(
-                                      constraints: const BoxConstraints(
-                                        minHeight: 40,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 8,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0x8C101013),
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                        border: Border.all(
-                                          color: const Color(0x29FFFFFF),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          AnivioIcon(
-                                            'users',
-                                            size: 17,
-                                            color: AnivioColour.accent2,
-                                          ),
-                                          const SizedBox(width: 7),
-                                          const Text(
-                                            'شاهد مع أصدقائك',
-                                            style: TextStyle(
-                                              fontFamily: AnivioType.arabicFace,
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w900,
-                                              color: Color(0xFFFFFFFF),
-                                            ),
-                                          ),
-                                        ],
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x8C101013),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: const Color(0x29FFFFFF),
                                       ),
                                     ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        AnivioIcon(
+                                          'users',
+                                          size: 17,
+                                          color: AnivioColour.accent2,
+                                        ),
+                                        const SizedBox(width: 7),
+                                        const Text(
+                                          'شاهد مع أصدقائك',
+                                          style: TextStyle(
+                                            fontFamily: AnivioType.arabicFace,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w900,
+                                            color: Color(0xFFFFFFFF),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
+                        ),
                         if (!err && !_unavailable) ...[
                           Positioned.fill(
                             child: Padding(
@@ -2062,7 +2218,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      'الحلقة ${_ep?.number ?? _startEpisode} · مترجمة عربي',
+                                      'الحلقة ${_ep?.number ?? _startEpisode}${(_current?.hardsub ?? false) || _subsOn ? ' · مترجمة عربي' : ' · الترجمة مطفية'}',
                                       textAlign: TextAlign.right,
                                       style: const TextStyle(
                                         fontFamily: AnivioType.arabicFace,
@@ -2140,7 +2296,6 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                     ),
                   ),
                 if (_started &&
-                    landscape &&
                     _resumeBannerSecs != null &&
                     !_resumeBannerDismissed &&
                     !err &&
@@ -2148,9 +2303,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   Positioned(
                     left: 16 + safe.left,
                     right: 16 + safe.right,
-                    bottom: 98 + safe.bottom,
+                    bottom: (landscape ? 98 : 92) + safe.bottom,
                     child: Container(
-                      padding: const EdgeInsets.fromLTRB(16, 15, 16, 15),
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        landscape ? 15 : 11,
+                        16,
+                        landscape ? 15 : 11,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xEB141418),
                         borderRadius: BorderRadius.circular(20),
@@ -2317,8 +2477,30 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Widget _bottomArea({required bool fullChrome, required bool err}) {
     final scrub = !err && !_unavailable && _started;
     if (!fullChrome) {
-      // Portrait simple only (preview): seek bar full width, then a row
-      // with the labelled rotate pill and the time at the far end.
+      // Portrait: seek bar full width, then rotate + episodes + CC
+      // + gear in the same glass style, time at the far end. These
+      // used to exist only in landscape.
+      final cur = _current;
+      final hasSoftSubs = cur != null && !cur.hardsub;
+      Widget iconBtn(Key key, Widget child, VoidCallback onTap) {
+        return GestureDetector(
+          key: key,
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            height: 42,
+            constraints: const BoxConstraints(minWidth: 38),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: const Color(0x80101013),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: const Color(0x38FFFFFF)),
+            ),
+            child: Center(child: child),
+          ),
+        );
+      }
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2361,8 +2543,76 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                     ),
                   ),
                 ),
-                const Spacer(),
-                _timeLabel(),
+                const SizedBox(width: 6),
+                iconBtn(
+                  const ValueKey('episodesButton'),
+                  AnivioIcon(
+                    'list-video',
+                    size: 19,
+                    color: AnivioColour.accent2,
+                  ),
+                  () {
+                    _episodesScroll.dispose();
+                    _episodesScroll = ScrollController(
+                      initialScrollOffset: _i <= 1 ? 0 : (_i - 1) * 86.0,
+                    );
+                    setState(() => _sheet = _Sheet.episodes);
+                  },
+                ),
+                if (hasSoftSubs) ...[
+                  const SizedBox(width: 6),
+                  iconBtn(
+                    const ValueKey('subtitleToggle'),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: _subsOn
+                              ? const Color(0xFFFFFFFF)
+                              : const Color(0xFF9B97A1),
+                          width: 1.8,
+                        ),
+                      ),
+                      child: Text(
+                        'CC',
+                        style: TextStyle(
+                          fontFamily: AnivioType.latinFace,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          height: 1.25,
+                          color: _subsOn
+                              ? const Color(0xFFFFFFFF)
+                              : const Color(0xFF9B97A1),
+                        ),
+                      ),
+                    ),
+                    () => setState(() => _sheet = _Sheet.captions),
+                  ),
+                ],
+                const SizedBox(width: 6),
+                iconBtn(
+                  const ValueKey('gearButton'),
+                  const AnivioIcon(
+                    'settings',
+                    size: 20,
+                    color: Color(0xFFFFFFFF),
+                  ),
+                  () => setState(() => _sheet = _Sheet.gear),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _timeLabel(),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -2514,7 +2764,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
 
   /// Pre-play gate (approved preview): 16:9 box with Watch/Download
   /// inside its bottom, info + chips below; download panel in place;
-  /// done panel with «تم التحميل»/«مشاهدة الآن». Real values only.
+  /// done panel with «تم التنزيل»/«مشاهدة الآن». Real values only.
   Widget _prePlayView({required bool landscape}) {
     final ep = _ep;
     final item = _dlItem;
@@ -2684,9 +2934,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                 Expanded(
                   child: Text(
                     item.failed
-                        ? (item.error ?? 'تعذّر التحميل')
+                        ? (item.error ?? 'تعذّر التنزيل')
                         : item.paused
-                        ? 'التحميل متوقف مؤقتًا'
+                        ? 'التنزيل متوقف مؤقتًا'
                         : 'جارٍ التحميل…',
                     key: const ValueKey('downloadProgress'),
                     style: const TextStyle(
@@ -2727,7 +2977,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                 'الحلقة ${ep?.number ?? _startEpisode}',
                 if (tier != null && tier != 'auto') tier,
                 if (item.sizeMB > 0)
-                  '${item.downloadedMB.toStringAsFixed(1)} / ${item.sizeMB.round()} MB',
+                  '${item.downloadedMB.toStringAsFixed(1)} / ${item.sizeEstimated ? '≈' : ''}${item.sizeMB.round()} MB',
               ].join(' · '),
               style: const TextStyle(
                 fontFamily: AnivioFonts.arabic,
@@ -2786,7 +3036,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'تم التحميل',
+              'تم التنزيل',
               key: ValueKey('downloadedLabel'),
               textAlign: TextAlign.center,
               style: TextStyle(
@@ -2826,7 +3076,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           const SizedBox(width: 10),
           gateBtn(
             key: const ValueKey('downloadEpisode'),
-            label: 'تحميل',
+            label: 'تنزيل',
             icon: 'download',
             primary: false,
             onTap: preparing ? null : _downloadCurrent,
@@ -3454,9 +3704,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               top: safe.top + (landscape ? 12 : 8),
               right: safe.right + (landscape ? 18 : 12) + 44,
               child: Semantics(
-                  button: true,
-                  label: 'فتح القفل',
-                  child: GestureDetector(
+                button: true,
+                label: 'فتح القفل',
+                child: GestureDetector(
                   key: const ValueKey('unlockButton'),
                   onTap: () {
                     setState(() => _locked = false);
@@ -3677,22 +3927,32 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   border: Border.all(color: const Color(0x1FFFFFFF)),
                 ),
                 child: Center(
-                  child: TextField(
+                  child: AnivioAutoDirection(
                     controller: _commentDraft,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _postComment(),
-                    cursorColor: AnivioColour.accent,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 14,
-                      color: AnivioColour.ink,
-                    ),
-                    decoration: InputDecoration.collapsed(
-                      hintText: 'أضف تعليق…',
-                      hintStyle: TextStyle(
+                    child: TextField(
+                      controller: _commentDraft,
+                      maxLength: 1000,
+                      buildCounter: (
+                        _, {
+                        required currentLength,
+                        required isFocused,
+                        maxLength,
+                      }) => null,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _postComment(),
+                      cursorColor: AnivioColour.accent,
+                      style: TextStyle(
                         fontFamily: AnivioType.arabicFace,
                         fontSize: 14,
-                        color: AnivioColour.faint,
+                        color: AnivioColour.ink,
+                      ),
+                      decoration: InputDecoration.collapsed(
+                        hintText: 'أضف تعليق…',
+                        hintStyle: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 14,
+                          color: AnivioColour.faint,
+                        ),
                       ),
                     ),
                   ),
@@ -4159,7 +4419,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             sub: r == 1 ? 'السرعة العادية' : null,
             on: _b.rate == r,
             key: ValueKey('speed$r'),
-            onTap: () => setState(() => _b.setRate(r)),
+            onTap: () => setState(() {
+              Prefs.setDefaultSpeed(r);
+              _b.setRate(r);
+            }),
           ),
       ],
     );
@@ -4380,15 +4643,25 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           _menuRow(
             icon: 'captions',
             label: 'إظهار الترجمة',
-            sub: hardsub ? null : 'ترجمة بواسطة الإضافات',
+            // Honest states: hardsub is burned in and cannot hide;
+            // softsub off is the user's own choice and the episode
+            // then plays without Arabic subtitles — never claimed
+            // as Arabic while off.
+            sub: hardsub
+                ? 'مدمجة في الفيديو — ما تنخفاش'
+                : _subsOn
+                ? 'ترجمة عربية'
+                : 'مطفية باختيارك — الحلقة تشتغل بلا ترجمة عربية',
             value: hardsub ? true : _subsOn,
             onChanged: (v) async {
               if (hardsub || cur == null) return;
               setState(() => _subsOn = v);
+              Prefs.setShowSubtitles(v);
               try {
                 await _applySub(cur);
               } on _SubtitleLoadException {
                 if (mounted) setState(() => _subsOn = false);
+                Prefs.setShowSubtitles(false);
                 _showToast('تعذّر تحميل الترجمة العربية');
               }
             },
@@ -4404,6 +4677,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           23,
           (v) => setState(() {
             _subSize = v;
+            Prefs.setSubtitleSize(v);
             _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
           }),
         ),
@@ -4653,6 +4927,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                         DownloadKind.episode,
                         _title,
                         _eps[k].number,
+                        mediaId: _mediaId,
                       ) !=
                       null) ...[
                     const SizedBox(height: 5),
@@ -4715,11 +4990,24 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     var episode = room.episode;
     if (_partyHost) {
       episode = _currentEpisode;
+      if (room.episode != episode && mounted) {
+        setState(() => _partyRoom = room.copyWith(episode: episode));
+      }
       await _partyBroadcast();
     } else {
       try {
         final fresh = await _rooms.room(room.id);
-        if (!mounted || fresh == null || _partyRoom?.id != room.id) return;
+        if (!mounted || _partyRoom?.id != room.id) return;
+        if (fresh == null) {
+          // Host left and closed the room: say so, stop following.
+          _partyPoll?.cancel();
+          setState(() {
+            _partyRoom = null;
+            _partyMessages = const [];
+          });
+          _showToast('انقفلت الغرفة — المضيف غادر');
+          return;
+        }
         episode = fresh.episode;
         setState(() => _partyRoom = fresh.copyWith(joined: true));
         _partyFollow(fresh);
@@ -4757,9 +5045,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if ((_b.position - target).abs() > const Duration(milliseconds: 2500)) {
       _b.seekTo(target);
     }
-    if (room.playing && !_b.playing) {
+    if (room.playing && !room.hostStale && !_b.playing) {
       _b.play();
-    } else if (!room.playing && _b.playing) {
+    } else if ((!room.playing || room.hostStale) && _b.playing) {
       _b.pause();
     }
   }
@@ -4856,6 +5144,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
 
   Future<void> _partyLeave() async {
     final room = _partyRoom;
+    final wasHost = _partyHost;
     _partyPoll?.cancel();
     if (mounted) {
       setState(() {
@@ -4866,6 +5155,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if (room != null) {
       try {
         await _rooms.leave(room);
+        if (wasHost) _showToast('انقفلت الغرفة');
       } catch (_) {}
     }
   }
@@ -4874,10 +5164,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     final room = _partyRoom;
     final text = _partyDraft.text.trim();
     if (room == null || text.isEmpty) return;
+    // The thread is the episode actually being watched: for the
+    // host that is the current episode (room.episode lagged behind
+    // after a switch and sent messages to the wrong thread).
+    final episode = _partyHost ? _currentEpisode : room.episode;
     try {
-      await _rooms.sendMessage(room.id, text, episode: room.episode);
+      await _rooms.sendMessage(room.id, text, episode: episode);
       _partyDraft.clear();
-      final messages = await _rooms.messages(room.id, episode: room.episode);
+      final messages = await _rooms.messages(room.id, episode: episode);
       if (mounted) setState(() => _partyMessages = messages);
     } catch (_) {
       _showToast('ما تمّش الإرسال، حاول مرة ثانية');
@@ -4929,7 +5223,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     );
   }
 
-  Widget _partyField(TextEditingController controller, String hint) {
+  Widget _partyField(
+    TextEditingController controller,
+    String hint, {
+    bool message = false,
+  }) {
     return Container(
       constraints: const BoxConstraints(minHeight: 50),
       padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -4939,22 +5237,34 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         border: Border.all(color: const Color(0x1FFFFFFF)),
       ),
       alignment: Alignment.center,
-      child: TextField(
+      child: AnivioAutoDirection(
         controller: controller,
-        cursorColor: AnivioColour.accent,
-        style: const TextStyle(
-          fontFamily: AnivioType.arabicFace,
-          fontSize: 14.5,
-          fontWeight: FontWeight.w500,
-          color: AnivioColors.ink,
-        ),
-        decoration: InputDecoration.collapsed(
-          hintText: hint,
-          hintStyle: const TextStyle(
+        child: TextField(
+          controller: controller,
+          maxLength: message ? 1000 : null,
+          buildCounter: (
+            _, {
+            required currentLength,
+            required isFocused,
+            maxLength,
+          }) => null,
+          textInputAction: message ? TextInputAction.send : null,
+          onSubmitted: message ? (_) => _partySend() : null,
+          cursorColor: AnivioColour.accent,
+          style: const TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: 14.5,
             fontWeight: FontWeight.w500,
-            color: AnivioColors.muted,
+            color: AnivioColors.ink,
+          ),
+          decoration: InputDecoration.collapsed(
+            hintText: hint,
+            hintStyle: const TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w500,
+              color: AnivioColors.muted,
+            ),
           ),
         ),
       ),
@@ -5027,48 +5337,52 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               const Text('شاهدوا مع بعض', style: titleStyle),
               const SizedBox(height: 18),
               Row(
-                      children: [
-                        for (final (label, value) in [
-                          ('خاصة بالرمز', false),
-                          ('عامة', true),
-                        ])
-                          Expanded(
-                            child: Padding(
-                              padding: EdgeInsetsDirectional.only(end: value ? 0 : 10),
-                              child: GestureDetector(
-                                onTap: () => setState(() => _partyPublic = value),
-                                behavior: HitTestBehavior.opaque,
-                                child: Container(
-                                  constraints: const BoxConstraints(minHeight: 46),
-                                  decoration: BoxDecoration(
-                                    color: _partyPublic == value
-                                        ? AnivioColour.accent
-                                        : AnivioColors.surfaceRaised,
-                                    borderRadius: BorderRadius.circular(15),
-                                    border: Border.all(color: const Color(0x1FFFFFFF)),
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      label,
-                                      style: TextStyle(
-                                        fontFamily: AnivioType.arabicFace,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w900,
-                                        color: AnivioColors.ink,
-                                      ),
-                                    ),
-                                  ),
+                children: [
+                  for (final (label, value) in [
+                    ('خاصة بالرمز', false),
+                    ('عامة', true),
+                  ])
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          end: value ? 0 : 10,
+                        ),
+                        child: GestureDetector(
+                          onTap: () => setState(() => _partyPublic = value),
+                          behavior: HitTestBehavior.opaque,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 46),
+                            decoration: BoxDecoration(
+                              color: _partyPublic == value
+                                  ? AnivioColour.accent
+                                  : AnivioColors.surfaceRaised,
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(
+                                color: const Color(0x1FFFFFFF),
+                              ),
+                            ),
+                            child: Center(
+                              child: Text(
+                                label,
+                                style: TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w900,
+                                  color: AnivioColors.ink,
                                 ),
                               ),
                             ),
                           ),
-                      ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _partyPublic ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.' : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
-                      style: bodyStyle,
-                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _partyPublic ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.' : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
+                style: bodyStyle,
+              ),
               const SizedBox(height: 14),
               _partyButton(
                 _partyBusy ? 'جارٍ فتح الغرفة…' : 'افتح غرفة لهذه الحلقة',
@@ -5101,7 +5415,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               style: bodyStyle,
             ),
             const SizedBox(height: 18),
-            const Text('شات الغرفة', style: titleStyle),
+            const Text('محادثة الغرفة', style: titleStyle),
             const SizedBox(height: 9),
             if (_partyMessages.isEmpty)
               const Text(
@@ -5140,14 +5454,18 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-        children: [
-          Expanded(
-            child: _partyField(_partyDraft, 'علّق على الحلقة ${room.episode}…'),
-          ),
-          const SizedBox(width: 10),
-          _partyButton('إرسال', _partySend, primary: true),
-        ],
-      ),
+              children: [
+                Expanded(
+                  child: _partyField(
+                    _partyDraft,
+                    'علّق على الحلقة ${_partyHost ? _currentEpisode : room.episode}…',
+                    message: true,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                _partyButton('إرسال', _partySend, primary: true),
+              ],
+            ),
             const SizedBox(height: 14),
             _partyButton('غادر الغرفة', _partyLeave),
           ],
@@ -5187,6 +5505,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           ),
           child: AnivioSheetKeyboardReveal(
             child: CustomScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
                 SliverToBoxAdapter(
                   child: Column(
@@ -5213,11 +5532,15 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                             behavior: HitTestBehavior.opaque,
                             child: Container(
                               height: 40,
-                              padding: const EdgeInsets.symmetric(horizontal: 17),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 17,
+                              ),
                               decoration: BoxDecoration(
                                 color: AnivioColors.surfaceRaised,
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0x1FFFFFFF)),
+                                border: Border.all(
+                                  color: const Color(0x1FFFFFFF),
+                                ),
                               ),
                               child: const Center(
                                 child: Text(
@@ -5240,22 +5563,39 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
                           for (var i = 0; i < 3; i++) ...[
-                            Container(
-                              width: 54,
-                              height: 54,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: const Color(0xFF45454F),
-                                  width: 2,
+                            // Invite circles really copy the room
+                            // code (they were decorative before).
+                            GestureDetector(
+                              key: ValueKey('partyInvite$i'),
+                              onTap: () async {
+                                final room = _partyRoom;
+                                if (room == null) {
+                                  _showToast('افتح غرفة أولًا عشان تدعو');
+                                  return;
+                                }
+                                await Clipboard.setData(
+                                  ClipboardData(text: room.code),
+                                );
+                                _showToast('اننسخ رمز الغرفة ${room.code}');
+                              },
+                              behavior: HitTestBehavior.opaque,
+                              child: Container(
+                                width: 54,
+                                height: 54,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: const Color(0xFF45454F),
+                                    width: 2,
+                                  ),
                                 ),
-                              ),
-                              child: const Center(
-                                child: Text(
-                                  '+',
-                                  style: TextStyle(
-                                    fontSize: 23,
-                                    color: Color(0xFF8F8B96),
+                                child: const Center(
+                                  child: Text(
+                                    '+',
+                                    style: TextStyle(
+                                      fontSize: 23,
+                                      color: Color(0xFF8F8B96),
+                                    ),
                                   ),
                                 ),
                               ),

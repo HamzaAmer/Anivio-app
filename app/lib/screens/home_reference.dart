@@ -24,8 +24,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/app_state.dart';
 import '../data/repositories/community_repository.dart';
+import '../data/account_scope.dart';
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart';
+import '../data/notification_preferences.dart';
 import '../data/my_list.dart';
 import '../data/reading_progress.dart';
 import '../data/sources/anilist_source.dart' show BrowseSource;
@@ -45,7 +47,6 @@ class ReferenceHomeScreen extends StatefulWidget {
   const ReferenceHomeScreen({
     super.key,
     this.onSearch,
-    this.onDiscover,
     this.onOpenCategory,
     this.onOpenLibrary,
     this.onNotifications,
@@ -74,11 +75,6 @@ class ReferenceHomeScreen extends StatefulWidget {
   /// The header's search button opens the full search screen
   /// directly (user 2026-12-15: adopt the better search, first tap).
   final VoidCallback? onSearch;
-
-  /// The empty-continue hint card's اكتشف الأعمال opens Discover/
-  /// Search. Section المزيد no longer comes here: each section
-  /// opens its own endless category page through [onOpenCategory].
-  final VoidCallback? onDiscover;
 
   /// A section's المزيد opens that section's full category page,
   /// carrying the exact catalog query the row itself uses.
@@ -114,7 +110,7 @@ class ReferenceHomeScreen extends StatefulWidget {
 class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   int _chip = 0;
 
-  static const _chips = ['الكل', 'أنمي', 'مانجا', 'مانهوا', 'أفلام'];
+  static const _chips = ['الكل', 'أنمي', 'مانغا', 'مانهوا', 'أفلام'];
 
   BrowseSource get _source => widget.source ?? anilistSource;
   AuthGateway get _auth => widget.auth ?? authGateway;
@@ -159,6 +155,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     lastEpisode.addListener(_rebuild);
     historyStore.addListener(_onHistoryChanged);
     userTick.addListener(_onUserTick);
+    notificationsTick.addListener(_loadBell);
+    tabRetapTick.addListener(_onTabRetap);
     airedFeed.items.addListener(_onAiredChanged);
     _scroll.addListener(_onScroll);
     topRatedFeed.items.addListener(_onTopRatedChanged);
@@ -173,6 +171,15 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _startHeroRotation();
   }
 
+  void _onTabRetap() {
+    if (tabRetapTick.value.tab != 0 || !_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   @override
   void dispose() {
     catalog.removeListener(_onCatalogChanged);
@@ -180,6 +187,9 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     lastEpisode.removeListener(_rebuild);
     historyStore.removeListener(_onHistoryChanged);
     userTick.removeListener(_onUserTick);
+    tabRetapTick.removeListener(_onTabRetap);
+    notificationsTick.removeListener(_loadBell);
+    _becauseTimer?.cancel();
     airedFeed.items.removeListener(_onAiredChanged);
     topRatedFeed.items.removeListener(_onTopRatedChanged);
     mangaFeed.items.removeListener(_rebuild);
@@ -211,15 +221,31 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _rebuild();
   }
 
+  Timer? _becauseTimer;
+
+  /// Library/history-driven rows («لأنك شاهدت», continue reading
+  /// positions) follow the library: a change schedules one
+  /// debounced reload instead of leaving yesterday's row up.
+  void _scheduleLibraryRows() {
+    _becauseTimer?.cancel();
+    _becauseTimer = Timer(const Duration(milliseconds: 800), () {
+      if (!mounted) return;
+      unawaited(_loadBecause());
+      unawaited(_loadReadPositions());
+    });
+  }
+
   void _onLibraryChanged() {
     _continueCache = null;
     _hasNewCache = null;
+    _scheduleLibraryRows();
     _rebuild();
   }
 
   void _onHistoryChanged() {
     _continueCache = null;
     _hasNewCache = null;
+    _scheduleLibraryRows();
     _rebuild();
   }
 
@@ -233,6 +259,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// not just rebuild with the stale cached name.
   void _onUserTick() {
     // Account switch swaps library/history under us.
+    _readPos.clear();
+    _name = null;
+    _supportCardDismissed = true;
+    _loadHint();
+    _loadReadPositions();
     _continueCache = null;
     _hasNewCache = null;
     _heroPoolCache = null;
@@ -241,7 +272,10 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   }
 
   Future<void> _loadName() async {
-    if (!_auth.signedIn) return;
+    if (!_auth.signedIn) {
+      if (mounted && _name != null) setState(() => _name = null);
+      return;
+    }
     final cached = _auth.cachedDisplayName;
     if (cached != null && cached != _name && mounted) {
       setState(() => _name = cached);
@@ -256,12 +290,12 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     try {
       final username = await _auth.username();
       if (mounted && _name == null) {
-        setState(() => _name = username ?? _auth.email?.split('@').first);
+        setState(() => _name = username);
       }
     } catch (_) {
-      if (mounted && _name == null) {
-        setState(() => _name = _auth.email?.split('@').first);
-      }
+      // No display name and no username: greet without a name
+      // rather than publishing the email's local part.
+      if (mounted && _name == null) setState(() => _name = null);
     }
   }
 
@@ -272,7 +306,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         setState(() {
           _hintDismissed = prefs.getBool('home_hint_dismissed') ?? false;
           _supportCardDismissed =
-              prefs.getBool('support_card_dismissed_v1') ?? false;
+              prefs.getBool(AccountScope.key('support_card_dismissed_v1')) ??
+              false;
         });
       }
     } catch (_) {
@@ -294,7 +329,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     setState(() => _supportCardDismissed = true);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('support_card_dismissed_v1', true);
+      await prefs.setBool(AccountScope.key('support_card_dismissed_v1'), true);
     } catch (_) {}
   }
 
@@ -401,22 +436,34 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// episodes for library titles also light it (computed in build).
   Future<void> _loadBell() async {
     final source = widget.communitySource ?? communityRepo;
-    if (!source.signedIn) return;
+    if (!source.signedIn) {
+      if (mounted && _bellDot) setState(() => _bellDot = false);
+      return;
+    }
     try {
-      final notes = await source.notifications();
-      if (mounted && notes.any((n) => !n.read)) {
-        setState(() => _bellDot = true);
+      final prefs = await NotificationPreferences.load();
+      if (!prefs.allows('community')) {
+        if (mounted && _bellDot) setState(() => _bellDot = false);
+        return;
       }
+      final notes = await source.notifications();
+      if (!mounted) return;
+      // The dot follows the real unread state both ways: reading
+      // or deleting everything turns it off again.
+      final dot = notes.any((n) => !n.read);
+      if (dot != _bellDot) setState(() => _bellDot = dot);
     } catch (_) {}
   }
 
   void _ensureFeeds() {
     if (topRatedFeed.items.value.isEmpty) unawaited(topRatedFeed.more());
     if (airedFeed.items.value.isEmpty) unawaited(airedFeed.more());
-    if (_chip == 2 && mangaFeed.items.value.isEmpty) {
+    // «الكل» carries manga + manhwa rows too, so its feeds load
+    // there as well — الكل is not just أنمي under another name.
+    if ((_chip == 0 || _chip == 2) && mangaFeed.items.value.isEmpty) {
       unawaited(mangaFeed.more());
     }
-    if (_chip == 3 && manhwaFeed.items.value.isEmpty) {
+    if ((_chip == 0 || _chip == 3) && manhwaFeed.items.value.isEmpty) {
       unawaited(manhwaFeed.more());
     }
   }
@@ -558,29 +605,48 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     if (mounted) setState(() {});
   }
 
+  final Map<String, int> _browseGen = {};
+
   Future<void> _loadBrowse(
     String key,
     Future<List<Media>> Function() fetch,
   ) async {
     if (_browse.containsKey(key) && !_browseFailed.contains(key)) return;
+    final gen = (_browseGen[key] ?? 0) + 1;
+    _browseGen[key] = gen;
     setState(() {
       _browse[key] = null;
       _browseFailed.remove(key);
     });
     try {
       final items = await fetch();
-      if (mounted) setState(() => _browse[key] = items);
+      // A refresh that started later owns this row now; a stale
+      // answer must not overwrite it (or resurrect a cleared row
+      // into eternal loading).
+      if (mounted && _browseGen[key] == gen) {
+        setState(() => _browse[key] = items);
+      }
     } catch (_) {
-      if (mounted) setState(() => _browseFailed.add(key));
+      if (mounted && _browseGen[key] == gen) {
+        setState(() => _browseFailed.add(key));
+      }
     }
   }
 
   /// "لأنك شاهدت X": real only when the dated history has a title with
   /// known genres; the row is same-genre works not already in the
   /// library. Any failure hides the section — home never errors for it.
+  int _becauseGen = 0;
+
   Future<void> _loadBecause() async {
+    final gen = ++_becauseGen;
     final latest = historyStore.latest;
-    if (latest == null || latest.genres.isEmpty) return;
+    if (latest == null || latest.genres.isEmpty) {
+      if (mounted && _browse.containsKey('because')) {
+        setState(() => _browse.remove('because'));
+      }
+      return;
+    }
     try {
       final items = await _source.browse(
         sort: 'POPULARITY_DESC',
@@ -593,15 +659,23 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         for (final m in items)
           if (m.id != latest.mediaId && !inLibrary.contains(m.id)) m,
       ].take(10).toList();
-      if (mounted && filtered.isNotEmpty) {
-        setState(() => _browse['because'] = filtered);
-      }
+      if (!mounted || gen != _becauseGen) return;
+      setState(() {
+        if (filtered.isEmpty) {
+          _browse.remove('because');
+        } else {
+          _browse['because'] = filtered;
+        }
+      });
     } catch (_) {}
   }
 
   Future<void> _loadReadPositions() async {
+    final scope = AccountScope.revision;
     for (final e in myList.entries.where((e) => e.manga)) {
-      _readPos[e.id] = await readingProgress.load(e.id);
+      final pos = await readingProgress.load(e.id);
+      if (scope != AccountScope.revision) return;
+      _readPos[e.id] = pos;
     }
     if (mounted) setState(() {});
   }
@@ -703,6 +777,14 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _heroTimer?.cancel();
     _heroTimer = Timer.periodic(const Duration(seconds: 9), (_) {
       if (!mounted || _heroPool.length < 2) return;
+      // Hidden tab / covered by a pushed route / backgrounded app:
+      // a Timer is not a ticker, so TickerMode alone never stopped
+      // this rotation (or its image swaps) off-screen.
+      if (!TickerMode.valuesOf(context).enabled) return;
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+        return;
+      }
       if (MediaQuery.disableAnimationsOf(context)) return;
       // Don't swap the card under the user's finger or while they
       // are reading further down the page.
@@ -804,7 +886,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// The endless tail under the fixed sections, as lazy slivers.
   List<Widget> _tailSlivers() {
     return switch (_chip) {
-      2 => _endlessTail(2, 'المزيد من المانجا'),
+      2 => _endlessTail(2, 'المزيد من المانغا'),
       3 => _endlessTail(3, 'المزيد من المانهوا'),
       4 => _endlessTail(4, 'المزيد من الأفلام'),
       _ => _endlessAired(),
@@ -846,7 +928,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             const HomeCategoryArgs(
               title: 'رائج الآن',
               icon: 'flame',
-              subtitle: 'مانجا',
+              subtitle: 'مانغا',
               sort: 'POPULARITY_DESC',
               type: 'MANGA',
             ),
@@ -856,7 +938,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             const HomeCategoryArgs(
               title: 'الأعلى تقييمًا',
               icon: 'star',
-              subtitle: 'مانجا',
+              subtitle: 'مانغا',
               sort: 'SCORE_DESC',
               type: 'MANGA',
             ),
@@ -947,7 +1029,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
           _mediaRow(trending),
           _categoryHead(
             const HomeCategoryArgs(
-              title: 'الأعلى هذا الأسبوع',
+              // SCORE_DESC is all-time rating, not a weekly chart.
+              title: 'الأعلى تقييمًا',
               icon: 'star',
               subtitle: 'أنمي',
               sort: 'SCORE_DESC',
@@ -981,6 +1064,31 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
             ),
           ),
           _mediaRow(explore),
+          // «الكل» really is everything: manga and manhwa rows
+          // follow the anime ones. «أنمي» stops above.
+          if (_chip == 0) ...[
+            _categoryHead(
+              const HomeCategoryArgs(
+                title: 'رائج الآن',
+                icon: 'flame',
+                subtitle: 'مانغا',
+                sort: 'POPULARITY_DESC',
+                type: 'MANGA',
+              ),
+            ),
+            _feedRow(mangaFeed),
+            _categoryHead(
+              const HomeCategoryArgs(
+                title: 'رائج الآن',
+                icon: 'flame',
+                subtitle: 'مانهوا',
+                sort: 'POPULARITY_DESC',
+                type: 'MANGA',
+                country: 'KR',
+              ),
+            ),
+            _feedRow(manhwaFeed),
+          ],
         ];
     }
   }
@@ -1354,7 +1462,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                 ),
                 const SizedBox(height: 13),
                 AnivioPressable(
-                  onTap: widget.onDiscover ?? widget.onSearch,
+                  onTap: widget.onSearch,
                   behavior: HitTestBehavior.opaque,
                   child: Container(
                     constraints: const BoxConstraints(minHeight: 48),
@@ -1405,7 +1513,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         poster: e.cover,
         title: e.title,
         line: chapter == null
-            ? 'مانجا · في قائمة القراءة'
+            ? 'مانغا · في مكتبتك'
             : 'الفصل $chapter${e.totalUnits == null ? '' : ' من ${e.totalUnits}'}',
         progress: pos?.scrollFraction,
         icon: 'book-open',
@@ -1426,7 +1534,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       poster: e.cover,
       title: e.title,
       line: ep == null
-          ? 'في قائمة المشاهدة'
+          ? 'في مكتبتك'
           : 'الحلقة $ep${e.totalUnits == null ? '' : ' من ${e.totalUnits}'}',
       progress: (ep != null && e.totalUnits != null && e.totalUnits! > 0)
           ? (ep / e.totalUnits!).clamp(0.0, 1.0)
@@ -1450,7 +1558,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         ? 'نهارك سعيد'
         : 'مساء الخير';
     final name = _name;
-    return name == null || name.isEmpty ? '$hello 👋' : '$hello، $name 👋';
+    return name == null || name.isEmpty ? hello : '$hello، $name';
   }
 
   /// .app-head: the glass panel (measured: blur 12, saturate 1.48, brightness
@@ -1524,6 +1632,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   Widget _iconBtn(String icon, {bool dot = false, VoidCallback? onTap}) {
     return AnivioPressable(
       onTap: onTap,
+      semanticLabel: switch (icon) {
+        'search' => 'البحث',
+        'bell' => dot ? 'الإشعارات، عندك جديد' : 'الإشعارات',
+        _ => icon,
+      },
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1569,6 +1682,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         children: [
           for (var i = 0; i < _chips.length; i++)
             AnivioPressable(
+              semanticLabel: _chips[i],
+              selected: i == _chip,
               onTap: () {
                 setState(() => _chip = i);
                 _ensureFeeds();
@@ -1589,7 +1704,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                 radius: const BorderRadius.all(Radius.circular(999)),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: SizedBox(
-                  height: 38,
+                  height: 44,
                   child: Center(
                     widthFactor: 1,
                     child: Text(
@@ -1813,6 +1928,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   ListEntry(
                     id: media.id!,
                     manga: media.manga,
+                    manhwa: media.medium == 'manhwa',
                     title: media.name,
                     cover: media.cover,
                     status: 'planned',
@@ -1836,7 +1952,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
             ),
             child: Text(
-              inList ? 'في قائمتي ✓' : '+ قائمتي',
+              inList ? 'في مكتبتي ✓' : '+ مكتبتي',
               style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
                 fontSize: AnivioType.s14_5,

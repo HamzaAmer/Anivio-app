@@ -69,7 +69,8 @@ abstract final class _Ic {
       '<path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 '
       '2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/>'
       '<path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>';
-  static const wifi = '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 '
+  static const wifi =
+      '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 '
       '4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/>'
       '<path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/>'
       '<path d="M5 13a10 10 0 0 1 5.24-2.76"/>'
@@ -78,18 +79,17 @@ abstract final class _Ic {
       '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 '
       '0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 '
       '8c0 4.499-1.411 5.956-2.738 7.326"/>';
-  static const trash = '<path d="M3 6h18"/>'
+  static const trash =
+      '<path d="M3 6h18"/>'
       '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>'
       '<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'
       '<path d="M10 11v6M14 11v6"/>';
-  static const folderDown = '<path d="M12 10v6"/><path d="m15 13-3 3-3-3"/>'
+  static const folderDown =
+      '<path d="M12 10v6"/><path d="m15 13-3 3-3-3"/>'
       '<path d="M20 20a2 2 0 0 0 2-2V8l-7-7H6a2 2 0 0 0-2 2v3"/>'
       '<path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M4 15v3a2 2 0 0 0 2 2h3"/>';
   // The bar's five glyphs, from this page's own reference markup.
-
-
 }
-
 
 /// The reference's three qualities and the note each one shows.
 const Map<String, String> _qualityNotes = {
@@ -165,8 +165,7 @@ class _ReferenceDownloadsSettingsScreenState
 
   List<DownloadItem> get _downloads => _engine.completed;
 
-  int get _totalMB =>
-      _downloads.fold(0.0, (a, d) => a + d.sizeMB).round();
+  int get _totalMB => _downloads.fold(0.0, (a, d) => a + d.sizeMB).round();
 
   @override
   void initState() {
@@ -240,10 +239,7 @@ class _ReferenceDownloadsSettingsScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _appHead(
-          title: 'إعدادات التنزيلات',
-          onBack: widget.onBack ?? () {},
-        ),
+        _appHead(title: 'إعدادات التنزيلات', onBack: widget.onBack ?? () {}),
         _menu(
           top: 0,
           children: [
@@ -265,7 +261,7 @@ class _ReferenceDownloadsSettingsScreenState
               _row(
                 icon: _iconPath(s.icon),
                 label: s.label,
-                trailing: _toggle(_on(s.key)),
+                trailing: _toggle(_on(s.key), s.label, () => _flip(s.key)),
                 onTap: () => _flip(s.key),
               ),
           ],
@@ -284,7 +280,8 @@ class _ReferenceDownloadsSettingsScreenState
                   _RefIcon(_Ic.forward, size: 20, color: _faint),
                 ],
               ),
-              onTap: () => setState(() => _screen = DownloadsSettingsScreen.manager),
+              onTap: () =>
+                  setState(() => _screen = DownloadsSettingsScreen.manager),
             ),
           ],
         ),
@@ -299,7 +296,8 @@ class _ReferenceDownloadsSettingsScreenState
         _appHead(
           title: 'مدير التنزيلات',
           sub: _managerHeadSub,
-          onBack: () => setState(() => _screen = DownloadsSettingsScreen.settings),
+          onBack: () =>
+              setState(() => _screen = DownloadsSettingsScreen.settings),
         ),
         _menu(
           top: 0,
@@ -308,7 +306,11 @@ class _ReferenceDownloadsSettingsScreenState
               _empty()
             else
               for (var i = 0; i < _downloads.length; i++)
-                _downloadRow(_downloads[i], i, last: i == _downloads.length - 1),
+                _downloadRow(
+                  _downloads[i],
+                  i,
+                  last: i == _downloads.length - 1,
+                ),
           ],
         ),
       ],
@@ -466,45 +468,55 @@ class _ReferenceDownloadsSettingsScreenState
 
   /// .menu .val: the quiet value at the end of a row, in Inter.
   Widget _val(String text) => Text(
-        text,
-        // .num keeps the value left to right, so "1.2 GB" never reorders.
-        textDirection: TextDirection.ltr,
-        style: TextStyle(
-          fontFamily: AnivioType.latinFace,
-          fontSize: 13,
-          fontWeight: FontWeight.w700,
-          height: 16 / 13,
-          color: _faint,
-        ),
-      );
+    text,
+    // .num keeps the value left to right, so "1.2 GB" never reorders.
+    textDirection: TextDirection.ltr,
+    style: TextStyle(
+      fontFamily: AnivioType.latinFace,
+      fontSize: 13,
+      fontWeight: FontWeight.w700,
+      height: 16 / 13,
+      color: _faint,
+    ),
+  );
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on) {
-    return Container(
-      width: 51,
-      height: 31,
-      decoration: BoxDecoration(
-        color: on ? _accent : _toggleOff,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Stack(
-        children: [
-          AnimatedPositionedDirectional(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-            start: on ? 22 : 2,
-            top: 2,
-            child: Container(
-              width: 27,
-              height: 27,
-              decoration: BoxDecoration(
-                color: _white,
-                shape: BoxShape.circle,
-                border: Border.all(color: anivioKnobRim),
-              ),
+  Widget _toggle(bool on, String label, VoidCallback onTap) {
+    return Semantics(
+      toggled: on,
+      label: label,
+      onTap: onTap,
+      child: SizedBox(
+        height: 44,
+        child: Center(
+          child: Container(
+            width: 51,
+            height: 31,
+            decoration: BoxDecoration(
+              color: on ? _accent : _toggleOff,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Stack(
+              children: [
+                AnimatedPositionedDirectional(
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOut,
+                  start: on ? 22 : 2,
+                  top: 2,
+                  child: Container(
+                    width: 27,
+                    height: 27,
+                    decoration: BoxDecoration(
+                      color: _white,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: anivioKnobRim),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -612,17 +624,19 @@ class _ReferenceDownloadsSettingsScreenState
                 ),
                 const SizedBox(height: 2),
                 Text.rich(
-                  TextSpan(children: [
-                    TextSpan(text: d.kindLabel),
-                    const TextSpan(text: ' · '),
-                    if (d.quality != null)
+                  TextSpan(
+                    children: [
+                      TextSpan(text: d.kindLabel),
+                      const TextSpan(text: ' · '),
+                      if (d.quality != null)
+                        TextSpan(text: d.quality, style: _numStyle),
+                      if (d.quality != null) const TextSpan(text: ' · '),
                       TextSpan(
-                        text: d.quality,
+                        text: _fmtSize(d.sizeMB.round()),
                         style: _numStyle,
                       ),
-                    if (d.quality != null) const TextSpan(text: ' · '),
-                    TextSpan(text: _fmtSize(d.sizeMB.round()), style: _numStyle),
-                  ]),
+                    ],
+                  ),
                   textDirection: TextDirection.rtl,
                   style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
@@ -681,14 +695,13 @@ class _ReferenceDownloadsSettingsScreenState
     );
   }
 
-
   static String _iconPath(String name) => switch (name) {
-        'wifi' => _Ic.wifi,
-        'download' => _Ic.download,
-        'trash' => _Ic.trash,
-        'bell' => _Ic.bell,
-        _ => _Ic.download,
-      };
+    'wifi' => _Ic.wifi,
+    'download' => _Ic.download,
+    'trash' => _Ic.trash,
+    'bell' => _Ic.bell,
+    _ => _Ic.download,
+  };
 }
 
 /// .num: Inter, left to right, inside the Arabic line.
@@ -736,8 +749,15 @@ class _GlowPainter extends CustomPainter {
   /// fraction of the page, fading out at 64%. The shader is drawn in gradient
   /// space, so the centre is divided by the vertical scale before the matrix
   /// stretches the circle into the reference's ellipse.
-  void _glow(Canvas canvas, Size s, double cx, double cy, double rx, double ry,
-      Color colour) {
+  void _glow(
+    Canvas canvas,
+    Size s,
+    double cx,
+    double cy,
+    double rx,
+    double ry,
+    Color colour,
+  ) {
     final sy = ry / rx;
     final centre = Offset(cx * s.width, cy * s.height / sy);
     final shader = ui.Gradient.radial(

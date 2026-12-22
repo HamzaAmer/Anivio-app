@@ -157,6 +157,51 @@ void main() {
       expect(reply.spoiler.cap, 50);
     });
 
+    test('snapshot cap is 100 and the discussed work rides first', () async {
+      Map<String, dynamic>? body;
+      final client = MockClient((req) async {
+        body = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode(_replyJson()),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final repo = MiaRepository(
+        BackendClient(ApiClient(client: client)),
+        tokenProvider: () async => 'jwt-token',
+        signedIn: () => true,
+        progressProvider: () async => [
+          for (var i = 1; i <= 150; i++)
+            MiaProgress(
+              workId: '$i',
+              medium: 'anime',
+              lastCompleted: i,
+              inLibrary: true,
+            ),
+        ],
+      );
+      await repo.chat(
+        'شن صار؟',
+        intent: 'story',
+        screenContext: const MiaScreenContext(
+          workId: '150',
+          medium: 'anime',
+          titleEn: 'Discussed',
+        ),
+      );
+      final progress = body!['progress'] as List;
+      expect(miaProgressSnapshotLimit, 100);
+      expect(progress, hasLength(100));
+      expect(
+        progress.first['work_id'],
+        '150',
+        reason: 'the discussed work is never the one cut',
+      );
+      expect(progress.map((p) => p['work_id']), contains('99'));
+      expect(progress.map((p) => p['work_id']), isNot(contains('100')));
+    });
+
     test('backend Arabic error surfaces verbatim, no raw code shown', () async {
       final client = MockClient(
         (req) async => http.Response(
@@ -240,7 +285,10 @@ void main() {
 
   group('home greeting', () {
     test('time-based fallback, no invented weather', () {
-      expect(miaGreetingLine(now: DateTime(2026, 12, 16, 9)), contains('شن بنشاهدوا'));
+      expect(
+        miaGreetingLine(now: DateTime(2026, 12, 16, 9)),
+        contains('شن بنشاهدوا'),
+      );
       expect(
         miaGreetingLine(now: DateTime(2026, 12, 16, 21)),
         isNot(contains('جو')),
@@ -441,7 +489,7 @@ void main() {
       await t.tap(find.byKey(const ValueKey('miaAction-add_to_library')));
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
-      expect(find.text('نضيفه لقائمتك؟'), findsWidgets);
+      expect(find.text('نضيفه لمكتبتك؟'), findsWidgets);
       expect(myList.of(154587), isNull); // not applied before confirm
       await t.tap(find.byKey(const ValueKey('miaWriteConfirm')));
       await t.pump();
@@ -469,8 +517,8 @@ void main() {
       expect(find.textContaining('أنا ميا'), findsOneWidget);
       expect(find.text('جرّب تسألني'), findsOneWidget);
       expect(find.text('لخّص لي وين وقفت'), findsOneWidget);
-      expect(find.text('أكمل المانجا من وين وقف الأنمي'), findsOneWidget);
-      expect(find.text('اسأل ميا عن أنمي أو مانجا أو مانهوا…'), findsOneWidget);
+      expect(find.text('أكمل المانغا من وين وقف الأنمي'), findsOneWidget);
+      expect(find.text('اسأل ميا عن أنمي أو مانغا أو مانهوا…'), findsOneWidget);
       expect(find.byKey(const ValueKey('miaNewConversation')), findsOneWidget);
       expect(find.byKey(const ValueKey('miaMic')), findsOneWidget);
       expect(find.byKey(const ValueKey('miaSend')), findsOneWidget);
@@ -568,7 +616,7 @@ void main() {
         e(2, ['Romance'], m: true, s: 'reading'),
         e(3, ['Action']),
       ])!;
-      expect(manga.sentMessage, 'رشح لي مانجا رومانسي وأكشن');
+      expect(manga.sentMessage, 'رشح لي مانغا رومانسي وأكشن');
       // No signal: empty, genre-less, or unknown-genre-only library.
       expect(miaTastePlan(const []), isNull);
       expect(miaTastePlan([e(1, const [])]), isNull);

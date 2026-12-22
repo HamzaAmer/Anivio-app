@@ -31,7 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/notification_preferences.dart';
 import '../data/app_state.dart'
-    show airedFeed, communityRepo, lastEpisode, userTick;
+    show airedFeed, communityRepo, lastEpisode, notificationsTick, userTick;
 import '../data/account_scope.dart';
 import '../data/history_store.dart';
 import '../data/models.dart';
@@ -76,6 +76,7 @@ class _Notification {
     this.dbId,
     this.playerArgs,
     this.community = false,
+    this.postId,
   });
 
   /// Stable key: a db-prefixed id or an ep-prefixed media/episode pair.
@@ -106,6 +107,9 @@ class _Notification {
   /// True when the sheet action opens the community.
   final bool community;
 
+  /// The post this notification is about, when known.
+  final String? postId;
+
   _Day get day {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -133,7 +137,8 @@ Color get _line => anivioTone(0xFF26262E);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
 Color get _accentSoft => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
-Color get _unreadFill => anivioTone(0xFF241419); // the flat stand-in for its tint
+Color get _unreadFill =>
+    anivioTone(0xFF241419); // the flat stand-in for its tint
 Color get _unreadLine => anivioTone(0x61E11D48); // rgba(225,29,72,.38)
 Color get _pillFill => anivioTone(0xFF1D1D23);
 Color get _pillLine => anivioTone(0xFF2E2E37);
@@ -150,6 +155,7 @@ class ReferenceNotificationsScreen extends StatefulWidget {
     this.airedLoader,
     this.onOpenPlayer,
     this.onOpenCommunity,
+    this.onOpenCommunityPost,
   });
 
   final VoidCallback? onBack;
@@ -167,6 +173,9 @@ class ReferenceNotificationsScreen extends StatefulWidget {
   /// Community sheet action.
   final VoidCallback? onOpenCommunity;
 
+  /// Opens the exact post a community notification is about.
+  final ValueChanged<String>? onOpenCommunityPost;
+
   @override
   State<ReferenceNotificationsScreen> createState() =>
       _ReferenceNotificationsScreenState();
@@ -174,8 +183,10 @@ class ReferenceNotificationsScreen extends StatefulWidget {
 
 class _ReferenceNotificationsScreenState
     extends State<ReferenceNotificationsScreen> {
-  static String get _dismissedKey => AccountScope.key('notifications_dismissed_v1');
-  static String get _readKey => AccountScope.key('notifications_episode_read_v1');
+  static String get _dismissedKey =>
+      AccountScope.key('notifications_dismissed_v1');
+  static String get _readKey =>
+      AccountScope.key('notifications_episode_read_v1');
 
   CommunitySource get _source => widget.source ?? communityRepo;
 
@@ -190,6 +201,18 @@ class _ReferenceNotificationsScreenState
 
   _Category? _filter;
   _Notification? _sheetItem;
+
+  /// DB pagination: pages of 50, appended on demand. Counts are
+  /// labelled as loaded-only while more pages exist.
+  static const int _dbPer = 50;
+  int _dbFetched = 0;
+  bool _dbMore = false;
+  bool _dbMoreBusy = false;
+  bool _dbMoreFailed = false;
+
+  /// Categories the user's preferences currently hide, so an
+  /// empty list can say why instead of looking like absence.
+  bool _prefsHideSome = false;
 
   String? _toast;
   Timer? _toastTimer;
@@ -304,7 +327,7 @@ class _ReferenceNotificationsScreenState
     return airedFeed.items.value;
   }
 
-  Future<void> _load() async {
+  Future<bool> _load() async {
     final gen = ++_gen;
     final scopeRevision = AccountScope.revision;
     if (mounted && _items.isEmpty) setState(() => _loading = true);
@@ -324,7 +347,7 @@ class _ReferenceNotificationsScreenState
       () async {
         if (_source.configured && _source.signedIn) {
           try {
-            db = await _source.notifications();
+            db = await _source.notifications(limit: _dbPer);
           } catch (e) {
             dbError = e;
           }
@@ -338,23 +361,32 @@ class _ReferenceNotificationsScreenState
         }
       }(),
     ]);
-    if (!mounted || gen != _gen || scopeRevision != AccountScope.revision) return;
+    if (!mounted || gen != _gen || scopeRevision != AccountScope.revision) {
+      return false;
+    }
 
     final items = <_Notification>[
       for (final n in db) _fromDb(n),
       ..._episodeItems(aired),
     ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     final filters = await NotificationPreferences.load();
-    if (!mounted || gen != _gen || scopeRevision != AccountScope.revision) return;
+    if (!mounted || gen != _gen || scopeRevision != AccountScope.revision) {
+      return false;
+    }
     final visible = [
       for (final item in items)
-        if (!_dismissed.contains(item.id) && filters.allows(item.category.name)) item,
+        if (!_dismissed.contains(item.id) && filters.allows(item.category.name))
+          item,
     ];
     final dbErr = dbError;
     final airedErr = airedError;
     setState(() {
       _items = visible;
       _loading = false;
+      _dbFetched = db.length;
+      _dbMore = db.length >= _dbPer;
+      _dbMoreFailed = false;
+      _prefsHideSome = items.length != visible.length;
       _failed = visible.isEmpty && (dbErr != null || airedErr != null);
       _partialFailed =
           visible.isNotEmpty && (dbErr != null || airedErr != null);
@@ -362,6 +394,41 @@ class _ReferenceNotificationsScreenState
           (dbErr != null && rdIsOffline(dbErr)) ||
           (airedErr != null && rdIsOffline(airedErr));
     });
+    notificationsTick.value++;
+    // Refresh honesty: success only when both sources answered.
+    return dbErr == null && airedErr == null;
+  }
+
+  Future<void> _loadMoreDb() async {
+    if (!_dbMore || _dbMoreBusy || _dbMoreFailed) return;
+    final gen = _gen;
+    setState(() => _dbMoreBusy = true);
+    try {
+      final more = await _source.notifications(
+        offset: _dbFetched,
+        limit: _dbPer,
+      );
+      if (!mounted || gen != _gen) return;
+      final filters = await NotificationPreferences.load();
+      if (!mounted || gen != _gen) return;
+      final have = {for (final i in _items) i.id};
+      setState(() {
+        _dbFetched += more.length;
+        _dbMore = more.length >= _dbPer;
+        _items = [
+          ..._items,
+          for (final n in more.map(_fromDb))
+            if (!_dismissed.contains(n.id) &&
+                filters.allows(n.category.name) &&
+                have.add(n.id))
+              n,
+        ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      });
+    } catch (_) {
+      if (mounted && gen == _gen) setState(() => _dbMoreFailed = true);
+    } finally {
+      if (mounted) setState(() => _dbMoreBusy = false);
+    }
   }
 
   _Notification _fromDb(AppNotification n) {
@@ -382,9 +449,10 @@ class _ReferenceNotificationsScreenState
           description: 'رد جديد على منشورك في المجتمع.',
           tags: const [(label: 'المجتمع', grey: true)],
           detail: 'عندك رد جديد على منشورك في المجتمع.',
-          actionLabel: 'فتح المجتمع',
+          actionLabel: n.postId == null ? 'فتح المجتمع' : 'فتح المنشور',
           actionIcon: 'message-circle',
           community: true,
+          postId: n.postId,
         );
       case 'like':
         return _Notification(
@@ -401,9 +469,10 @@ class _ReferenceNotificationsScreenState
           description: 'إعجاب جديد بمنشورك في المجتمع.',
           tags: const [(label: 'المجتمع', grey: true)],
           detail: 'منشورك في المجتمع وصله إعجاب جديد.',
-          actionLabel: 'فتح المجتمع',
+          actionLabel: n.postId == null ? 'فتح المجتمع' : 'فتح المنشور',
           actionIcon: 'heart',
           community: true,
+          postId: n.postId,
         );
       default:
         return _Notification(
@@ -458,10 +527,10 @@ class _ReferenceNotificationsScreenState
           badge: 'play',
           title: 'حلقة جديدة من',
           titleEn: e.media.name,
-          description: 'الحلقة ${e.episode} نزلت وهي في قائمة متابعتك.',
+          description: 'الحلقة ${e.episode} نزلت وهي في مكتبتك.',
           tags: [(label: 'الحلقة ${e.episode}', grey: false)],
           detail:
-              'الحلقة ${e.episode} من ${e.media.name} نزلت، والعمل في قائمة متابعتك.'
+              'الحلقة ${e.episode} من ${e.media.name} نزلت، والعمل في مكتبتك.'
               '${historyStore.highestWatched(e.media.id!) > 0 ? ' آخر حلقة شاهدتها كانت الحلقة ${historyStore.highestWatched(e.media.id!)}.' : ''}',
           actionLabel: 'مشاهدة الآن',
           actionIcon: 'play',
@@ -486,7 +555,12 @@ class _ReferenceNotificationsScreenState
     _toastTimer?.cancel();
     setState(() => _toast = message);
     _toastTimer = Timer(Duration(milliseconds: undo ? 4200 : 2600), () {
-      if (mounted) setState(() => _toast = null);
+      if (!mounted) return;
+      setState(() {
+        _toast = null;
+        // Undo lives exactly as long as its toast.
+        if (undo) _lastDeleted = null;
+      });
     });
   }
 
@@ -513,6 +587,7 @@ class _ReferenceNotificationsScreenState
       }
     });
     await _persistLocal();
+    notificationsTick.value++;
     _showToast(
       dbOk
           ? 'عُلّمت كل الإشعارات كمقروءة'
@@ -529,6 +604,11 @@ class _ReferenceNotificationsScreenState
       _dismissed.add(item.id);
     });
     _persistLocal();
+    // A deleted unread must not keep the bell lit from the server.
+    if (item.dbId != null) {
+      _source.markRead(item.dbId!).catchError((_) {});
+    }
+    notificationsTick.value++;
     _showToast('تم حذف الإشعار', undo: true);
   }
 
@@ -543,6 +623,7 @@ class _ReferenceNotificationsScreenState
       _toast = null;
     });
     _persistLocal();
+    notificationsTick.value++;
   }
 
   void _openDetail(_Notification item) {
@@ -556,6 +637,7 @@ class _ReferenceNotificationsScreenState
     if (item.dbId != null) {
       _source.markRead(item.dbId!).catchError((_) {});
     }
+    notificationsTick.value++;
   }
 
   @override
@@ -570,10 +652,7 @@ class _ReferenceNotificationsScreenState
               child: SafeArea(
                 bottom: false,
                 child: SakuraRefresh(
-                  onRefresh: () async {
-                    await _load();
-                    return true;
-                  },
+                  onRefresh: _load,
                   // Slivers: rows build lazily per day group instead
                   // of every notification (and its Dismissible)
                   // building on each rebuild. Same padding
@@ -622,10 +701,10 @@ class _ReferenceNotificationsScreenState
   Widget _header() {
     final unread = _unread;
     final line = switch (unread) {
-      0 => 'كل شيء مقروء',
-      1 => 'إشعار واحد غير مقروء',
-      2 => 'إشعاران غير مقروءين',
-      _ => '$unread إشعارات غير مقروءة',
+      0 => _dbMore ? 'كل المعروض مقروء، وفيه أقدم' : 'كل شيء مقروء',
+      1 => 'إشعار واحد غير مقروء${_dbMore ? ' في المعروض' : ''}',
+      2 => 'إشعاران غير مقروءين${_dbMore ? ' في المعروض' : ''}',
+      _ => '$unread إشعارات غير مقروءة${_dbMore ? ' في المعروض' : ''}',
     };
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 18),
@@ -894,6 +973,68 @@ class _ReferenceNotificationsScreenState
         ),
       );
     }
+    if (_dbMore || _dbMoreFailed || _prefsHideSome) {
+      out.add(
+        _pad(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 16),
+              child: Column(
+                children: [
+                  if (_prefsHideSome)
+                    Text(
+                      'بعض الإشعارات مخفية حسب إعدادات الإشعارات عندك.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s13,
+                        fontWeight: FontWeight.w700,
+                        color: AnivioColour.muted,
+                      ),
+                    ),
+                  if (_dbMoreFailed) ...[
+                    const SizedBox(height: 10),
+                    StatePanel.error(
+                      onRetry: () {
+                        setState(() => _dbMoreFailed = false);
+                        _loadMoreDb();
+                      },
+                    ),
+                  ] else if (_dbMore) ...[
+                    const SizedBox(height: 12),
+                    AnivioPressable(
+                      onTap: _dbMoreBusy ? null : _loadMoreDb,
+                      semanticLabel: 'حمّل إشعارات أقدم',
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        decoration: BoxDecoration(
+                          color: _panel2,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: _line),
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            _dbMoreBusy ? 'جارٍ التحميل…' : 'إشعارات أقدم',
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s14,
+                              fontWeight: FontWeight.w900,
+                              color: _accent2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return out;
   }
 
@@ -1023,11 +1164,7 @@ class _ReferenceNotificationsScreenState
             color: _accent,
             borderRadius: BorderRadius.circular(AnivioShape.r_row),
           ),
-          child: AnivioIcon(
-            'trash-2',
-            size: 23,
-            color: anivioTone(0xFFFFFFFF),
-          ),
+          child: AnivioIcon('trash-2', size: 23, color: anivioTone(0xFFFFFFFF)),
         ),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -1206,6 +1343,23 @@ class _ReferenceNotificationsScreenState
               color: AnivioColour.ink,
             ),
           ),
+          if (allGone && _prefsHideSome) ...[
+            const SizedBox(height: 7),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 262),
+              child: Text(
+                'إعدادات الإشعارات عندك مخفية الأنواع اللي وصلتك. فعّلها من إعدادات الإشعارات عشان تظهر هنا.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s13_5,
+                  height: 1.8,
+                  fontWeight: FontWeight.w500,
+                  color: AnivioColour.muted,
+                ),
+              ),
+            ),
+          ],
           if (!allGone) ...[
             const SizedBox(height: 7),
             ConstrainedBox(
@@ -1352,7 +1506,13 @@ class _ReferenceNotificationsScreenState
                           if (item.playerArgs != null) {
                             widget.onOpenPlayer?.call(item.playerArgs!);
                           } else if (item.community) {
-                            widget.onOpenCommunity?.call();
+                            final postId = item.postId;
+                            if (postId != null &&
+                                widget.onOpenCommunityPost != null) {
+                              widget.onOpenCommunityPost!(postId);
+                            } else {
+                              widget.onOpenCommunity?.call();
+                            }
                           }
                         },
                         child: Container(
@@ -1390,32 +1550,38 @@ class _ReferenceNotificationsScreenState
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    AnivioPressable(
-                      onTap: () => setState(() => _sheetItem = null),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 50),
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        decoration: BoxDecoration(
-                          color: _panel2,
-                          borderRadius: BorderRadius.circular(
-                            AnivioShape.r_btn,
-                          ),
-                          border: Border.all(color: _line),
-                        ),
-                        child: Center(
-                          child: Text(
-                            'إغلاق',
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: AnivioType.s15,
-                              fontWeight: FontWeight.w900,
-                              color: AnivioColour.ink,
+                    // No duplicate close: when the primary action
+                    // is itself «إغلاق», it stands alone.
+                    if (item.playerArgs != null || item.community) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: AnivioPressable(
+                          onTap: () => setState(() => _sheetItem = null),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 50),
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            decoration: BoxDecoration(
+                              color: _panel2,
+                              borderRadius: BorderRadius.circular(
+                                AnivioShape.r_btn,
+                              ),
+                              border: Border.all(color: _line),
+                            ),
+                            child: Center(
+                              child: Text(
+                                'إغلاق',
+                                style: TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: AnivioType.s15,
+                                  fontWeight: FontWeight.w900,
+                                  color: AnivioColour.ink,
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ],

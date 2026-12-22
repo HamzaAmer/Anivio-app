@@ -14,6 +14,7 @@
 // per-answer with warning + confirmation when allowed.
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'account_scope.dart';
 import 'my_list.dart' show ListEntry;
 
 enum MiaResponseStyle {
@@ -63,9 +64,11 @@ class MiaSettings {
   /// offered, never sent. Protection itself is unaffected.
   final bool allowReveal;
 
-  static const styleKey = 'mia_response_style_v1';
-  static const useLibraryKey = 'mia_use_library_v1';
-  static const allowRevealKey = 'mia_allow_reveal_v1';
+  // Per-account: Mia's style/library/reveal choices belong to the
+  // account that made them, not to whoever signs in next.
+  static String get styleKey => AccountScope.key('mia_response_style_v1');
+  static String get useLibraryKey => AccountScope.key('mia_use_library_v1');
+  static String get allowRevealKey => AccountScope.key('mia_allow_reveal_v1');
 
   MiaSettings copyWith({
     MiaResponseStyle? style,
@@ -160,7 +163,7 @@ class MiaTastePlan {
   /// top genre alone, then the second genre alone.
   List<String> get fallbackMessages {
     if (genresAr.length < 2) return const [];
-    final mediumAr = manga ? 'مانجا' : 'أنمي';
+    final mediumAr = manga ? 'مانغا' : 'أنمي';
     return [
       'رشح لي $mediumAr ${genresAr[0]}',
       'رشح لي $mediumAr ${genresAr[1]}',
@@ -214,7 +217,7 @@ MiaTastePlan? miaTastePlan(List<ListEntry> entries) {
     if (!clashes) picked.add(word);
   }
   final manga = mangaEntries > animeEntries;
-  final mediumAr = manga ? 'مانجا' : 'أنمي';
+  final mediumAr = manga ? 'مانغا' : 'أنمي';
   final genresText = picked.length == 1
       ? picked.single
       : '${picked[0]} و${picked[1]}';
@@ -222,5 +225,31 @@ MiaTastePlan? miaTastePlan(List<ListEntry> entries) {
     genresAr: picked,
     manga: manga,
     sentMessage: 'رشح لي $mediumAr $genresText',
+  );
+}
+
+/// Taste plan from the first-run genre picks (Arabic labels saved
+/// on the device), used when the library carries no genre signal
+/// yet. Only labels the backend discovery parser recognizes are
+/// sent; anything else yields null and the caller asks honestly.
+MiaTastePlan? miaFavoriteGenrePlan(List<String> arabicLabels) {
+  final known = miaGenreWordsAr.values.toSet();
+  final picked = <String>[];
+  for (final label in arabicLabels) {
+    final g = label.trim();
+    if (!known.contains(g) || picked.contains(g)) continue;
+    if (picked.isNotEmpty &&
+        ((picked.first == 'فانتازيا' && g == 'خيال علمي') ||
+            (picked.first == 'خيال علمي' && g == 'فانتازيا'))) {
+      continue;
+    }
+    picked.add(g);
+    if (picked.length == 2) break;
+  }
+  if (picked.isEmpty) return null;
+  return MiaTastePlan(
+    genresAr: picked,
+    manga: false,
+    sentMessage: 'رشح لي أنمي ${picked.join(' و')}',
   );
 }

@@ -30,6 +30,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart'
+    show FilteringTextInputFormatter, TextInputAction;
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart'
     show InputBorder, InputDecoration, Material, TextField;
@@ -95,7 +97,6 @@ class ReferenceAccountScreen extends StatefulWidget {
     this.email,
     this.name,
     this.onDone,
-    this.onGuest,
     this.onEmailConfirmPending,
     this.auth,
   });
@@ -112,9 +113,6 @@ class ReferenceAccountScreen extends StatefulWidget {
   /// "المتابعة إلى Anivio" on the success state.
   final VoidCallback? onDone;
 
-  /// "المتابعة كضيف"; null leaves the guest button on its own toast.
-  final VoidCallback? onGuest;
-
   /// Sign-up succeeded but the address must be confirmed first: the shell
   /// opens the email-confirmation screen for this address. Null leaves the
   /// screen to say so itself and return to the login tab.
@@ -130,7 +128,7 @@ class ReferenceAccountScreen extends StatefulWidget {
 
 /// How the flow reached its success state: the copy differs per path, as it
 /// does in the reference's five showSuccess calls.
-enum _Done { signup, login, social, guest, password }
+enum _Done { signup, login, social, password }
 
 class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     with TickerProviderStateMixin {
@@ -247,11 +245,15 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                 ? _loginEmail.text.trim()
                 : (_signupEmail.text.trim().isNotEmpty
                       ? _signupEmail.text.trim()
-                      : 'hamza@example.com')));
+                      : '')));
+
+  /// Display form of [_email]; the functional value stays empty
+  /// rather than a placeholder address a call could be sent to.
+  String get _emailLabel => _email.isEmpty ? 'بريدك الإلكتروني' : _email;
 
   String get _firstName => _name.text.trim().isNotEmpty
       ? _name.text.trim()
-      : (widget.name ?? 'حمزة');
+      : (widget.name ?? 'صديقنا');
 
   bool get _reduced => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
@@ -307,20 +309,6 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     });
   }
 
-  Future<void> _run(String label, int ms, VoidCallback after) async {
-    setState(() {
-      _busy = true;
-      _busyLabel = label;
-    });
-    await Future<void>.delayed(Duration(milliseconds: ms));
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _busyLabel = null;
-    });
-    after();
-  }
-
   // ------------------------------------------------------------- validation --
 
   static final RegExp _emailRe = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$');
@@ -334,10 +322,11 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
   }
 
   String _pwProblem(String pw) {
-    if (pw.isEmpty) return 'أدخل كلمة المرور';
-    if (pw.length < 8) return 'كلمة المرور لازم تكون 8 أحرف على الأقل';
-    if (!(RegExp('[A-Za-z]').hasMatch(pw) && RegExp('[0-9]').hasMatch(pw))) {
-      return 'كلمة المرور لازم تجمع حروف وأرقام';
+    if (pw.isEmpty) return 'أدخل كلمة السر';
+    if (pw.length < 8) return 'كلمة السر لازم تكون 8 أحرف على الأقل';
+    if (!(RegExp(r'[A-Za-z\u0600-\u06FF]').hasMatch(pw) &&
+        RegExp(r'[0-9\u0660-\u0669]').hasMatch(pw))) {
+      return 'كلمة السر لازم تجمع حروف وأرقام';
     }
     return '';
   }
@@ -350,9 +339,12 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     String pw,
   ) {
     final len = pw.length >= 8;
-    final mix = RegExp('[A-Za-z]').hasMatch(pw) && RegExp('[0-9]').hasMatch(pw);
+    final mix =
+        RegExp(r'[A-Za-z\u0600-\u06FF]').hasMatch(pw) &&
+        RegExp(r'[0-9\u0660-\u0669]').hasMatch(pw);
     final cases = RegExp('[a-z]').hasMatch(pw) && RegExp('[A-Z]').hasMatch(pw);
-    final symbol = RegExp('[^A-Za-z0-9]').hasMatch(pw);
+    final symbol = RegExp(r'[^A-Za-z0-9\u0600-\u06FF\u0660-\u0669]')
+        .hasMatch(pw);
     var score = 0;
     if (pw.isNotEmpty) score = 1;
     if (len && mix) score = 2;
@@ -604,9 +596,19 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
 
   /// The auth card: the login/signup tab pair, the two providers, and the form.
   Widget _authPane({required bool signup}) {
-    // Login is the approved Mia preview exactly: fields, دخول,
-    // recovery/create-account links. Signup keeps its existing pane.
-    if (!signup) return _miaLoginForm();
+    // Login: Mia form plus the same social row as signup — Google
+    // live via Supabase, Apple «قريباً» disabled.
+    if (!signup) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _miaLoginForm(),
+          const SizedBox(height: 8),
+          _or(),
+          _social(),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1116,7 +1118,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         _field(
           key: 'signupPw',
           controller: _signupPw,
-          hint: 'كلمة المرور',
+          hint: 'كلمة السر',
           obscure: !_showSignupPw,
           eyeOn: _showSignupPw,
           onEye: () => setState(() => _showSignupPw = !_showSignupPw),
@@ -1134,7 +1136,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         _field(
           key: 'signupPw2',
           controller: _signupPw2,
-          hint: 'تأكيد كلمة المرور',
+          hint: 'تأكيد كلمة السر',
           obscure: !_showSignupPw2,
           eyeOn: _showSignupPw2,
           ok: _signupPw2.text.isNotEmpty && _signupPw2.text == _signupPw.text,
@@ -1288,7 +1290,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           Text.rich(
             TextSpan(
               children: [
-                const TextSpan(text: 'قوة كلمة المرور: '),
+                const TextSpan(text: 'قوة كلمة السر: '),
                 TextSpan(
                   text: labels[s.score],
                   style: TextStyle(
@@ -1417,7 +1419,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         _recOption(
           title: 'رمز تحقق',
           icon: 'hash',
-          desc: 'نبعتولك رمز من 6 أرقام على بريدك، تدخله هنا وتكمل.',
+          desc: 'لو رسالة الاستعادة فيها رمز من 6 أرقام، تدخله هنا وتكمل. الرابط هو الطريقة الأساسية.',
           on: _method == _RecoveryMethod.code,
           onTap: () => setState(() => _method = _RecoveryMethod.code),
         ),
@@ -1458,7 +1460,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           body: TextSpan(
             children: [
               const TextSpan(text: 'بعتنا رابط استعادة كلمة السر إلى '),
-              TextSpan(text: _email, style: _num),
+              TextSpan(text: _emailLabel, style: _num),
               const TextSpan(
                 text: '.\nافتح بريدك واضغط الرابط عشان تعيّن كلمة سر جديدة.',
               ),
@@ -1479,7 +1481,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           ),
         ),
         _resendRow('ما وصلك الرابط؟'),
-        _guestButton(
+        _panelButton(
           label: 'تغيير البريد',
           onTap: () => _go(AccountScreenState.recoveryEmail),
         ),
@@ -1510,9 +1512,11 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           child: Text.rich(
             TextSpan(
               children: [
-                const TextSpan(text: 'بعتنا رمز من 6 أرقام إلى '),
-                TextSpan(text: _email, style: _num),
-                const TextSpan(text: '. أدخله هنا عشان تكمل.'),
+                const TextSpan(text: 'بعتنا رسالة استعادة إلى '),
+                TextSpan(text: _emailLabel, style: _num),
+                const TextSpan(
+                  text: '. لو فيها رمز من 6 أرقام أدخله هنا، ولو فيها رابط بس افتح الرابط من بريدك.',
+                ),
               ],
             ),
             style: TextStyle(
@@ -1571,7 +1575,8 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
             focusNode: _otpFocus[i],
             textAlign: TextAlign.center,
             keyboardType: TextInputType.number,
-            maxLength: 1,
+            autofillHints: i == 0 ? const [AutofillHints.oneTimeCode] : null,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             cursorColor: _accent2,
             style: TextStyle(
               fontFamily: AnivioType.latinFace,
@@ -1587,6 +1592,18 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
             ),
             onChanged: (v) {
               setState(() => _setErr('otp', ''));
+              if (v.length > 1) {
+                // Pasted or autofilled code: spread it across the
+                // boxes from here instead of truncating to one digit.
+                final digits = v.replaceAll(RegExp(r'[^0-9]'), '');
+                for (var j = 0; j < 6; j++) {
+                  _otp[j].text = j < digits.length ? digits[j] : '';
+                }
+                final next = digits.length.clamp(0, 5);
+                _otpFocus[next].requestFocus();
+                setState(() {});
+                return;
+              }
               if (v.isNotEmpty && i < 5) _otpFocus[i + 1].requestFocus();
               if (v.isEmpty && i > 0) _otpFocus[i - 1].requestFocus();
             },
@@ -1622,7 +1639,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                 const TextSpan(
                   text: 'فتحت رابط الاستعادة بنجاح. عيّن كلمة سر جديدة لحساب ',
                 ),
-                TextSpan(text: _email, style: _num),
+                TextSpan(text: _emailLabel, style: _num),
                 const TextSpan(text: '.'),
               ],
             ),
@@ -1637,7 +1654,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         _field(
           key: 'newPw',
           controller: _newPw,
-          hint: 'كلمة المرور الجديدة',
+          hint: 'كلمة السر الجديدة',
           obscure: !_showNewPw,
           eyeOn: _showNewPw,
           onEye: () => setState(() => _showNewPw = !_showNewPw),
@@ -1648,7 +1665,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         _field(
           key: 'newPw2',
           controller: _newPw2,
-          hint: 'تأكيد كلمة المرور',
+          hint: 'تأكيد كلمة السر',
           obscure: !_showNewPw2,
           eyeOn: _showNewPw2,
           ok: _newPw2.text.isNotEmpty && _newPw2.text == _newPw.text,
@@ -1685,7 +1702,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
               const TextSpan(
                 text: 'رابط الاستعادة هذا ما عادش يشتغل — ممكن انتهت صلاحيته أو استُعمل من قبل.\nاطلب رابط جديد على ',
               ),
-              TextSpan(text: _email, style: _num),
+              TextSpan(text: _emailLabel, style: _num),
               const TextSpan(text: ' وحاول مرة ثانية.'),
             ],
           ),
@@ -1713,7 +1730,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
               const TextSpan(
                 text: 'ما فيش اتصال بالإنترنت توا، فما قدرناش نكمل استعادة كلمة السر.\nتأكد من اتصالك وحاول مرة ثانية — بريدك ',
               ),
-              TextSpan(text: _email, style: _num),
+              TextSpan(text: _emailLabel, style: _num),
               const TextSpan(text: ' محفوظ هنا.'),
             ],
           ),
@@ -1739,11 +1756,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         'أهلًا بيك في Anivio',
         'تم تسجيل دخولك بحساب $_socialProvider.\nتقدمك محفوظ وين ما كنت.',
       ),
-      _Done.guest => (
-        'أهلًا بيك في Anivio',
-        'دخلت كضيف. تقدر تتفرج وتقرأ،\nوسجّل حسابك في أي وقت عشان تقدمك يتحفظ.',
-      ),
-      _Done.password => ('تم تغيير كلمة المرور', 'كلمة سر حساب '),
+      _Done.password => ('تم تغيير كلمة السر', 'كلمة سر حساب '),
     };
     return _badgeBlock(
       icon: 'check',
@@ -1751,8 +1764,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
       body: TextSpan(
         children: [
           TextSpan(text: lead),
-          if (_done != _Done.guest && _done != _Done.social)
-            TextSpan(text: _email, style: _num),
+          if (_done != _Done.social) TextSpan(text: _emailLabel, style: _num),
           if (_done == _Done.password)
             const TextSpan(text: '.\nسجّل دخولك بالكلمة الجديدة.'),
         ],
@@ -1819,6 +1831,33 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                     controller: controller,
                     focusNode: _node(key),
                     obscureText: obscure,
+                    autofillHints: switch (key) {
+                      'loginEmail' || 'signupEmail' || 'recEmail' => const [
+                        AutofillHints.email,
+                        AutofillHints.username,
+                      ],
+                      'loginPw' => const [AutofillHints.password],
+                      'signupPw' ||
+                      'signupPw2' ||
+                      'newPw' ||
+                      'newPw2' => const [AutofillHints.newPassword],
+                      'signupName' => const [AutofillHints.name],
+                      _ => null,
+                    },
+                    textInputAction: switch (key) {
+                      'loginPw' ||
+                      'signupPw2' ||
+                      'recEmail' ||
+                      'newPw2' => TextInputAction.done,
+                      _ => TextInputAction.next,
+                    },
+                    onSubmitted: (_) => switch (key) {
+                      'loginPw' => _submitLogin(),
+                      'signupPw2' => _submitSignup(),
+                      'recEmail' => _sendRecovery(),
+                      'newPw2' => _saveNewPassword(),
+                      _ => null,
+                    },
                     onChanged: onChanged,
                     onTapOutside: (_) {
                       _node(key).unfocus();
@@ -1945,12 +1984,12 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     );
   }
 
-  /// .guest: the panel button under the form, with the reference's arrow.
-  Widget _guestButton({String label = 'المتابعة كضيف', VoidCallback? onTap}) {
+  /// The panel button under the form, with the reference's arrow.
+  Widget _panelButton({required String label, VoidCallback? onTap}) {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: AnivioPressable(
-        onTap: onTap ?? _guest,
+        onTap: onTap,
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -2342,7 +2381,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
   Widget _sheet() {
     final title = _sheetPrivacy ? 'سياسة الخصوصية' : 'شروط الاستخدام';
     final body = _sheetPrivacy
-        ? 'نحفظ بريدك الإلكتروني وتقدم المشاهدة والقراءة عشان نزامن تجربتك بين أجهزتك، وما نبيع بياناتك لأي جهة.\n\nتقدر تطلب تصدير بياناتك أو حذفها بالكامل في أي وقت، وحننفذ الطلب من حسابك مباشرة.'
+        ? 'نحفظ بريدك الإلكتروني وتقدم المشاهدة والقراءة عشان نزامن تجربتك بين أجهزتك، وما نبيع بياناتك لأي جهة.\n\nتقدر تحذف حسابك وبياناتك بالكامل في أي وقت من إعدادات الحساب، والحذف فوري ونهائي.'
         : 'باستعمالك Anivio أنت توافق على استعمال التطبيق للمشاهدة والقراءة الشخصية، وعلى عدم مشاركة حسابك مع غيرك.\n\nتقدم المشاهدة والقراءة والمفضلة مرتبطة بحسابك وتتزامن بين أجهزتك. تقدر تحذف حسابك وبياناتك في أي وقت من إعدادات الحساب.';
     return Positioned.fill(
       child: AnivioSheetLayer(
@@ -2461,8 +2500,8 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
   void _submitLogin() {
     final eP = _emailProblem(_loginEmail.text);
     final pP = _loginPw.text.isEmpty
-        ? 'أدخل كلمة المرور'
-        : (_loginPw.text.length < 6 ? 'كلمة المرور قصيرة، تأكد منها' : '');
+        ? 'أدخل كلمة السر'
+        : (_loginPw.text.length < 6 ? 'كلمة السر قصيرة، تأكد منها' : '');
     setState(() {
       _setErr('loginEmail', eP);
       _setErr('loginPw', pP);
@@ -2494,7 +2533,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     final eP = _emailProblem(_signupEmail.text);
     final pP = _pwProblem(_signupPw.text);
     final p2P = _signupPw2.text.isEmpty
-        ? 'أكّد كلمة المرور'
+        ? 'أكّد كلمة السر'
         : (_signupPw2.text != _signupPw.text
               ? 'كلمتا المرور مش متطابقتين'
               : '');
@@ -2572,18 +2611,6 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     }
     if (!mounted || opened) return;
     _showToast('ما قدرناش نفتح المتصفح لتسجيل الدخول بـ $provider');
-  }
-
-  void _guest() {
-    if (widget.onGuest != null) {
-      widget.onGuest!();
-      return;
-    }
-    _run('', 800, () {
-      _done = _Done.guest;
-      _go(AccountScreenState.success);
-      _showToast('أهلًا بيك في Anivio');
-    });
   }
 
   void _sendRecovery() {
@@ -2665,7 +2692,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
   void _saveNewPassword() {
     final pP = _pwProblem(_newPw.text);
     final p2P = _newPw2.text.isEmpty
-        ? 'أكّد كلمة المرور'
+        ? 'أكّد كلمة السر'
         : (_newPw2.text != _newPw.text ? 'كلمتا المرور مش متطابقتين' : '');
     setState(() {
       _setErr('newPw', pP);

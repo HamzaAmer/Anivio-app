@@ -639,7 +639,7 @@ query ($type: MediaType, $per: Int, $country: CountryCode, $after: FuzzyDateInt,
   static const _richQuery = r"""
 query ($id: Int) {
   Media(id: $id) {
-    id type format status source season seasonYear isAdult
+    id type format countryOfOrigin status source season seasonYear isAdult
     title { romaji english native }
     synonyms
     description(asHtml: false)
@@ -846,6 +846,7 @@ query ($id: Int) {
       volumes: m['volumes'] as int?,
       duration: m['duration'] as int?,
       format: m['format'] as String?,
+      country: m['countryOfOrigin'] as String?,
       status: m['status'] as String?,
       source: m['source'] as String?,
       season: m['season'] as String?,

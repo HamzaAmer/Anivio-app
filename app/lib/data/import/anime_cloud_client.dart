@@ -74,27 +74,31 @@ class AnimeCloudClient {
   final Duration timeout;
   final Duration loginTimeout;
 
-  static const _headers = {
-    'User-Agent': 'AnimeCloud/1.0 iOS',
-  };
+  static const _headers = {'User-Agent': 'AnimeCloud/1.0 iOS'};
 
   Future<AnimeCloudSession> login(String email, String password) async {
-    final body = await _postForm(
-      accountBase,
-      {'command': 'userLogin', 'email': email, 'password': password},
-      timeoutOverride: loginTimeout,
-    );
+    final body = await _postForm(accountBase, {
+      'command': 'userLogin',
+      'email': email,
+      'password': password,
+    }, timeoutOverride: loginTimeout);
     final rows = _resultRows(body);
     if (rows.isEmpty) {
-      throw ImportException('لم يرجع الخادم بيانات حساب. تحقق من البريد وكلمة المرور.');
+      throw ImportException(
+        'لم يرجع الخادم بيانات حساب. تحقق من البريد وكلمة السر.',
+      );
     }
     final status = _string(rows.first['status']);
-    if (status != null && !const {'Done', 'true', '1', 'YES'}.contains(status)) {
-      throw ImportException(_string(rows.first['message']) ?? 'لم يقبل الخادم تسجيل الدخول.');
+    if (status != null &&
+        !const {'Done', 'true', '1', 'YES'}.contains(status)) {
+      throw ImportException(
+        _string(rows.first['message']) ?? 'لم يقبل الخادم تسجيل الدخول.',
+      );
     }
     Map<String, dynamic>? row;
     for (final candidate in rows) {
-      if (_string(candidate['userid']) != null || _string(candidate['id']) != null) {
+      if (_string(candidate['userid']) != null ||
+          _string(candidate['id']) != null) {
         row = candidate;
         break;
       }
@@ -116,7 +120,9 @@ class AnimeCloudClient {
   /// Downloads the whole-library backup. Throws [ImportException] with
   /// code 'no-backup' when the account never uploaded one (HTTP 404).
   Future<Uint8List> downloadBackup(AnimeCloudSession session) async {
-    final url = Uri.parse('$backupBase${session.userId}-${session.uniqId}.sqlite');
+    final url = Uri.parse(
+      '$backupBase${session.userId}-${session.uniqId}.sqlite',
+    );
     http.Response res;
     try {
       res = await _http.get(url, headers: _headers).timeout(timeout);
@@ -174,7 +180,9 @@ class AnimeCloudClient {
     // anime that has seen episodes. Bounded-parallel (4 at a time):
     // sequential calls at up to 30s each made a 14-title library look
     // hung for minutes with no progress shown.
-    final withSeen = byAnime.values.where((a) => seenIds[a.sourceId] != null).toList();
+    final withSeen = byAnime.values
+        .where((a) => seenIds[a.sourceId] != null)
+        .toList();
     var done = 0;
     onProgress?.call(0, withSeen.length);
     var next = 0;
@@ -184,9 +192,7 @@ class AnimeCloudClient {
         final epIds = seenIds[anime.sourceId]!;
         final numbers = await _resolveEpisodeNumbers(anime.sourceId, epIds);
         if (numbers == null || numbers.isEmpty) {
-          byAnime[anime.sourceId] = anime.copyWith(
-            note: 'episodes-unresolved',
-          );
+          byAnime[anime.sourceId] = anime.copyWith(note: 'episodes-unresolved');
           warnings.add('episodes-unresolved:${anime.sourceId}');
         } else {
           byAnime[anime.sourceId] = anime.copyWith(watchedEpisodes: numbers);
@@ -209,9 +215,17 @@ class AnimeCloudClient {
 
   /// Seen episode ids per anime, pending number resolution. Local to one
   /// fetchHistory call (created there, never shared between calls).
-  void _mergeBackup(Uint8List backup, Map<String, ImportedAnime> byAnime, List<String> warnings,
-      Map<String, Set<String>> seenIds) {
-    final tables = SqliteReader.readTables(backup, const ['Favor', 'Seen', 'lastSeenArray']);
+  void _mergeBackup(
+    Uint8List backup,
+    Map<String, ImportedAnime> byAnime,
+    List<String> warnings,
+    Map<String, Set<String>> seenIds,
+  ) {
+    final tables = SqliteReader.readTables(backup, const [
+      'Favor',
+      'Seen',
+      'lastSeenArray',
+    ]);
     var skipped = 0;
 
     final seen = tables['Seen'];
@@ -220,7 +234,8 @@ class AnimeCloudClient {
       for (final row in seen.rows) {
         final epId = _string(row['epID']);
         final animeId = _string(row['animeID']);
-        if (epId == null || epId.isEmpty || animeId == null || animeId.isEmpty) continue;
+        if (epId == null || epId.isEmpty || animeId == null || animeId.isEmpty)
+          continue;
         seenIds.putIfAbsent(animeId, () => {}).add(epId);
         byAnime.putIfAbsent(
           animeId,
@@ -236,9 +251,10 @@ class AnimeCloudClient {
         final animeId = _string(row['animeID']);
         if (animeId == null || animeId.isEmpty) continue;
         final current = byAnime[animeId];
-        byAnime[animeId] = (current ??
-                ImportedAnime(sourceId: animeId, titleAr: '', titleEn: ''))
-            .copyWith(favorite: true);
+        byAnime[animeId] =
+            (current ??
+                    ImportedAnime(sourceId: animeId, titleAr: '', titleEn: ''))
+                .copyWith(favorite: true);
       }
     }
 
@@ -312,7 +328,10 @@ class AnimeCloudClient {
   /// Maps Cloud episode ids to episode numbers via getAnimeDetails.
   /// Returns null when the details call fails (caller keeps the title with
   /// a warning); returns the resolved numbers otherwise.
-  Future<Set<int>?> _resolveEpisodeNumbers(String animeId, Set<String> epIds) async {
+  Future<Set<int>?> _resolveEpisodeNumbers(
+    String animeId,
+    Set<String> epIds,
+  ) async {
     dynamic body;
     try {
       body = await _postForm(
@@ -342,19 +361,23 @@ class AnimeCloudClient {
     if (result is Map<String, dynamic>) {
       for (final key in ['episodes', 'episode', 'eps']) {
         final list = result[key];
-        if (list is List) return list.whereType<Map<String, dynamic>>().toList();
+        if (list is List)
+          return list.whereType<Map<String, dynamic>>().toList();
       }
       // Some responses return the episode list itself under result.
       return const [];
     }
-    if (result is List) return result.whereType<Map<String, dynamic>>().toList();
+    if (result is List)
+      return result.whereType<Map<String, dynamic>>().toList();
     return const [];
   }
 
   /// Episode number from a details row: an explicit number field first,
   /// then the first integer in the episode name ("الحلقة 500" -> 500).
   static int? _episodeNumber(Map<String, dynamic> ep) {
-    final direct = _asInt(ep['episode_number'] ?? ep['episodeNumber'] ?? ep['number']);
+    final direct = _asInt(
+      ep['episode_number'] ?? ep['episodeNumber'] ?? ep['number'],
+    );
     if (direct != null && direct > 0) return direct;
     final name = _string(ep['name'] ?? ep['episode_name'] ?? ep['title']) ?? '';
     final match = RegExp(r'\d+').firstMatch(name);
@@ -363,11 +386,22 @@ class AnimeCloudClient {
     return number != null && number > 0 ? number : null;
   }
 
-  Future<dynamic> _postForm(String url, Map<String, String> fields, {Duration? timeoutOverride}) async {
+  Future<dynamic> _postForm(
+    String url,
+    Map<String, String> fields, {
+    Duration? timeoutOverride,
+  }) async {
     http.Response res;
     try {
       res = await _http
-          .post(Uri.parse(url), headers: {..._headers, 'Content-Type': 'application/x-www-form-urlencoded'}, body: fields)
+          .post(
+            Uri.parse(url),
+            headers: {
+              ..._headers,
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: fields,
+          )
           .timeout(timeoutOverride ?? timeout);
     } catch (e) {
       throw ImportException('تعذّر الاتصال بخادم انمي كلاود. تحقق من الاتصال.');
@@ -392,7 +426,8 @@ class AnimeCloudClient {
 
   static List<Map<String, dynamic>> _resultRows(dynamic body) {
     final result = _resultValue(body);
-    if (result is List) return result.whereType<Map<String, dynamic>>().toList();
+    if (result is List)
+      return result.whereType<Map<String, dynamic>>().toList();
     if (result is Map<String, dynamic>) return [result];
     return const [];
   }

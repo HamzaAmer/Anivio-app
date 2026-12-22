@@ -55,13 +55,24 @@ class LiveUserRepository implements UserRepository {
   void applySnapshot(List<LibraryRow> rows, Map<int, String> prog) {
     Media toMedia(LibraryRow r) {
       final p = prog[r.mediaId];
-      final label = p == null ? '' : (r.mediaType == 'MANGA' ? 'Ch $p' : 'Ep $p');
-      return Media(r.title, r.coverUrl ?? '',
-          id: r.mediaId, meta: label.isEmpty ? (r.mediaType == 'MANGA' ? 'Ch' : 'Ep') : label);
+      final label = p == null
+          ? ''
+          : (r.mediaType == 'MANGA' ? 'Ch $p' : 'Ep $p');
+      return Media(
+        r.title,
+        r.coverUrl ?? '',
+        id: r.mediaId,
+        meta: label.isEmpty ? (r.mediaType == 'MANGA' ? 'Ch' : 'Ep') : label,
+      );
     }
 
-    _watching = [for (final r in rows) if (r.mediaType == 'ANIME' && r.status == 'watching') toMedia(r)];
-    final reading = rows.where((r) => r.mediaType == 'MANGA' && r.status == 'reading');
+    _watching = [
+      for (final r in rows)
+        if (r.mediaType == 'ANIME' && r.status == 'watching') toMedia(r),
+    ];
+    final reading = rows.where(
+      (r) => r.mediaType == 'MANGA' && r.status == 'reading',
+    );
     _reading = reading.isEmpty ? null : toMedia(reading.first);
   }
 }

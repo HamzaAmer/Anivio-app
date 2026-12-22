@@ -301,7 +301,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       segments: segments,
       nums: [
         ('${myList.count}', 'في المكتبة', 'library'),
-        ('$inProgress', 'قيد المشاهدة', 'clapperboard'),
+        // Watching + reading both count here; the label says so.
+        ('$inProgress', 'قيد المتابعة', 'clapperboard'),
         ('$completed', 'مكتمل', 'badge-check'),
         ('$episodesWatched', 'حلقات شوهدت', 'play'),
       ],
@@ -457,9 +458,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 14, bottom: 3),
               child: Text(
-                _auth.signedIn
-                    ? (_name ?? _auth.email?.split('@').first ?? 'حسابك')
-                    : 'ملفك على هذا الجهاز',
+                _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
                 style: TextStyle(
                   fontFamily: AnivioType.arabicFace,
                   fontSize: 22,
@@ -577,14 +576,18 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             ),
           ),
           const SizedBox(width: 9),
-          Text(
-            'إحصاءات المشاهدة',
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 19,
-              fontWeight: FontWeight.w900,
-              height: 1.2,
-              color: _statInk,
+          Expanded(
+            child: Text(
+              'إحصاءات المشاهدة',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 19,
+                fontWeight: FontWeight.w900,
+                height: 1.2,
+                color: _statInk,
+              ),
             ),
           ),
         ],

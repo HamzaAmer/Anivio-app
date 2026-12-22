@@ -59,15 +59,12 @@ Color get _okFieldLine => anivioTone(0x8C34D399); // rgba(52,211,153,.55)
 Color get _dangerOff => anivioTone(0xFF3A1420);
 Color get _dangerOffInk => anivioTone(0xFF8A5A68);
 const Color _white = Color(0xFFFFFFFF);
-// .login-mark's gradient (accent -> #881337), sampled at its middle from the
-// reference's own render: the flat fill that matches it.
-Color get _brandTile => anivioTone(0xFFB4173F);
 Color get _ink => AnivioColour.ink;
 Color get _muted => AnivioColour.muted;
 Color get _faint => AnivioColour.faint;
 
 /// The flow's five states, in the reference's own order.
-enum DeleteAccountState { warning, confirm, error, done, login }
+enum DeleteAccountState { warning, confirm, error, done }
 
 /// The reference's icon markup, exactly as the file draws it. Lucide's sheet
 /// carries lookalikes for several of these; the shapes here are the page's own.
@@ -79,34 +76,37 @@ abstract final class _Ic {
       '<path d="M10 11v6M14 11v6"/>';
   static const user =
       '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>';
-  static const history = '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>'
+  static const history =
+      '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>'
       '<path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>';
-  static const library = '<path d="M6 3v18M10 3v18M14.5 4.2l4.6 16.9"/>'
+  static const library =
+      '<path d="M6 3v18M10 3v18M14.5 4.2l4.6 16.9"/>'
       '<path d="M3 21h18"/>';
   static const chat =
       '<path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/>';
   static const sync =
       '<path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/>';
-  static const download = '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/>'
+  static const download =
+      '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/>'
       '<path d="M4 21h16"/>';
-  static const clock =
-      '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
-  static const wifiOff = '<path d="M3 3l18 18"/>'
+  static const clock = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+  static const wifiOff =
+      '<path d="M3 3l18 18"/>'
       '<path d="M5 12.9a10 10 0 0 1 3.2-2.4M12 8c2.4 0 4.6.8 6.4 2.2'
       'M19 12.9a10 10 0 0 0-1.6-1.5"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/>'
       '<circle cx="12" cy="20" r="1" fill="currentColor"/>';
   static const check = '<path d="M20 6 9 17l-5-5"/>';
   static const retry =
       '<path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/>';
-  static const eye = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/>'
+  static const eye =
+      '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/>'
       '<circle cx="12" cy="12" r="3"/>';
-  static const eyeOff = '<path d="M3 3l18 18"/>'
+  static const eyeOff =
+      '<path d="M3 3l18 18"/>'
       '<path d="M10.6 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1'
       '-3.2 3.9M6.6 6.9A16.9 16.9 0 0 0 2 12s3.5 7 10 7c1.5 0 2.9-.4 4.1-1"/>'
       '<path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>';
   // The bar's five glyphs, from the app's own sheet.
-
-
 }
 
 /// The word the reference asks the user to type.
@@ -126,6 +126,7 @@ class ReferenceDeleteAccountScreen extends StatefulWidget {
     this.onDelete,
     this.onDeleted,
     this.onSignedIn,
+    this.requiresPassword,
   });
 
   /// The state the screen opens on. Captures set it; the flow sets it itself.
@@ -141,9 +142,14 @@ class ReferenceDeleteAccountScreen extends StatefulWidget {
   /// Called once the account is deleted, after the success screen is shown.
   final VoidCallback? onDeleted;
 
-  /// The sign-in screen's submit. The flow ends on that screen, as the
-  /// reference's does.
+  /// Hands over to the real sign-in gate after deletion. There is
+  /// no fake login form in this flow any more.
   final void Function(String email, String password)? onSignedIn;
+
+  /// Whether this account must prove its password to delete (email
+  /// accounts). Null/unknown means required — only a proven
+  /// passwordless (Google) account may skip it.
+  final Future<bool> Function()? requiresPassword;
 
   @override
   State<ReferenceDeleteAccountScreen> createState() =>
@@ -165,8 +171,10 @@ class _ReferenceDeleteAccountScreenState
 
   final _word = TextEditingController();
   final _pass = TextEditingController();
-  final _mail = TextEditingController();
-  final _loginPass = TextEditingController();
+
+  /// True until proven passwordless; the password field is then
+  /// mandatory, not optional.
+  bool _requiresPassword = true;
 
   bool _showPass = false;
   bool _busy = false;
@@ -178,14 +186,22 @@ class _ReferenceDeleteAccountScreenState
     super.initState();
     _word.addListener(_onType);
     _pass.addListener(_onType);
+    final check = widget.requiresPassword;
+    if (check != null) {
+      check()
+          .then((required) {
+            if (mounted && !required) {
+              setState(() => _requiresPassword = false);
+            }
+          })
+          .catchError((_) {});
+    }
   }
 
   @override
   void dispose() {
     _word.dispose();
     _pass.dispose();
-    _mail.dispose();
-    _loginPass.dispose();
     _enter.dispose();
     super.dispose();
   }
@@ -193,7 +209,8 @@ class _ReferenceDeleteAccountScreenState
   void _onType() => setState(() {});
 
   bool get _wordOk => _word.text.trim() == _confirmWord;
-  bool get _canDelete => _wordOk && !_busy;
+  bool get _canDelete =>
+      _wordOk && !_busy && (!_requiresPassword || _pass.text.isNotEmpty);
 
   /// .field-hint under the word field: three messages, as the reference's
   /// validate() writes them.
@@ -237,9 +254,11 @@ class _ReferenceDeleteAccountScreenState
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _deleteError = '$e'.contains('reauthentication_required')
+        _deleteError = '$e'.contains('password_required')
+            ? 'كلمة السر إلزامية لحساب البريد — اكتبها وحاول مرة ثانية.'
+            : '$e'.contains('reauthentication_required')
             ? 'سجّل خروجك وادخل من جديد، ثم ارجع لحذف الحساب خلال عشر دقائق.'
-            : 'تعذّر حذف الحساب. تأكد من اتصالك وصحة كلمة المرور وحاول مجددًا.';
+            : 'تعذّر حذف الحساب. تأكد من اتصالك وصحة كلمة السر وحاول مجددًا.';
         _state = DeleteAccountState.error;
       });
     }
@@ -283,8 +302,6 @@ class _ReferenceDeleteAccountScreenState
         return _error();
       case DeleteAccountState.done:
         return _done();
-      case DeleteAccountState.login:
-        return _login();
     }
   }
 
@@ -304,23 +321,36 @@ class _ReferenceDeleteAccountScreenState
         _title('حذف حسابك نهائياً؟'),
         _lead([
           TextSpan(text: 'قبل ما تكمل، شوف شنو بيصير بالظبط. الحذف '),
-          TextSpan(text: 'ما يتراجعش عليه', style: TextStyle(color: _ink)),
+          TextSpan(
+            text: 'ما يتراجعش عليه',
+            style: TextStyle(color: _ink),
+          ),
           TextSpan(text: ' بعد تأكيد الطلب ونجاح الحذف.'),
         ]),
         _card('يتحذف نهائياً', _accent2, const [
-          ('user', 'الملف الشخصي', 'اسمك وصورتك ونبذتك والمستوى'),
-          ('history', 'سجل المشاهدة والقراءة', 'وين وقفت في كل حلقة وفصل، وتقييماتك'),
-          ('library', 'المكتبة والقوائم', 'المفضلة وقوائم المتابعة والانتظار'),
+          ('user', 'الملف الشخصي', 'اسمك وصورتك الرمزية'),
+          (
+            'history',
+            'سجل المشاهدة والقراءة',
+            'وين وقفت في كل حلقة وفصل، وتقييماتك',
+          ),
+          ('library', 'المكتبة', 'أعمالك وحالة متابعتك وتقييماتك'),
           ('chat', 'منشورات المجتمع', 'منشوراتك وتعليقاتك وغرف المشاهدة متاعك'),
-          ('sync', 'المزامنة', 'ربط حساباتك الخارجية وتزامن أجهزتك'),
+          ('sync', 'المزامنة', 'ربط حسابات الاستيراد الخارجية'),
         ]),
         _card('يتحذف من هذا الجهاز', _ok, const [
-          ('download', 'التنزيلات',
-              'تُحذف تنزيلات هذا الحساب وبياناته المحلية'),
+          (
+            'download',
+            'التنزيلات',
+            'تُحذف تنزيلات هذا الحساب وبياناته المحلية',
+          ),
         ]),
         _note(const [
-          TextSpan(text: 'الحذف نهائي وفوري. يلزم دخول حديث للحساب. '
-              'لحساب Google يمكنك ترك كلمة المرور فارغة بعد تسجيل دخول جديد.'),
+          TextSpan(
+            text:
+                'الحذف نهائي وفوري. يلزم دخول حديث للحساب. '
+                'لحساب Google يمكنك ترك كلمة السر فارغة بعد تسجيل دخول جديد.',
+          ),
         ]),
         _button(
           'متابعة الحذف',
@@ -351,8 +381,13 @@ class _ReferenceDeleteAccountScreenState
         _title('ما تمّش الحذف'),
         _lead([
           TextSpan(text: 'يبدو إن الاتصال انقطع قبل ما يوصل طلبك. '),
-          TextSpan(text: 'حسابك ما انحذفش', style: TextStyle(color: _ink)),
-          TextSpan(text: ' وكل بياناتك زي ما هي — جرّب مرة ثانية لما يرجع النت.'),
+          TextSpan(
+            text: 'حسابك ما انحذفش',
+            style: TextStyle(color: _ink),
+          ),
+          TextSpan(
+            text: ' وكل بياناتك زي ما هي — جرّب مرة ثانية لما يرجع النت.',
+          ),
         ]),
         const SizedBox(height: 6),
         if (_deleteError != null) _hint(_deleteError!, error: true),
@@ -510,7 +545,11 @@ class _ReferenceDeleteAccountScreenState
   }
 
   /// .card: #141418, #26262e border, radius 22, padding 6 16.
-  Widget _card(String header, Color headerInk, List<(String, String, String)> rows) {
+  Widget _card(
+    String header,
+    Color headerInk,
+    List<(String, String, String)> rows,
+  ) {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -537,7 +576,8 @@ class _ReferenceDeleteAccountScreenState
               ),
             ),
           ),
-          for (var i = 0; i < rows.length; i++) _row(rows[i], last: i == rows.length - 1),
+          for (var i = 0; i < rows.length; i++)
+            _row(rows[i], last: i == rows.length - 1),
         ],
       ),
     );
@@ -645,9 +685,10 @@ class _ReferenceDeleteAccountScreenState
     bool enabled = true,
   }) {
     final (bg, ink, line) = switch (kind) {
-      _ButtonKind.danger => enabled || busy
-          ? (_accent, _white, null)
-          : (_dangerOff, _dangerOffInk, null),
+      _ButtonKind.danger =>
+        enabled || busy
+            ? (_accent, _white, null)
+            : (_dangerOff, _dangerOffInk, null),
       _ButtonKind.dark => (_panel, _ink, _line),
     };
     final live = enabled && !busy && onTap != null;
@@ -764,21 +805,21 @@ class _ReferenceDeleteAccountScreenState
           sub: 'خطوة أخيرة قبل ما يتعطّل حسابك',
           onBack: () => _go(DeleteAccountState.warning),
         ),
-        _lead(
-          const [
-            TextSpan(text: 'التأكيد مزدوج باش ما يصيرش الحذف بالغلط: اكتب الكلمة، '
-                'وكلمة السر إن كنت تستخدم حساب بريد. حساب Google يحتاج دخولًا حديثًا.'),
-          ],
-          start: true,
-        ),
-        _fieldLabel(
-          [
-            TextSpan(text: 'اكتب '),
-            TextSpan(text: '«حذف»', style: TextStyle(color: _accent2)),
-            TextSpan(text: ' للتأكيد'),
-          ],
-          top: 0,
-        ),
+        _lead(const [
+          TextSpan(
+            text:
+                'التأكيد مزدوج باش ما يصيرش الحذف بالغلط: اكتب الكلمة، '
+                'وكلمة السر إن كنت تستخدم حساب بريد. حساب Google يحتاج دخولًا حديثًا.',
+          ),
+        ], start: true),
+        _fieldLabel([
+          TextSpan(text: 'اكتب '),
+          TextSpan(
+            text: '«حذف»',
+            style: TextStyle(color: _accent2),
+          ),
+          TextSpan(text: ' للتأكيد'),
+        ], top: 0),
         _field(
           _word,
           placeholder: _confirmWord,
@@ -789,7 +830,13 @@ class _ReferenceDeleteAccountScreenState
           ),
         ),
         _hint(_wordHint, error: _wordWrong),
-        _fieldLabel(const [TextSpan(text: 'كلمة السر الحالية (اختيارية لحساب Google)')]),
+        _fieldLabel([
+          TextSpan(
+            text: _requiresPassword
+                ? 'كلمة السر الحالية (إلزامية لحساب البريد)'
+                : 'كلمة السر الحالية (حساب Google — اتركها فارغة)',
+          ),
+        ]),
         _field(
           _pass,
           placeholder: '••••••••',
@@ -810,7 +857,11 @@ class _ReferenceDeleteAccountScreenState
             ),
           ),
         ),
-        _hint('نتأكدوا بيها إن صاحب الحساب هو اللي يطلب الحذف.'),
+        _hint(
+          _requiresPassword
+              ? 'لازم تدخلها: نتأكدوا بيها إن صاحب الحساب هو اللي يطلب الحذف.'
+              : 'حسابك عبر Google وما عنداش كلمة سر؛ يكفي دخولك الحديث.',
+        ),
         const SizedBox(height: 26),
         HoldConfirmButton(
           label: 'حذف حسابي نهائياً',
@@ -836,58 +887,14 @@ class _ReferenceDeleteAccountScreenState
       children: [
         _hero(_Ic.check, kind: _HeroKind.calm, marginTop: 64),
         _title('تم حذف حسابك'),
-        _lead(const [TextSpan(text: 'تم حذف حسابك وبياناته المرتبطة نهائيًا.')]),
+        _lead(const [
+          TextSpan(text: 'تم حذف حسابك وبياناته المرتبطة نهائيًا.'),
+        ]),
         _note(const [TextSpan(text: 'لا يمكن استرجاع هذا الحساب بعد الحذف.')]),
         _button(
           'الرجوع لتسجيل الدخول',
           kind: _ButtonKind.dark,
-          onTap: () => _go(DeleteAccountState.login),
-        ),
-      ],
-    );
-  }
-
-  /// 5 · .screen#scr-login: the screen the flow ends on.
-  Widget _login() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 36, bottom: 16),
-          child: Center(
-            child: Container(
-              width: 64,
-              height: 64,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _brandTile,
-                borderRadius: BorderRadius.circular(19),
-              ),
-              child: Text(
-                'A',
-                style: TextStyle(
-                  fontFamily: AnivioType.latinFace,
-                  fontSize: 32,
-                  fontWeight: FontWeight.w800,
-                  color: _white,
-                ),
-              ),
-            ),
-          ),
-        ),
-        _title('أهلاً بيك في Anivio'),
-        _lead(const [
-          TextSpan(text: 'سجّل دخولك، أو أنشئ حساب جديد وابدأ من جديد.'),
-        ]),
-        _fieldLabel(const [TextSpan(text: 'البريد الإلكتروني')], top: 0),
-        _field(_mail, placeholder: 'name@mail.com', ltr: true),
-        _fieldLabel(const [TextSpan(text: 'كلمة السر')]),
-        _field(_loginPass, placeholder: '••••••••', obscure: true),
-        const SizedBox(height: 26),
-        _button(
-          'تسجيل الدخول',
-          kind: _ButtonKind.danger,
-          onTap: () => widget.onSignedIn?.call(_mail.text, _loginPass.text),
+          onTap: () => widget.onSignedIn?.call('', ''),
         ),
       ],
     );
@@ -929,16 +936,15 @@ class _ReferenceDeleteAccountScreenState
     );
   }
 
-
   static String _iconPath(String name) => switch (name) {
-        'user' => _Ic.user,
-        'history' => _Ic.history,
-        'library' => _Ic.library,
-        'chat' => _Ic.chat,
-        'sync' => _Ic.sync,
-        'download' => _Ic.download,
-        _ => _Ic.user,
-      };
+    'user' => _Ic.user,
+    'history' => _Ic.history,
+    'library' => _Ic.library,
+    'chat' => _Ic.chat,
+    'sync' => _Ic.sync,
+    'download' => _Ic.download,
+    _ => _Ic.user,
+  };
 }
 
 /// The reference's page glow: three elliptical radial gradients over the base
@@ -947,7 +953,8 @@ class _PageGlow extends StatelessWidget {
   const _PageGlow();
 
   @override
-  Widget build(BuildContext context) => const CustomPaint(painter: _GlowPainter());
+  Widget build(BuildContext context) =>
+      const CustomPaint(painter: _GlowPainter());
 }
 
 class _GlowPainter extends CustomPainter {
@@ -957,8 +964,15 @@ class _GlowPainter extends CustomPainter {
   /// fraction of the page, fading out at 64%. The shader is drawn in gradient
   /// space, so the centre is divided by the vertical scale before the matrix
   /// stretches the circle into the reference's ellipse.
-  void _glow(Canvas canvas, Size s, double cx, double cy, double rx, double ry,
-      Color colour) {
+  void _glow(
+    Canvas canvas,
+    Size s,
+    double cx,
+    double cy,
+    double rx,
+    double ry,
+    Color colour,
+  ) {
     final sy = ry / rx;
     final centre = Offset(cx * s.width, cy * s.height / sy);
     final shader = ui.Gradient.radial(
@@ -985,7 +999,6 @@ class _GlowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_GlowPainter old) => false;
 }
-
 
 enum _HeroKind { danger, calm, grey }
 

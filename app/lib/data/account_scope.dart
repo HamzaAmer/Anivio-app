@@ -76,6 +76,15 @@ class AccountScope {
     'notifications_dismissed_v1',
     'notifications_episode_read_v1',
     'profile',
+    // Newly per-account (2026-12-22): the unscoped originals have no
+    // provable owner, so they are purged rather than inherited.
+    'subtitle_addons_v1',
+    'subtitle_addons_auto_translate_v1',
+    'mia_response_style_v1',
+    'mia_use_library_v1',
+    'mia_allow_reveal_v1',
+    'pref_season_reminders',
+    'support_card_dismissed_v1',
   ];
   static Future<void> purgeLegacy() async {
     try {

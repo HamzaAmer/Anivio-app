@@ -23,6 +23,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart'
     show
@@ -32,13 +33,16 @@ import 'package:material_ui/material_ui.dart'
         TextField,
         TextInputAction;
 
-import '../data/app_state.dart' show communityRepo, roomsRepo, userTick;
+import '../data/app_state.dart'
+    show communityRepo, notificationsTick, roomsRepo, tabRetapTick, userTick;
+import '../data/notification_preferences.dart';
 import '../data/history_store.dart';
 import '../data/repositories/community_repository.dart';
 import '../data/repositories/rooms_repository.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
+import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
@@ -65,6 +69,8 @@ class ReferenceCommunityScreen extends StatefulWidget {
     this.onOpenLogin,
     this.onOpenNotifications,
     this.onOpenPlayer,
+    this.focusPostId,
+    this.focusEpoch = 0,
   });
 
   /// Community data. Null uses the Supabase repository; tests fake it.
@@ -82,12 +88,18 @@ class ReferenceCommunityScreen extends StatefulWidget {
   /// Opens the player on a room's episode, joined and synced.
   final OpenPlayer? onOpenPlayer;
 
+  /// Post to open (from a notification), with an epoch so the
+  /// same post can be re-opened on a later notification tap.
+  final String? focusPostId;
+  final int focusEpoch;
+
   @override
   State<ReferenceCommunityScreen> createState() =>
       _ReferenceCommunityScreenState();
 }
 
-class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
+class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _draft = TextEditingController();
   final TextEditingController _replyDraft = TextEditingController();
 
@@ -106,6 +118,26 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   static const int _feedPer = 50;
   bool _publishing = false;
   bool _bellDot = false;
+
+  /// Generation guards: a slow earlier load never overwrites a
+  /// newer one (account switch, refresh, reconnect).
+  int _feedGen = 0;
+  int _roomsGen = 0;
+  int _repliesGen = 0;
+  bool _joinBusy = false;
+  bool _leavingRoom = false;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  bool _wasOffline = false;
+
+  /// Authors this user blocked: their posts/replies stay hidden.
+  Set<String> _blocked = const {};
+
+  /// Destructive confirmation (delete post / block author).
+  ({String title, String body, String label, Future<void> Function() run})?
+  _confirm;
+
+  /// Report sheet target.
+  Post? _reportPost;
   String? _toast;
   Timer? _toastTimer;
 
@@ -144,15 +176,88 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     userTick.addListener(_onUserTick);
+    notificationsTick.addListener(_loadBell);
+    tabRetapTick.addListener(_onTabRetap);
     _scroll.addListener(_onScroll);
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((r) {
+      final offline = r.every((e) => e == ConnectivityResult.none);
+      if (_wasOffline && !offline && mounted) {
+        // Reconnected: refresh everything instead of stale lists.
+        _load();
+        _loadBell();
+        _loadRooms();
+      }
+      _wasOffline = offline;
+    });
     _load();
     _loadBell();
     _loadRooms();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Room polling pauses in the background; returning refreshes
+    // immediately instead of waiting for the next tick.
+    if (state == AppLifecycleState.resumed) {
+      if (_openRoom != null) {
+        _startRoomPoll();
+        unawaited(_loadRoomMessages());
+        unawaited(_refreshOpenRoom());
+      }
+      _loadBell();
+    } else {
+      _roomPoll?.cancel();
+      _roomPoll = null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(ReferenceCommunityScreen old) {
+    super.didUpdateWidget(old);
+    if (widget.focusEpoch != old.focusEpoch && widget.focusPostId != null) {
+      unawaited(_focusPost(widget.focusPostId!));
+    }
+  }
+
+  /// Open the exact post a notification named: from the loaded
+  /// feed when present, else fetched by id and prepended.
+  Future<void> _focusPost(String postId) async {
+    for (final p in _posts ?? const <Post>[]) {
+      if (p.id == postId) {
+        _openReplies(p);
+        return;
+      }
+    }
+    try {
+      final post = await _source.postById(postId);
+      if (!mounted || post == null) {
+        if (mounted) _showToast('المنشور هذا ما عادش موجود');
+        return;
+      }
+      setState(() => _posts = [post, ...?_posts]);
+      _openReplies(post);
+    } catch (_) {
+      if (mounted) _showToast('ما قدرناش نفتحوا المنشور، حاول مرة ثانية');
+    }
+  }
+
+  void _onTabRetap() {
+    if (tabRetapTick.value.tab != 2 || !_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _connectivitySub?.cancel();
+    tabRetapTick.removeListener(_onTabRetap);
+    notificationsTick.removeListener(_loadBell);
     userTick.removeListener(_onUserTick);
     _scroll.dispose();
     _draft.dispose();
@@ -173,24 +278,34 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
     _loadRooms();
   }
 
-  Future<void> _load() async {
+  Future<bool> _load() async {
+    final gen = ++_feedGen;
     if (!_source.configured || !_source.signedIn) {
       if (mounted) setState(() => _posts = const []);
-      return;
+      return true;
     }
     setState(() => _failed = false);
     try {
-      final posts = await _source.feed(limit: _feedPer);
-      if (mounted) {
-        setState(() {
-          _posts = posts;
-          _feedFetched = posts.length;
-          _feedEnded = posts.length < _feedPer;
-          _feedMoreFailed = false;
-        });
-      }
+      final results = await Future.wait([
+        _source.feed(limit: _feedPer),
+        _source.blockedUserIds().catchError((_) => const <String>{}),
+      ]);
+      if (!mounted || gen != _feedGen) return false;
+      final posts = results[0] as List<Post>;
+      setState(() {
+        _blocked = results[1] as Set<String>;
+        _posts = [
+          for (final p in posts)
+            if (!_blocked.contains(p.userId)) p,
+        ];
+        _feedFetched = posts.length;
+        _feedEnded = posts.length < _feedPer;
+        _feedMoreFailed = false;
+      });
+      return true;
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && gen == _feedGen) setState(() => _failed = true);
+      return false;
     }
   }
 
@@ -209,10 +324,11 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         _feedMoreFailed) {
       return;
     }
+    final gen = _feedGen;
     setState(() => _feedMoreBusy = true);
     try {
       final more = await _source.feed(offset: _feedFetched, limit: _feedPer);
-      if (!mounted) return;
+      if (!mounted || gen != _feedGen) return;
       setState(() {
         _feedFetched += more.length;
         if (more.length < _feedPer) _feedEnded = true;
@@ -220,21 +336,37 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         _posts = [
           ..._posts!,
           for (final p in more)
-            if (have.add(p.id)) p,
+            if (!_blocked.contains(p.userId) && have.add(p.id)) p,
         ];
       });
     } catch (_) {
-      if (mounted) setState(() => _feedMoreFailed = true);
+      if (mounted && gen == _feedGen) {
+        setState(() => _feedMoreFailed = true);
+      }
     } finally {
-      if (mounted) setState(() => _feedMoreBusy = false);
+      if (mounted && gen == _feedGen) {
+        setState(() => _feedMoreBusy = false);
+      }
     }
   }
 
   Future<void> _loadBell() async {
-    if (!_source.signedIn) return;
+    if (!_source.signedIn) {
+      if (mounted && _bellDot) setState(() => _bellDot = false);
+      return;
+    }
     try {
+      final prefs = await NotificationPreferences.load();
+      if (!prefs.allows('community')) {
+        if (mounted) setState(() => _bellDot = false);
+        return;
+      }
       final notes = await _source.notifications();
-      if (mounted) setState(() => _bellDot = notes.any((n) => !n.read));
+      if (mounted) {
+        setState(
+          () => _bellDot = notes.any((n) => !n.read && n.postId != null),
+        );
+      }
     } catch (_) {}
   }
 
@@ -312,6 +444,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   }
 
   void _openReplies(Post post) {
+    _repliesGen++;
     setState(() {
       _sheetPost = post;
       _replies = null;
@@ -326,16 +459,25 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   Future<void> _loadReplies() async {
     final post = _sheetPost;
     if (post == null) return;
+    final gen = _repliesGen;
     try {
       final replies = await _source.replies(post.id, limit: _repliesPer);
-      if (!mounted || _sheetPost?.id != post.id) return;
+      if (!mounted || _sheetPost?.id != post.id || gen != _repliesGen) {
+        return;
+      }
       setState(() {
-        _replies = replies;
+        _replies = [
+          for (final r in replies)
+            if (!_blocked.contains(r.userId)) r,
+        ];
         _repliesFetched = replies.length;
         _repliesEnded = replies.length < _repliesPer;
+        _repliesFailed = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _repliesFailed = true);
+      if (mounted && gen == _repliesGen) {
+        setState(() => _repliesFailed = true);
+      }
     }
   }
 
@@ -350,6 +492,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         _repliesMoreFailed) {
       return;
     }
+    final gen = _repliesGen;
     setState(() => _repliesMoreBusy = true);
     try {
       final more = await _source.replies(
@@ -357,7 +500,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         offset: _repliesFetched,
         limit: _repliesPer,
       );
-      if (!mounted || _sheetPost?.id != post.id) return;
+      if (!mounted || _sheetPost?.id != post.id || gen != _repliesGen) {
+        return;
+      }
       setState(() {
         _repliesFetched += more.length;
         if (more.length < _repliesPer) _repliesEnded = true;
@@ -365,13 +510,17 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         _replies = [
           ..._replies!,
           for (final r in more)
-            if (have.add(r.id)) r,
+            if (!_blocked.contains(r.userId) && have.add(r.id)) r,
         ];
       });
     } catch (_) {
-      if (mounted) setState(() => _repliesMoreFailed = true);
+      if (mounted && gen == _repliesGen) {
+        setState(() => _repliesMoreFailed = true);
+      }
     } finally {
-      if (mounted) setState(() => _repliesMoreBusy = false);
+      if (mounted && gen == _repliesGen) {
+        setState(() => _repliesMoreBusy = false);
+      }
     }
   }
 
@@ -405,8 +554,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             Positioned.fill(
               child: SakuraRefresh(
                 onRefresh: () async {
-                  await Future.wait([_load(), _loadBell(), _loadRooms()]);
-                  return true;
+                  final results = await Future.wait([_load(), _loadRooms()]);
+                  unawaited(_loadBell());
+                  return results.every((ok) => ok);
                 },
                 // Slivers: rooms and posts are lazy builders now —
                 // as eager Column children every accumulated post
@@ -414,6 +564,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                 // padding (18/10/18/122), controller and refresh.
                 child: CustomScrollView(
                   controller: _scroll,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     SliverPadding(
@@ -465,6 +617,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             if (_sheetPost != null) _repliesSheet(),
             if (_createRoomOpen) _createRoomSheet(),
             if (_openRoom != null) _roomSheet(),
+            if (_reportPost != null) _reportSheet(),
+            if (_confirm != null) _confirmSheet(),
             PositionedDirectional(
               start: 18,
               end: 18,
@@ -492,25 +646,33 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
 
   // ---- Rooms (0007): list / create / join / chat ----
 
-  Future<void> _loadRooms() async {
+  Future<bool> _loadRooms() async {
+    final gen = ++_roomsGen;
     if (!_rooms.configured || !_rooms.signedIn) {
       // Real empty state, not a skeleton that never resolves.
       if (mounted) setState(() => _roomList = const []);
-      return;
+      return true;
     }
     try {
       final rooms = await _rooms.rooms();
-      if (mounted) {
+      if (mounted && gen == _roomsGen) {
         setState(() {
           _roomList = rooms;
           _roomsNotReady = false;
           _roomsFailed = false;
         });
       }
+      return true;
     } on RoomsNotReadyException {
-      if (mounted) setState(() => _roomsNotReady = true);
+      if (mounted && gen == _roomsGen) {
+        setState(() => _roomsNotReady = true);
+      }
+      return false;
     } catch (_) {
-      if (mounted) setState(() => _roomsFailed = true);
+      if (mounted && gen == _roomsGen) {
+        setState(() => _roomsFailed = true);
+      }
+      return false;
     }
   }
 
@@ -550,11 +712,13 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   }
 
   Future<void> _joinByCode() async {
+    if (_joinBusy) return;
     final code = _roomCode.text.trim();
     if (code.isEmpty) {
       _showToast('اكتب رمز الغرفة');
       return;
     }
+    setState(() => _joinBusy = true);
     try {
       final room = await _rooms.joinByCode(code);
       _roomCode.clear();
@@ -571,6 +735,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             ? 'ما لقينا غرفة بهذا الرمز — تأكد منه'
             : 'ما تمّش الانضمام، حاول مرة ثانية',
       );
+    } finally {
+      if (mounted) setState(() => _joinBusy = false);
     }
   }
 
@@ -593,7 +759,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
   }
 
   Future<void> _openRoomSheet(Room room) async {
+    if (_joinBusy) return;
     if (!room.joined) {
+      setState(() => _joinBusy = true);
       try {
         await _rooms.join(room);
         room = room.copyWith(joined: true);
@@ -601,6 +769,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
       } catch (_) {
         _showToast('ما تمّش الانضمام، حاول مرة ثانية');
         return;
+      } finally {
+        if (mounted) setState(() => _joinBusy = false);
       }
     }
     if (!mounted) return;
@@ -609,7 +779,12 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
       _roomMessages = null;
     });
     await _loadRoomMessages();
+    _startRoomPoll();
+  }
+
+  void _startRoomPoll() {
     _roomPoll?.cancel();
+    if (_openRoom == null) return;
     _roomPoll = Timer.periodic(const Duration(seconds: 4), (_) {
       // Skip a tick while the previous one is still on the wire, so a
       // slow network never stacks duplicate room/message requests.
@@ -671,12 +846,26 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
 
   Future<void> _leaveRoom() async {
     final room = _openRoom;
-    if (room == null) return;
+    if (room == null || _leavingRoom) return;
+    setState(() => _leavingRoom = true);
     try {
       await _rooms.leave(room);
-    } catch (_) {}
+    } catch (_) {
+      // Honest: still joined on the server. Keep the sheet open
+      // so the user can retry instead of believing they left.
+      if (mounted) {
+        setState(() => _leavingRoom = false);
+        _showToast('ما تمّتش المغادرة، ما زلت في الغرفة — حاول مرة ثانية');
+      }
+      return;
+    }
     _roomPoll?.cancel();
-    if (mounted) setState(() => _openRoom = null);
+    if (mounted) {
+      setState(() {
+        _openRoom = null;
+        _leavingRoom = false;
+      });
+    }
     await _loadRooms();
   }
 
@@ -948,7 +1137,10 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
           const SizedBox(height: 5),
           Text(
             '${room.mediaTitle} · الحلقة ${room.episode} · '
-            '${room.memberCount} في الغرفة · الرمز ${room.code}'
+            '${room.memberCount} في الغرفة'
+            // The code is the key to a private room: only the host
+            // and joined members ever see it on a card.
+            '${host || room.joined ? ' · الرمز ${room.code}' : ''}'
             '${host ? ' · أنت المضيف' : ''} · ${room.isPublic ? 'عامة' : 'خاصة'}',
             maxLines: 2,
             style: TextStyle(
@@ -989,6 +1181,137 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _report(Post post, String reason) async {
+    setState(() => _reportPost = null);
+    try {
+      await _source.reportPost(post.id, reason: reason);
+      _showToast('وصل بلاغك، شكراً');
+    } catch (_) {
+      _showToast('ما تمّش الإبلاغ، حاول مرة ثانية');
+    }
+  }
+
+  Future<void> _block(Post post) async {
+    try {
+      await _source.blockUser(post.userId);
+      if (!mounted) return;
+      setState(() {
+        _blocked = {..._blocked, post.userId};
+        _posts = [
+          for (final p in _posts ?? const <Post>[])
+            if (p.userId != post.userId) p,
+        ];
+        if (_sheetPost?.userId == post.userId) _sheetPost = null;
+      });
+      _showToast('حُظر ${post.author}، ما عادش تظهر منشوراته');
+    } catch (_) {
+      _showToast('ما تمّش الحظر، حاول مرة ثانية');
+    }
+  }
+
+  Widget _sheetRow(String label, VoidCallback onTap, {bool danger = false}) {
+    return AnivioPressable(
+      semanticLabel: label,
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: rdPanel2,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: rdSurfaceBorder),
+        ),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s15,
+              fontWeight: FontWeight.w900,
+              color: danger ? AnivioColour.accent2 : AnivioColour.ink,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _reportSheet() {
+    final post = _reportPost!;
+    return _sheetShell(
+      onDismiss: () => setState(() => _reportPost = null),
+      children: [
+        Text(
+          'منشور ${post.author}',
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: AnivioType.s18,
+            fontWeight: FontWeight.w900,
+            color: AnivioColour.ink,
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sheetRow('إبلاغ: محتوى مسيء', () => _report(post, 'محتوى مسيء')),
+        const SizedBox(height: 9),
+        _sheetRow('إبلاغ: حرق أحداث', () => _report(post, 'حرق أحداث')),
+        const SizedBox(height: 9),
+        _sheetRow('إبلاغ: إزعاج أو سبام', () => _report(post, 'سبام')),
+        const SizedBox(height: 9),
+        _sheetRow(
+          'حظر ${post.author}',
+          () => setState(() {
+            _reportPost = null;
+            _confirm = (
+              title: 'حظر ${post.author}؟',
+              body: 'ما عادش تظهر منشوراته وردوده عندك.',
+              label: 'حظر',
+              run: () => _block(post),
+            );
+          }),
+          danger: true,
+        ),
+        const SizedBox(height: 9),
+        _sheetRow('إلغاء', () => setState(() => _reportPost = null)),
+      ],
+    );
+  }
+
+  Widget _confirmSheet() {
+    final confirm = _confirm!;
+    return _sheetShell(
+      onDismiss: () => setState(() => _confirm = null),
+      children: [
+        Text(
+          confirm.title,
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: AnivioType.s18,
+            fontWeight: FontWeight.w900,
+            color: AnivioColour.ink,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          confirm.body,
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: AnivioType.s14_5,
+            height: 1.8,
+            color: AnivioColour.muted,
+          ),
+        ),
+        const SizedBox(height: 20),
+        _sheetRow(confirm.label, () async {
+          setState(() => _confirm = null);
+          await confirm.run();
+        }, danger: true),
+        const SizedBox(height: 9),
+        _sheetRow('إلغاء', () => setState(() => _confirm = null)),
+      ],
     );
   }
 
@@ -1060,6 +1383,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
     bool number = false,
     TextInputAction? action,
     VoidCallback? onSubmitted,
+    int? maxLength,
   }) {
     return Container(
       constraints: const BoxConstraints(minHeight: 52),
@@ -1070,25 +1394,35 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
         border: Border.all(color: rdSurfaceBorder),
       ),
       alignment: Alignment.center,
-      child: TextField(
+      child: AnivioAutoDirection(
         controller: controller,
-        keyboardType: number ? TextInputType.number : TextInputType.text,
-        textInputAction: action,
-        onSubmitted: onSubmitted == null ? null : (_) => onSubmitted(),
-        cursorColor: AnivioColour.accent,
-        style: TextStyle(
-          fontFamily: AnivioType.arabicFace,
-          fontSize: 14.5,
-          fontWeight: FontWeight.w500,
-          color: AnivioColour.ink,
-        ),
-        decoration: InputDecoration.collapsed(
-          hintText: hint,
-          hintStyle: TextStyle(
+        child: TextField(
+          controller: controller,
+          maxLength: maxLength,
+          buildCounter: (
+            _, {
+            required currentLength,
+            required isFocused,
+            maxLength,
+          }) => null,
+          keyboardType: number ? TextInputType.number : TextInputType.text,
+          textInputAction: action,
+          onSubmitted: onSubmitted == null ? null : (_) => onSubmitted(),
+          cursorColor: AnivioColour.accent,
+          style: TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: 14.5,
             fontWeight: FontWeight.w500,
-            color: AnivioColour.faint,
+            color: AnivioColour.ink,
+          ),
+          decoration: InputDecoration.collapsed(
+            hintText: hint,
+            hintStyle: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w500,
+              color: AnivioColour.faint,
+            ),
           ),
         ),
       ),
@@ -1309,7 +1643,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             ),
             const SizedBox(height: 16),
             Text(
-              'شات الغرفة · الحلقة ${room.episode}',
+              'محادثة الغرفة · الحلقة ${room.episode}',
               style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
                 fontSize: AnivioType.s13_5,
@@ -1378,7 +1712,15 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             const SizedBox(height: 6),
             Row(
               children: [
-                Expanded(child: _roomField(_roomDraft, 'علّق على الحلقة…')),
+                Expanded(
+                  child: _roomField(
+                    _roomDraft,
+                    'علّق على الحلقة…',
+                    action: TextInputAction.send,
+                    onSubmitted: _sendRoomMessage,
+                    maxLength: 1000,
+                  ),
+                ),
                 const SizedBox(width: 10),
                 AnivioPressable(
                   onTap: _sendingRoomMessage ? null : _sendRoomMessage,
@@ -1567,6 +1909,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             // notification above still drives load-more.
             child: CustomScrollView(
               shrinkWrap: true,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
                 SliverList.list(
                   children: [
@@ -1687,22 +2030,34 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                               border: Border.all(color: rdSurfaceBorder),
                             ),
                             alignment: Alignment.center,
-                            child: TextField(
+                            child: AnivioAutoDirection(
                               controller: _replyDraft,
-                              cursorColor: AnivioColour.accent,
-                              style: TextStyle(
-                                fontFamily: AnivioType.arabicFace,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w500,
-                                color: AnivioColour.ink,
-                              ),
-                              decoration: InputDecoration.collapsed(
-                                hintText: 'اكتب ردك…',
-                                hintStyle: TextStyle(
+                              child: TextField(
+                                controller: _replyDraft,
+                                maxLength: 1000,
+                                buildCounter: (
+                                  _, {
+                                  required currentLength,
+                                  required isFocused,
+                                  maxLength,
+                                }) => null,
+                                textInputAction: TextInputAction.send,
+                                onSubmitted: (_) => _addReply(),
+                                cursorColor: AnivioColour.accent,
+                                style: TextStyle(
                                   fontFamily: AnivioType.arabicFace,
                                   fontSize: 14.5,
                                   fontWeight: FontWeight.w500,
-                                  color: AnivioColour.faint,
+                                  color: AnivioColour.ink,
+                                ),
+                                decoration: InputDecoration.collapsed(
+                                  hintText: 'اكتب ردك…',
+                                  hintStyle: TextStyle(
+                                    fontFamily: AnivioType.arabicFace,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: AnivioColour.faint,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1918,24 +2273,34 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 42),
               child: Center(
-                child: TextField(
+                child: AnivioAutoDirection(
                   controller: _draft,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _publish(),
-                  cursorColor: AnivioColour.accent,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w500,
-                    color: AnivioColour.ink,
-                  ),
-                  decoration: InputDecoration.collapsed(
-                    hintText: 'شن رايك في آخر حلقة؟',
-                    hintStyle: TextStyle(
+                  child: TextField(
+                    controller: _draft,
+                    maxLength: 1000,
+                    buildCounter: (
+                      _, {
+                      required currentLength,
+                      required isFocused,
+                      maxLength,
+                    }) => null,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _publish(),
+                    cursorColor: AnivioColour.accent,
+                    style: TextStyle(
                       fontFamily: AnivioType.arabicFace,
                       fontSize: 14.5,
                       fontWeight: FontWeight.w500,
-                      color: AnivioColour.faint,
+                      color: AnivioColour.ink,
+                    ),
+                    decoration: InputDecoration.collapsed(
+                      hintText: 'شن رايك في آخر حلقة؟',
+                      hintStyle: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        color: AnivioColour.faint,
+                      ),
                     ),
                   ),
                 ),
@@ -2073,9 +2438,35 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen> {
                   ],
                 ),
               ),
+              if (!mine && _source.signedIn)
+                AnivioPressable(
+                  semanticLabel: 'إبلاغ أو حظر',
+                  expandHitTarget: true,
+                  onTap: () => setState(() => _reportPost = p),
+                  child: SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: Center(
+                      child: AnivioIcon(
+                        'ellipsis-vertical',
+                        size: 17,
+                        color: AnivioColour.faint,
+                      ),
+                    ),
+                  ),
+                ),
               if (mine)
                 AnivioPressable(
-                  onTap: () => _deletePost(p),
+                  semanticLabel: 'حذف منشوري',
+                  expandHitTarget: true,
+                  onTap: () => setState(
+                    () => _confirm = (
+                      title: 'حذف المنشور؟',
+                      body: 'بينحذف منشورك هذا وردوده نهائياً.',
+                      label: 'حذف',
+                      run: () => _deletePost(p),
+                    ),
+                  ),
                   child: SizedBox(
                     width: 36,
                     height: 36,

@@ -15,9 +15,17 @@ class ListEntry {
     required this.status,
     this.genres = const [],
     this.totalUnits,
+    this.manhwa = false,
   });
   final int id;
   final bool manga;
+
+  /// True only for a KR-origin manga (real country data, captured
+  /// when the entry was created/backfilled). Older entries: false
+  /// until a details visit backfills it — never guessed.
+  final bool manhwa;
+
+  String get medium => !manga ? 'anime' : (manhwa ? 'manhwa' : 'manga');
   final String title, cover;
 
   /// watching or reading (the "current" status), completed, planned, onhold, dropped.
@@ -36,9 +44,11 @@ class ListEntry {
     List<String>? genres,
     int? totalUnits,
     String? cover,
+    bool? manhwa,
   }) => ListEntry(
     id: id,
     manga: manga,
+    manhwa: manhwa ?? this.manhwa,
     title: title,
     cover: cover ?? this.cover,
     status: status ?? this.status,
@@ -54,6 +64,7 @@ class ListEntry {
     's': status,
     'g': genres,
     'u': totalUnits,
+    if (manhwa) 'mh': true,
   };
   static ListEntry fromJson(Map<String, dynamic> j) => ListEntry(
     id: j['id'] as int,
@@ -63,6 +74,7 @@ class ListEntry {
     status: j['s'] as String,
     genres: [for (final g in (j['g'] as List? ?? [])) '$g'],
     totalUnits: (j['u'] as num?)?.toInt(),
+    manhwa: j['mh'] == true,
   );
 }
 
@@ -172,7 +184,8 @@ class MyList extends ChangeNotifier {
       if (sync) editRevision++;
       notifyListeners();
       await _save();
-      if (sync && revision == AccountScope.revision) await onEdit?.call(id, null);
+      if (sync && revision == AccountScope.revision)
+        await onEdit?.call(id, null);
     }
   }
 
@@ -181,10 +194,7 @@ class MyList extends ChangeNotifier {
     final contents = jsonEncode([for (final e in _items.values) e.toJson()]);
     try {
       final p = _prefs ??= await SharedPreferences.getInstance();
-      await p.setString(
-        key,
-        contents,
-      );
+      await p.setString(key, contents);
     } catch (_) {}
   }
 }

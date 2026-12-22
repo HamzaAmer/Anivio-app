@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../data/subtitle_addons/subtitle_addons.dart';
 import '../design/anivio_icons.dart';
+import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
 import 'player_backend.dart';
@@ -627,6 +628,8 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     _load();
   }
 
+  Object? _structural;
+
   void _rebuild() {
     if (!mounted) return;
     if (_backend.playing && _backend.ready ||
@@ -657,6 +660,24 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
         return;
       }
     }
+    // Backend position ticks arrive ~5x/s; rebuilding the whole
+    // trailer screen for each one burned frames for a time label
+    // that changes once a second. Rebuild on structural change, or
+    // on the displayed second while controls are up.
+    final structural = (
+      _backend.playing,
+      _backend.ready,
+      _backend.buffering,
+      _backend.completed,
+      _backend.error,
+      _controls,
+      _loading,
+      _failed,
+      _controls ? _backend.position.inSeconds : -1,
+      _backend.duration.inSeconds,
+    );
+    if (structural == _structural) return;
+    _structural = structural;
     setState(() {});
   }
 
@@ -909,7 +930,10 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
       if (mounted) {
         setState(() {
           _ccSearching = false;
-          _ccSearched = true;
+          // Only a found list (or no addons at all) counts as
+          // searched: an empty/failed search retries on reopen
+          // instead of being cached as "no subtitles" forever.
+          _ccSearched = _ccEntries.isNotEmpty || _ccNoAddons;
         });
       }
     }
@@ -1184,6 +1208,14 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                           color: AnivioColour.muted,
                         ),
                       ),
+                      if (!_ccNoAddons)
+                        row(
+                          label: 'حاول البحث مجددًا',
+                          sub: 'إعادة سؤال إضافات الترجمة',
+                          onTap: _ccSearching
+                              ? null
+                              : () => _searchAddonSubtitles(),
+                        ),
                     ] else ...[
                       if (_ccSelectedUrl != null)
                         row(
@@ -1447,7 +1479,13 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                   child: const ColoredBox(color: Color(0x8C000000)),
                 ),
               ),
-              _ccSheet(),
+              AnivioSheetChromeGate(
+                onDismiss: () {
+                  setState(() => _ccSheetOpen = false);
+                  _armHide();
+                },
+                child: _ccSheet(),
+              ),
             ],
           ],
         ),

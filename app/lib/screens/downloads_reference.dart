@@ -150,13 +150,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   Object _structuralSignature() {
     final storage = _engine.storage;
     return (
-      [
-        for (final i in _engine.active)
-          (i.id, i.paused, i.failed, i.finishing),
-      ].toString(),
-      [
-        for (final i in _engine.queued) (i.id, i.sizeMB.round()),
-      ].toString(),
+      [for (final i in _engine.active) (i.id, i.paused, i.failed, i.finishing)]
+          .toString(),
+      [for (final i in _engine.queued) (i.id, i.sizeMB.round())].toString(),
       _completedFingerprint(_engine.completed),
       _settings.wifiOnly,
       _settings.quality,
@@ -385,91 +381,94 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                         // scroll, nearby sections ready); long lists
                         // still build only a window, never every row.
                         scrollCacheExtent: const ScrollCacheExtent.pixels(800),
-                  slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
-                      sliver: SliverMainAxisGroup(
                         slivers: [
-                          SliverToBoxAdapter(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _header(),
-                                const SizedBox(height: 16),
-                                ValueListenableBuilder<int>(
-                                  valueListenable: _progressTick,
-                                  builder: (_, _, _) =>
-                                      _storageCard(_engine.storage),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
+                            sliver: SliverMainAxisGroup(
+                              slivers: [
+                                SliverToBoxAdapter(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      _header(),
+                                      const SizedBox(height: 16),
+                                      ValueListenableBuilder<int>(
+                                        valueListenable: _progressTick,
+                                        builder: (_, _, _) =>
+                                            _storageCard(_engine.storage),
+                                      ),
+                                      if (active.isNotEmpty)
+                                        _secHead(
+                                          title: 'قيد التنزيل',
+                                          count: active.length,
+                                        ),
+                                    ],
+                                  ),
                                 ),
                                 if (active.isNotEmpty)
-                                  _secHead(
-                                    title: 'قيد التنزيل',
-                                    count: active.length,
+                                  SliverToBoxAdapter(
+                                    child: ValueListenableBuilder<int>(
+                                      valueListenable: _progressTick,
+                                      builder: (_, _, _) => Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          for (final item in _engine.active)
+                                            _activeCard(item),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                              ],
-                            ),
-                          ),
-                          if (active.isNotEmpty)
-                            SliverToBoxAdapter(
-                              child: ValueListenableBuilder<int>(
-                                valueListenable: _progressTick,
-                                builder: (_, _, _) => Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    for (final item in _engine.active)
-                                      _activeCard(item),
-                                  ],
+                                if (queued.isNotEmpty) ...[
+                                  SliverToBoxAdapter(
+                                    child: _secHead(
+                                      title: 'في الانتظار',
+                                      count: queued.length,
+                                    ),
+                                  ),
+                                  SliverList.builder(
+                                    itemCount: queued.length,
+                                    addAutomaticKeepAlives: false,
+                                    itemBuilder: (_, i) =>
+                                        _queueCard(queued[i], i + 1),
+                                  ),
+                                ],
+                                if (completed.isNotEmpty) ...[
+                                  SliverToBoxAdapter(
+                                    child: _secHead(
+                                      title: 'المكتمل',
+                                      count: completed.length,
+                                      action: 'حذف الكل',
+                                      onAction: _confirmDeleteAll,
+                                    ),
+                                  ),
+                                  SliverList.builder(
+                                    itemCount: groups.length,
+                                    addAutomaticKeepAlives: false,
+                                    itemBuilder: (_, i) =>
+                                        _groupCard(groups[i]),
+                                  ),
+                                ],
+                                SliverToBoxAdapter(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (active.isEmpty &&
+                                          queued.isEmpty &&
+                                          completed.isEmpty)
+                                        _emptyState(),
+                                      _secHead(title: 'إعدادات التنزيل'),
+                                      _settingsMenu(),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                          if (queued.isNotEmpty) ...[
-                            SliverToBoxAdapter(
-                              child: _secHead(
-                                title: 'في الانتظار',
-                                count: queued.length,
-                              ),
-                            ),
-                            SliverList.builder(
-                              itemCount: queued.length,
-                              addAutomaticKeepAlives: false,
-                              itemBuilder: (_, i) =>
-                                  _queueCard(queued[i], i + 1),
-                            ),
-                          ],
-                          if (completed.isNotEmpty) ...[
-                            SliverToBoxAdapter(
-                              child: _secHead(
-                                title: 'المكتمل',
-                                count: completed.length,
-                                action: 'حذف الكل',
-                                onAction: _confirmDeleteAll,
-                              ),
-                            ),
-                            SliverList.builder(
-                              itemCount: groups.length,
-                              addAutomaticKeepAlives: false,
-                              itemBuilder: (_, i) => _groupCard(groups[i]),
-                            ),
-                          ],
-                          SliverToBoxAdapter(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (active.isEmpty &&
-                                    queued.isEmpty &&
-                                    completed.isEmpty)
-                                  _emptyState(),
-                                _secHead(title: 'إعدادات التنزيل'),
-                                _settingsMenu(),
                               ],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                ),
               ),
             ),
             if (_sheet != null) _sheetView(),
@@ -844,9 +843,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   /// .dl-card for a running download: poster, title, meta, its two buttons and
   /// the progress line under them.
   Widget _activeCard(DownloadItem item) {
-    final pct = item.sizeMB <= 0
-        ? 0
-        : math.min(100, (item.downloadedMB / item.sizeMB * 100).floor());
+    // Chapters read by real pages, episodes by bytes — one honest
+    // fraction from the item, never a fake 100% from page one.
+    final pct = math.min(100, (item.progress * 100).floor());
     final leaving = _leaving.contains(item.id);
     return AnimatedOpacity(
       opacity: leaving ? 0 : 1,
@@ -969,7 +968,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                   Directionality(
                     textDirection: TextDirection.ltr,
                     child: Text(
-                      '${_fmtSize(item.downloadedMB)} / ${_fmtSize(item.sizeMB)}',
+                      '${_fmtSize(item.downloadedMB)} / ${item.sizeEstimated ? '≈' : ''}${_fmtSize(item.sizeMB)}',
                       style: _metaStyle,
                     ),
                   ),
@@ -1296,6 +1295,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                       cover: item.poster,
                       localFile: item.filePath,
                       localQuality: item.quality,
+                      localSubtitlePath: item.subtitlePath,
+                      localAudioPath: item.audioPath,
+                      localHardsub: item.hardsub,
                     ),
                   );
                 } else {
@@ -1443,11 +1445,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                   ),
                 ),
                 const SizedBox(width: 2),
-                AnivioIcon(
-                  'chevron-left',
-                  size: 18,
-                  color: AnivioColour.faint,
-                ),
+                AnivioIcon('chevron-left', size: 18, color: AnivioColour.faint),
               ],
             ),
             onTap: () => setState(() => _sheet = _Sheet.quality),
@@ -1489,9 +1487,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
         constraints: const BoxConstraints(minHeight: 58),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          border: last
-              ? null
-              : Border(bottom: BorderSide(color: _menuDivider)),
+          border: last ? null : Border(bottom: BorderSide(color: _menuDivider)),
         ),
         child: Row(
           children: [

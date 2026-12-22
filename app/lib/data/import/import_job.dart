@@ -1,4 +1,5 @@
 import '../account_scope.dart';
+
 import 'package:flutter/foundation.dart';
 
 import 'import_models.dart';
@@ -127,7 +128,10 @@ class ImportJob extends ChangeNotifier {
       // resolution, then title matching) drive the card label.
       if (importer is ImportService) {
         importer.onProgress = (label) {
-          if (revision != AccountScope.revision || _provider != provider || !isRunning) return;
+          if (revision != AccountScope.revision ||
+              _provider != provider ||
+              !isRunning)
+            return;
           _label = label;
           if (label.startsWith('جارٍ مطابقة')) {
             _phase = ImportJobPhase.matching;
@@ -144,7 +148,8 @@ class ImportJob extends ChangeNotifier {
         matched = await importer.matchHistory(history);
         if (revision != AccountScope.revision) return;
       } finally {
-        if (revision == AccountScope.revision && importer is ImportService) importer.onProgress = null;
+        if (revision == AccountScope.revision && importer is ImportService)
+          importer.onProgress = null;
       }
       _warnings = history.warnings;
       _reviewItems = [
@@ -160,9 +165,7 @@ class ImportJob extends ChangeNotifier {
       _set(ImportJobPhase.reviewReady, label: '');
     } catch (e) {
       if (revision != AccountScope.revision) return;
-      _error = e is ImportException
-          ? e.message
-          : 'صار خطأ وما تمّتش العملية، تأكد من اتصالك وحاول مرة ثانية.';
+      _error = importErrorAr(e);
       _set(ImportJobPhase.error, label: '');
     }
   }
@@ -211,9 +214,7 @@ class ImportJob extends ChangeNotifier {
       _set(ImportJobPhase.done, label: '');
     } catch (e) {
       if (revision != AccountScope.revision) return;
-      _error = e is ImportException
-          ? e.message
-          : 'صار خطأ وما تمّتش العملية، تأكد من اتصالك وحاول مرة ثانية.';
+      _error = importErrorAr(e);
       // Back to review-ready so the user can retry the apply
       // without re-fetching and re-matching the whole history.
       _set(ImportJobPhase.reviewReady, label: '');

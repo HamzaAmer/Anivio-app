@@ -152,11 +152,7 @@ class BackendStreamSource implements StreamSource {
       _animeId = matches.first.$2;
       return [
         for (final n in presetEpisodes)
-          Episode(
-            id: '$_provider|$_animeId|$n',
-            number: n,
-            title: 'الحلقة $n',
-          ),
+          Episode(id: '$_provider|$_animeId|$n', number: n, title: 'الحلقة $n'),
       ];
     }
     // Fail over across the matched sources, like the details screen's

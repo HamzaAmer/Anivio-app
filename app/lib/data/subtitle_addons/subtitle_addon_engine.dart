@@ -184,13 +184,23 @@ class SubtitleAddonEngine {
   }) async {
     final result = await findSubtitles(query);
     if (result.hasArabic) {
-      return trackForEntry(result.arabic.first, query, autoTranslate: false);
+      // Every Arabic candidate, in priority order: the first file
+      // may be dead, empty or not Arabic at all — try the rest
+      // before giving up (the old code took only the first).
+      return SubtitleTrack(
+        lang: 'ar',
+        label: 'العربية',
+        loadSrt: () => _firstUsable(result.arabic, _arabicSrt),
+      );
     }
     if (autoTranslate && result.englishFallback.isNotEmpty) {
-      return trackForEntry(
-        result.englishFallback.first,
-        query,
-        autoTranslate: true,
+      return SubtitleTrack(
+        lang: 'ar',
+        label: 'العربية',
+        loadSrt: () => _firstUsable(
+          result.englishFallback,
+          (e) => _translatedArabicSrt(e, query),
+        ),
       );
     }
     return null;
@@ -222,6 +232,24 @@ class SubtitleAddonEngine {
       );
     }
     return null;
+  }
+
+  /// First entry whose file actually loads and verifies; throws
+  /// only when every alternative failed.
+  Future<String> _firstUsable(
+    List<SubtitleEntry> entries,
+    Future<String> Function(SubtitleEntry) load,
+  ) async {
+    Object? lastError;
+    for (final entry in entries) {
+      try {
+        return await load(entry);
+      } catch (e) {
+        lastError = e;
+        continue;
+      }
+    }
+    throw lastError ?? const FormatException('no usable subtitle file');
   }
 
   Future<String> _arabicSrt(SubtitleEntry entry) async {

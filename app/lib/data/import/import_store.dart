@@ -108,8 +108,12 @@ class ImportStore {
   final CredentialStore _store;
 
   final String? scopePrefix;
-  ImportStore scoped() => ImportStore(store: _store, scopePrefix: scopePrefix ?? AccountScope.prefix);
-  String _key(ImportProvider p, String name) => '${scopePrefix ?? AccountScope.prefix}_import_${p.id}_$name';
+  ImportStore scoped() => ImportStore(
+    store: _store,
+    scopePrefix: scopePrefix ?? AccountScope.prefix,
+  );
+  String _key(ImportProvider p, String name) =>
+      '${scopePrefix ?? AccountScope.prefix}_import_${p.id}_$name';
 
   /// Keys holding secrets/tokens per provider. Disconnect deletes all of
   /// these (plus the display label and last-import stamp).
@@ -190,7 +194,13 @@ class ImportStore {
     int? titles,
     int? episodes,
   }) async {
-    if (scopePrefix == null) return scoped().setLastImport(p, when, titles: titles, episodes: episodes);
+    if (scopePrefix == null)
+      return scoped().setLastImport(
+        p,
+        when,
+        titles: titles,
+        episodes: episodes,
+      );
     await write(p, 'last_import', when.toIso8601String());
     if (titles != null) await write(p, 'last_import_titles', '$titles');
     if (episodes != null) {

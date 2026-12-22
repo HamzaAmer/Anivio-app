@@ -11,9 +11,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:anivio/design/anivio_icons.dart';
+import 'package:anivio/screens/mia_reference.dart';
 import 'package:anivio/screens/search_reference.dart';
 
 import 'phase3_fakes.dart';
+import 'phase4_fakes.dart';
 
 const MethodChannel _speech = MethodChannel(
   'plugin.csdcorp.com/speech_to_text',
@@ -142,6 +144,68 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
 
     expect(calls, contains('initialize'));
+    await _settle(t);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('Mia on Android: mic never opens, plugin/native never touched, '
+      'honest stopped-on-Android note', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    t.view.physicalSize = const Size(402, 874);
+    t.view.devicePixelRatio = 1.0;
+    addTearDown(t.view.reset);
+    var askedNative = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_voice, (call) async {
+          askedNative++;
+          return true;
+        });
+
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReferenceMiaScreen(onBack: () {}, repo: FakeMiaRepo()),
+      ),
+    );
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('miaMic')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 200));
+
+    expect(
+      askedNative,
+      0,
+      reason: 'the Android answer is not proof, so it is not asked',
+    );
+    expect(calls, isEmpty, reason: 'no recogniser was initialised or started');
+    expect(_says('متوقف على أندرويد'), findsOneWidget);
+    expect(_says('الصوت ما يطلع من جهازك'), findsOneWidget);
+    await _settle(t);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('Mia on iOS a device that says no keeps the mic closed', (
+    t,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    t.view.physicalSize = const Size(402, 874);
+    t.view.devicePixelRatio = 1.0;
+    addTearDown(t.view.reset);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_voice, (call) async => false);
+
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReferenceMiaScreen(onBack: () {}, repo: FakeMiaRepo()),
+      ),
+    );
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('miaMic')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 200));
+
+    expect(calls, isEmpty);
+    expect(_says('غير متاح'), findsOneWidget);
+    expect(_says('متوقف على أندرويد'), findsNothing);
     await _settle(t);
     debugDefaultTargetPlatformOverride = null;
   });

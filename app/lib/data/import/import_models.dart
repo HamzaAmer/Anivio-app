@@ -22,10 +22,10 @@ enum ImportProvider {
 
   /// Stable id used in storage keys and logs. Never a secret.
   String get id => switch (this) {
-        ImportProvider.animeCloud => 'animecloud',
-        ImportProvider.animeSlayer => 'animeslayer',
-        ImportProvider.animeWitcher => 'animewitcher',
-      };
+    ImportProvider.animeCloud => 'animecloud',
+    ImportProvider.animeSlayer => 'animeslayer',
+    ImportProvider.animeWitcher => 'animewitcher',
+  };
 }
 
 /// One title as the source app knows it.
@@ -80,8 +80,9 @@ class ImportedAnime {
   String get displayTitle => titleAr.isNotEmpty ? titleAr : titleEn;
 
   /// Highest watched episode number, 0 when none are known.
-  int get maxWatchedEpisode =>
-      watchedEpisodes.isEmpty ? 0 : watchedEpisodes.reduce((a, b) => a > b ? a : b);
+  int get maxWatchedEpisode => watchedEpisodes.isEmpty
+      ? 0
+      : watchedEpisodes.reduce((a, b) => a > b ? a : b);
 
   ImportedAnime copyWith({
     String? titleAr,
@@ -97,21 +98,20 @@ class ImportedAnime {
     // Nullable-with-sentinel: passing null clears the note (plain
     // `note: note ?? this.note` could never clear it).
     Object? note = _unset,
-  }) =>
-      ImportedAnime(
-        sourceId: sourceId,
-        titleAr: titleAr ?? this.titleAr,
-        titleEn: titleEn ?? this.titleEn,
-        year: year ?? this.year,
-        malId: malId ?? this.malId,
-        anilistId: anilistId ?? this.anilistId,
-        cover: cover ?? this.cover,
-        watchedEpisodes: watchedEpisodes ?? this.watchedEpisodes,
-        favorite: favorite ?? this.favorite,
-        listStatus: listStatus ?? this.listStatus,
-        lastWatchedAt: lastWatchedAt ?? this.lastWatchedAt,
-        note: note == _unset ? this.note : note as String?,
-      );
+  }) => ImportedAnime(
+    sourceId: sourceId,
+    titleAr: titleAr ?? this.titleAr,
+    titleEn: titleEn ?? this.titleEn,
+    year: year ?? this.year,
+    malId: malId ?? this.malId,
+    anilistId: anilistId ?? this.anilistId,
+    cover: cover ?? this.cover,
+    watchedEpisodes: watchedEpisodes ?? this.watchedEpisodes,
+    favorite: favorite ?? this.favorite,
+    listStatus: listStatus ?? this.listStatus,
+    lastWatchedAt: lastWatchedAt ?? this.lastWatchedAt,
+    note: note == _unset ? this.note : note as String?,
+  );
 
   static const _unset = Object();
 }
@@ -201,17 +201,18 @@ class MatchedImportItem {
     bool? conflict,
     String? conflictNote,
     bool? confirmed,
-  }) =>
-      MatchedImportItem(
-        imported: imported,
-        confidence: confidence ?? this.confidence,
-        media: media ?? this.media,
-        suggestedMedia: suggestedMedia == _unset ? this.suggestedMedia : suggestedMedia as Media?,
-        anivioStatus: anivioStatus ?? this.anivioStatus,
-        conflict: conflict ?? this.conflict,
-        conflictNote: conflictNote ?? this.conflictNote,
-        confirmed: confirmed ?? this.confirmed,
-      );
+  }) => MatchedImportItem(
+    imported: imported,
+    confidence: confidence ?? this.confidence,
+    media: media ?? this.media,
+    suggestedMedia: suggestedMedia == _unset
+        ? this.suggestedMedia
+        : suggestedMedia as Media?,
+    anivioStatus: anivioStatus ?? this.anivioStatus,
+    conflict: conflict ?? this.conflict,
+    conflictNote: conflictNote ?? this.conflictNote,
+    confirmed: confirmed ?? this.confirmed,
+  );
 
   static const _unset = Object();
 }
@@ -250,4 +251,37 @@ class ImportException implements Exception {
   final String? code;
   @override
   String toString() => 'ImportException($message)';
+}
+
+/// The Arabic line for an import failure. Client messages are
+/// already Arabic; a raw server message (English, codes) is mapped
+/// to a plain Arabic reason instead of reaching the user verbatim.
+String importErrorAr(Object e) {
+  const generic = 'صار خطأ وما تمّتش العملية، تأكد من اتصالك وحاول مرة ثانية.';
+  if (e is! ImportException) return generic;
+  final m = e.message.trim();
+  if (RegExp(r'[\u0600-\u06FF]').hasMatch(m)) return m;
+  final lower = m.toLowerCase();
+  if (lower.contains('password') ||
+      lower.contains('credential') ||
+      lower.contains('invalid login') ||
+      lower.contains('unauthorized') ||
+      lower.contains('401')) {
+    return 'بيانات الدخول مش صحيحة — تأكد من البريد وكلمة السر وحاول مرة ثانية.';
+  }
+  if (lower.contains('email')) {
+    return 'البريد الإلكتروني مش صحيح، تأكد منه وحاول مرة ثانية.';
+  }
+  if (lower.contains('timeout') ||
+      lower.contains('network') ||
+      lower.contains('socket') ||
+      lower.contains('connection')) {
+    return 'ما فيش اتصال كافي توا، تأكد من الإنترنت وحاول مرة ثانية.';
+  }
+  if (lower.contains('rate') ||
+      lower.contains('429') ||
+      lower.contains('too many')) {
+    return 'محاولات هلبا في وقت قصير، استنى شوية وحاول مرة ثانية.';
+  }
+  return generic;
 }

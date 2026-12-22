@@ -518,43 +518,62 @@ class AnivioAppleSwitch extends StatelessWidget {
     super.key,
     required this.value,
     required this.onChanged,
+    this.semanticLabel,
   });
 
   final bool value;
   final ValueChanged<bool>? onChanged;
+
+  /// What this switch controls, for assistive tech.
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
     final offTrack = Theme.of(context).brightness == Brightness.light
         ? AnivioColors.lightGrab
         : AnivioColors.surfaceRaised;
-    return GestureDetector(
+    return Semantics(
+      toggled: value,
+      enabled: onChanged != null,
+      label: semanticLabel,
       onTap: onChanged == null ? null : () => onChanged!(!value),
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: AnivioSwitchMetrics.duration,
-        curve: AnivioSwitchMetrics.curve,
-        width: AnivioSwitchMetrics.trackWidth,
-        height: AnivioSwitchMetrics.trackHeight,
-        padding: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: value ? AnivioColors.accent : offTrack,
-          borderRadius: BorderRadius.circular(
-            AnivioSwitchMetrics.trackHeight / 2,
-          ),
-        ),
-        child: AnimatedAlign(
-          duration: AnivioSwitchMetrics.duration,
-          curve: AnivioSwitchMetrics.curve,
-          alignment: value
-              ? AlignmentDirectional.centerEnd
-              : AlignmentDirectional.centerStart,
-          child: Container(
-            width: AnivioSwitchMetrics.knob,
-            height: AnivioSwitchMetrics.knob,
-            decoration: const BoxDecoration(
-              color: Color(0xFFFFFFFF),
-              shape: BoxShape.circle,
+      child: GestureDetector(
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        behavior: HitTestBehavior.opaque,
+        // 44px hit height around the 31px track, painted size kept.
+        child: SizedBox(
+          width: AnivioSwitchMetrics.trackWidth,
+          height: 44,
+          child: Center(
+            child: ExcludeSemantics(
+              child: AnimatedContainer(
+                duration: AnivioSwitchMetrics.duration,
+                curve: AnivioSwitchMetrics.curve,
+                width: AnivioSwitchMetrics.trackWidth,
+                height: AnivioSwitchMetrics.trackHeight,
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: value ? AnivioColors.accent : offTrack,
+                  borderRadius: BorderRadius.circular(
+                    AnivioSwitchMetrics.trackHeight / 2,
+                  ),
+                ),
+                child: AnimatedAlign(
+                  duration: AnivioSwitchMetrics.duration,
+                  curve: AnivioSwitchMetrics.curve,
+                  alignment: value
+                      ? AlignmentDirectional.centerEnd
+                      : AlignmentDirectional.centerStart,
+                  child: Container(
+                    width: AnivioSwitchMetrics.knob,
+                    height: AnivioSwitchMetrics.knob,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFFFFFFF),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),

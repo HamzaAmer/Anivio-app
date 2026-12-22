@@ -2,7 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:anivio/data/downloads/simulated_download_engine.dart';
+import 'fake_download_engine.dart';
 import 'package:anivio/screens/downloads_reference.dart';
 
 // The screen's default engine is the real one (empty on a fresh
@@ -11,7 +11,7 @@ import 'package:anivio/screens/downloads_reference.dart';
 Widget _app() => MaterialApp(
       debugShowCheckedModeBanner: false,
       home: ReferenceDownloadsScreen(
-        engine: SimulatedDownloadEngine(autoStart: false)
+        engine: FakeDownloadEngine()
           ..seedReferenceState()
           ..start(),
       ),
@@ -105,7 +105,7 @@ void main() {
       MaterialApp(
         debugShowCheckedModeBanner: false,
         home: ReferenceDownloadsScreen(
-          engine: SimulatedDownloadEngine(autoStart: false)..start(),
+          engine: FakeDownloadEngine()..start(),
           onExplore: () => explored = true,
         ),
       ),

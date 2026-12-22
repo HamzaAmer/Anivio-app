@@ -39,13 +39,20 @@ class SqliteTable {
 class SqliteReader {
   /// Reads [wanted] tables (by exact name) from [bytes].
   /// Missing tables are simply absent from the result.
-  static Map<String, SqliteTable> readTables(Uint8List bytes, List<String> wanted) {
+  static Map<String, SqliteTable> readTables(
+    Uint8List bytes,
+    List<String> wanted,
+  ) {
     final reader = _Reader(bytes);
     final schema = reader.readSchema();
     final out = <String, SqliteTable>{};
     for (final entry in schema.entries) {
       if (!wanted.contains(entry.key)) continue;
-      out[entry.key] = reader.readTable(entry.key, entry.value.$1, entry.value.$2);
+      out[entry.key] = reader.readTable(
+        entry.key,
+        entry.value.$1,
+        entry.value.$2,
+      );
     }
     return out;
   }
@@ -82,7 +89,10 @@ class _Reader {
 
   int _u16(int offset) => (bytes[offset] << 8) | bytes[offset + 1];
   int _u32(int offset) =>
-      (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
+      (bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3];
 
   int _pageOffset(int pageNo) {
     if (pageNo < 1) throw SqliteException('Invalid page number $pageNo.');
@@ -97,7 +107,13 @@ class _Reader {
   /// sqlite_master columns are (type, name, tbl_name, rootpage, sql),
   /// which the raw record parser exposes as c0..c4.
   Map<String, (int, String)> readSchema() {
-    final rows = _walkTableBTree(1, const ['type', 'name', 'tbl_name', 'rootpage', 'sql']);
+    final rows = _walkTableBTree(1, const [
+      'type',
+      'name',
+      'tbl_name',
+      'rootpage',
+      'sql',
+    ]);
     final out = <String, (int, String)>{};
     for (final row in rows) {
       if (row['c0'] != 'table') continue;
@@ -164,14 +180,21 @@ class _Reader {
         final first = def.split(RegExp(r'\s+')).first;
         final upper = first.toUpperCase();
         // Skip table constraints (PRIMARY KEY (...), FOREIGN KEY, ...).
-        if (upper == 'PRIMARY' || upper == 'FOREIGN' || upper == 'UNIQUE' ||
-            upper == 'CHECK' || upper == 'CONSTRAINT' || upper == 'EXCLUDE') {
+        if (upper == 'PRIMARY' ||
+            upper == 'FOREIGN' ||
+            upper == 'UNIQUE' ||
+            upper == 'CHECK' ||
+            upper == 'CONSTRAINT' ||
+            upper == 'EXCLUDE') {
           continue;
         }
         final name = first.replaceAll(RegExp("^['\"`\\[]|['\"`\\]]\$"), '');
         final idx = names.length;
         names.add(name);
-        if (RegExp(r'\bINTEGER\s+PRIMARY\s+KEY\b', caseSensitive: false).hasMatch(def)) {
+        if (RegExp(
+          r'\bINTEGER\s+PRIMARY\s+KEY\b',
+          caseSensitive: false,
+        ).hasMatch(def)) {
           ipk.add(idx);
         }
       }
@@ -183,7 +206,10 @@ class _Reader {
 
   /// Walks a table b-tree and returns raw rows: {'_rowid': int,
   /// 'c0': value, ...} plus {'__skipped__': true} for overflow rows.
-  List<Map<String, dynamic>> _walkTableBTree(int rootPage, List<String> columns) {
+  List<Map<String, dynamic>> _walkTableBTree(
+    int rootPage,
+    List<String> columns,
+  ) {
     final rows = <Map<String, dynamic>>[];
     _walkTablePage(rootPage, rows);
     return rows;
@@ -214,13 +240,18 @@ class _Reader {
       final rightmost = _u32At(header + 8);
       if (rightmost != 0) _walkTablePage(rightmost, rows);
     } else {
-      throw SqliteException('Unsupported b-tree page type 0x${type.toRadixString(16)}.');
+      throw SqliteException(
+        'Unsupported b-tree page type 0x${type.toRadixString(16)}.',
+      );
     }
   }
 
   int _u16At(int offset) => (bytes[offset] << 8) | bytes[offset + 1];
   int _u32At(int offset) =>
-      (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
+      (bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3];
 
   /// Parses one leaf cell. Returns null (skipped) when the payload
   /// overflows the page; rows are small in the Cloud backup.
@@ -332,7 +363,8 @@ class _Reader {
     var value = 0;
     var p = offset;
     for (var i = 0; i < 8; i++) {
-      if (p >= bytes.length) throw SqliteException('Varint runs past the file.');
+      if (p >= bytes.length)
+        throw SqliteException('Varint runs past the file.');
       final byte = bytes[p++];
       if (byte & 0x80 == 0) return ((value << 7) | byte, p);
       value = (value << 7) | (byte & 0x7f);
@@ -345,7 +377,8 @@ class _Reader {
     var value = 0;
     var p = offset;
     for (var i = 0; i < 8; i++) {
-      if (p >= buf.length) throw SqliteException('Varint runs past the record.');
+      if (p >= buf.length)
+        throw SqliteException('Varint runs past the record.');
       final byte = buf[p++];
       if (byte & 0x80 == 0) return ((value << 7) | byte, p);
       value = (value << 7) | (byte & 0x7f);

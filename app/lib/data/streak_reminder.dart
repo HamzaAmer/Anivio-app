@@ -35,7 +35,7 @@ DateTime? streakReminderTime({
   return now.isBefore(today20) ? today20 : null;
 }
 
-const streakReminderTitle = '🔥 سلسلتك في خطر';
+const streakReminderTitle = 'سلسلتك في خطر';
 String streakReminderBody(int streak) =>
     'عندك $streak يوم متتالي. شاهد حلقة أو اقرأ فصل اليوم قبل ما ينتهي اليوم باش ما تضيعش النار.';
 

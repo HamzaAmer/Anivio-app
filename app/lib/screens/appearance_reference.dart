@@ -57,7 +57,11 @@ const List<(String, String, Color)> _navColours = [
 ];
 
 /// The three glass styles, in the reference's own order.
-const List<String> _glassStyles = ['خفيف', 'مشبع', 'انكسار']; // FakeGlass / Saturation+Rim / Shader
+const List<String> _glassStyles = [
+  'خفيف',
+  'مشبع',
+  'انكسار',
+]; // FakeGlass / Saturation+Rim / Shader
 
 class ReferenceAppearanceScreen extends StatefulWidget {
   const ReferenceAppearanceScreen({super.key, this.onBack});
@@ -71,7 +75,7 @@ class ReferenceAppearanceScreen extends StatefulWidget {
 }
 
 class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
-  late bool _light = themeModeN.value == ThemeMode.light;
+  late ThemeMode _mode = themeModeN.value;
   late bool _glass = liquidGlassN.value;
   late int _glassStyle = liquidGlassStyleN.value;
 
@@ -272,14 +276,17 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
               ),
               const SizedBox(width: 8),
             ],
-            Text(
-              label,
-              maxLines: 1,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: fontSize,
-                fontWeight: FontWeight.w900,
-                color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w900,
+                  color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
+                ),
               ),
             ),
           ],
@@ -299,23 +306,36 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
             _segButton(
               label: 'مظلم',
               icon: 'moon',
-              on: !_light,
+              on: _mode == ThemeMode.dark,
               minHeight: 44,
               fontSize: 14,
               onTap: () {
-                setState(() => _light = false);
+                setState(() => _mode = ThemeMode.dark);
                 themeModeN.value = ThemeMode.dark;
               },
             ),
             _segButton(
               label: 'فاتح',
               icon: 'sun',
-              on: _light,
+              on: _mode == ThemeMode.light,
               minHeight: 44,
               fontSize: 14,
               onTap: () {
-                setState(() => _light = true);
+                setState(() => _mode = ThemeMode.light);
                 themeModeN.value = ThemeMode.light;
+              },
+            ),
+            // «تلقائي» is real: ThemeMode.system follows the device
+            // brightness (main resolves the palette from it too).
+            _segButton(
+              label: 'تلقائي',
+              icon: 'contrast',
+              on: _mode == ThemeMode.system,
+              minHeight: 44,
+              fontSize: 14,
+              onTap: () {
+                setState(() => _mode = ThemeMode.system);
+                themeModeN.value = ThemeMode.system;
               },
             ),
           ],

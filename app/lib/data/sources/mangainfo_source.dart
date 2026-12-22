@@ -12,7 +12,8 @@ class MangainfoSource implements AnimeBreakpointLookup {
   final ApiClient _api;
   static const _base = 'https://mangainfo.com/api/v1';
 
-  static String _norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), '');
+  static String _norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), '');
 
   @override
   Future<MangainfoAnime?> animeForTitle(String title) async {
@@ -31,7 +32,9 @@ class MangainfoSource implements AnimeBreakpointLookup {
   /// The series slug for an exact title match (main, English, romaji or
   /// alternative title). Null when nothing matches exactly.
   Future<String?> _findSlug(String title) async {
-    final j = await _api.getJson('$_base/series?q=${Uri.encodeQueryComponent(title)}');
+    final j = await _api.getJson(
+      '$_base/series?q=${Uri.encodeQueryComponent(title)}',
+    );
     final want = _norm(title);
     for (final s in ((j as Map)['data'] as List? ?? [])) {
       final m = s as Map<String, dynamic>;
@@ -42,7 +45,8 @@ class MangainfoSource implements AnimeBreakpointLookup {
         '${titles['romaji'] ?? ''}',
         for (final o in (titles['other'] as List? ?? [])) '$o',
       ];
-      if (names.any((n) => n.isNotEmpty && _norm(n) == want)) return m['slug'] as String;
+      if (names.any((n) => n.isNotEmpty && _norm(n) == want))
+        return m['slug'] as String;
     }
     return null;
   }

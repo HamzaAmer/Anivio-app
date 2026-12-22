@@ -18,7 +18,12 @@ const kPlayerSurface = Color(0x4D000000);
 const kPlayerHairline = Color(0x24FFFFFF);
 
 Widget chromeIcon(String svg, {double size = 20, Color color = kPlayerInk}) =>
-    SvgPicture.asset(svg, width: size, height: size, colorFilter: ColorFilter.mode(color, BlendMode.srcIn));
+    SvgPicture.asset(
+      svg,
+      width: size,
+      height: size,
+      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+    );
 
 /// Round translucent button used across the controls.
 Widget chromeCircle({
@@ -27,89 +32,18 @@ Widget chromeCircle({
   double d = 40,
   Color bg = kPlayerSurface,
   EdgeInsets margin = const EdgeInsets.symmetric(horizontal: 3),
-}) =>
-    GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: d,
-        height: d,
-        margin: margin,
-        decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-        alignment: Alignment.center,
-        child: child,
-      ),
-    );
-
-/// Back, title, and the right-hand controls.
-class PlayerTopBar extends StatelessWidget {
-  const PlayerTopBar({
-    super.key,
-    required this.title,
-    required this.onBack,
-    required this.onSettings,
-    this.subtitle = '',
-    this.onRotate,
-    this.onLock,
-    this.locked = false,
-    this.compact = false,
-  });
-  final String title, subtitle;
-  final VoidCallback onBack, onSettings;
-  final VoidCallback? onRotate, onLock;
-  final bool locked, compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    final d = compact ? 36.0 : 40.0;
-    return Row(children: [
-      chromeCircle(
-        d: d,
-        onTap: onBack,
-        child: Transform.flip(
-          flipX: rtl,
-          child: chromeIcon('assets/hero/chevron-left-o.svg', size: compact ? 16 : 18),
-        ),
-      ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: kPlayerInk, fontSize: compact ? 13.5 : 15.5, fontWeight: FontWeight.w800),
-            ),
-            if (subtitle.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: kPlayerDim, fontSize: compact ? 10.5 : 11.5, fontWeight: FontWeight.w500),
-                ),
-              ),
-          ],
-        ),
-      ),
-      if (onRotate != null)
-        chromeCircle(d: d, onTap: onRotate, child: chromeIcon('assets/hero/arrows-pointing-out-o.svg', size: compact ? 15 : 17)),
-      if (onLock != null)
-        chromeCircle(
-          d: d,
-          onTap: onLock,
-          bg: locked ? AppColors.crimson : kPlayerSurface,
-          child: chromeIcon('assets/hero/lock-closed-o.svg', size: compact ? 15 : 17),
-        ),
-      chromeCircle(d: d, onTap: onSettings, child: chromeIcon('assets/hero/cog-o.svg', size: compact ? 15 : 17)),
-    ]);
-  }
-}
+}) => GestureDetector(
+  onTap: onTap,
+  behavior: HitTestBehavior.opaque,
+  child: Container(
+    width: d,
+    height: d,
+    margin: margin,
+    decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+    alignment: Alignment.center,
+    child: child,
+  ),
+);
 
 /// Rewind 10s, play/pause, forward 10s.
 ///
@@ -135,86 +69,78 @@ class PlayerPrimaryRow extends StatelessWidget {
     final play = compact ? 58.0 : 74.0;
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        chromeCircle(
-          d: side,
-          onTap: onSeekBack,
-          child: SeekTenGlyph(forward: false, size: compact ? 20 : 26, color: kPlayerInk),
-        ),
-        GestureDetector(
-          key: const Key('playerPlayPause'),
-          behavior: HitTestBehavior.opaque,
-          onTap: onPlayPause,
-          child: Container(
-            width: play,
-            height: play,
-            margin: EdgeInsets.symmetric(horizontal: compact ? 14 : 18),
-            decoration: const BoxDecoration(
-              color: AppColors.crimson,
-              shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: Color(0x66E11D48), blurRadius: 22)],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          chromeCircle(
+            d: side,
+            onTap: onSeekBack,
+            child: SeekTenGlyph(
+              forward: false,
+              size: compact ? 20 : 26,
+              color: kPlayerInk,
             ),
-            alignment: Alignment.center,
-            // Never mirrored: a flipped play triangle or a flipped pause bar
-            // reads as a glitch, and the glyph itself is not directional here.
-            child: chromeIcon(playing ? 'assets/hero/pause-o.svg' : 'assets/hero/play-o.svg',
-                size: compact ? 24 : 30),
           ),
-        ),
-        chromeCircle(
-          d: side,
-          onTap: onSeekForward,
-          child: SeekTenGlyph(forward: true, size: compact ? 20 : 26, color: kPlayerInk),
-        ),
-      ]),
+          GestureDetector(
+            key: const Key('playerPlayPause'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onPlayPause,
+            child: Container(
+              width: play,
+              height: play,
+              margin: EdgeInsets.symmetric(horizontal: compact ? 14 : 18),
+              decoration: const BoxDecoration(
+                color: AppColors.crimson,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(color: Color(0x66E11D48), blurRadius: 22),
+                ],
+              ),
+              alignment: Alignment.center,
+              // Never mirrored: a flipped play triangle or a flipped pause bar
+              // reads as a glitch, and the glyph itself is not directional here.
+              child: chromeIcon(
+                playing ? 'assets/hero/pause-o.svg' : 'assets/hero/play-o.svg',
+                size: compact ? 24 : 30,
+              ),
+            ),
+          ),
+          chromeCircle(
+            d: side,
+            onTap: onSeekForward,
+            child: SeekTenGlyph(
+              forward: true,
+              size: compact ? 20 : 26,
+              color: kPlayerInk,
+            ),
+          ),
+        ],
+      ),
     );
   }
-}
-
-/// One pill in the control row.
-class PlayerChip extends StatelessWidget {
-  const PlayerChip({super.key, required this.label, this.onTap, this.svg, this.on = false, this.compact = false});
-  final String label;
-  final VoidCallback? onTap;
-  final String? svg;
-  final bool on, compact;
-
-  @override
-  Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: compact ? 30 : 32,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
-          margin: const EdgeInsetsDirectional.only(start: 6),
-          decoration: BoxDecoration(
-            color: on ? AppColors.crimson : kPlayerSurface,
-            borderRadius: BorderRadius.circular(99),
-            border: Border.all(color: on ? AppColors.crimson : kPlayerHairline),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (svg != null) chromeIcon(svg!, size: compact ? 13 : 14, color: kPlayerInk),
-            if (svg != null && label.isNotEmpty) const SizedBox(width: 6),
-            if (label.isNotEmpty)
-              Text(label, style: TextStyle(color: kPlayerInk, fontSize: compact ? 11 : 12, fontWeight: FontWeight.w700)),
-          ]),
-        ),
-      );
 }
 
 /// Circular "10" seek glyph: an arc with an arrowhead, clockwise for forward
 /// and anticlockwise for rewind. Drawn instead of typed so the direction
 /// cannot be misread, and cannot mirror in the Arabic build.
 class SeekTenGlyph extends StatelessWidget {
-  const SeekTenGlyph({super.key, required this.forward, required this.size, required this.color});
+  const SeekTenGlyph({
+    super.key,
+    required this.forward,
+    required this.size,
+    required this.color,
+  });
   final bool forward;
   final double size;
   final Color color;
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: size,
-        height: size,
-        child: CustomPaint(painter: _SeekTenPainter(forward: forward, color: color)),
-      );
+    width: size,
+    height: size,
+    child: CustomPaint(
+      painter: _SeekTenPainter(forward: forward, color: color),
+    ),
+  );
 }
 
 class _SeekTenPainter extends CustomPainter {
@@ -233,80 +159,44 @@ class _SeekTenPainter extends CustomPainter {
     const gap = 1.0;
     final start = forward ? -math.pi / 2 + gap / 2 : -math.pi / 2 - gap / 2;
     final sweep = forward ? 2 * math.pi - gap : -(2 * math.pi - gap);
-    canvas.drawArc(Rect.fromCircle(center: c, radius: r), start, sweep, false, stroke);
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: r),
+      start,
+      sweep,
+      false,
+      stroke,
+    );
     final a = start + sweep;
     final p = c + Offset(math.cos(a), math.sin(a)) * r;
     final dir = Offset(-math.sin(a), math.cos(a)) * (sweep > 0 ? 1.0 : -1.0);
     final nrm = Offset(-dir.dy, dir.dx);
     final head = size.shortestSide * 0.17;
     canvas.drawPath(
-      Path()
-        ..addPolygon([
-          p + dir * head * 1.4,
-          p - dir * head * 0.4 + nrm * head,
-          p - dir * head * 0.4 - nrm * head,
-        ], true),
+      Path()..addPolygon([
+        p + dir * head * 1.4,
+        p - dir * head * 0.4 + nrm * head,
+        p - dir * head * 0.4 - nrm * head,
+      ], true),
       Paint()..color = color,
     );
     final tp = TextPainter(
       text: TextSpan(
-          text: '10',
-          style: TextStyle(color: color, fontSize: size.shortestSide * 0.40, fontWeight: FontWeight.w800, height: 1.0)),
+        text: '10',
+        style: TextStyle(
+          color: color,
+          fontSize: size.shortestSide * 0.40,
+          fontWeight: FontWeight.w800,
+          height: 1.0,
+        ),
+      ),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
   }
 
   @override
-  bool shouldRepaint(_SeekTenPainter old) => old.forward != forward || old.color != color;
-}
-
-/// The control row under the seek bar.
-///
-/// Reading right to left in Arabic: next episode, episodes, the time, then the
-/// track and quality controls, and fullscreen at the far edge. The time itself
-/// stays left to right so "12:04 / 24:00" is never reordered.
-class PlayerBottomBar extends StatelessWidget {
-  const PlayerBottomBar({
-    super.key,
-    required this.leading,
-    required this.position,
-    required this.trailing,
-    this.onFullscreen,
-    this.compact = false,
-  });
-  final List<Widget> leading;
-  final Widget position;
-  final List<Widget> trailing;
-  final VoidCallback? onFullscreen;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) => Row(children: [
-        ...leading,
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 8, end: 2),
-          child: Directionality(textDirection: TextDirection.ltr, child: position),
-        ),
-        Expanded(
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                ...trailing,
-                if (onFullscreen != null)
-                  chromeCircle(
-                    d: compact ? 32 : 38,
-                    bg: const Color(0x33000000),
-                    onTap: onFullscreen,
-                    child: chromeIcon('assets/hero/arrows-pointing-out-o.svg', size: compact ? 16 : 18),
-                  ),
-              ]),
-            ),
-          ),
-        ),
-      ]);
+  bool shouldRepaint(_SeekTenPainter old) =>
+      old.forward != forward || old.color != color;
 }
 
 /// Scrub bar for the approved player chrome: 46px touch area, 1:1
@@ -466,8 +356,10 @@ class _PlayerScrubBarState extends State<PlayerScrubBar> {
                   ),
                   if (_preview != null)
                     Positioned(
-                      left: (played * box.maxWidth - 78)
-                          .clamp(0.0, (box.maxWidth - 156).clamp(0.0, 9999.0)),
+                      left: (played * box.maxWidth - 78).clamp(
+                        0.0,
+                        (box.maxWidth - 156).clamp(0.0, 9999.0),
+                      ),
                       bottom: 17,
                       width: 156,
                       child: Container(
@@ -479,9 +371,7 @@ class _PlayerScrubBarState extends State<PlayerScrubBar> {
                         decoration: BoxDecoration(
                           color: const Color(0xED101013),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: const Color(0x29FFFFFF),
-                          ),
+                          border: Border.all(color: const Color(0x29FFFFFF)),
                         ),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -502,9 +392,9 @@ class _PlayerScrubBarState extends State<PlayerScrubBar> {
                                 'المتبقي −${_fmt(widget.duration - _at(played))}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xFFA7A3AB),
-                                fontSize: 12,
+                                style: const TextStyle(
+                                  color: Color(0xFFA7A3AB),
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),

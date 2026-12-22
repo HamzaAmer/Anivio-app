@@ -74,7 +74,6 @@ void main() {
     DeleteAccountState.confirm: 'confirm',
     DeleteAccountState.error: 'error',
     DeleteAccountState.done: 'done',
-    DeleteAccountState.login: 'login',
   };
 
   for (final e in states.entries) {

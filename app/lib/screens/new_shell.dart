@@ -30,7 +30,8 @@
 import 'dart:async';
 
 import 'package:flutter/rendering.dart' show ScrollDirection;
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart'
+    show SystemNavigator, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_state.dart'
@@ -39,6 +40,8 @@ import '../data/app_state.dart'
         authGateway,
         openPage,
         refreshAfterSignOut,
+        tabRetapTick,
+        userTick,
         deleteAccountAndLocalData;
 import '../data/arabic_source.dart';
 import '../data/auth_gateway.dart';
@@ -53,7 +56,6 @@ import '../player/player_backend.dart' show PlayerBackend;
 import '../player/stream_source.dart' show StreamSource;
 import '../design/anivio_design_system.dart';
 import '../design/anivio_palette.dart';
-import '../design/anivio_icons.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -78,7 +80,6 @@ import 'notification_settings_reference.dart';
 import 'storage_reference.dart';
 import 'playback_quality_reference.dart';
 import 'details_reference.dart';
-import 'discover_reference.dart';
 import 'downloads_reference.dart';
 import 'email_confirm_reference.dart';
 import 'first_run_reference.dart';
@@ -111,11 +112,10 @@ const Set<String> _chromeHiddenRoutes = {
 };
 
 /// The tab the lens sits on while a pushed route shows. Settings and the
-/// account screens belong to المزيد; discover/category belong to
+/// account screens belong to المزيد; category belongs to
 /// الرئيسية. Routes
 /// not listed keep the current tab's lens.
 const Map<String, int> _routeLens = {
-  'discover': 0,
   'category': 0,
   'appearance': 4,
   'avatar': 4,
@@ -146,9 +146,6 @@ const Map<String, int> _routeLens = {
 /// the email-confirmation route is about (a sign-up that must confirm
 /// first).
 ///
-/// The returning-next-day simulation screen is deliberately not a route:
-/// it is an entry preview, not a screen a user navigates to, so it stays
-/// unregistered rather than reachable-from-nowhere.
 Map<String, WidgetBuilder> newRoutes(
   void Function(String?) back, {
   OpenRoute? open,
@@ -156,7 +153,9 @@ Map<String, WidgetBuilder> newRoutes(
   AccountScreenState accountInitial = AccountScreenState.login,
   String? confirmEmail,
   void Function(String email)? onEmailConfirmPending,
+  ValueChanged<String>? onLocaleChanged,
   VoidCallback? onOpenCommunity,
+  ValueChanged<String>? onOpenCommunityPost,
   BrowseSource? browseSource,
   ArabicSource? arabicSource,
   CommentsSource? commentsSource,
@@ -194,14 +193,6 @@ Map<String, WidgetBuilder> newRoutes(
       onOpenPlayer: (a) => push('player', a),
       source: browseSource,
     ),
-    // Discover is pushed from home's discover entries; the shell
-    // adds its back button (the screen itself has none).
-    'discover': (_) => ReferenceDiscoverScreen(
-      onOpenAi: () => push('ai'),
-      onOpenSearch: () => push('search'),
-      onOpenDetails: (a) => push('details', a),
-      source: browseSource,
-    ),
     // The delete flow is pushed from account settings, not a tab: it ends
     // on sign-in, which is the account route. onDelete verifies the
     // password when supplied and calls the versioned delete_account_now RPC.
@@ -210,8 +201,10 @@ Map<String, WidgetBuilder> newRoutes(
         ReferencePlaybackQualityScreen(onBack: () => back(null)),
     'notificationsettings': (_) =>
         ReferenceNotificationSettingsScreen(onBack: () => back(null)),
-    'languagesettings': (_) =>
-        ReferenceLanguageScreen(onBack: () => back(null)),
+    'languagesettings': (_) => ReferenceLanguageScreen(
+      onBack: () => back(null),
+      onLocaleChanged: onLocaleChanged,
+    ),
     'storagesettings': (_) => ReferenceStorageScreen(onBack: () => back(null)),
     'accountsettings': (_) => ReferenceAccountSettingsScreen(
       onBack: () => back(null),
@@ -231,7 +224,11 @@ Map<String, WidgetBuilder> newRoutes(
       onDelete: (password) =>
           deleteAccountAndLocalData(auth ?? authGateway, password),
       onDeleted: refreshAfterSignOut,
-      onSignedIn: (_, _) => back('login'),
+      onSignedIn: (_, _) => openPage.value = 'login',
+      requiresPassword: () async {
+        final user = await (auth ?? authGateway).currentUser();
+        return !(user?.passwordlessOnly ?? false);
+      },
     ),
     'appearance': (_) => ReferenceAppearanceScreen(onBack: () => back(null)),
     'avatar': (_) => ReferenceAvatarScreen(
@@ -259,7 +256,6 @@ Map<String, WidgetBuilder> newRoutes(
     'emailconfirm': (_) => ReferenceEmailConfirmScreen(
       email: confirmEmail ?? (auth ?? authGateway).email ?? '',
       onBack: () => back('login'),
-      onDone: () => back(''),
     ),
     // The walkthrough runs once per install: finishing it records that on
     // the device, so the next launch opens on the tabs instead.
@@ -288,6 +284,7 @@ Map<String, WidgetBuilder> newRoutes(
       airedLoader: airedLoader,
       onOpenPlayer: (a) => push('player', a),
       onOpenCommunity: onOpenCommunity,
+      onOpenCommunityPost: onOpenCommunityPost,
     ),
     'player': (_) => ReferencePlayerScreen(
       args: args is PlayerArgs ? args : null,
@@ -323,6 +320,7 @@ class NewShell extends StatefulWidget {
     super.key,
     required this.onToggleLocale,
     required this.onToggleTheme,
+    this.onLocaleChanged,
     this.barLabels = true,
     this.seasonSource,
     this.browseSource,
@@ -339,6 +337,9 @@ class NewShell extends StatefulWidget {
   });
   final VoidCallback onToggleLocale;
   final VoidCallback onToggleTheme;
+
+  /// Sets the interface language to the given code ('ar'/'en').
+  final ValueChanged<String>? onLocaleChanged;
 
   /// Draw the bar's labels, as his bar does. Off: icons only.
   final bool barLabels;
@@ -414,11 +415,24 @@ class _NewShellState extends State<NewShell> {
   /// 3 library, 4 more (the account screen).
   int _tab = 0;
 
+  /// Post a notification asked to open in the community tab.
+  String? _focusPostId;
+  int _focusPostEpoch = 0;
+
   /// Tabs are built on first visit, not all at launch (the season
   /// tab's original pattern, now every tab): home is the launch tab,
   /// the rest mount when first opened and then stay alive in the
   /// stack, state and scroll preserved exactly as before.
   final Set<int> _visitedTabs = {0};
+
+  /// Cached tab screen widgets. IndexedStack updates every child on
+  /// each shell rebuild (chrome hide/show, sheet count, route
+  /// changes); handing it the identical widget object lets Flutter
+  /// skip rebuilding that tab's whole subtree — hidden Home/More
+  /// no longer rebuild on every shell setState. Community is the
+  /// exception: it is rebuilt when a notification focus arrives.
+  final Map<int, Widget> _tabCache = {};
+  (String?, int)? _communityFocusKey;
 
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   late final _ShellObserver _observer = _ShellObserver(_onRouteChanged);
@@ -449,10 +463,48 @@ class _NewShellState extends State<NewShell> {
 
   NavigatorState? get _nav => _navKey.currentState;
 
+  /// Routes a signed-out user may sit on: the gate itself, the
+  /// walkthrough, email confirmation, and the two end screens that
+  /// report a logout/deletion before handing over to the gate.
+  /// Everywhere else, being signed out means the login gate — there
+  /// is no guest browsing (mandatory sign-in).
+  static const _signedOutRoutes = {
+    'login',
+    'firstrun',
+    'emailconfirm',
+    'accountsettings',
+    'deleteaccount',
+  };
+
+  bool get _signedIn => (widget.auth ?? authGateway).signedIn;
+
+  /// Resets the stack to the tabs and pushes the login gate, so no
+  /// pushed screen of the previous account survives sign-out.
+  void _gateToLogin() {
+    if (!mounted || _signedIn) return;
+    _accountInitial = AccountScreenState.login;
+    if (_tab != 0) setState(() => _tab = 0);
+    _nav?.popUntil((r) => r.isFirst);
+    if (_observer.top != 'login') _open('login');
+  }
+
+  /// A sign-out/delete/session-expiry anywhere (userTick) lands on
+  /// the gate immediately, unless an end screen is reporting it —
+  /// those hand over through their own button, and every escape
+  /// route from them (tab tap, back, opening a screen) is gated.
+  void _onUserTickGate() {
+    if (_signedIn || !FirstRun.done) return;
+    final top = _observer.top;
+    if (top == null || top == '/' || !_signedOutRoutes.contains(top)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _gateToLogin());
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     openPage.addListener(_onOpenPage);
+    userTick.addListener(_onUserTickGate);
     anivioOpenSheetCount.addListener(_onSheetCount);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _built = true;
@@ -469,9 +521,23 @@ class _NewShellState extends State<NewShell> {
   }
 
   @override
+  void didUpdateWidget(NewShell old) {
+    super.didUpdateWidget(old);
+    if (old.auth != widget.auth ||
+        old.browseSource != widget.browseSource ||
+        old.seasonSource != widget.seasonSource ||
+        old.communitySource != widget.communitySource ||
+        old.importer != widget.importer) {
+      _tabCache.clear();
+      _communityFocusKey = null;
+    }
+  }
+
+  @override
   void dispose() {
     _chromeReturnTimer?.cancel();
     openPage.removeListener(_onOpenPage);
+    userTick.removeListener(_onUserTickGate);
     anivioOpenSheetCount.removeListener(_onSheetCount);
     super.dispose();
   }
@@ -534,6 +600,18 @@ class _NewShellState extends State<NewShell> {
   /// A bar tap: from a pushed route it pops back to that tab; on the tabs
   /// it just switches.
   void _onTab(int i) {
+    if (!_signedIn && FirstRun.done) {
+      _gateToLogin();
+      return;
+    }
+    // Re-tapping the current tab (already on the tabs) scrolls it
+    // back to the top instead of doing nothing.
+    final onTabs = _observer.top == null || _observer.top == '/';
+    if (i == _tab && onTabs) {
+      tabRetapTick.value = (tab: i, epoch: tabRetapTick.value.epoch + 1);
+      setState(() => _chromeVisible = true);
+      return;
+    }
     _nav?.popUntil((r) => r.isFirst);
     setState(() {
       _tab = i;
@@ -553,6 +631,14 @@ class _NewShellState extends State<NewShell> {
       _open('emailconfirm');
     },
     onOpenCommunity: () => _onTab(2),
+    onOpenCommunityPost: (postId) {
+      setState(() {
+        _focusPostId = postId;
+        _focusPostEpoch++;
+      });
+      _onTab(2);
+    },
+    onLocaleChanged: widget.onLocaleChanged,
     browseSource: widget.browseSource,
     arabicSource: widget.arabicSource,
     commentsSource: widget.commentsSource,
@@ -570,13 +656,42 @@ class _NewShellState extends State<NewShell> {
     return AnivioPageRoute<void>(
       settings: RouteSettings(name: route, arguments: args),
       builder: (context) {
-        final screen = _routes(args)[route]!.call(context);
-        return _wrapRoute(route, screen);
+        // Unknown route: safe empty screen, never a crash.
+        final builder = _routes(args)[route];
+        if (builder == null) return const SizedBox.shrink();
+        return _wrapRoute(route, builder.call(context));
       },
     );
   }
 
+  String? _lastOpenRoute;
+  Object? _lastOpenArgs;
+  DateTime? _lastOpenAt;
+
   void _open(String route, [Object? args]) {
+    // Unknown routes are ignored, never pushed to crash later.
+    if (!_routes(null).containsKey(route)) return;
+    // Double-tap guard: the same route with the same arguments
+    // inside a beat is one navigation, not a stacked duplicate.
+    // Details -> details with different arguments still works.
+    final now = DateTime.now();
+    if (_lastOpenRoute == route &&
+        identical(_lastOpenArgs, args) &&
+        _lastOpenAt != null &&
+        now.difference(_lastOpenAt!) < const Duration(milliseconds: 700)) {
+      return;
+    }
+    _lastOpenRoute = route;
+    _lastOpenArgs = args;
+    _lastOpenAt = now;
+    if (!_signedIn &&
+        FirstRun.done &&
+        route != 'login' &&
+        route != 'firstrun' &&
+        route != 'emailconfirm') {
+      _gateToLogin();
+      return;
+    }
     _nav?.push(_route(route, args));
   }
 
@@ -598,8 +713,7 @@ class _NewShellState extends State<NewShell> {
 
   /// Shell-level safe area: every pushed screen's header and back button
   /// clear the notch, and its scroll view never slides under the clock.
-  /// Player and reader are full-bleed. Discover gets the back button its
-  /// screen lacks, in the approved 44px circle style.
+  /// Player and reader are full-bleed.
   Widget _wrapRoute(String route, Widget screen) {
     if (route == 'player' || route == 'reader') return screen;
     // Opaque background under every pushed screen: no previous-page
@@ -610,44 +724,6 @@ class _NewShellState extends State<NewShell> {
       color: AnivioColour.bg,
       child: SafeArea(bottom: false, child: screen),
     );
-    if (route == 'discover') {
-      return SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(18, 8, 18, 0),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: AnivioPressable(
-                  key: const ValueKey('discover-back'),
-                  onTap: () => _back(null),
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: anivioTone(0xFF141418),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: anivioTone(0xFF26262E)),
-                    ),
-                    child: Center(
-                      child: AnivioIcon(
-                        'chevron-right',
-                        size: 20,
-                        color: anivioWhiteInDark,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(child: screen),
-          ],
-        ),
-      );
-    }
     return screen;
   }
 
@@ -686,71 +762,7 @@ class _NewShellState extends State<NewShell> {
         tab: _tab,
         child: IndexedStack(
           index: _tab,
-          children: [
-            // Unvisited tabs are placeholders: no build, no data
-            // load, no tickers until first opened. Visited tabs stay
-            // mounted (state/scroll kept); TickerMode mutes a hidden
-            // tab's animations (hero, Mia) while it is off-screen.
-            _tabSlot(
-              0,
-              ReferenceHomeScreen(
-                onOpenAi: () => _open('ai'),
-                onSearch: () => _open('search'),
-                // The hint card's اكتشف الأعمال opens the one Search
-                // screen (discover layer removed, user 2026-12-15).
-                onDiscover: () => _open('search'),
-                // A section's المزيد opens that section's endless
-                // category page, not Search; أكمل المشاهدة's الكل
-                // opens the library tab.
-                onOpenCategory: (a) => _open('category', a),
-                onOpenLibrary: () => _onTab(3),
-                onNotifications: () => _open('notifications'),
-                onOpenSupport: () => _open('support'),
-                onOpenDetails: (a) => _open('details', a),
-                onOpenPlayer: (a) => _open('player', a),
-                onOpenReader: (a) => _open('reader', a),
-                source: widget.browseSource,
-                auth: widget.auth,
-                communitySource: widget.communitySource,
-              ),
-            ),
-            _tabSlot(
-              1,
-              ReferenceSeasonScreen(
-                source: widget.seasonSource ?? anilistSource,
-                onOpenDetails: (a) => _open('details', a),
-              ),
-            ),
-            _tabSlot(
-              2,
-              ReferenceCommunityScreen(
-                source: widget.communitySource,
-                onOpenLogin: () => _open('login'),
-                onOpenNotifications: () => _open('notifications'),
-                onOpenPlayer: (a) => _open('player', a),
-              ),
-            ),
-            _tabSlot(
-              3,
-              ReferenceLibraryScreen(
-                onOpenSync: () => _open('sync'),
-                onOpenDetails: (a) => _open('details', a),
-                onOpenPlayer: (a) => _open('player', a),
-                onOpenReader: (a) => _open('reader', a),
-              ),
-            ),
-            _tabSlot(
-              4,
-              ReferenceProfileScreen(
-                onOpenProfile: () => _open('myprofile'),
-                onOpenSync: () => _open('sync'),
-                onOpenLogin: () => _open('login'),
-                onOpenRoute: (r) => _open(r),
-                auth: widget.auth,
-                importer: widget.importer,
-              ),
-            ),
-          ],
+          children: [for (var i = 0; i < 5; i++) _tabSlot(i)],
         ),
       ),
     );
@@ -759,13 +771,71 @@ class _NewShellState extends State<NewShell> {
   /// One tab slot: placeholder until first visit, then the real
   /// screen kept alive in the stack, its tickers muted while another
   /// tab — or a pushed route covering the tabs — is showing. The
-  /// screen widget object itself is cheap to construct; mounting it
-  /// (initState, data loads, tickers) is what waits for first visit.
-  Widget _tabSlot(int i, Widget screen) {
+  /// screen widget is cached (see [_tabCache]) so shell rebuilds do
+  /// not rebuild hidden tabs; mounting it (initState, data loads,
+  /// tickers) is what waits for first visit.
+  Widget _tabSlot(int i) {
     if (!_visitedTabs.contains(i)) return const SizedBox.shrink();
     final tabsShowing = _observer.top == null || _observer.top == '/';
-    return TickerMode(enabled: _tab == i && tabsShowing, child: screen);
+    return TickerMode(enabled: _tab == i && tabsShowing, child: _tabScreen(i));
   }
+
+  Widget _tabScreen(int i) {
+    if (i == 2) {
+      final key = (_focusPostId, _focusPostEpoch);
+      if (_communityFocusKey != key) {
+        _communityFocusKey = key;
+        _tabCache.remove(2);
+      }
+    }
+    return _tabCache.putIfAbsent(i, () => _buildTabScreen(i));
+  }
+
+  Widget _buildTabScreen(int i) => switch (i) {
+    0 => ReferenceHomeScreen(
+      onOpenAi: () => _open('ai'),
+      onSearch: () => _open('search'),
+      // A section's المزيد opens that section's endless
+      // category page, not Search; أكمل المشاهدة's الكل
+      // opens the library tab.
+      onOpenCategory: (a) => _open('category', a),
+      onOpenLibrary: () => _onTab(3),
+      onNotifications: () => _open('notifications'),
+      onOpenSupport: () => _open('support'),
+      onOpenDetails: (a) => _open('details', a),
+      onOpenPlayer: (a) => _open('player', a),
+      onOpenReader: (a) => _open('reader', a),
+      source: widget.browseSource,
+      auth: widget.auth,
+      communitySource: widget.communitySource,
+    ),
+    1 => ReferenceSeasonScreen(
+      source: widget.seasonSource ?? anilistSource,
+      onOpenDetails: (a) => _open('details', a),
+    ),
+    2 => ReferenceCommunityScreen(
+      focusPostId: _focusPostId,
+      focusEpoch: _focusPostEpoch,
+      source: widget.communitySource,
+      onOpenLogin: () => _open('login'),
+      onOpenNotifications: () => _open('notifications'),
+      onOpenPlayer: (a) => _open('player', a),
+    ),
+    3 => ReferenceLibraryScreen(
+      onOpenSync: () => _open('sync'),
+      onOpenDetails: (a) => _open('details', a),
+      onOpenPlayer: (a) => _open('player', a),
+      onOpenReader: (a) => _open('reader', a),
+    ),
+    _ => ReferenceProfileScreen(
+      onOpenProfile: () => _open('myprofile'),
+      onOpenSync: () => _open('sync'),
+      onOpenLogin: () => _open('login'),
+      onOpenRoute: (r) => _open(r),
+      auth: widget.auth,
+      importer: widget.importer,
+    ),
+  };
 
   /// Scroll-hide wrapper: a simple 300ms slide + fade, no pulse or grow.
   Widget _chrome(Widget child) {
@@ -786,6 +856,40 @@ class _NewShellState extends State<NewShell> {
     );
   }
 
+  /// Android back, one step at a time. The shell's Navigator is
+  /// nested inside the app's root Navigator, so without this the
+  /// system back gesture reached the root — a single route — and
+  /// exited the app from anywhere. Order: close the top sheet,
+  /// else pop one inner route (its own PopScope still decides:
+  /// trailer/reader restore portrait/UI first), else return to
+  /// the home tab, and only at root home let back exit.
+  void _onSystemBack() {
+    if (anivioDismissTopSheet()) return;
+    // Mandatory sign-in: back from the login/walkthrough gate exits
+    // instead of popping through to the tabs unauthenticated.
+    final top = _observer.top;
+    if ((top == 'login' || top == 'firstrun') && !_signedIn) {
+      SystemNavigator.pop();
+      return;
+    }
+    // Back from a logout/deletion end screen (or anywhere else
+    // signed out) goes to the gate, never through to the tabs.
+    if (!_signedIn && FirstRun.done && top != 'emailconfirm') {
+      _gateToLogin();
+      return;
+    }
+    final nav = _nav;
+    if (nav != null && nav.canPop()) {
+      nav.maybePop();
+      return;
+    }
+    if (_tab != 0) {
+      _onTab(0);
+      return;
+    }
+    SystemNavigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -796,75 +900,85 @@ class _NewShellState extends State<NewShell> {
     final barBottom =
         AnivioCapsule.bottomInset + MediaQuery.paddingOf(context).bottom;
 
-    return Directionality(
-      textDirection: Directionality.of(context),
-      child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-        child: Material(
-          color: dark ? AnivioColour.bg : anivioTone(0xFFF7F5F6),
-          child: AppGlassLayer(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onScroll,
-                    child: Navigator(
-                      key: _navKey,
-                      observers: [_observer],
-                      onGenerateRoute: (settings) => AnivioPageRoute<void>(
-                        settings: const RouteSettings(name: '/'),
-                        builder: _tabs,
-                      ),
-                    ),
-                  ),
-                ),
-                if (showChrome) ...[
-                  // Mia floats separately above the capsule, clear of the
-                  // bar (14 + 70 + 12 gap) and inset from the end edge so
-                  // she does not cover the content's last rows. Idle by
-                  // default; her tap reaction plays inside the widget.
-                  // Listening/thinking/speaking live inside the AI screen
-                  // and are not reachable from the shell.
-                  // Cold-start entrance (approved opening preview):
-                  // home settles first, the capsule rises at .5s and
-                  // Mia at .68s, last. Without a LaunchGate (tests,
-                  // first run) both are simply there.
-                  PositionedDirectional(
-                    end: 18,
-                    bottom: barBottom + 82,
-                    child: LaunchEntranceReveal(
-                      delay: const Duration(milliseconds: 680),
-                      dy: 16,
-                      child: _chrome(
-                        MiaAssistantIcon(
-                          key: const ValueKey('ai-fab'),
-                          state: MiaState.idle,
-                          size: AnivioSizes.miaFloating,
-                          onTap: () => _open('ai'),
+    return PopScope(
+      // The shell handles every system back itself, stepwise (see
+      // _onSystemBack); the root route never pops directly. iOS has
+      // no system back and its edge swipe is the inner routes' own
+      // gesture, untouched by this.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onSystemBack();
+      },
+      child: Directionality(
+        textDirection: Directionality.of(context),
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+          child: Material(
+            color: dark ? AnivioColour.bg : anivioTone(0xFFF7F5F6),
+            child: AppGlassLayer(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onScroll,
+                      child: Navigator(
+                        key: _navKey,
+                        observers: [_observer],
+                        onGenerateRoute: (settings) => AnivioPageRoute<void>(
+                          settings: const RouteSettings(name: '/'),
+                          builder: _tabs,
                         ),
                       ),
                     ),
                   ),
-                  PositionedDirectional(
-                    start: AnivioCapsule.inlineInset,
-                    end: AnivioCapsule.inlineInset,
-                    bottom: barBottom,
-                    child: LaunchEntranceReveal(
-                      delay: const Duration(milliseconds: 500),
-                      dy: 26,
-                      child: _chrome(
-                        RepaintBoundary(
-                          child: GlassTabBar(
-                            index: lens,
-                            onChanged: _onTab,
-                            showLabels: widget.barLabels,
+                  if (showChrome) ...[
+                    // Mia floats separately above the capsule, clear of the
+                    // bar (14 + 70 + 12 gap) and inset from the end edge so
+                    // she does not cover the content's last rows. Idle by
+                    // default; her tap reaction plays inside the widget.
+                    // Listening/thinking/speaking live inside the AI screen
+                    // and are not reachable from the shell.
+                    // Cold-start entrance (approved opening preview):
+                    // home settles first, the capsule rises at .5s and
+                    // Mia at .68s, last. Without a LaunchGate (tests,
+                    // first run) both are simply there.
+                    PositionedDirectional(
+                      end: 18,
+                      bottom: barBottom + 82,
+                      child: LaunchEntranceReveal(
+                        delay: const Duration(milliseconds: 680),
+                        dy: 16,
+                        child: _chrome(
+                          MiaAssistantIcon(
+                            key: const ValueKey('ai-fab'),
+                            state: MiaState.idle,
+                            size: AnivioSizes.miaFloating,
+                            onTap: () => _open('ai'),
                           ),
                         ),
                       ),
                     ),
-                  ),
+                    PositionedDirectional(
+                      start: AnivioCapsule.inlineInset,
+                      end: AnivioCapsule.inlineInset,
+                      bottom: barBottom,
+                      child: LaunchEntranceReveal(
+                        delay: const Duration(milliseconds: 500),
+                        dy: 26,
+                        child: _chrome(
+                          RepaintBoundary(
+                            child: GlassTabBar(
+                              index: lens,
+                              onChanged: _onTab,
+                              showLabels: widget.barLabels,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

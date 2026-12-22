@@ -220,7 +220,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
     expect(find.text('يلا نبدوا'), findsOneWidget);
     expect(find.text('تعليق حلقة ثانية'), findsNothing);
-    expect(find.text('شات الغرفة · الحلقة 3'), findsOneWidget);
+    expect(find.text('محادثة الغرفة · الحلقة 3'), findsOneWidget);
     await t.enterText(find.byType(TextField).last, 'جاهز');
     await t.pump();
     // Send icon is the last send affordance in the room sheet.
@@ -282,10 +282,10 @@ void main() {
       height: 600,
     );
     final covers = t.widgetList<CoverImage>(find.byType(CoverImage)).toList();
-    expect(covers.length, 2);
-    expect(covers.first.fit, BoxFit.cover); // blurred backdrop
-    expect(covers.last.fit, BoxFit.cover); // fills frame, no strip
-    expect(find.byType(ImageFiltered), findsOneWidget);
+    // Fill mode is one cover image — no blurred duplicate under it.
+    expect(covers.length, 1);
+    expect(covers.single.fit, BoxFit.cover); // fills frame, no strip
+    expect(find.byType(ImageFiltered), findsNothing);
   });
 
   testWidgets('home has type chips but no genre strip (search keeps it)',
@@ -327,7 +327,7 @@ void main() {
         Media('Manga p1-$i', '', id: 1000 + i, manga: true),
     ];
     await _pump(t, ReferenceHomeScreen(source: browse), height: 900);
-    await t.tap(find.text('مانجا'));
+    await t.tap(find.text('مانغا'));
     await t.pump(const Duration(milliseconds: 400));
     // Scroll to the bottom repeatedly; tail pages 2 then 3 must load.
     for (var i = 0; i < 6; i++) {
@@ -338,10 +338,10 @@ void main() {
       browse.calls.where((c) => c.contains('MANGA') && c.contains(':2:')),
       isNotEmpty,
     );
-    await t.scrollUntilVisible(find.text('المزيد من المانجا'), -600,
+    await t.scrollUntilVisible(find.text('المزيد من المانغا'), -600,
         scrollable: find.descendant(
             of: _verticalScroll(), matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first);
-    expect(find.text('المزيد من المانجا'), findsOneWidget);
+    expect(find.text('المزيد من المانغا'), findsOneWidget);
   });
 
   testWidgets('movie chip tail uses MOVIE format pages', (t) async {

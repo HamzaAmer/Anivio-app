@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../account_scope.dart';
 import 'subtitle_addon_models.dart';
 
 /// Minimal key/value seam so the store is testable without the
@@ -44,8 +45,14 @@ class SubtitleAddonStore {
 
   final AddonKeyValueStore _kv;
 
-  static const _addonsKey = 'subtitle_addons_v1';
-  static const _autoTranslateKey = 'subtitle_addons_auto_translate_v1';
+  // Per-account: installed addons (whose manifest URLs can carry a
+  // user's own configuration) never cross to another account on
+  // this device, and account erasure removes them with the rest of
+  // the account's scoped keys. Legacy unscoped keys are purged by
+  // AccountScope.purgeLegacy (no provable owner).
+  static String get _addonsKey => AccountScope.key('subtitle_addons_v1');
+  static String get _autoTranslateKey =>
+      AccountScope.key('subtitle_addons_auto_translate_v1');
 
   /// Upper bound on installed addons: each one is queried per episode,
   /// so an unbounded list would slow every playback start.
@@ -60,8 +67,7 @@ class SubtitleAddonStore {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
       return [
-        for (final item in decoded)
-          ?InstalledSubtitleAddon.fromJson(item),
+        for (final item in decoded) ?InstalledSubtitleAddon.fromJson(item),
       ];
     } catch (_) {
       return const [];

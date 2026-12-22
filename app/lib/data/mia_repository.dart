@@ -8,7 +8,8 @@
 // personal context, no writes.
 //
 // Progress: the backend contract still takes a transitional snapshot
-// (max 20 works) until it reads library/progress server-side from
+// (max 100 works, miaProgressSnapshotLimit) until it reads
+// library/progress server-side from
 // Supabase. The snapshot is the user's OWN progress hint for the
 // spoiler cap; it is sent only when signed in, and library membership
 // never implies watched (in_library is separate from last_completed).
@@ -36,12 +37,12 @@ class MiaCard {
   bool get manga => medium != 'anime';
 
   Map<String, dynamic> toJson() => {
-        'work_id': workId,
-        'medium': medium,
-        'title_en': titleEn,
-        'cover_url': coverUrl,
-        'subtitle_ar': subtitleAr,
-      };
+    'work_id': workId,
+    'medium': medium,
+    'title_en': titleEn,
+    'cover_url': coverUrl,
+    'subtitle_ar': subtitleAr,
+  };
   int? get mediaId => int.tryParse(workId);
 
   static MiaCard? fromJson(dynamic j) {
@@ -86,13 +87,13 @@ class MiaAction {
 
   // Confirmation/undo tokens are never persisted.
   Map<String, dynamic> toJson() => {
-        'kind': kind,
-        'label_ar': labelAr,
-        'work_id': workId,
-        'medium': medium,
-        'position': position,
-        'requires_confirmation': requiresConfirmation,
-      };
+    'kind': kind,
+    'label_ar': labelAr,
+    'work_id': workId,
+    'medium': medium,
+    'position': position,
+    'requires_confirmation': requiresConfirmation,
+  };
 
   static MiaAction? fromJson(dynamic j) {
     if (j is! Map) return null;
@@ -132,12 +133,12 @@ class MiaSpoiler {
   bool get revealConfirmed => state == 'reveal_confirmed';
 
   Map<String, dynamic> toJson() => {
-        'state': state,
-        'medium': medium,
-        'cap': cap,
-        'effective_cap': effectiveCap,
-        'needs_progress': needsProgress,
-      };
+    'state': state,
+    'medium': medium,
+    'cap': cap,
+    'effective_cap': effectiveCap,
+    'needs_progress': needsProgress,
+  };
 
   static MiaSpoiler fromJson(dynamic j) {
     if (j is! Map) return const MiaSpoiler(state: 'not_applicable');
@@ -170,21 +171,20 @@ class MiaReply {
   final bool guest;
 
   Map<String, dynamic> toJson() => {
-        'conversation_id': conversationId,
-        'reply_text': text,
-        'cards': [for (final c in cards) c.toJson()],
-        'actions': [for (final a in actions) a.toJson()],
-        'spoiler_state': spoiler.toJson(),
-        'needs_confirmation': needsConfirmation,
-        'guest': guest,
-      };
+    'conversation_id': conversationId,
+    'reply_text': text,
+    'cards': [for (final c in cards) c.toJson()],
+    'actions': [for (final a in actions) a.toJson()],
+    'spoiler_state': spoiler.toJson(),
+    'needs_confirmation': needsConfirmation,
+    'guest': guest,
+  };
 
   static MiaReply fromJson(Map<String, dynamic> j) => MiaReply(
     conversationId: j['conversation_id']?.toString() ?? '',
     text: (j['reply_text']?.toString() ?? '').trim(),
     cards: [
-      for (final c in (j['cards'] as List? ?? const []))
-        ?MiaCard.fromJson(c),
+      for (final c in (j['cards'] as List? ?? const [])) ?MiaCard.fromJson(c),
     ],
     actions: [
       for (final a in (j['actions'] as List? ?? const []))
@@ -195,6 +195,15 @@ class MiaReply {
     guest: j['guest'] == true,
   );
 }
+
+/// Backend contract cap for the transitional progress snapshot
+/// (schemas.py MAX_PROGRESS_SNAPSHOT). Raised 20 -> 100: the payload
+/// stays ~15KB, and the backend resolves titles in 50-id pages.
+/// The discussed work still rides first, so it is never the one cut.
+/// Deploy order matters: a backend still capped at 20 rejects a
+/// >20 snapshot with a validation error, so the backend change must
+/// be live before an app build that can send more than 20.
+const int miaProgressSnapshotLimit = 100;
 
 /// Transitional progress hint for one work (see file header).
 class MiaProgress {
@@ -316,8 +325,28 @@ String miaIntentFor(String message) {
   // Title request first: «نبي مانهوا البداية بعد النهاية» contains
   // «النهاية» but asks for the work card, never a story answer.
   final lower = m.toLowerCase();
-  final titleRequest = (has(['نبي', 'نبغي', 'ابغى', 'أبغى', 'جيب', 'هات', 'اعرض', 'افتح', 'عطني', 'وريني']) &&
-          has(['مانهوا', 'مانجا', 'أنمي', 'انمي', 'anime', 'manga', 'manhwa'])) ||
+  final titleRequest =
+      (has([
+            'نبي',
+            'نبغي',
+            'ابغى',
+            'أبغى',
+            'جيب',
+            'هات',
+            'اعرض',
+            'افتح',
+            'عطني',
+            'وريني',
+          ]) &&
+          has([
+            'مانهوا',
+            'مانجا',
+            'أنمي',
+            'انمي',
+            'anime',
+            'manga',
+            'manhwa',
+          ])) ||
       lower == 'tbate' ||
       lower.contains('نبي tbate') ||
       lower.contains('مانهوا tbate');
@@ -420,6 +449,31 @@ num? miaRevealUpTo(String message) {
   return any == null ? null : num.tryParse(any.group(1)!);
 }
 
+/// True when [title] appears in [text] as a whole phrase, bounded
+/// by non-word characters — «Naruto» must not match inside
+/// «Narutopia», and a one-letter title matches nothing. Case and
+/// surrounding punctuation are ignored; the words themselves must
+/// be exact.
+bool miaTitleMentioned(String text, String title) {
+  final t = title.trim().toLowerCase();
+  if (t.length < 2) return false;
+  final hay = text.toLowerCase();
+  var from = 0;
+  while (true) {
+    final at = hay.indexOf(t, from);
+    if (at < 0) return false;
+    final beforeOk =
+        at == 0 ||
+        !RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(hay[at - 1]);
+    final end = at + t.length;
+    final afterOk =
+        end >= hay.length ||
+        !RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(hay[end]);
+    if (beforeOk && afterOk) return true;
+    from = at + 1;
+  }
+}
+
 bool miaAsksReveal(String message) =>
     message.contains('اكشف الحرق') ||
     message.contains('اكشفلي الحرق') ||
@@ -481,6 +535,16 @@ class MiaRepository {
     final sentMessage = style != null && modelBound
         ? '$message\n\n${style.instructionAr}'
         : message;
+    // The discussed work's cap must never be the one cut by the
+    // backend's snapshot limit: it rides first.
+    final orderedProgress = screenContext == null
+        ? progress
+        : [
+            for (final p in progress)
+              if (p.workId == screenContext.workId) p,
+            for (final p in progress)
+              if (p.workId != screenContext.workId) p,
+          ];
     final body = <String, dynamic>{
       'message': sentMessage,
       if (conversationId != null && conversationId.isNotEmpty)
@@ -488,7 +552,10 @@ class MiaRepository {
       'intent': resolvedIntent,
       if (screenContext != null) 'screen_context': screenContext.toJson(),
       if (progress.isNotEmpty)
-        'progress': [for (final p in progress.take(20)) p.toJson()],
+        'progress': [
+          for (final p in orderedProgress.take(miaProgressSnapshotLimit))
+            p.toJson(),
+        ],
       if (reveal != null && allowReveal != false) 'reveal': reveal.toJson(),
       'response_style': ?style?.wire,
       'use_library': ?useLibrary,

@@ -26,7 +26,12 @@ enum ContinuationConfidence { verified, estimate, unknown }
 
 /// The manga / novel an anime adapts (AniList SOURCE relation).
 class SourceMedia {
-  const SourceMedia({required this.id, required this.title, required this.kind, this.chapters});
+  const SourceMedia({
+    required this.id,
+    required this.title,
+    required this.kind,
+    this.chapters,
+  });
   final int id;
   final String title;
   final SourceKind kind;
@@ -58,7 +63,9 @@ class MangainfoSeason {
   final String? continueChapter;
   final int? continueVolume;
 
-  int? get continueChapterNum => continueChapter == null ? null : double.tryParse(continueChapter!)?.toInt();
+  int? get continueChapterNum => continueChapter == null
+      ? null
+      : double.tryParse(continueChapter!)?.toInt();
 
   static int? _asInt(dynamic v) => (v as num?)?.toInt();
 
@@ -75,7 +82,9 @@ class MangainfoSeason {
     return MangainfoSeason(
       label: '${j['label'] ?? ''}',
       kind: '${j['kind'] ?? ''}',
-      anilistIds: [for (final id in (j['anilist_ids'] as List? ?? [])) (id as num).toInt()],
+      anilistIds: [
+        for (final id in (j['anilist_ids'] as List? ?? [])) (id as num).toInt(),
+      ],
       episodes: _asInt(j['episodes']),
       chapterFrom: _asInt(chapters['from']),
       chapterTo: _asInt(chapters['to']),
@@ -88,7 +97,11 @@ class MangainfoSeason {
 /// Mangainfo's /anime answer for one series: the checked seasons and where
 /// to read on from. `pageUrl` is the Mangainfo page to credit.
 class MangainfoAnime {
-  const MangainfoAnime({required this.slug, required this.seasons, this.pageUrl});
+  const MangainfoAnime({
+    required this.slug,
+    required this.seasons,
+    this.pageUrl,
+  });
   final String slug;
   final List<MangainfoSeason> seasons;
   final String? pageUrl;
@@ -105,7 +118,10 @@ class MangainfoAnime {
     final data = j['data'] as Map? ?? {};
     return MangainfoAnime(
       slug: slug,
-      seasons: [for (final s in (data['seasons'] as List? ?? [])) MangainfoSeason.fromJson(s as Map<String, dynamic>)],
+      seasons: [
+        for (final s in (data['seasons'] as List? ?? []))
+          MangainfoSeason.fromJson(s as Map<String, dynamic>),
+      ],
       pageUrl: (j['links'] as Map?)?['page'] as String?,
     );
   }
@@ -153,17 +169,26 @@ abstract class AnimeBreakpointLookup {
 /// title's episode count and added after the checked season's last chapter.
 /// Null when no season of the series has a checked range to project from,
 /// or when the finished title's episode count is unknown.
-int? estimateFromCheckedSeason(MangainfoAnime info, {required int finishedEpisodes}) {
+int? estimateFromCheckedSeason(
+  MangainfoAnime info, {
+  required int finishedEpisodes,
+}) {
   if (finishedEpisodes <= 0) return null;
   MangainfoSeason? checked;
   for (final s in info.seasons) {
-    if (s.episodes != null && s.episodes! > 0 && s.chapterFrom != null && s.chapterTo != null && s.chapterTo! >= s.chapterFrom!) {
+    if (s.episodes != null &&
+        s.episodes! > 0 &&
+        s.chapterFrom != null &&
+        s.chapterTo != null &&
+        s.chapterTo! >= s.chapterFrom!) {
       checked = s;
     }
   }
   if (checked == null) return null;
   final adapted = checked.chapterTo! - checked.chapterFrom! + 1;
-  final est = checked.chapterTo! + (adapted / checked.episodes! * finishedEpisodes).round();
+  final est =
+      checked.chapterTo! +
+      (adapted / checked.episodes! * finishedEpisodes).round();
   return est > checked.chapterTo! ? est : null;
 }
 
@@ -191,11 +216,13 @@ int resolveStartChapter(List<Chapter> chapters, String requested) {
 class ContinuationStore {
   ContinuationStore([SharedPreferences? prefs]) : _prefs = prefs;
   SharedPreferences? _prefs;
-  Future<SharedPreferences> get _p async => _prefs ??= await SharedPreferences.getInstance();
+  Future<SharedPreferences> get _p async =>
+      _prefs ??= await SharedPreferences.getInstance();
 
   String _k(int animeId) => AccountScope.key('continue_choice_$animeId');
 
-  Future<void> save(int animeId, String chapter) async => (await _p).setString(_k(animeId), chapter);
+  Future<void> save(int animeId, String chapter) async =>
+      (await _p).setString(_k(animeId), chapter);
 
   Future<String?> load(int animeId) async => (await _p).getString(_k(animeId));
 
@@ -210,7 +237,11 @@ final continuationChoices = ContinuationStore();
 /// Mangainfo failures (offline, unknown series) degrade to `unknown`, never
 /// to a hidden card or an invented chapter.
 class ContinuationService {
-  ContinuationService(this._sources, this._breakpoints, [ContinuationStore? store]) : _store = store ?? continuationChoices;
+  ContinuationService(
+    this._sources,
+    this._breakpoints, [
+    ContinuationStore? store,
+  ]) : _store = store ?? continuationChoices;
   final SourceMediaLookup _sources;
   final AnimeBreakpointLookup _breakpoints;
   final ContinuationStore _store;
@@ -241,7 +272,9 @@ class ContinuationService {
       volume = season.continueVolume;
       confidence = ContinuationConfidence.verified;
       url = info!.pageUrl;
-      if (source.chapters != null && season.continueChapterNum != null && season.continueChapterNum! > source.chapters!) {
+      if (source.chapters != null &&
+          season.continueChapterNum != null &&
+          season.continueChapterNum! > source.chapters!) {
         // The anime adapted past the published manga: offer from chapter 1.
         overtook = true;
         start = '1';
@@ -249,7 +282,10 @@ class ContinuationService {
       }
     } else if (info != null) {
       url = info.pageUrl;
-      final est = estimateFromCheckedSeason(info, finishedEpisodes: anime.episodes ?? 0);
+      final est = estimateFromCheckedSeason(
+        info,
+        finishedEpisodes: anime.episodes ?? 0,
+      );
       if (est != null) {
         if (source.chapters != null && est > source.chapters!) {
           overtook = true;
@@ -273,5 +309,6 @@ class ContinuationService {
   }
 
   /// Remembers the chapter the user confirmed, so the card offers it next time.
-  Future<void> rememberChoice(int animeId, String chapter) => _store.save(animeId, chapter);
+  Future<void> rememberChoice(int animeId, String chapter) =>
+      _store.save(animeId, chapter);
 }

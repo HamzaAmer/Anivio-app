@@ -40,6 +40,11 @@ class Media {
 
   /// AniList format ('TV', 'MOVIE', 'MANGA', …), when fetched.
   final String? format;
+
+  /// 'anime' | 'manga' | 'manhwa' — KR manga is manhwa, from the
+  /// real country of origin, never guessed from the title.
+  String get medium =>
+      !manga ? 'anime' : (country == 'KR' ? 'manhwa' : 'manga');
   final String name;
 
   /// Large cover (AniList `large`, ~230px): grids and details.
@@ -242,6 +247,7 @@ class RichDetail {
     this.volumes,
     this.duration,
     this.format,
+    this.country,
     this.status,
     this.source,
     this.season,
@@ -292,6 +298,9 @@ class RichDetail {
   /// Episode length in minutes (anime).
   final int? duration;
   final String? format;
+
+  /// Country of origin ('JP', 'KR', …): KR manga is manhwa.
+  final String? country;
 
   /// AniList status: FINISHED, RELEASING, NOT_YET_RELEASED, CANCELLED, HIATUS.
   final String? status;

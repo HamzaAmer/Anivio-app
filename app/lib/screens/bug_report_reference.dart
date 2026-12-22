@@ -17,6 +17,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
+import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
 
 Color get _surface => anivioTone(0xFF141418);
@@ -305,28 +306,30 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: _surfaceBorder),
       ),
-      child: TextField(
+      child: AnivioAutoDirection(
         controller: controller,
-        maxLines: maxLines,
-        textDirection: TextDirection.rtl,
-        cursorColor: AnivioColour.accent,
-        style: TextStyle(
-          fontFamily: AnivioType.arabicFace,
-          fontSize: 14.5,
-          height: 1.45,
-          color: AnivioColour.ink,
-        ),
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: TextStyle(
+        child: TextField(
+          controller: controller,
+          maxLines: maxLines,
+          cursorColor: AnivioColour.accent,
+          style: TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: 14.5,
             height: 1.45,
-            color: AnivioColour.faint,
+            color: AnivioColour.ink,
           ),
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(vertical: 15),
-          border: InputBorder.none,
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14.5,
+              height: 1.45,
+              color: AnivioColour.faint,
+            ),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 15),
+            border: InputBorder.none,
+          ),
         ),
       ),
     );
@@ -363,6 +366,7 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
           const SizedBox(width: 12),
           AnivioAppleSwitch(
             value: _consent,
+            semanticLabel: 'أرفق معلومات تقنية بسيطة',
             onChanged: (v) => setState(() => _consent = v),
           ),
         ],

@@ -361,7 +361,7 @@ void main() {
               .having(
                 (e) => e.message,
                 'message',
-                isNot(contains('كلمة المرور غير صحيحة')),
+                isNot(contains('كلمة السر غير صحيحة')),
               ),
         ),
       );

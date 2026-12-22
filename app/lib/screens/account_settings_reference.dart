@@ -80,7 +80,6 @@ Color get _panel => AnivioColour.panel;
 Color get _panel2 => AnivioColour.panel2;
 Color get _ok => AnivioColour.ok;
 
-
 /// The reference's icon markup, exactly as its own ICONS table writes it.
 abstract final class _Ic {
   static const chevronRight = '<path d="m9 18 6-6-6-6"/>';
@@ -145,8 +144,6 @@ abstract final class _Ic {
       '<line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>';
   static const circle = '<circle cx="12" cy="12" r="10"/>';
   // The approved bar's own five glyphs.
-
-
 }
 
 /// One of the three apps the sync sheet offers.
@@ -181,7 +178,7 @@ List<_SyncApp> get _syncApps => [
     provider: ImportProvider.animeCloud,
     name: 'Anime Cloud',
     ar: 'أنمي كلاود',
-    desc: 'سجل المشاهدة وقائمة المفضلة',
+    desc: 'سجل المشاهدة ومكتبتك',
     loginHint: 'البريد الإلكتروني',
   ),
   _SyncApp(
@@ -203,7 +200,7 @@ List<_SyncApp> get _syncApps => [
     provider: ImportProvider.animeWitcher,
     name: 'Anime Witcher',
     ar: 'أنمي ويتشر',
-    desc: 'قائمتك وآخر ما شاهدته',
+    desc: 'مكتبتك وآخر ما شاهدته',
     loginHint: 'البريد الإلكتروني',
     googleGuide:
         'حسابك في ويتشر مربوط بجوجل؟ ما فيش زر جوجل هنا، لأن ويتشر ما يعطيش طريقة ربط مباشرة لتطبيق ثاني — لكن حسابك نفسه يشتغل: '
@@ -261,6 +258,10 @@ class _ReferenceAccountSettingsScreenState
   String? _username;
   String? _displayName;
 
+  /// Proven passwordless (Google-only) account: no password row
+  /// value, no current-password fields, delete needs no password.
+  bool _passwordlessOnly = false;
+
   String get _usernameLabel =>
       _username == null ? 'بدون اسم مستخدم' : '@$_username';
   final Set<String> _syncOpen = {};
@@ -270,6 +271,7 @@ class _ReferenceAccountSettingsScreenState
   final Map<String, ImportConnection> _connections = {};
   final Map<String, String> _syncErrors = {};
   String? _disconnectingId;
+  String? _confirmDisconnectId;
   final Map<String, TextEditingController> _syncLogins = {
     for (final app in _syncApps) app.id: TextEditingController(),
   };
@@ -289,6 +291,7 @@ class _ReferenceAccountSettingsScreenState
 
   String? _toast;
   Timer? _toastTimer;
+  Timer? _userDebounce;
 
   final TextEditingController _nameCtl = TextEditingController();
   final TextEditingController _emailCtl = TextEditingController();
@@ -297,6 +300,7 @@ class _ReferenceAccountSettingsScreenState
   final TextEditingController _newPass = TextEditingController();
   final TextEditingController _confirmPass = TextEditingController();
   final TextEditingController _deleteCtl = TextEditingController();
+  final TextEditingController _deletePassCtl = TextEditingController();
   bool _showCur = false;
   bool _showNew = false;
   bool _showConfirm = false;
@@ -384,6 +388,7 @@ class _ReferenceAccountSettingsScreenState
         if (user?.email != null) _email = user!.email!;
         _pendingEmail = user?.newEmail;
         if (user?.displayName != null) _displayName = user!.displayName;
+        _passwordlessOnly = user?.passwordlessOnly ?? false;
       });
     } catch (_) {
       // The session's own email/name are already shown; a failed check
@@ -426,10 +431,12 @@ class _ReferenceAccountSettingsScreenState
       _newPass,
       _confirmPass,
       _deleteCtl,
+      _deletePassCtl,
     ]) {
       c.dispose();
     }
     _toastTimer?.cancel();
+    _userDebounce?.cancel();
     _job.removeListener(_onJobChanged);
     for (final c in [..._syncLogins.values, ..._syncPasswords.values]) {
       c.dispose();
@@ -513,14 +520,14 @@ class _ReferenceAccountSettingsScreenState
             _menuButton(
               icon: _Ic.mail,
               label: 'تغيير البريد',
-              val: _pendingEmail ?? _email,
+              val: _pendingEmail != null ? 'بانتظار التأكيد' : _email,
               chevron: true,
               onTap: () => setState(() => _sheet = 'email'),
             ),
             _menuButton(
               icon: _Ic.keyRound,
               label: 'تغيير كلمة السر',
-              val: '••••••••',
+              val: _passwordlessOnly ? 'عبر Google' : '••••••••',
               chevron: true,
               onTap: () => setState(() => _sheet = 'password'),
             ),
@@ -678,6 +685,8 @@ class _ReferenceAccountSettingsScreenState
                   child: Image.asset(
                     'assets/profile/avatar.jpg',
                     fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) =>
+                        Container(color: anivioTone(0xFF2A1218)),
                   ),
                 ),
               ],
@@ -685,7 +694,7 @@ class _ReferenceAccountSettingsScreenState
           ),
           const SizedBox(height: 8),
           Text(
-            _displayName ?? (_auth.email?.split('@').first ?? 'حسابك'),
+            _displayName ?? 'حسابك',
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 20,
@@ -1353,23 +1362,29 @@ class _ReferenceAccountSettingsScreenState
         _userFbKind = '';
       }
     });
+    _userDebounce?.cancel();
     if (_userFbKind == 'err' || v.isEmpty) return;
-    _auth
-        .usernameAvailable(v)
-        .then((available) {
-          if (!mounted || check != _userCheck) return;
-          setState(() {
-            _userFb = available ? '@$v متاح' : 'هذا الاسم مستخدم — جرّب غيره';
-            _userFbKind = available ? 'ok' : 'err';
+    // Debounced: one availability request per pause in typing,
+    // not one per keystroke.
+    _userDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted || check != _userCheck) return;
+      _auth
+          .usernameAvailable(v)
+          .then((available) {
+            if (!mounted || check != _userCheck) return;
+            setState(() {
+              _userFb = available ? '@$v متاح' : 'هذا الاسم مستخدم — جرّب غيره';
+              _userFbKind = available ? 'ok' : 'err';
+            });
+          })
+          .catchError((Object e) {
+            if (!mounted || check != _userCheck) return;
+            setState(() {
+              _userFb = authErrorMessageAr(authErrorKind(_auth, e));
+              _userFbKind = 'err';
+            });
           });
-        })
-        .catchError((Object e) {
-          if (!mounted || check != _userCheck) return;
-          setState(() {
-            _userFb = authErrorMessageAr(authErrorKind(_auth, e));
-            _userFbKind = 'err';
-          });
-        });
+    });
   }
 
   void _saveUsername() {
@@ -1439,6 +1454,22 @@ class _ReferenceAccountSettingsScreenState
   // ---------------------------------------------------------------------
 
   Widget _passwordSheet() {
+    if (_passwordlessOnly) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _grab(),
+          _sheetHead('كلمة السر'),
+          _note(
+            'حسابك مسجّل عبر Google وما عنداش كلمة سر في Anivio. '
+            'لو تبي تضيف كلمة سر، استعمل «نسيت كلمة السر» في شاشة '
+            'تسجيل الدخول وحيوصلك رابط تعيين على بريدك.',
+          ),
+          const SizedBox(height: 18),
+          _button(label: 'تمام', primary: true, onTap: _closeSheet),
+        ],
+      );
+    }
     final nw = _newPass.text;
     final rules = _passRules(nw);
     final score = _passScore(nw, rules);
@@ -1559,8 +1590,9 @@ class _ReferenceAccountSettingsScreenState
   /// The reference's three rules: length, letters with digits, a symbol.
   List<bool> _passRules(String nw) => [
     nw.length >= 8,
-    RegExp(r'[A-Za-z]').hasMatch(nw) && RegExp(r'[0-9]').hasMatch(nw),
-    RegExp(r'[^A-Za-z0-9]').hasMatch(nw),
+    RegExp(r'[A-Za-z\u0600-\u06FF]').hasMatch(nw) &&
+        RegExp(r'[0-9\u0660-\u0669]').hasMatch(nw),
+    RegExp(r'[^A-Za-z0-9\u0600-\u06FF\u0660-\u0669]').hasMatch(nw),
   ];
 
   /// The reference's score: one for length, one for twelve, one for the mix,
@@ -1626,9 +1658,12 @@ class _ReferenceAccountSettingsScreenState
 
   void _deleteAccount() {
     if (_busy || _deleteCtl.text.trim() != 'حذف') return;
+    if (!_passwordlessOnly && _deletePassCtl.text.isEmpty) return;
     _attempt(
       () async {
-        await _auth.deleteAccount();
+        await _auth.deleteAccount(
+          password: _passwordlessOnly ? null : _deletePassCtl.text,
+        );
         refreshAfterSignOut();
         if (!mounted) return;
         setState(() {
@@ -1861,18 +1896,38 @@ class _ReferenceAccountSettingsScreenState
                       onTap: () => _syncNow(app),
                     ),
                     const SizedBox(height: 10),
-                    _button(
-                      label: _disconnectingId == app.id
-                          ? 'جارٍ قطع الربط…'
-                          : 'قطع الربط',
-                      busy: _disconnectingId == app.id,
-                      primary: false,
-                      enabled:
-                          _disconnectingId == null &&
-                          !_job.isRunning &&
-                          !_job.reviewPending,
-                      onTap: () => _disconnect(app),
-                    ),
+                    if (_confirmDisconnectId == app.id) ...[
+                      HoldConfirmButton(
+                        label: 'قطع ربط ${app.ar}',
+                        enabled:
+                            _disconnectingId == null &&
+                            !_job.isRunning &&
+                            !_job.reviewPending,
+                        busy: _disconnectingId == app.id,
+                        busyLabel: 'جارٍ قطع الربط…',
+                        onConfirmed: () => _disconnect(app),
+                      ),
+                      const SizedBox(height: 10),
+                      _button(
+                        label: 'إلغاء',
+                        primary: false,
+                        onTap: () =>
+                            setState(() => _confirmDisconnectId = null),
+                      ),
+                    ] else
+                      _button(
+                        label: _disconnectingId == app.id
+                            ? 'جارٍ قطع الربط…'
+                            : 'قطع الربط',
+                        busy: _disconnectingId == app.id,
+                        primary: false,
+                        enabled:
+                            _disconnectingId == null &&
+                            !_job.isRunning &&
+                            !_job.reviewPending,
+                        onTap: () =>
+                            setState(() => _confirmDisconnectId = app.id),
+                      ),
                   ] else if (!_syncConfigured(app))
                     Text(
                       'الاتصال مش مضبوط في هذا الإصدار، فما نقدروش نربط حسابك بـ${app.ar} توا.',
@@ -2003,7 +2058,10 @@ class _ReferenceAccountSettingsScreenState
     if (_disconnectingId != null || _job.isRunning || _job.reviewPending) {
       return;
     }
-    setState(() => _disconnectingId = app.id);
+    setState(() {
+      _disconnectingId = app.id;
+      _confirmDisconnectId = null;
+    });
     try {
       await _importer.disconnect(app.provider);
       _syncLogins[app.id]!.clear();
@@ -2049,7 +2107,7 @@ class _ReferenceAccountSettingsScreenState
           color: _ink,
         ),
         decoration: InputDecoration(
-          hintText: mail ? app.loginHint : 'كلمة المرور',
+          hintText: mail ? app.loginHint : 'كلمة السر',
           hintStyle: TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: 14.5,
@@ -2071,7 +2129,9 @@ class _ReferenceAccountSettingsScreenState
   // ---------------------------------------------------------------------
 
   Widget _deleteSheet() {
-    final armed = _deleteCtl.text.trim() == 'حذف';
+    final armed =
+        _deleteCtl.text.trim() == 'حذف' &&
+        (_passwordlessOnly || _deletePassCtl.text.isNotEmpty);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2160,6 +2220,15 @@ class _ReferenceAccountSettingsScreenState
           ltr: false,
           onChanged: (_) => setState(() {}),
         ),
+        if (!_passwordlessOnly) ...[
+          _fieldLabel('كلمة السر الحالية (إلزامية لحساب البريد)'),
+          _passField(
+            controller: _deletePassCtl,
+            shown: _showCur,
+            onEye: () => setState(() => _showCur = !_showCur),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
         const SizedBox(height: 18),
         HoldConfirmButton(
           label: 'حذف حسابي نهائياً',
@@ -2246,17 +2315,16 @@ class _ReferenceAccountSettingsScreenState
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 300),
             child: _button(
-              label: loggedOut ? 'تسجيل الدخول مجدداً' : 'إعادة المعاينة',
+              label: 'تسجيل الدخول مجدداً',
               primary: loggedOut,
               onTap: () {
                 if (widget.onLogin != null) {
                   widget.onLogin!();
                   return;
                 }
-                setState(() => _end = null);
-                _showToast(
-                  loggedOut ? 'مرحباً بعودتك' : 'رجعت المعاينة زي ما بدت',
-                );
+                // No preview reset in production: without a shell
+                // hand-over there is nowhere honest to go but stay.
+                _showToast('سجّل دخولك من جديد عشان تكمل');
               },
             ),
           ),

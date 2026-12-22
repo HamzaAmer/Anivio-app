@@ -16,7 +16,9 @@ class JikanSource {
         Media(
           (m['title_english'] ?? m['title'] ?? '') as String,
           (m['images']?['jpg']?['large_image_url'] ?? '') as String,
-          meta: m['score'] == null ? '' : (m['score'] as num).toStringAsFixed(1),
+          meta: m['score'] == null
+              ? ''
+              : (m['score'] as num).toStringAsFixed(1),
           id: -(m['mal_id'] as int),
           year: m['year'] as int?,
           episodes: m['episodes'] as int?,

@@ -446,7 +446,11 @@ class AnivioSurface extends StatelessWidget {
     // style visible even over a flat background, where blur alone
     // would show nothing.
     final style = liquidGlassStyleN.value.clamp(0, 2);
-    final blurScale = const [0.0, 1.0, 0.5][style]; // fake / saturation / shader
+    final blurScale = const [
+      0.0,
+      1.0,
+      0.5,
+    ][style]; // fake / saturation / shader
     final styleTint = switch (style) {
       0 => anivioLightMode ? const Color(0x1A15151B) : const Color(0x38000000),
       2 => const Color(0x1FE11D48),
@@ -457,7 +461,10 @@ class AnivioSurface extends StatelessWidget {
         Positioned.fill(
           child: ColorFiltered(
             colorFilter: ColorFilter.matrix(
-              anivioSaturateBrightness(style == 1 ? spec.saturate * 1.5 : spec.saturate, spec.brightness),
+              anivioSaturateBrightness(
+                style == 1 ? spec.saturate * 1.5 : spec.saturate,
+                spec.brightness,
+              ),
             ),
             child: BackdropFilter(
               filter: ui.ImageFilter.blur(

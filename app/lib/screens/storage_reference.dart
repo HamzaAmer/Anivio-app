@@ -32,6 +32,7 @@ import '../data/downloads/real_download_engine.dart';
 import '../data/storage_source.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
+import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
 import '../design/hold_confirm.dart';
@@ -94,78 +95,7 @@ abstract final class _Ic {
       '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 '
       '0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>';
   // The bar's five glyphs, from this page's own markup.
-
-
 }
-
-/// The reference's own seven items, in its own order, sizes in MB. Sample
-/// content for the design captures only: the app has no download store, so the
-/// screen starts empty and the manager shows its empty state.
-final List<StorageDownload> storageSampleDownloads = [
-  StorageDownload(
-    id: 1,
-    title: 'Solo Leveling',
-    sub: 'الموسم 2 · الحلقة 12',
-    size: 248,
-    watched: true,
-    chapter: false,
-    hue: [anivioTone(0xFF7F1D3A), anivioTone(0xFF2A0A14)],
-  ),
-  StorageDownload(
-    id: 2,
-    title: 'Jujutsu Kaisen',
-    sub: 'الموسم 2 · الحلقة 23',
-    size: 226,
-    watched: true,
-    chapter: false,
-    hue: [anivioTone(0xFF3B2D5C), anivioTone(0xFF14101F)],
-  ),
-  StorageDownload(
-    id: 3,
-    title: 'One Piece',
-    sub: 'الحلقة 1122',
-    size: 214,
-    watched: false,
-    chapter: false,
-    hue: [anivioTone(0xFF7C4A12), anivioTone(0xFF241505)],
-  ),
-  StorageDownload(
-    id: 4,
-    title: 'Demon Slayer',
-    sub: 'الموسم 4 · الحلقة 8',
-    size: 198,
-    watched: true,
-    chapter: false,
-    hue: [anivioTone(0xFF14532D), anivioTone(0xFF071A0E)],
-  ),
-  StorageDownload(
-    id: 5,
-    title: 'Chainsaw Man',
-    sub: 'الحلقة 12',
-    size: 176,
-    watched: false,
-    chapter: false,
-    hue: [anivioTone(0xFF8A3324), anivioTone(0xFF260D08)],
-  ),
-  StorageDownload(
-    id: 6,
-    title: 'Solo Leveling',
-    sub: 'مانهوا · الفصل 202',
-    size: 96,
-    watched: false,
-    chapter: true,
-    hue: [anivioTone(0xFF1E3A5F), anivioTone(0xFF0A1424)],
-  ),
-  StorageDownload(
-    id: 7,
-    title: 'One Piece',
-    sub: 'مانغا · الفصل 1130',
-    size: 71,
-    watched: false,
-    chapter: true,
-    hue: [anivioTone(0xFF5B21B6), anivioTone(0xFF1C0B3D)],
-  ),
-];
 
 /// The storage screen.
 class ReferenceStorageScreen extends StatefulWidget {
@@ -184,8 +114,6 @@ class ReferenceStorageScreen extends StatefulWidget {
 
 class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
   /// The completed downloads on the device, from the download store.
-  /// The reference's seven items are sample content and never reach
-  /// this list.
   List<StorageDownload> _downloads = const [];
 
   /// The app's own cache and data, in MB, measured from its directories.
@@ -194,7 +122,12 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
 
   bool get _autoDelete => downloadEngine.settings.autoDelete;
   bool _showDownloads = false;
-  String? _sheet; // 'cache' | 'deleteAll'
+  String? _sheet; // 'cache' | 'deleteAll' | 'item'
+  StorageDownload? _pendingDelete;
+
+  /// Authoritative downloads size from the filesystem footprint
+  /// (includes partial downloads; per-item registry sizes round).
+  int _downloadMB = 0;
   String? _toast;
   Timer? _toastTimer;
 
@@ -211,6 +144,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
     if (!mounted) return;
     setState(() {
       _downloads = downloads;
+      _downloadMB = footprint.downloadMB;
       _cacheMB = footprint.cacheMB;
       _dataMB = footprint.dataMB;
     });
@@ -224,6 +158,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
     final footprint = await _source.footprint();
     if (!mounted) return;
     setState(() {
+      _downloadMB = footprint.downloadMB;
       _cacheMB = footprint.cacheMB;
       _dataMB = footprint.dataMB;
     });
@@ -231,8 +166,9 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
 
   int get _dlTotal => _downloads.fold(0, (a, d) => a + d.size);
 
-  /// The card's big number: Anivio's own footprint on this device.
-  int get _usedMB => _dlTotal + _cacheMB + _dataMB;
+  /// The card's big number: Anivio's own footprint on this device,
+  /// from measured bytes — the three rows add up to it.
+  int get _usedMB => _downloadMB + _cacheMB + _dataMB;
 
   /// Everything the app stores that is neither a download nor its cache, so
   /// the three rows add up to the number above them.
@@ -268,10 +204,11 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
     });
   }
 
-  void _deleteItem(StorageDownload d) {
+  Future<void> _deleteItem(StorageDownload d) async {
     setState(() => _downloads = _downloads.where((x) => x.id != d.id).toList());
-    _source.deleteDownload(d.id);
+    await _source.deleteDownload(d.id);
     _showToast('حُذفت وحُرّرت ${_fmt(d.size)}');
+    await _measure();
   }
 
   Future<void> _clearCache() async {
@@ -282,11 +219,12 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
     await _measure();
   }
 
-  void _deleteAll() {
-    final freed = _dlTotal;
+  Future<void> _deleteAll() async {
+    final freed = _downloadMB;
     setState(() => _downloads = const []);
-    _source.deleteAllDownloads();
+    await _source.deleteAllDownloads();
     _showToast('حُذفت كل التنزيلات وحُرّرت ${_fmt(freed)}');
+    await _measure();
   }
 
   void _toggleAutoDelete() {
@@ -344,7 +282,10 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
             ),
             if (_sheet != null)
               Positioned.fill(
-                child: AnivioSheetChromeGate(child: _confirmSheet()),
+                child: AnivioSheetChromeGate(
+                  onDismiss: () => setState(() => _sheet = null),
+                  child: _confirmSheet(),
+                ),
               ),
           ],
         ),
@@ -376,7 +317,11 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
                 shape: BoxShape.circle,
                 border: Border.all(color: _line2),
               ),
-              child: _RefIcon(_Ic.chevronRight, size: 21, color: anivioWhiteInDark),
+              child: _RefIcon(
+                _Ic.chevronRight,
+                size: 21,
+                color: anivioWhiteInDark,
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -417,7 +362,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
   }
 
   Widget _storageBody() {
-    final dl = _dlTotal;
+    final dl = _downloadMB;
     final parts = _fmtParts(_usedMB);
     final barParts = _barParts(dl);
     return Column(
@@ -910,9 +855,13 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
           ),
           const SizedBox(width: 13),
           // .dl-del
-          GestureDetector(
-            onTap: () => _deleteItem(d),
-            behavior: HitTestBehavior.opaque,
+          AnivioPressable(
+            semanticLabel: 'حذف تنزيل ${d.title}',
+            expandHitTarget: true,
+            onTap: () => setState(() {
+              _pendingDelete = d;
+              _sheet = 'item';
+            }),
             child: Container(
               width: 40,
               height: 40,
@@ -1005,6 +954,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
   /// .sheet: the confirmation both destructive rows open.
   Widget _confirmSheet() {
     final isCache = _sheet == 'cache';
+    final item = _sheet == 'item' ? _pendingDelete : null;
     return AnivioSheetLayer(
       onDismiss: () => setState(() => _sheet = null),
       scrimColor: _scrim,
@@ -1057,7 +1007,11 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
             ),
             const SizedBox(height: 14),
             Text(
-              isCache ? 'مسح الذاكرة المؤقتة؟' : 'حذف كل التنزيلات؟',
+              isCache
+                  ? 'مسح الذاكرة المؤقتة؟'
+                  : item != null
+                  ? 'حذف هذا التنزيل؟'
+                  : 'حذف كل التنزيلات؟',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
@@ -1073,8 +1027,11 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
                   ? 'ستُحذف الصور المؤقتة وبيانات التصفح (${_fmt(_cacheMB)}). لن '
                         'تتأثر تنزيلاتك ولا حسابك، وقد تُحمَّل الصور من جديد عند '
                         'الحاجة.'
+                  : item != null
+                  ? 'سيُحذف «${item.title}» (${_fmt(item.size)}) نهائياً من '
+                        'هذا الجهاز، ولن تتمكن من مشاهدته دون اتصال.'
                   : 'ستُحذف ${_downloads.length} عناصر منزّلة '
-                        '(${_fmt(_dlTotal)}) نهائياً من هذا الجهاز، ولن تتمكن من '
+                        '(${_fmt(_downloadMB)}) نهائياً من هذا الجهاز، ولن تتمكن من '
                         'مشاهدتها دون اتصال. هذا الإجراء لا يمكن التراجع عنه.',
               textAlign: TextAlign.center,
               style: TextStyle(
@@ -1086,12 +1043,23 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
             ),
             const SizedBox(height: 20),
             HoldConfirmButton(
-              label: isCache ? 'مسح الذاكرة المؤقتة' : 'حذف كل التنزيلات',
+              label: isCache
+                  ? 'مسح الذاكرة المؤقتة'
+                  : item != null
+                  ? 'حذف التنزيل'
+                  : 'حذف كل التنزيلات',
               onConfirmed: () {
                 final action = _sheet;
-                setState(() => _sheet = null);
+                final target = _pendingDelete;
+                setState(() {
+                  _sheet = null;
+                  _pendingDelete = null;
+                });
                 if (action == 'cache') unawaited(_clearCache());
-                if (action == 'deleteAll') _deleteAll();
+                if (action == 'deleteAll') unawaited(_deleteAll());
+                if (action == 'item' && target != null) {
+                  unawaited(_deleteItem(target));
+                }
               },
             ),
             const SizedBox(height: 10),

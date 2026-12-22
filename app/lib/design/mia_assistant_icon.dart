@@ -46,7 +46,7 @@ class MiaAssistantIcon extends StatelessWidget {
   /// rhythm itself, as in the preview.
   final double speechLevel;
   final bool? reducedMotion;
-  final String semanticLabel;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {

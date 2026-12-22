@@ -1,5 +1,6 @@
 import 'import/import_job.dart';
 import 'downloads/real_download_engine.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -10,6 +11,7 @@ import 'account_scope.dart';
 import 'arabic_source.dart';
 import 'history_store.dart';
 import 'my_list.dart';
+import 'bug_report.dart';
 import 'prefs.dart';
 
 import 'package:material_ui/material_ui.dart' show ThemeMode;
@@ -158,24 +160,27 @@ final MiaRepository miaRepo = MiaRepository(
 );
 
 /// Transitional progress snapshot for Mia's spoiler cap (backend
-/// contract, max 20 works) until the backend reads library/progress
-/// server-side from Supabase. Current works first, then the rest of
-/// the library. Library membership never implies watched: a planned
-/// work carries no completed position. Manhwa is not yet a separate
-/// local type, so manga/manhwa both report 'manga' here — the cap is
-/// still per-work, only the medium label is transitional.
+/// contract, max miaProgressSnapshotLimit works) until the backend
+/// reads library/progress server-side from Supabase. Works with
+/// real progress first (current, then completed), planned last —
+/// the slots go to
+/// the works a spoiler cap can actually bind. The repository
+/// additionally moves the discussed work to the front, so it is
+/// never the one cut. Library membership never implies watched:
+/// a planned work carries no completed position. Manhwa reports
+/// its real medium from the entry's country data.
 Future<List<MiaProgress>> miaProgressSnapshot() async {
   final entries = [...myList.entries];
   int rank(ListEntry e) => switch (e.status) {
     'watching' || 'reading' => 0,
-    'onhold' => 1,
-    'planned' => 2,
-    'completed' => 3,
+    'completed' => 1,
+    'onhold' => 2,
+    'planned' => 3,
     _ => 4,
   };
   entries.sort((a, b) => rank(a).compareTo(rank(b)));
   final out = <MiaProgress>[];
-  for (final e in entries.take(20)) {
+  for (final e in entries.take(miaProgressSnapshotLimit)) {
     if (!e.manga) {
       final top = historyStore.highestWatched(e.id);
       out.add(
@@ -199,7 +204,7 @@ Future<List<MiaProgress>> miaProgressSnapshot() async {
       out.add(
         MiaProgress(
           workId: '${e.id}',
-          medium: 'manga',
+          medium: e.medium,
           lastCompleted:
               read ??
               (chapter == null
@@ -287,8 +292,17 @@ Future<void> loadProfiles() async {
 Future<void> refreshAfterAuth() async {
   authNotice.value = null;
   var uid = supabase.session?.userId ?? '';
-  if (uid.isEmpty) { try { uid = (await supabase.currentUser())?.id ?? ''; } catch (_) {} }
+  if (uid.isEmpty) {
+    try {
+      uid = (await supabase.currentUser())?.id ?? '';
+    } catch (_) {}
+  }
   await switchAccountScope(uid.isEmpty ? null : uid);
+  if (uid.isNotEmpty) {
+    // Reports written while signed out were queued on this device;
+    // now that an account exists they are delivered under it.
+    unawaited(BugReportService(SupabaseBugReportSink(supabase)).flushQueue());
+  }
   await loadProfiles();
   dataTick.value++;
   userTick.value++;
@@ -300,11 +314,14 @@ Future<void> switchAccountScope(String? uid) async {
   if (AccountScope.userId == uid) return;
   AccountScope.userId = uid;
   sharedImportJob.resetForAccountChange();
+  await Prefs.reloadSeasonReminders();
   final revision = AccountScope.revision;
   _liveUser.clear();
   downloadEngine.start();
-  profiles.value = const []; activeProfileId.value = null;
-  lastEpisode.value = const {}; _lastEpLoaded = false;
+  profiles.value = const [];
+  activeProfileId.value = null;
+  lastEpisode.value = const {};
+  _lastEpLoaded = false;
   await myList.load(force: true);
   if (revision != AccountScope.revision) return;
   await historyStore.load(force: true);
@@ -312,6 +329,7 @@ Future<void> switchAccountScope(String? uid) async {
   await repairImportedCompletedStatuses();
   await loadLastEpisodes();
 }
+
 void refreshAfterSignOut() {
   unawaited(switchAccountScope(null));
   authNotice.value = null;
@@ -340,7 +358,11 @@ Future<void> refreshUser() async {
   final uid = supabase.session?.userId;
   final scopeRevision = AccountScope.revision;
   final listRevision = myList.editRevision;
-  bool current() => uid == supabase.session?.userId && uid == AccountScope.userId && scopeRevision == AccountScope.revision && listRevision == myList.editRevision;
+  bool current() =>
+      uid == supabase.session?.userId &&
+      uid == AccountScope.userId &&
+      scopeRevision == AccountScope.revision &&
+      listRevision == myList.editRevision;
   unawaited(loadLastEpisodes());
   try {
     if (syncRepo.available && syncRepo.profileId == null) await loadProfiles();
@@ -364,11 +386,14 @@ Future<void> refreshUser() async {
       for (final r in rows) {
         if (!current()) return;
         final local = myList.of(r.mediaId);
-        if (local == null || local.status != r.status || local.cover != r.coverUrl) {
+        if (local == null ||
+            local.status != r.status ||
+            local.cover != r.coverUrl) {
           await myList.set(
             ListEntry(
               id: r.mediaId,
               manga: r.mediaType == 'MANGA',
+              manhwa: local?.manhwa ?? false,
               title: r.title,
               cover: r.coverUrl ?? '',
               status: r.status,
@@ -388,7 +413,10 @@ Future<void> refreshUser() async {
         if (!current()) return;
         if (!remoteIds.contains(id)) await myList.remove(id, sync: false);
       }
-      await prefs.setStringList(syncedKey, remoteIds.map((id) => '$id').toList());
+      await prefs.setStringList(
+        syncedKey,
+        remoteIds.map((id) => '$id').toList(),
+      );
       if (!current()) return;
       final prog = <int, String>{};
       for (final row in progressRows) {
@@ -401,8 +429,10 @@ Future<void> refreshUser() async {
           final localPosition = await readingProgress.load(id);
           if (!current()) return;
           if (localPosition?.chapterId != row['chapter_id']) {
-            await readingProgress.save(id, ReadingPosition(
-              row['chapter_id'] as String, position, 0));
+            await readingProgress.save(
+              id,
+              ReadingPosition(row['chapter_id'] as String, position, 0),
+            );
           }
         }
       }
@@ -480,6 +510,7 @@ Future<void> recordProgress(
         ListEntry(
           id: id,
           manga: manga,
+          manhwa: m.medium == 'manhwa' || (existing?.manhwa ?? false),
           title: m.name,
           cover: m.cover,
           status: manga ? 'reading' : 'watching',
@@ -512,7 +543,11 @@ Future<void> recordProgress(
       unawaited(_saveLastEpisodes());
     }
   }
-  if (id == null || useMock || !syncRepo.available) return;
+  // «مزامنة التقدم» off: progress stays on this device only —
+  // local history/library above still record, nothing uploads.
+  if (id == null || useMock || !syncRepo.available || !Prefs.syncProgress) {
+    return;
+  }
   try {
     await syncRepo.saveLibrary(
       LibraryRow(
@@ -586,7 +621,7 @@ Future<void> markAnimeCompleted(
     lastEpisode.value = {...lastEpisode.value, id: lastEpisodeNumber};
     unawaited(_saveLastEpisodes());
   }
-  if (useMock || !syncRepo.available) return;
+  if (useMock || !syncRepo.available || !Prefs.syncProgress) return;
   try {
     await syncRepo.saveLibrary(
       LibraryRow(id, 'ANIME', m.name, m.cover, 'completed'),
@@ -644,14 +679,28 @@ Future<void> loadLastEpisodes() async {
   } catch (_) {}
 }
 
+/// Restores the resume pointer to [value] (null clears it) and
+/// persists — Mia's undo of a progress write must put the pointer
+/// back where it was, not leave it on the undone episode.
+Future<void> restoreLastEpisode(int id, int? value) async {
+  final next = {...lastEpisode.value};
+  if (value == null) {
+    next.remove(id);
+  } else {
+    next[id] = value;
+  }
+  lastEpisode.value = next;
+  await _saveLastEpisodes();
+}
+
 Future<void> _saveLastEpisodes() async {
   final key = AccountScope.key('last_episode_v1');
-  final contents = jsonEncode({for (final e in lastEpisode.value.entries) '${e.key}': e.value});
+  final contents = jsonEncode({
+    for (final e in lastEpisode.value.entries) '${e.key}': e.value,
+  });
   try {
     final p = await SharedPreferences.getInstance();
-    await p.setString(
-      key, contents,
-    );
+    await p.setString(key, contents);
   } catch (_) {}
 }
 
@@ -948,15 +997,21 @@ List<Media> get continueWatching => userRepo.continueWatching;
 Media? get continueReading => userRepo.continueReading;
 List<Media> get library => userRepo.library;
 
-/// Set to open the detail screen over the shell.
-final openMedia = ValueNotifier<Media?>(null);
-final openReader = ValueNotifier<Media?>(null);
-
 /// Which full page is open over the shell: settings, news, account.
 final openPage = ValueNotifier<String?>(null);
 
 /// Bumped when remote data replaces the previous state.
 final dataTick = ValueNotifier<int>(0);
+
+/// Bumped whenever notification read/delete state changes, so
+/// every bell dot (home, community) re-reads instead of keeping
+/// a stale unread light.
+final notificationsTick = ValueNotifier<int>(0);
+
+/// Tab re-tap: shell bumps this with the tab index; that tab's
+/// screen scrolls back to the top.
+final ValueNotifier<({int tab, int epoch})> tabRetapTick =
+    ValueNotifier<({int tab, int epoch})>((tab: -1, epoch: 0));
 
 /// Request the shell to switch bottom tab (null when idle).
 final goTab = ValueNotifier<int?>(null);
@@ -970,13 +1025,23 @@ void initializeLibrarySync() {
     if (entry == null) {
       await syncRepo.removeLibrary(id);
     } else {
-      await syncRepo.saveLibrary(LibraryRow(id,
-        entry.manga ? 'MANGA' : 'ANIME', entry.title, entry.cover, entry.status));
+      await syncRepo.saveLibrary(
+        LibraryRow(
+          id,
+          entry.manga ? 'MANGA' : 'ANIME',
+          entry.title,
+          entry.cover,
+          entry.status,
+        ),
+      );
     }
   };
 }
 
-Future<void> deleteAccountAndLocalData(AuthGateway gateway, String password) async {
+Future<void> deleteAccountAndLocalData(
+  AuthGateway gateway,
+  String password,
+) async {
   final uid = AccountScope.userId;
   final engine = downloadEngine;
   await gateway.deleteAccount(password: password);

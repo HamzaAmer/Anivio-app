@@ -30,6 +30,8 @@ class MiaWritingText extends StatefulWidget {
     required this.style,
     this.animate = true,
     this.onDone,
+    this.initialProgress = 0,
+    this.onProgress,
   });
 
   final String text;
@@ -38,6 +40,14 @@ class MiaWritingText extends StatefulWidget {
   /// Only the newest reply writes itself; history renders complete.
   final bool animate;
   final VoidCallback? onDone;
+
+  /// Where a previous mount of this same reply stopped (0..1), so
+  /// scrolling the bubble off-screen and back resumes the writing
+  /// instead of replaying it from the first word.
+  final double initialProgress;
+
+  /// Reports writing progress (0..1) as words land, for resume.
+  final ValueChanged<double>? onProgress;
 
   @override
   State<MiaWritingText> createState() => _MiaWritingTextState();
@@ -48,10 +58,15 @@ class _MiaWritingTextState extends State<MiaWritingText>
   static const _descendMs = 480.0;
   static const _returnMs = 420.0;
 
-  late final List<Match> _words = RegExp(r'\S+').allMatches(widget.text).toList();
+  late final List<Match> _words = RegExp(r'\S+')
+      .allMatches(widget.text)
+      .toList();
+  // Total writing time is capped (~4.2s + descend/return) however
+  // long the reply is: the old 34ms/word floor made a 300-word
+  // reply take ~11 seconds to write.
   late final double _perWordMs = _words.isEmpty
       ? 90
-      : (4200 / _words.length).clamp(34.0, 105.0);
+      : (4200 / _words.length).clamp(8.0, 105.0);
   late final double _totalMs =
       _descendMs + _words.length * _perWordMs + _returnMs;
 
@@ -64,19 +79,50 @@ class _MiaWritingTextState extends State<MiaWritingText>
   bool _done = false;
   DateTime? _miaTappedAt;
 
-  bool get _reduced =>
-      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  /// Word-box cache: TextPainter layout is the expensive part of a
+  /// writing frame, and the boxes only depend on (text, width, style),
+  /// so they are measured once and reused on every animation tick.
+  /// A different text, bubble width (rotation/resize) or style
+  /// re-measures exactly once.
+  String? _boxText;
+  double? _boxWidth;
+  TextStyle? _boxStyle;
+  List<Rect>? _boxCache;
+
+  /// Paragraph split, likewise fixed for a given text.
+  String? _paraText;
+  List<String>? _paraCache;
+
+  /// Visible-paragraphs widget cache: the animation clock ticks at
+  /// frame rate for Mia's overlay, but the text itself only changes
+  /// when a new word lands — reusing the identical widget keeps
+  /// Flutter from rebuilding/re-laying-out the paragraphs per frame.
+  int? _paraShown;
+  Widget? _paraWidget;
+  Widget? _reservedWidget;
+
+  List<String> get _paragraphList {
+    if (_paraCache == null || _paraText != widget.text) {
+      _paraText = widget.text;
+      _paraCache = widget.text.split(RegExp(r'\n\s*\n'));
+    }
+    return _paraCache!;
+  }
+
+  bool get _reduced => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   bool get _active => widget.animate && !_reduced && !_revealedAll;
 
   @override
   void initState() {
     super.initState();
     if (widget.animate) {
+      _clock.value = widget.initialProgress.clamp(0.0, 1.0);
+      _clock.addListener(_reportProgress);
       // Start after first frame so MediaQuery (reduced motion) is read
       // in build; if reduced, build shows everything and the clock
       // simply never matters.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_reduced) _clock.forward();
+        if (mounted && !_reduced && !_done) _clock.forward();
       });
     }
     _clock.addStatusListener((s) {
@@ -88,8 +134,18 @@ class _MiaWritingTextState extends State<MiaWritingText>
     });
   }
 
+  int _lastReportedShown = -1;
+
+  void _reportProgress() {
+    final (shown, _) = _progress(_clock.value * _totalMs);
+    if (shown == _lastReportedShown) return;
+    _lastReportedShown = shown;
+    widget.onProgress?.call(_clock.value);
+  }
+
   @override
   void dispose() {
+    _clock.removeListener(_reportProgress);
     _clock.dispose();
     super.dispose();
   }
@@ -121,7 +177,7 @@ class _MiaWritingTextState extends State<MiaWritingText>
 
   @override
   Widget build(BuildContext context) {
-    final paragraphs = widget.text.split(RegExp(r'\n\s*\n'));
+    final paragraphs = _paragraphList;
     return Semantics(
       label: widget.text,
       child: ExcludeSemantics(
@@ -134,15 +190,25 @@ class _MiaWritingTextState extends State<MiaWritingText>
               final elapsed = _clock.value * _totalMs;
               final (shown, current) = _progress(elapsed);
               final writing = _active && !_done;
+              if (_paraShown != shown || _paraWidget == null) {
+                _paraShown = shown;
+                _paraWidget = _paragraphs(
+                  paragraphs,
+                  _visibleText(shown),
+                  full: !writing,
+                );
+              }
               return LayoutBuilder(
                 builder: (context, constraints) {
                   final width = constraints.maxWidth;
-                  final boxes = _wordBoxes(width);
+                  // History / reduced-motion / finished bubbles never
+                  // show the overlay, so never measure word boxes.
+                  final boxes = writing ? _wordBoxes(width) : const <Rect>[];
                   return Stack(
                     clipBehavior: Clip.none,
                     children: [
                       // Reserved full height: no layout jump.
-                      Opacity(
+                      _reservedWidget ??= Opacity(
                         opacity: 0,
                         child: _paragraphs(paragraphs, widget.text),
                       ),
@@ -157,8 +223,7 @@ class _MiaWritingTextState extends State<MiaWritingText>
                             ),
                           ),
                         ),
-                      _paragraphs(paragraphs, _visibleText(shown),
-                          full: !writing),
+                      _paraWidget!,
                       if (writing && boxes.isNotEmpty)
                         _miaOverlay(boxes, current, elapsed, width),
                     ],
@@ -172,8 +237,11 @@ class _MiaWritingTextState extends State<MiaWritingText>
     );
   }
 
-  Widget _paragraphs(List<String> paragraphs, String visible,
-      {bool full = false}) {
+  Widget _paragraphs(
+    List<String> paragraphs,
+    String visible, {
+    bool full = false,
+  }) {
     // Paragraph structure is preserved by rendering the visible slice
     // split the same way; the reserved copy uses the full text.
     final parts = full ? paragraphs : visible.split(RegExp(r'\n\s*\n'));
@@ -192,9 +260,16 @@ class _MiaWritingTextState extends State<MiaWritingText>
   /// Real word boxes from the same style/width the bubble renders,
   /// paragraph by paragraph with the bubble's 8px paragraph gap.
   List<Rect> _wordBoxes(double width) {
+    final cached = _boxCache;
+    if (cached != null &&
+        _boxText == widget.text &&
+        _boxWidth == width &&
+        _boxStyle == widget.style) {
+      return cached;
+    }
     final boxes = <Rect>[];
     var y = 0.0;
-    for (final para in widget.text.split(RegExp(r'\n\s*\n'))) {
+    for (final para in _paragraphList) {
       final painter = TextPainter(
         text: TextSpan(text: para, style: widget.style),
         textDirection: TextDirection.rtl,
@@ -209,12 +284,21 @@ class _MiaWritingTextState extends State<MiaWritingText>
         }
       }
       y += painter.height + 8;
+      painter.dispose();
     }
+    _boxText = widget.text;
+    _boxWidth = width;
+    _boxStyle = widget.style;
+    _boxCache = boxes;
     return boxes;
   }
 
   Widget _miaOverlay(
-      List<Rect> boxes, int current, double elapsed, double width) {
+    List<Rect> boxes,
+    int current,
+    double elapsed,
+    double width,
+  ) {
     const miaSize = 54.0;
     final word = boxes[current.clamp(0, boxes.length - 1)];
     // Brush tip at the word's writing edge (RTL: words advance
@@ -229,8 +313,9 @@ class _MiaWritingTextState extends State<MiaWritingText>
     var opacity = 1.0;
     // Descend from the avatar corner (top start = right in RTL).
     if (elapsed < _descendMs) {
-      final t = Curves.easeOutBack
-          .transform((elapsed / _descendMs).clamp(0, 1));
+      final t = Curves.easeOutBack.transform(
+        (elapsed / _descendMs).clamp(0, 1),
+      );
       final from = Offset(width - miaSize, -miaSize * .9);
       miaPos = Offset.lerp(from, miaPos, t)!;
       scale = .45 + .55 * t;
@@ -238,8 +323,9 @@ class _MiaWritingTextState extends State<MiaWritingText>
     // Return to the avatar spot at the end.
     final returnStart = _totalMs - _returnMs;
     if (elapsed > returnStart) {
-      final t = Curves.easeInCubic
-          .transform(((elapsed - returnStart) / _returnMs).clamp(0, 1));
+      final t = Curves.easeInCubic.transform(
+        ((elapsed - returnStart) / _returnMs).clamp(0, 1),
+      );
       final to = Offset(width - miaSize, -miaSize * .9);
       miaPos = Offset.lerp(miaPos, to, t)!;
       scale = 1 - .55 * t;
@@ -281,8 +367,8 @@ class _MiaWritingTextState extends State<MiaWritingText>
                     state: MiaCharacterState.writing,
                     size: miaSize,
                     gaze: const Offset(-9, 12),
-                    onTap: () =>
-                        setState(() => _miaTappedAt = DateTime.now()),
+                    semanticLabel: null,
+                    onTap: () => setState(() => _miaTappedAt = DateTime.now()),
                   ),
                   // Shed petals trailing behind her.
                   Positioned.fill(
@@ -322,8 +408,7 @@ class _InkPainter extends CustomPainter {
       final fresh = i == shown - 1;
       paint
         ..strokeWidth = fresh ? 3.2 : 2.2
-        ..color = (fresh ? accent : color)
-            .withValues(alpha: fresh ? .55 : .20);
+        ..color = (fresh ? accent : color).withValues(alpha: fresh ? .55 : .20);
       final y = b.bottom + 1.5;
       canvas.drawLine(Offset(b.right - 2, y), Offset(b.left + 2, y), paint);
       if (i % 4 == 3) {
@@ -337,7 +422,8 @@ class _InkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_InkPainter old) => old.shown != shown;
+  bool shouldRepaint(_InkPainter old) =>
+      old.shown != shown || !identical(old.boxes, boxes);
 }
 
 /// Japanese calligraphy brush: bamboo handle, ferrule, tapered
@@ -426,14 +512,12 @@ class _PetalTrailPainter extends CustomPainter {
       canvas.rotate(p * 5 + i);
       canvas.drawOval(
         Rect.fromCenter(center: Offset.zero, width: 5, height: 7.5),
-        Paint()
-          ..color = const Color(0xFFFDA4AF).withValues(alpha: alpha),
+        Paint()..color = const Color(0xFFFDA4AF).withValues(alpha: alpha),
       );
       canvas.restore();
     }
   }
 
   @override
-  bool shouldRepaint(_PetalTrailPainter old) =>
-      old.elapsedMs != elapsedMs;
+  bool shouldRepaint(_PetalTrailPainter old) => old.elapsedMs != elapsedMs;
 }

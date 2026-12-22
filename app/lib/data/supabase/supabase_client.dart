@@ -62,8 +62,10 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
       lower.contains('network is unreachable')) {
     return AuthErrorKind.offline;
   }
-  if (lower.contains('not confirmed') || lower.contains('email_not_confirmed')) return AuthErrorKind.emailNotConfirmed;
-  if (lower.contains('not signed in') || lower.contains('no session')) return AuthErrorKind.notSignedIn;
+  if (lower.contains('not confirmed') || lower.contains('email_not_confirmed'))
+    return AuthErrorKind.emailNotConfirmed;
+  if (lower.contains('not signed in') || lower.contains('no session'))
+    return AuthErrorKind.notSignedIn;
   if (lower.contains('already registered') ||
       lower.contains('already exists') ||
       lower.contains('email_exists') ||
@@ -71,7 +73,9 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
     return AuthErrorKind.alreadyRegistered;
   }
   if (lower.contains('password') &&
-      (lower.contains('weak') || lower.contains('at least') || lower.contains('too short'))) {
+      (lower.contains('weak') ||
+          lower.contains('at least') ||
+          lower.contains('too short'))) {
     return AuthErrorKind.weakPassword;
   }
   if ((e is ApiException && e.status == 429) ||
@@ -81,7 +85,8 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
       lower.contains('over_request_rate_limit')) {
     return AuthErrorKind.rateLimited;
   }
-  if (e is ApiException && (e.status == 400 || e.status == 401)) return AuthErrorKind.wrongCredentials;
+  if (e is ApiException && (e.status == 400 || e.status == 401))
+    return AuthErrorKind.wrongCredentials;
   return AuthErrorKind.unknown;
 }
 
@@ -90,7 +95,13 @@ const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
 class AuthSession {
-  AuthSession({required this.accessToken, required this.refreshToken, required this.userId, required this.email, this.displayName});
+  AuthSession({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.userId,
+    required this.email,
+    this.displayName,
+  });
   String accessToken;
   String refreshToken;
   final String userId;
@@ -107,12 +118,33 @@ class AuthSession {
 /// is set while an email change waits for its confirmation link;
 /// [emailConfirmed] is false until the signup address is confirmed.
 class AuthUser {
-  const AuthUser({required this.id, this.email, this.newEmail, this.emailConfirmed = false, this.displayName, this.createdAt});
+  const AuthUser({
+    required this.id,
+    this.email,
+    this.newEmail,
+    this.emailConfirmed = false,
+    this.displayName,
+    this.createdAt,
+    this.providers = const [],
+  });
   final String id;
   final String? email;
   final String? newEmail;
   final bool emailConfirmed;
   final String? displayName;
+
+  /// Sign-in providers GoTrue reports ('email', 'google', …). Empty
+  /// when the server did not say; callers must not assume a password
+  /// exists — or does not — from an empty list alone.
+  final List<String> providers;
+
+  /// True only when an email/password identity is proven present.
+  bool get hasPassword => providers.contains('email');
+
+  /// True only when every proven provider is passwordless (Google).
+  bool get passwordlessOnly =>
+      providers.isNotEmpty && !providers.contains('email');
+
   /// Account creation time (GoTrue created_at), when reported.
   final DateTime? createdAt;
 }
@@ -120,9 +152,14 @@ class AuthUser {
 /// Thin REST client for Supabase Auth (GoTrue) and PostgREST, anon key only.
 /// Row level security (supabase/migrations) is what protects the data.
 class SupabaseClient {
-  SupabaseClient({http.Client? client, this.url = supabaseUrl, this.anonKey = supabaseAnonKey, FlutterSecureStorage? store, this.persist = true})
-      : _http = client ?? http.Client(),
-        _store = store ?? const FlutterSecureStorage();
+  SupabaseClient({
+    http.Client? client,
+    this.url = supabaseUrl,
+    this.anonKey = supabaseAnonKey,
+    FlutterSecureStorage? store,
+    this.persist = true,
+  }) : _http = client ?? http.Client(),
+       _store = store ?? const FlutterSecureStorage();
   final http.Client _http;
   final FlutterSecureStorage _store;
   bool persist;
@@ -154,8 +191,15 @@ class SupabaseClient {
         await _store.delete(key: _kSession);
       } else {
         await _store.write(
-            key: _kSession,
-            value: jsonEncode({'a': s.accessToken, 'r': s.refreshToken, 'u': s.userId, 'e': s.email, 'n': s.displayName}));
+          key: _kSession,
+          value: jsonEncode({
+            'a': s.accessToken,
+            'r': s.refreshToken,
+            'u': s.userId,
+            'e': s.email,
+            'n': s.displayName,
+          }),
+        );
       }
     } catch (_) {}
   }
@@ -176,7 +220,12 @@ class SupabaseClient {
       if (raw == null) return false;
       final j = jsonDecode(raw) as Map;
       _session = AuthSession(
-          accessToken: j['a'] as String, refreshToken: (j['r'] ?? '') as String, userId: (j['u'] ?? '') as String, email: j['e'] as String?, displayName: j['n'] as String?);
+        accessToken: j['a'] as String,
+        refreshToken: (j['r'] ?? '') as String,
+        userId: (j['u'] ?? '') as String,
+        email: j['e'] as String?,
+        displayName: j['n'] as String?,
+      );
     } catch (_) {
       return false;
     }
@@ -202,11 +251,16 @@ class SupabaseClient {
       if (s == null || s.refreshToken.isEmpty) return false;
       try {
         final res = await _http
-            .post(Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
-                headers: _headers(auth: false), body: jsonEncode({'refresh_token': s.refreshToken}))
+            .post(
+              Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
+              headers: _headers(auth: false),
+              body: jsonEncode({'refresh_token': s.refreshToken}),
+            )
             .timeout(const Duration(seconds: 12));
         if (!identical(_session, s)) return false;
-        if (res.statusCode == 400 || res.statusCode == 401 || res.statusCode == 403) {
+        if (res.statusCode == 400 ||
+            res.statusCode == 401 ||
+            res.statusCode == 403) {
           session = null;
           onRefreshRejected?.call();
           return false;
@@ -215,11 +269,14 @@ class SupabaseClient {
         final n = _toSession(jsonDecode(res.body));
         if (n == null) return true;
         session = AuthSession(
-            accessToken: n.accessToken,
-            refreshToken: n.refreshToken.isEmpty ? s.refreshToken : n.refreshToken,
-            userId: n.userId.isEmpty ? s.userId : n.userId,
-            email: n.email ?? s.email,
-            displayName: n.displayName ?? s.displayName);
+          accessToken: n.accessToken,
+          refreshToken: n.refreshToken.isEmpty
+              ? s.refreshToken
+              : n.refreshToken,
+          userId: n.userId.isEmpty ? s.userId : n.userId,
+          email: n.email ?? s.email,
+          displayName: n.displayName ?? s.displayName,
+        );
         return true;
       } catch (_) {
         return true; // offline: keep what we have
@@ -264,13 +321,16 @@ class SupabaseClient {
   }
 
   Map<String, String> _headers({bool auth = true}) => {
-        'apikey': anonKey,
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ${auth && session != null ? session!.accessToken : anonKey}',
-      };
+    'apikey': anonKey,
+    'Content-Type': 'application/json',
+    'Authorization':
+        'Bearer ${auth && session != null ? session!.accessToken : anonKey}',
+  };
 
-  Future<dynamic> _send(Future<http.Response> Function() call,
-      {void Function(http.Response)? onResponse}) async {
+  Future<dynamic> _send(
+    Future<http.Response> Function() call, {
+    void Function(http.Response)? onResponse,
+  }) async {
     if (!configured) throw ApiException('الخدمة مش مضبوطة في هذا الإصدار');
     final userId = session?.userId;
     void checkAccount() {
@@ -278,25 +338,29 @@ class SupabaseClient {
         throw ApiException('account changed', code: 'account_changed');
       }
     }
+
     try {
       http.Response res;
       // Android on weak/mobile networks intermittently failed the first
       // auth request (email signup showed a network error while the same
       // account worked elsewhere). Retry transport failures only; HTTP
       // answers below are never retried.
-      for (var attempt = 0;; attempt++) {
+      for (var attempt = 0; ; attempt++) {
         try {
           checkAccount();
           res = await call().timeout(const Duration(seconds: 20));
           checkAccount();
           break;
-        }
-        catch (e) {
+        } catch (e) {
           if (e is ApiException || attempt >= 2) rethrow;
-          await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+          await Future<void>.delayed(
+            Duration(milliseconds: 700 * (attempt + 1)),
+          );
         }
       }
-      if (res.statusCode == 401 && _session != null && _session!.refreshToken.isNotEmpty) {
+      if (res.statusCode == 401 &&
+          _session != null &&
+          _session!.refreshToken.isNotEmpty) {
         if (await refreshSession() && _session != null) {
           checkAccount();
           res = await call().timeout(const Duration(seconds: 20));
@@ -308,7 +372,8 @@ class SupabaseClient {
         String? code;
         try {
           final j = jsonDecode(res.body);
-          msg = (j['msg'] ?? j['error_description'] ?? j['message'] ?? msg).toString();
+          msg = (j['msg'] ?? j['error_description'] ?? j['message'] ?? msg)
+              .toString();
           // PostgREST reports a stable `code` (PGRST205 table missing,
           // PGRST204 column missing, 42501 permission denied, ...);
           // GoTrue uses `error_code`. Keep it: callers must tell a
@@ -332,24 +397,42 @@ class SupabaseClient {
     final u = j['user'] as Map?;
     final meta = u?['user_metadata'] as Map?;
     return AuthSession(
-        accessToken: j['access_token'] as String,
-        refreshToken: (j['refresh_token'] ?? '') as String,
-        userId: (u?['id'] ?? '') as String,
-        email: u?['email'] as String?,
-        displayName: meta?['display_name'] as String?);
+      accessToken: j['access_token'] as String,
+      refreshToken: (j['refresh_token'] ?? '') as String,
+      userId: (u?['id'] ?? '') as String,
+      email: u?['email'] as String?,
+      displayName: meta?['display_name'] as String?,
+    );
   }
 
   /// True when signed in. False means the project wants email confirmation first.
-  Future<bool> signUp(String email, String password, {String? displayName}) async {
-    final j = await _send(() => _http.post(
-        Uri.parse('$url/auth/v1/signup?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+  Future<bool> signUp(
+    String email,
+    String password, {
+    String? displayName,
+  }) async {
+    final j = await _send(
+      () => _http.post(
+        Uri.parse(
+          '$url/auth/v1/signup?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+        ),
         headers: _headers(auth: false),
-        body: jsonEncode({'email': email, 'password': password, if (displayName != null) 'data': {'display_name': displayName}})));
+        body: jsonEncode({
+          'email': email,
+          'password': password,
+          if (displayName != null) 'data': {'display_name': displayName},
+        }),
+      ),
+    );
     session = _toSession(j);
     if (session != null) {
       _verifier = null;
-      try { await _store.delete(key: _kVerifier); } catch (_) {}
-      try { await (await SharedPreferences.getInstance()).remove(_kVerifier); } catch (_) {}
+      try {
+        await _store.delete(key: _kVerifier);
+      } catch (_) {}
+      try {
+        await (await SharedPreferences.getInstance()).remove(_kVerifier);
+      } catch (_) {}
       return true;
     }
     // GoTrue answers a repeat signup for a confirmed address with an
@@ -357,15 +440,23 @@ class SupabaseClient {
     // That is "already registered", not "confirmation mail sent".
     final identities = j is Map ? j['identities'] : null;
     if (identities is List && identities.isEmpty) {
-      throw ApiException('User already registered',
-          status: 422, code: 'user_already_exists');
+      throw ApiException(
+        'User already registered',
+        status: 422,
+        code: 'user_already_exists',
+      );
     }
     return false;
   }
 
   Future<void> signIn(String email, String password) async {
-    final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/token?grant_type=password'),
-        headers: _headers(auth: false), body: jsonEncode({'email': email, 'password': password})));
+    final j = await _send(
+      () => _http.post(
+        Uri.parse('$url/auth/v1/token?grant_type=password'),
+        headers: _headers(auth: false),
+        body: jsonEncode({'email': email, 'password': password}),
+      ),
+    );
     session = _toSession(j);
     if (session == null) throw ApiException('sign-in returned no session');
   }
@@ -373,42 +464,74 @@ class SupabaseClient {
   /// Verifies a one-time code from an auth email (recovery or signup) and
   /// signs in with the session it returns. The recovery code only exists in
   /// the email when the dashboard's recovery template includes the token.
-  Future<void> verifyOtp(String email, String token, {String type = 'recovery'}) async {
-    final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/verify'),
+  Future<void> verifyOtp(
+    String email,
+    String token, {
+    String type = 'recovery',
+  }) async {
+    final j = await _send(
+      () => _http.post(
+        Uri.parse('$url/auth/v1/verify'),
         headers: _headers(auth: false),
-        body: jsonEncode({'type': type, 'email': email, 'token': token})));
+        body: jsonEncode({'type': type, 'email': email, 'token': token}),
+      ),
+    );
     session = _toSession(j);
-    if (session == null) throw ApiException('code verification returned no session');
+    if (session == null)
+      throw ApiException('code verification returned no session');
   }
 
   /// Re-sends an auth email: [type] 'signup' for the confirmation mail,
   /// 'email_change' while a new address waits for confirmation.
-  Future<void> resend(String email, {String type = 'signup'}) => _send(() => _http.post(
-      Uri.parse('$url/auth/v1/resend?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+  Future<void> resend(String email, {String type = 'signup'}) => _send(
+    () => _http.post(
+      Uri.parse(
+        '$url/auth/v1/resend?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+      ),
       headers: _headers(auth: false),
-      body: jsonEncode({'type': type, 'email': email})));
+      body: jsonEncode({'type': type, 'email': email}),
+    ),
+  );
 
   /// The signed-in user, or null when signed out. Throws on network/server
   /// failure so callers do not mistake "could not check" for "signed out".
   Future<AuthUser?> currentUser() async {
     if (!signedIn) return null;
     final expectedUser = _session?.userId;
-    final j = await _send(() => _http.get(Uri.parse('$url/auth/v1/user'), headers: _headers()));
+    final j = await _send(
+      () => _http.get(Uri.parse('$url/auth/v1/user'), headers: _headers()),
+    );
     if (j is! Map || expectedUser != _session?.userId) return null;
     final meta = j['user_metadata'] as Map?;
     final freshName = meta?['display_name'] as String?;
-    if (freshName != null && _session != null && _session!.displayName != freshName) {
+    if (freshName != null &&
+        _session != null &&
+        _session!.displayName != freshName) {
       final savedSession = _session!;
       savedSession.displayName = freshName;
       _sessionWrites = _sessionWrites.then((_) => _saveSession(savedSession));
     }
+    final appMeta = j['app_metadata'] as Map?;
+    final providers = <String>{
+      if (appMeta?['providers'] is List)
+        for (final v in appMeta!['providers'] as List)
+          if (v is String && v.isNotEmpty) v,
+      if (appMeta?['provider'] is String &&
+          (appMeta!['provider'] as String).isNotEmpty)
+        appMeta['provider'] as String,
+      if (j['identities'] is List)
+        for (final v in j['identities'] as List)
+          if (v is Map && v['provider'] is String) v['provider'] as String,
+    };
     return AuthUser(
       id: (j['id'] ?? '') as String,
       email: j['email'] as String?,
       newEmail: j['new_email'] as String?,
-      emailConfirmed: j['email_confirmed_at'] != null || j['confirmed_at'] != null,
+      emailConfirmed:
+          j['email_confirmed_at'] != null || j['confirmed_at'] != null,
       displayName: meta?['display_name'] as String?,
       createdAt: DateTime.tryParse('${j['created_at'] ?? ''}'),
+      providers: providers.toList(),
     );
   }
 
@@ -418,10 +541,15 @@ class SupabaseClient {
   /// pending address GoTrue reports, when it reports one.
   Future<String?> updateEmail(String email) async {
     if (!signedIn) throw ApiException('not signed in');
-    final j = await _send(() => _http.put(
-        Uri.parse('$url/auth/v1/user?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+    final j = await _send(
+      () => _http.put(
+        Uri.parse(
+          '$url/auth/v1/user?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+        ),
         headers: _headers(),
-        body: jsonEncode({'email': email})));
+        body: jsonEncode({'email': email}),
+      ),
+    );
     return j is Map ? (j['new_email'] as String? ?? email) : email;
   }
 
@@ -432,8 +560,15 @@ class SupabaseClient {
   Future<String?> updateDisplayName(String name) async {
     if (!signedIn) throw ApiException('not signed in');
     final expectedUser = _session?.userId;
-    final j = await _send(() => _http.put(Uri.parse('$url/auth/v1/user'),
-        headers: _headers(), body: jsonEncode({'data': {'display_name': name}})));
+    final j = await _send(
+      () => _http.put(
+        Uri.parse('$url/auth/v1/user'),
+        headers: _headers(),
+        body: jsonEncode({
+          'data': {'display_name': name},
+        }),
+      ),
+    );
     final meta = j is Map ? j['user_metadata'] as Map? : null;
     final saved = meta?['display_name'] as String? ?? name;
     if (_session != null && expectedUser == _session?.userId) {
@@ -462,18 +597,24 @@ class SupabaseClient {
   /// Starts Google sign-in (PKCE). Returns the URL to open in the browser.
   Future<Uri> oauthUrl(String provider) async {
     final rnd = Random.secure();
-    _verifier = base64Url.encode(List<int>.generate(48, (_) => rnd.nextInt(256))).replaceAll('=', '');
+    _verifier = base64Url
+        .encode(List<int>.generate(48, (_) => rnd.nextInt(256)))
+        .replaceAll('=', '');
     // Android may kill the app while the browser is in front; the
     // verifier must survive that or the returning code cannot be
     // exchanged and Google sign-in silently lands back on signup.
     await _store.write(key: _kVerifier, value: _verifier);
-    final challenge = base64Url.encode(sha256.convert(utf8.encode(_verifier!)).bytes).replaceAll('=', '');
-    return Uri.parse('$url/auth/v1/authorize').replace(queryParameters: {
-      'provider': provider,
-      'redirect_to': oauthRedirect,
-      'code_challenge': challenge,
-      'code_challenge_method': 's256',
-    });
+    final challenge = base64Url
+        .encode(sha256.convert(utf8.encode(_verifier!)).bytes)
+        .replaceAll('=', '');
+    return Uri.parse('$url/auth/v1/authorize').replace(
+      queryParameters: {
+        'provider': provider,
+        'redirect_to': oauthRedirect,
+        'code_challenge': challenge,
+        'code_challenge_method': 's256',
+      },
+    );
   }
 
   /// Handles the anivio://login-callback?code=... link. Returns true if it was ours and signed in.
@@ -482,31 +623,49 @@ class SupabaseClient {
     final code = link.queryParameters['code'];
     var v = _verifier;
     if (v == null) {
-      try { v = await _store.read(key: _kVerifier); } catch (_) {}
-
+      try {
+        v = await _store.read(key: _kVerifier);
+      } catch (_) {}
     }
     if (code == null || v == null) return false;
-    final j = await _send(() => _http.post(Uri.parse('$url/auth/v1/token?grant_type=pkce'),
-        headers: _headers(auth: false), body: jsonEncode({'auth_code': code, 'code_verifier': v})));
+    final j = await _send(
+      () => _http.post(
+        Uri.parse('$url/auth/v1/token?grant_type=pkce'),
+        headers: _headers(auth: false),
+        body: jsonEncode({'auth_code': code, 'code_verifier': v}),
+      ),
+    );
     session = _toSession(j);
     if (session != null) {
       _verifier = null;
-      try { await _store.delete(key: _kVerifier); } catch (_) {}
-      try { await (await SharedPreferences.getInstance()).remove(_kVerifier); } catch (_) {}
+      try {
+        await _store.delete(key: _kVerifier);
+      } catch (_) {}
+      try {
+        await (await SharedPreferences.getInstance()).remove(_kVerifier);
+      } catch (_) {}
     }
     return session != null;
   }
 
   /// Sends the reset email. The link returns to the app (anivio://login-callback).
-  Future<void> requestPasswordReset(String email) => _send(() => _http.post(
-      Uri.parse('$url/auth/v1/recover?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}'),
+  Future<void> requestPasswordReset(String email) => _send(
+    () => _http.post(
+      Uri.parse(
+        '$url/auth/v1/recover?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+      ),
       headers: _headers(auth: false),
-      body: jsonEncode({'email': email})));
+      body: jsonEncode({'email': email}),
+    ),
+  );
 
   /// Handles the recovery link (anivio://login-callback#access_token=...&type=recovery).
   /// Returns true if it was one; the temporary session then lets the user set a new password.
   Future<bool> completeRecovery(Uri link) async {
-    if (link.scheme != 'anivio' || link.host != 'login-callback' || link.fragment.isEmpty) return false;
+    if (link.scheme != 'anivio' ||
+        link.host != 'login-callback' ||
+        link.fragment.isEmpty)
+      return false;
     final fragment = Uri.splitQueryString(link.fragment);
     if (fragment['type'] != 'recovery') return false;
     return _validateFragmentSession(fragment);
@@ -514,9 +673,13 @@ class SupabaseClient {
 
   /// Validate email-link credentials with Supabase before selecting local data.
   Future<bool> completeFragmentSession(Uri link) async {
-    if (link.scheme != 'anivio' || link.host != 'login-callback' || link.fragment.isEmpty) return false;
+    if (link.scheme != 'anivio' ||
+        link.host != 'login-callback' ||
+        link.fragment.isEmpty)
+      return false;
     final fragment = Uri.splitQueryString(link.fragment);
-    if (!{'signup', 'email_change', 'magiclink'}.contains(fragment['type'])) return false;
+    if (!{'signup', 'email_change', 'magiclink'}.contains(fragment['type']))
+      return false;
     return _validateFragmentSession(fragment);
   }
 
@@ -524,12 +687,17 @@ class SupabaseClient {
     final token = fragment['access_token'];
     if (!configured || token == null || token.isEmpty) return false;
     final revision = _sessionRevision;
-    final response = await _http.get(Uri.parse('$url/auth/v1/user'),
-      headers: {'apikey': anonKey, 'Authorization': 'Bearer $token'})
-      .timeout(const Duration(seconds: 20));
-    if (revision != _sessionRevision || response.statusCode != 200) return false;
+    final response = await _http
+        .get(
+          Uri.parse('$url/auth/v1/user'),
+          headers: {'apikey': anonKey, 'Authorization': 'Bearer $token'},
+        )
+        .timeout(const Duration(seconds: 20));
+    if (revision != _sessionRevision || response.statusCode != 200)
+      return false;
     final user = jsonDecode(response.body);
-    if (user is! Map || user['id'] is! String || (user['id'] as String).isEmpty) return false;
+    if (user is! Map || user['id'] is! String || (user['id'] as String).isEmpty)
+      return false;
     session = AuthSession(
       accessToken: token,
       refreshToken: fragment['refresh_token'] ?? '',
@@ -543,8 +711,13 @@ class SupabaseClient {
 
   Future<void> updatePassword(String newPassword) {
     if (!signedIn) throw ApiException('not signed in');
-    return _send(() => _http.put(Uri.parse('$url/auth/v1/user'),
-        headers: _headers(), body: jsonEncode({'password': newPassword})));
+    return _send(
+      () => _http.put(
+        Uri.parse('$url/auth/v1/user'),
+        headers: _headers(),
+        body: jsonEncode({'password': newPassword}),
+      ),
+    );
   }
 
   Future<void> signOut() async {
@@ -553,14 +726,25 @@ class SupabaseClient {
     await _sessionWrites;
     if (s == null || !configured) return;
     try {
-      await _http.post(Uri.parse('$url/auth/v1/logout'),
-          headers: {'apikey': anonKey, 'Authorization': 'Bearer ${s.accessToken}'})
+      await _http
+          .post(
+            Uri.parse('$url/auth/v1/logout'),
+            headers: {
+              'apikey': anonKey,
+              'Authorization': 'Bearer ${s.accessToken}',
+            },
+          )
           .timeout(const Duration(seconds: 12));
     } catch (_) {}
   }
 
   Future<List<dynamic>> select(String table, {String query = ''}) async =>
-      (await _send(() => _http.get(Uri.parse('$url/rest/v1/$table?$query'), headers: _headers()))) as List<dynamic>;
+      (await _send(
+        () => _http.get(
+          Uri.parse('$url/rest/v1/$table?$query'),
+          headers: _headers(),
+        ),
+      )) as List<dynamic>;
 
   /// Fetch a complete snapshot before reconciling local deletions. The query
   /// must use a stable, unique order. A missing range/count or a failed later
@@ -578,15 +762,21 @@ class SupabaseClient {
       String? contentRange;
       final page = await _send(
         () => _http.get(
-          Uri.parse('$url/rest/v1/$table?$query&offset=$offset&limit=$pageSize'),
+          Uri.parse(
+            '$url/rest/v1/$table?$query&offset=$offset&limit=$pageSize',
+          ),
           headers: {..._headers(), 'Prefer': 'count=exact'},
         ),
-        onResponse: (response) => contentRange = response.headers['content-range'],
+        onResponse: (response) =>
+            contentRange = response.headers['content-range'],
       );
       final range = RegExp(r'^(?:(\d+)-(\d+)|\*)/(\d+)$')
           .firstMatch(contentRange ?? '');
       if (page is! List || range == null) {
-        throw ApiException('incomplete server snapshot', code: 'incomplete_snapshot');
+        throw ApiException(
+          'incomplete server snapshot',
+          code: 'incomplete_snapshot',
+        );
       }
       final pageTotal = int.parse(range[3]!);
       total ??= pageTotal;
@@ -596,7 +786,10 @@ class SupabaseClient {
                   int.tryParse(range[2] ?? '') != offset + page.length - 1)) ||
           (page.isEmpty && offset != total) ||
           offset + page.length > total) {
-        throw ApiException('server snapshot changed', code: 'incomplete_snapshot');
+        throw ApiException(
+          'server snapshot changed',
+          code: 'incomplete_snapshot',
+        );
       }
       rows.addAll(page);
       if (rows.length == total) return rows;
@@ -604,24 +797,72 @@ class SupabaseClient {
   }
 
   /// Calls a Postgres function (security definer RPC) with the signed-in user's token.
-  Future<dynamic> rpc(String fn, [Map<String, dynamic> args = const {}]) => _send(
-      () => _http.post(Uri.parse('$url/rest/v1/rpc/$fn'), headers: _headers(), body: jsonEncode(args)));
+  Future<dynamic> rpc(String fn, [Map<String, dynamic> args = const {}]) =>
+      _send(
+        () => _http.post(
+          Uri.parse('$url/rest/v1/rpc/$fn'),
+          headers: _headers(),
+          body: jsonEncode(args),
+        ),
+      );
 
-  Future<dynamic> insert(String table, Map<String, dynamic> row) => _send(() => _http.post(
+  Future<dynamic> insert(String table, Map<String, dynamic> row) => _send(
+    () => _http.post(
       Uri.parse('$url/rest/v1/$table'),
       headers: {..._headers(), 'Prefer': 'return=minimal'},
-      body: jsonEncode(row)));
+      body: jsonEncode(row),
+    ),
+  );
 
-  Future<void> upsert(String table, Map<String, dynamic> row, {String onConflict = ''}) => _send(() => _http.post(
-      Uri.parse('$url/rest/v1/$table${onConflict.isEmpty ? '' : '?on_conflict=$onConflict'}'),
-      headers: {..._headers(), 'Prefer': 'resolution=merge-duplicates,return=minimal'},
-      body: jsonEncode(row)));
+  Future<void> upsert(
+    String table,
+    Map<String, dynamic> row, {
+    String onConflict = '',
+  }) => _send(
+    () => _http.post(
+      Uri.parse(
+        '$url/rest/v1/$table${onConflict.isEmpty ? '' : '?on_conflict=$onConflict'}',
+      ),
+      headers: {
+        ..._headers(),
+        'Prefer': 'resolution=merge-duplicates,return=minimal',
+      },
+      body: jsonEncode(row),
+    ),
+  );
 
-  Future<void> patch(String table, String filter, Map<String, dynamic> body) => _send(() => _http.patch(
+  /// Bulk upsert: one request for many rows (PostgREST accepts a
+  /// JSON array), instead of one request per row.
+  Future<void> upsertAll(
+    String table,
+    List<Map<String, dynamic>> rows, {
+    String onConflict = '',
+  }) => _send(
+    () => _http.post(
+      Uri.parse(
+        '$url/rest/v1/$table${onConflict.isEmpty ? '' : '?on_conflict=$onConflict'}',
+      ),
+      headers: {
+        ..._headers(),
+        'Prefer': 'resolution=merge-duplicates,return=minimal',
+      },
+      body: jsonEncode(rows),
+    ),
+  );
+
+  Future<void> patch(String table, String filter, Map<String, dynamic> body) =>
+      _send(
+        () => _http.patch(
+          Uri.parse('$url/rest/v1/$table?$filter'),
+          headers: {..._headers(), 'Prefer': 'return=minimal'},
+          body: jsonEncode(body),
+        ),
+      );
+
+  Future<void> delete(String table, String filter) => _send(
+    () => _http.delete(
       Uri.parse('$url/rest/v1/$table?$filter'),
-      headers: {..._headers(), 'Prefer': 'return=minimal'},
-      body: jsonEncode(body)));
-
-  Future<void> delete(String table, String filter) =>
-      _send(() => _http.delete(Uri.parse('$url/rest/v1/$table?$filter'), headers: _headers()));
+      headers: _headers(),
+    ),
+  );
 }

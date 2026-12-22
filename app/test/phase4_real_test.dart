@@ -10,7 +10,7 @@ import 'package:anivio/data/api/backend_client.dart';
 import 'package:anivio/data/continuation.dart';
 import 'package:anivio/data/downloads/download_engine.dart';
 import 'package:anivio/data/downloads/real_download_engine.dart';
-import 'package:anivio/data/downloads/simulated_download_engine.dart';
+import 'fake_download_engine.dart';
 import 'package:anivio/data/history_store.dart';
 import 'package:anivio/data/models.dart';
 import 'package:anivio/data/prefs.dart';
@@ -69,8 +69,7 @@ void _phone(WidgetTester t) {
   addTearDown(t.view.reset);
 }
 
-class _RecordingDownloads extends SimulatedDownloadEngine {
-  _RecordingDownloads() : super(autoStart: false);
+class _RecordingDownloads extends FakeDownloadEngine {
   final List<(String, int, String)> enqueued = [];
   @override
   Future<DownloadItem?> enqueueEpisode({
@@ -81,6 +80,9 @@ class _RecordingDownloads extends SimulatedDownloadEngine {
     required String url,
     Map<String, String> headers = const {},
     String? quality,
+    bool hardsub = false,
+    String? subtitleSrt,
+    String? masterUrl,
   }) async {
     enqueued.add((title, episode, url));
     return null;
@@ -121,6 +123,7 @@ void main() {
       final s = fakeVariant(
         '720p',
         url: 'https://download.mediafire.com/file.mp4',
+        hardsub: true,
         headers: const {'Cookie': 'session=abc'},
       );
       final headers = MediaKitBackend.headersForStream(s)!;
@@ -547,6 +550,7 @@ void main() {
         poster: '',
         episode: 1,
         url: 'https://cdn.example/ep1.mp4',
+        hardsub: true,
         headers: const {'Cookie': 'session=abc'},
         quality: '720p',
       );
@@ -601,6 +605,7 @@ void main() {
         poster: '',
         episode: 2,
         url: 'https://cdn.example/ep2.mp4',
+        hardsub: true,
         quality: '480p',
       );
       await failed.timeout(const Duration(seconds: 10));

@@ -19,9 +19,13 @@ import 'supabase/supabase_client.dart';
 /// bug report. Keep in sync with `version:` in app/pubspec.yaml — there
 /// is no package_info dependency to read it at runtime.
 const String anivioAppVersion = String.fromEnvironment(
-  'ANIVIO_APP_VERSION', defaultValue: '0.1.18');
+  'ANIVIO_APP_VERSION',
+  defaultValue: '0.1.4',
+);
 const String anivioBuildNumber = String.fromEnvironment(
-  'ANIVIO_BUILD_NUMBER', defaultValue: '13');
+  'ANIVIO_BUILD_NUMBER',
+  defaultValue: '16',
+);
 
 /// What the report is about; [code] is what the database stores.
 enum BugCategory {
@@ -164,9 +168,8 @@ class BugReportService {
   final BugReportSink _sink;
   final Map<String, dynamic> Function(String?) _techContext;
 
-  String get _queueKey => _sink.signedIn
-      ? 'u_${_sink.me}_bug_report_queue_v1'
-      : 'guest_bug_report_queue_v1';
+  String get _queueKey =>
+      _sink.signedIn ? 'u_${_sink.me}_bug_report_queue_v1' : _guestQueueKey;
 
   Map<String, dynamic> _row(BugReportDraft draft) => {
     'user_id': _sink.me,
@@ -198,10 +201,18 @@ class BugReportService {
 
   /// Retries queued reports; returns how many reached the server.
   /// Anything still failing stays queued.
+  static const _guestQueueKey = 'guest_bug_report_queue_v1';
+
   Future<int> flushQueue() async {
     if (!_sink.signedIn) return 0;
     final key = _queueKey;
-    final queued = await _readQueue(key: key);
+    // Reports written signed-out live in the guest queue; signing
+    // in adopts them (the form promises delivery after sign-in),
+    // so both queues drain under the signed-in account.
+    final queued = [
+      ...await _readQueue(key: key),
+      if (key != _guestQueueKey) ...await _readQueue(key: _guestQueueKey),
+    ];
     if (queued.isEmpty) return 0;
     final remaining = <BugReportDraft>[];
     var sent = 0;
@@ -218,6 +229,9 @@ class BugReportService {
       }
     }
     await _writeQueue(remaining, key: key);
+    if (key != _guestQueueKey) {
+      await _writeQueue(const [], key: _guestQueueKey);
+    }
     return sent;
   }
 
@@ -234,10 +248,7 @@ class BugReportService {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getStringList(key) ?? const [];
-      return [
-        for (final s in raw)
-          ?BugReportDraft.fromJson(jsonDecode(s)),
-      ];
+      return [for (final s in raw) ?BugReportDraft.fromJson(jsonDecode(s))];
     } catch (_) {
       return [];
     }

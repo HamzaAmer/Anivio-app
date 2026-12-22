@@ -1,7 +1,14 @@
 import '../api/api_client.dart';
 
 class NewsItem {
-  const NewsItem(this.title, this.url, this.date, this.source, this.excerpt, this.about);
+  const NewsItem(
+    this.title,
+    this.url,
+    this.date,
+    this.source,
+    this.excerpt,
+    this.about,
+  );
   final String title;
   final String url;
   final DateTime date;
@@ -26,23 +33,34 @@ class NewsRepository {
     // so a slow or blocked connection costs one timeout, not six.
     final parts = await Future.wait([
       for (var i = 0; i < shows.length; i++)
-        Future<List<NewsItem>?>.delayed(Duration(milliseconds: 400 * i), () async {
-          final s = shows[i];
-          try {
-            final j = await _api.getJson('$_base/anime/${s['mal_id']}/news');
-            final items = <NewsItem>[];
-            for (final n in (j['data'] as List).take(perTitle)) {
-              final d = DateTime.tryParse((n['date'] ?? '') as String);
-              final url = (n['url'] ?? '') as String;
-              if (d == null || url.isEmpty) continue;
-              items.add(NewsItem((n['title'] ?? '') as String, url, d, '',
-                  ((n['excerpt'] ?? '') as String).trim(), (s['title_english'] ?? s['title'] ?? '') as String));
+        Future<List<NewsItem>?>.delayed(
+          Duration(milliseconds: 400 * i),
+          () async {
+            final s = shows[i];
+            try {
+              final j = await _api.getJson('$_base/anime/${s['mal_id']}/news');
+              final items = <NewsItem>[];
+              for (final n in (j['data'] as List).take(perTitle)) {
+                final d = DateTime.tryParse((n['date'] ?? '') as String);
+                final url = (n['url'] ?? '') as String;
+                if (d == null || url.isEmpty) continue;
+                items.add(
+                  NewsItem(
+                    (n['title'] ?? '') as String,
+                    url,
+                    d,
+                    '',
+                    ((n['excerpt'] ?? '') as String).trim(),
+                    (s['title_english'] ?? s['title'] ?? '') as String,
+                  ),
+                );
+              }
+              return items;
+            } on ApiException {
+              return null;
             }
-            return items;
-          } on ApiException {
-            return null;
-          }
-        }),
+          },
+        ),
     ]);
     for (final p in parts) {
       if (p == null) {

@@ -4,7 +4,13 @@ import 'package:http/http.dart' as http;
 
 /// Thrown for any network or HTTP failure. Callers decide what to show.
 class ApiException implements Exception {
-  ApiException(this.message, {this.status, this.code, this.messageAr, this.retryable});
+  ApiException(
+    this.message, {
+    this.status,
+    this.code,
+    this.messageAr,
+    this.retryable,
+  });
   final String message;
   final int? status;
 
@@ -15,7 +21,8 @@ class ApiException implements Exception {
   final String? messageAr;
   final bool? retryable;
   @override
-  String toString() => 'ApiException($message${status == null ? '' : ', $status'})';
+  String toString() =>
+      'ApiException($message${status == null ? '' : ', $status'})';
 }
 
 /// Small JSON client: one timeout, one error type.
@@ -26,13 +33,19 @@ class ApiException implements Exception {
 /// longer timeout per call instead of changing the default for everyone.
 class ApiClient {
   ApiClient({http.Client? client, this.timeout = const Duration(seconds: 12)})
-      : _http = client ?? http.Client();
+    : _http = client ?? http.Client();
   final http.Client _http;
   final Duration timeout;
 
-  Future<dynamic> getJson(String url, {Duration? timeout, Map<String, String> headers = const {}}) async {
+  Future<dynamic> getJson(
+    String url, {
+    Duration? timeout,
+    Map<String, String> headers = const {},
+  }) async {
     try {
-      final res = await _http.get(Uri.parse(url), headers: headers).timeout(timeout ?? this.timeout);
+      final res = await _http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(timeout ?? this.timeout);
       return _decode(res);
     } on ApiException {
       rethrow;
@@ -41,13 +54,23 @@ class ApiClient {
     }
   }
 
-  Future<dynamic> postJson(String url, Map<String, dynamic> body,
-      {Map<String, String> headers = const {}, Duration? timeout}) async {
+  Future<dynamic> postJson(
+    String url,
+    Map<String, dynamic> body, {
+    Map<String, String> headers = const {},
+    Duration? timeout,
+  }) async {
     try {
       final res = await _http
-          .post(Uri.parse(url),
-              headers: {'Content-Type': 'application/json', 'Accept': 'application/json', ...headers},
-              body: jsonEncode(body))
+          .post(
+            Uri.parse(url),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              ...headers,
+            },
+            body: jsonEncode(body),
+          )
           .timeout(timeout ?? this.timeout);
       return _decode(res);
     } on ApiException {
@@ -77,7 +100,13 @@ class ApiClient {
       if (j is Map && j['error'] is Map) {
         final e = j['error'] as Map;
         if (e['code'] is String && e['message_ar'] is String) {
-          return ApiException('HTTP $status', status: status, code: e['code'] as String, messageAr: e['message_ar'] as String, retryable: e['retryable'] as bool?);
+          return ApiException(
+            'HTTP $status',
+            status: status,
+            code: e['code'] as String,
+            messageAr: e['message_ar'] as String,
+            retryable: e['retryable'] as bool?,
+          );
         }
       }
     } catch (_) {}

@@ -1,6 +1,6 @@
 // Home category page: the full, endless list behind one home
 // section's «المزيد» (رائج الآن، الأعلى تقييمًا، أحدث الحلقات,
-// الأكثر شعبية, and the same sections on the مانجا/مانهوا/أفلام
+// الأكثر شعبية, and the same sections on the مانغا/مانهوا/أفلام
 // chips). It used to land on Search; now «المزيد» opens the section
 // itself, continued.
 //
@@ -87,8 +87,13 @@ class _ReferenceCategoryScreenState extends State<ReferenceCategoryScreen> {
 
   final ScrollController _scroll = ScrollController();
 
-  List<Media> _works = const [];
-  List<AiredEpisode> _episodes = const [];
+  // Growable and appended in place, with persistent identity sets:
+  // rebuilding the set and copying the whole list on every page made
+  // endless scrolling quadratic in the accumulated count.
+  final List<Media> _works = [];
+  final List<AiredEpisode> _episodes = [];
+  final Set<String> _workIds = {};
+  final Set<String> _episodeIds = {};
   int get _count => _aired ? _episodes.length : _works.length;
 
   int _page = 0;
@@ -168,32 +173,32 @@ class _ReferenceCategoryScreenState extends State<ReferenceCategoryScreen> {
   /// Appends one raw page, deduped against everything shown (and
   /// within the page); returns how many rows were actually new.
   int _append(List<Media> works, List<AiredEpisode> episodes) {
+    var fresh = 0;
     if (_aired) {
-      String identity(AiredEpisode e) =>
-          '${e.media.id ?? e.media.name}:${e.episode}';
-      final have = {for (final e in _episodes) identity(e)};
-      final fresh = [
-        for (final e in episodes)
-          if (have.add(identity(e))) e,
-      ];
-      _episodes = [..._episodes, ...fresh];
-      return fresh.length;
+      for (final e in episodes) {
+        if (_episodeIds.add('${e.media.id ?? e.media.name}:${e.episode}')) {
+          _episodes.add(e);
+          fresh++;
+        }
+      }
+      return fresh;
     }
-    String identity(Media m) => '${m.id ?? m.name}';
-    final have = {for (final m in _works) identity(m)};
-    final fresh = [
-      for (final m in works)
-        if (have.add(identity(m))) m,
-    ];
-    _works = [..._works, ...fresh];
-    return fresh.length;
+    for (final m in works) {
+      if (_workIds.add('${m.id ?? m.name}')) {
+        _works.add(m);
+        fresh++;
+      }
+    }
+    return fresh;
   }
 
   /// Replaces the list with one raw page (first load / refresh),
   /// deduped within the page.
   void _replace(List<Media> works, List<AiredEpisode> episodes) {
-    _works = const [];
-    _episodes = const [];
+    _works.clear();
+    _episodes.clear();
+    _workIds.clear();
+    _episodeIds.clear();
     _append(works, episodes);
   }
 

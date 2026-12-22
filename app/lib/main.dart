@@ -1,8 +1,10 @@
 import 'dart:async';
+
 import 'package:connectivity_plus/connectivity_plus.dart';
 
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
@@ -26,6 +28,15 @@ import 'screens/new_shell.dart';
 import 'theme/app_theme.dart';
 import 'theme/thmanyah_fonts.dart';
 
+/// Time-boxed startup work: each future gets 6 seconds and its
+/// failure is swallowed, so startup always reaches runApp.
+Future<void> _startupWait(List<Future<dynamic>> futures) async {
+  await Future.wait([
+    for (final f in futures)
+      f.timeout(const Duration(seconds: 6)).catchError((_) => null),
+  ]);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Only what the first frame needs blocks it, all in parallel: the
@@ -38,7 +49,10 @@ Future<void> main() async {
   // awaited here too (up to 8s), which held the launch screen for
   // seconds before the opening; it now runs after runApp (see
   // _refreshRestoredSession).
-  await Future.wait([
+  // Every startup wait is time-boxed: a hung store or font load
+  // degrades the first frame, it never holds the splash forever.
+  // The approved opening itself is unchanged (no skip).
+  await _startupWait([
     loadThmanyahSans(),
     Prefs.load(),
     FirstRun.load(),
@@ -51,8 +65,8 @@ Future<void> main() async {
   // Downloads: load the registry and resume what was interrupted
   // (start() itself is sync; the registry load runs unawaited inside).
   downloadEngine.start();
-  await Future.wait([myList.load(), historyStore.load(), loadLastEpisodes()]);
-  await repairImportedCompletedStatuses();
+  await _startupWait([myList.load(), historyStore.load(), loadLastEpisodes()]);
+  await _startupWait([repairImportedCompletedStatuses()]);
   // Streak-at-risk local reminder: schedule sync only, permission is
   // requested in context (Library / notification settings), never here.
   StreakReminder.instance.attach();
@@ -158,8 +172,9 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        final initial =
-            await _authLinkChannel.invokeMethod<String>('getInitialLink');
+        final initial = await _authLinkChannel.invokeMethod<String>(
+          'getInitialLink',
+        );
         final uri = initial == null ? null : Uri.tryParse(initial);
         if (uri != null) {
           await _handleAuthLink(uri);
@@ -167,7 +182,8 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
         }
       } catch (_) {}
       // iOS / other platforms: cold start from the login-callback link.
-      final initial = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+      final initial =
+          WidgetsBinding.instance.platformDispatcher.defaultRouteName;
       final uri = Uri.tryParse(initial);
       if (uri != null && uri.scheme == 'anivio') {
         didPushRouteInformation(RouteInformation(uri: uri));
@@ -268,29 +284,49 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
       themeMode: themeModeN.value,
       theme: _withTransitions(AppTheme.light(_font)),
       darkTheme: _withTransitions(AppTheme.dark(_font)),
-      builder: (context, child) => GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => FocusManager.instance.primaryFocus?.unfocus(), child: ColoredBox(
-        color: anivioLightMode
-            ? const Color(0xFFF6F3EE)
-            : const Color(0xFF050505),
-        child: Directionality(
-          textDirection: _locale.languageCode == 'ar'
-              ? TextDirection.rtl
-              : TextDirection.ltr,
-          child: child!,
+      // Text scaling is honoured up to 2.0x (raised from 1.6x:
+      // with the real Thmanyah metrics, 13 probed screens — home,
+      // season, search, library, community, Mia, profile, settings
+      // subscreens, tab bar — lay out clean at 2.0, see
+      // test/text_scale_test.dart). Beyond 2.0 the approved
+      // fixed-height geometry (capsule bar, 50px buttons, chips)
+      // and unprobed surfaces (player, reader, sheets, scrolled
+      // real-data content) are not verified, so scaling clamps
+      // there until a device pass at AX sizes says otherwise.
+      // Grids size their cells from the scaler within this range.
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        minScaleFactor: 0.85,
+        maxScaleFactor: 2.0,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+          child: ColoredBox(
+            color: anivioLightMode
+                ? const Color(0xFFF6F3EE)
+                : const Color(0xFF050505),
+            child: Directionality(
+              textDirection: _locale.languageCode == 'ar'
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+              child: child!,
+            ),
+          ),
         ),
-      )),
+      ),
       home: LaunchGate(
         // A returning user gets the splash and then the home; a new install
         // opens on the walkthrough instead, so no splash is put over it.
         splash: FirstRun.done,
         child: NewShell(
+          // Arabic only until a real English translation exists:
+          // no path may flip the app into a fake LTR interface.
           onToggleLocale: () {
-            setState(
-              () => _locale = _locale.languageCode == 'ar'
-                  ? const Locale('en')
-                  : const Locale('ar'),
-            );
-            Prefs.saveLocale(_locale.languageCode);
+            setState(() => _locale = const Locale('ar'));
+            Prefs.saveLocale('ar');
+          },
+          onLocaleChanged: (code) {
+            setState(() => _locale = const Locale('ar'));
+            Prefs.saveLocale('ar');
           },
           onToggleTheme: () {
             final m = themeModeN.value;
@@ -346,7 +382,7 @@ Future<void> _restoreSession() async {
         if (saved.startsWith('anivio-avatar:')) {
           final index = int.tryParse(saved.substring('anivio-avatar:'.length));
           if (index != null) await historyStore.setAvatar(index: index);
-        } else if (saved.startsWith('http')) {
+        } else if (saved.startsWith('https://')) {
           await historyStore.setAvatar(
             index: historyStore.avatarIndex,
             url: saved,

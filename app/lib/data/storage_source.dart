@@ -65,8 +65,11 @@ class StorageFootprint {
   int get dataMB => (dataBytes / _mb).round();
   int get totalMB => (totalBytes / _mb).round();
 
-  static const StorageFootprint empty =
-      StorageFootprint(downloadBytes: 0, cacheBytes: 0, dataBytes: 0);
+  static const StorageFootprint empty = StorageFootprint(
+    downloadBytes: 0,
+    cacheBytes: 0,
+    dataBytes: 0,
+  );
 }
 
 /// Where the storage screen gets its numbers. The screen takes one of these so
