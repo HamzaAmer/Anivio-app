@@ -1947,15 +1947,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // Pre-play (choice/downloading/downloaded) has its own surface;
     // playing chrome shows per orientation below.
     final prePlay = !_started && !err && !_unavailable;
-    // Portrait chrome is the rotate button + seek bar + time, and it
-    // never fades: it is the only way into landscape, where every
-    // other button lives. Landscape chrome fades on its timer;
+    // Portrait chrome is the main transport + rotate + seek bar +
+    // time, and it never fades. Landscape chrome fades on its timer;
     // error/unavailable always show it there.
     final showChrome =
         !prePlay && (!landscape || _chrome || err || _unavailable);
-    // Full chrome (top row, centre transport, title, Episodes/CC/
-    // gear) is landscape only — Hamza's rule, restated 2026-12-22:
-    // no button in portrait except rotate.
+    // Full chrome (top row, title, Episodes/CC/gear) is landscape
+    // only. Portrait keeps the main transport (play/pause, ±10)
+    // plus rotate — Hamza's correction, 2026-12-22.
     final fullChrome = landscape;
     // Landscape fills the screen: keep chrome off the notch and the
     // home indicator. Portrait's 16:9 box already sits below the
@@ -2166,7 +2165,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                               ),
                             ),
                           ),
-                        if (fullChrome && !err && !_unavailable) ...[
+                        if (!err && !_unavailable) ...[
                           Positioned.fill(
                             child: Padding(
                               padding: EdgeInsets.only(
@@ -2509,9 +2508,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Widget _bottomArea({required bool fullChrome, required bool err}) {
     final scrub = !err && !_unavailable && _started;
     if (!fullChrome) {
-      // Portrait: seek bar full width, then the rotate button —
-      // the only button in portrait — and the time at the far end.
-      // Episodes/CC/gear appear only after rotating to landscape.
+      // Portrait: seek bar full width, then rotate and the time.
+      // Main transport sits centre-screen; Episodes/CC/gear appear
+      // only after rotating to landscape.
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

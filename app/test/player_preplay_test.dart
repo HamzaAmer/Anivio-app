@@ -247,19 +247,18 @@ void main() {
   });
 
   testWidgets(
-    'portrait rotate only; landscape full; rotation keeps state',
+    'portrait transport+rotate; landscape full; rotation keeps state',
     (t) async {
       final (backend, _) = await pump(t);
       await t.tap(find.byKey(const ValueKey('watchButton')));
       await t.pump();
       backend.setPosition(const Duration(minutes: 5));
       await t.pump();
-      // Portrait (Hamza's rule): the rotate button is the ONLY
-      // button, beside the seek bar and time. No play/pause, ±10,
-      // episodes, CC, gear, lock or watch-with-friends.
+      // Portrait: main transport (play/pause, ±10) + rotate, seek
+      // bar and time. No episodes, CC, gear, lock or friends.
       expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
       expect(find.byKey(const ValueKey('scrubBar')), findsOneWidget);
-      expect(find.byKey(const ValueKey('playPause')), findsNothing);
+      expect(find.byKey(const ValueKey('playPause')), findsOneWidget);
       expect(find.byKey(const ValueKey('gearButton')), findsNothing);
       expect(find.byKey(const ValueKey('episodesButton')), findsNothing);
       expect(find.byKey(const ValueKey('subtitleToggle')), findsNothing);
@@ -281,7 +280,7 @@ void main() {
       expect(backend.position, const Duration(minutes: 5));
       expect(backend.playing, isTrue);
 
-      // Back to portrait: rotate only again, same position/state.
+      // Back to portrait: transport+rotate again, same state.
       t.view.physicalSize = const Size(402, 874);
       await t.pump();
       expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);

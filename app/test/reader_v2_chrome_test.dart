@@ -141,7 +141,7 @@ void main() {
       expect(find.text('تنزيل الفصل'), findsOneWidget);
       expect(find.byKey(const ValueKey('readerShare')), findsOneWidget);
       expect(find.byKey(const ValueKey('readerMarkRead')), findsOneWidget);
-      expect(find.byKey(const ValueKey('readerAllChapters')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerAllChapters')), findsNothing);
       expect(find.text('مشاركة'), findsOneWidget);
       expect(find.textContaining('http'), findsNothing);
       expect(find.textContaining('المتصفح'), findsNothing);
@@ -218,7 +218,7 @@ void main() {
       await t.pump();
       expect(find.text('0%'), findsNothing);
 
-      // Border crop + scroll-hide toggles persist.
+      // Border crop toggle persists; scroll-hide has no toggle.
       await t.scrollUntilVisible(
         find.text('قص حدود الصورة'),
         200,
@@ -227,47 +227,37 @@ void main() {
       await t.pump();
       await t.tap(find.text('يزيل الإطارات حول الصفحة تلقائيًا'));
       await t.pump();
-      await t.scrollUntilVisible(
-        find.text('إخفاء الأدوات عند التمرير'),
-        200,
-        scrollable: find.byType(Scrollable).last,
-      );
-      await t.pump();
-      await t.tap(find.text('النزول يخفي كل شيء والصعود يظهره'));
-      await t.pump();
-
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('reader_rotation'), 'landscape');
       expect(prefs.getString('reader_tap_zones_vertical'), 'reverse');
       expect(prefs.getDouble('reader_side_padding'), greaterThan(0));
       expect(prefs.getBool('reader_border_crop'), isTrue);
-      expect(prefs.getBool('reader_scroll_hide'), isFalse);
     });
 
-    testWidgets('scroll-hide off: scrolling keeps chrome', (t) async {
+    testWidgets('scroll-hide always on, even with legacy pref off', (t) async {
       await pumpReader(t, mediaId: 9107, prefs: {'reader_scroll_hide': false});
       await t.drag(find.byType(ListView), const Offset(0, -320));
       await t.pump(const Duration(milliseconds: 400));
-      expect(chromeHidden(t), isFalse);
+      expect(chromeHidden(t), isTrue);
     });
 
-    testWidgets('gear is reading settings only; switch chip swaps sheets', (
-      t,
-    ) async {
+    testWidgets('settings and actions sheets are fully separate', (t) async {
       await pumpReader(t, mediaId: 9110);
       await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
       await t.pump(const Duration(milliseconds: 350));
       expect(find.text('إعدادات القارئ'), findsOneWidget);
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
       expect(find.text('تنزيل الفصل'), findsNothing);
-      // Direct switch to chapter actions without closing.
-      await t.tap(find.byKey(const ValueKey('readerSheetSwitch-actions')));
+      expect(find.byKey(const ValueKey('readerSheetSwitch-actions')),
+          findsNothing);
+      await t.tapAt(const Offset(200, 60));
+      await t.pump(const Duration(milliseconds: 350));
+      await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
       await t.pump(const Duration(milliseconds: 350));
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
-      await t.tap(find.byKey(const ValueKey('readerSheetSwitch-settings')));
-      await t.pump(const Duration(seconds: 2));
-      expect(find.text('وضع القراءة'), findsOneWidget);
-      expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
+      expect(find.byKey(const ValueKey('readerSheetSwitch-settings')),
+          findsNothing);
+      expect(find.text('وضع القراءة'), findsNothing);
     });
 
     testWidgets('swipe down on ⋯ and up on gear open their sheets', (t) async {

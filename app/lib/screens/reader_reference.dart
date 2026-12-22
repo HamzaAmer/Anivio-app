@@ -210,7 +210,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   /// values are the defaults for new titles; a title pins its own
   /// (ReaderTitleSettings) once the user changes something while
   /// reading it, and auto mode pins the mode it decided.
-  bool _scrollHide = true;
   String _rotation = 'auto'; // auto | portrait | landscape
   String _tapZonesVertical = 'default'; // default | reverse | off
   String _tapZonesPaged = 'default';
@@ -609,7 +608,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       _bg = p.getString('reader_bg') ?? 'black';
       _doubleTapZoom = p.getBool('reader_double_tap_zoom') ?? true;
       _hint = p.getBool('reader_hint_seen') != true;
-      _scrollHide = p.getBool('reader_scroll_hide') ?? true;
       _autoEnabled = p.getBool('reader_auto_enabled') ?? false;
       _rotation = p.getString('reader_rotation') ?? 'auto';
       // Per-mode tap zones; the old single setting seeds both.
@@ -1614,7 +1612,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             // seek, resume, bookmark, mode switch) never hide it.
             if (_programmaticPageJump) {
               _programmaticPageJump = false;
-            } else if (_scrollHide && _sheet.isEmpty && _dropdown.isEmpty) {
+            } else if (_sheet.isEmpty && _dropdown.isEmpty) {
               if (i > previous) _applyScrollChrome(false);
               if (i < previous) _applyScrollChrome(true);
             }
@@ -1970,7 +1968,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     if (!_vertical || n.metrics.axis != Axis.vertical) return false;
     if (n is ScrollUpdateNotification && n.dragDetails != null) {
       _userScrolled = true;
-      if (_scrollHide && !_chromeExempt) {
+      if (!_chromeExempt) {
         final show = _chromeTracker.add(n.scrollDelta ?? 0);
         if (show != null) _applyScrollChrome(show);
       }
@@ -2679,7 +2677,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         // Zoomed in place: auto-scroll must not move the page out
         // from under the reader's fingers.
         if (!_scroll.hasClients || _zoomed) return;
-        if (_scrollHide && _chrome && _sheet.isEmpty) {
+        if (_chrome && _sheet.isEmpty) {
           _applyScrollChrome(false);
         }
         final max = _scroll.position.maxScrollExtent;
@@ -3355,11 +3353,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                         ],
                       ),
                     ),
-                    if (_sheet == 'actions' || _sheet == 'settings')
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                        child: _sheetSwitchChip(),
-                      ),
                     Flexible(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
@@ -3813,69 +3806,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     _showToast('انحذفت تنزيلات $deleted فصل من جهازك');
   }
 
-  /// Direct switch between the two reader sheets (approved preview):
-  /// chapter actions (⋯) ⇄ reading settings (⚙), no close/reopen.
-  Widget _sheetSwitchChip() {
-    Widget seg(String sheet, String label, String icon) {
-      final on = _sheet == sheet;
-      return Expanded(
-        child: GestureDetector(
-          key: ValueKey('readerSheetSwitch-$sheet'),
-          onTap: on ? null : () => _openSheet(sheet),
-          behavior: HitTestBehavior.opaque,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-            constraints: const BoxConstraints(minHeight: 44),
-            decoration: BoxDecoration(
-              color: on ? _C.crimson : const Color(0x00000000),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                AnivioIcon(
-                  icon,
-                  size: 17,
-                  color: on ? const Color(0xFFFFFFFF) : _C.muted,
-                ),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: on ? const Color(0xFFFFFFFF) : _C.muted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0x14FFFFFF),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: _C.glassLine),
-      ),
-      child: Row(
-        children: [
-          seg('actions', 'إجراءات الفصل', 'ellipsis'),
-          seg('settings', 'إعدادات القراءة', 'settings'),
-        ],
-      ),
-    );
-  }
-
   DownloadItem? _chapterDownloadIn(List<DownloadItem> items) {
     for (final item in items) {
       if (downloadMatches(
@@ -3967,17 +3897,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
               : '${_bookmarks.length} علامة في هذا الفصل',
           key: const ValueKey('readerBookmarksRow'),
           onTap: () => _openSheet('bookmarks'),
-        ),
-        const SizedBox(height: 9),
-        _actionRow(
-          'rows-3',
-          'كل الفصول والتحديد المتعدد',
-          '${_chapters.length} فصل',
-          key: const ValueKey('readerAllChapters'),
-          onTap: () {
-            _openSheet('');
-            _openDropdown('chapters');
-          },
         ),
       ],
     );
@@ -4270,15 +4189,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             _prefs?.setBool('reader_border_crop', v);
             _pinTitleSettings(_titleSettings.copyWith(borderCrop: v));
             if (v) _learnWindow(_page - 1);
-          }),
-        ),
-        _group(
-          'eye-off',
-          'إخفاء الأدوات عند التمرير',
-          _toggleRow('النزول يخفي كل شيء والصعود يظهره', _scrollHide, (v) {
-            setState(() => _scrollHide = v);
-            _prefs?.setBool('reader_scroll_hide', v);
-            _chromeTracker.reset();
           }),
         ),
         _group(
