@@ -52,6 +52,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/account_scope.dart';
 import '../data/app_state.dart';
+import '../data/chapter_bookmarks.dart';
+import '../data/chapter_selection.dart';
 import '../data/downloads/download_engine.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
@@ -64,6 +66,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
+import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
 /// Page indices to prefetch around [current] (0-based) out of [count]
@@ -276,6 +279,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   String? _toast;
   Timer? _toastTimer;
+
+  /// Chapter multi-select (PR3) in the chapter dropdown: same
+  /// selection/bar/actions as the details chapter list.
+  final ChapterSelection _chapterSelection = ChapterSelection();
+  final BulkChapterDownloader _bulkDownloader = BulkChapterDownloader();
+  String _selectSheet = ''; // '' | 'range' | 'queue' | 'deleteDownloads'
+  ({String message, Future<void> Function() undo})? _undoToast;
+  Timer? _undoToastTimer;
   Timer? _autoTimer;
   final ScrollController _scroll = ScrollController();
   ScrollController _chaptersScroll = ScrollController();
@@ -298,6 +309,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     super.initState();
     _scroll.addListener(_onScroll);
     _downloads.addListener(_rebuild);
+    chapterBookmarks.addListener(_selectRebuild);
+    historyStore.addListener(_selectRebuild);
     _init();
   }
 
@@ -311,6 +324,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       ]),
     );
     _toastTimer?.cancel();
+    _undoToastTimer?.cancel();
+    _bulkDownloader.dispose();
     _autoTimer?.cancel();
     _dimsSaveTimer?.cancel();
     _positionSaveTimer?.cancel();
@@ -323,6 +338,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       c.dispose();
     }
     _downloads.removeListener(_rebuild);
+    chapterBookmarks.removeListener(_selectRebuild);
+    historyStore.removeListener(_selectRebuild);
     super.dispose();
   }
 
@@ -645,6 +662,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       _page = 1;
       _sheet = '';
       _dropdown = '';
+      _selectSheet = '';
+      _chapterSelection.exit();
       _userScrolled = false;
       _transitioning = false;
       _lastPagedPage = 0;
@@ -1083,6 +1102,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           if (_sheet.isNotEmpty) _backdrop(),
           if (_sheet.isNotEmpty) _sheetView(),
           if (_toast != null) _toastView(_toast!),
+          if (_undoToast != null) _undoToastView(),
+          if (_selectSheet.isNotEmpty) _selectSheetView(),
         ],
       ),
     );
@@ -1920,7 +1941,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     return Positioned.fill(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _dropdown = ''),
+        onTap: () => setState(() {
+          _dropdown = '';
+          _chapterSelection.exit();
+        }),
         child: const ColoredBox(color: Color(0x00000000)),
       ),
     );
@@ -1988,7 +2012,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       left: 14,
       right: 14,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: media.size.height * 0.58),
+        constraints: BoxConstraints(
+          maxHeight:
+              media.size.height * (_chapterSelection.active ? 0.8 : 0.58),
+        ),
         child: _glass(
           radius: 26,
           child: Column(
@@ -2022,14 +2049,56 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                         ),
                       ),
                     ),
+                    if (!_chapterSelection.active && _chapters.isNotEmpty)
+                      Semantics(
+                        button: true,
+                        label: 'تحديد فصول',
+                        child: GestureDetector(
+                          key: const ValueKey('chapterSelectEnter'),
+                          onTap: () =>
+                              setState(() => _chapterSelection.startEmpty()),
+                          behavior: HitTestBehavior.opaque,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 38),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            decoration: BoxDecoration(
+                              color: const Color(0x24E11D48),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: const Color(0x66E11D48),
+                              ),
+                            ),
+                            child: const Center(
+                              widthFactor: 1,
+                              child: Text(
+                                'تحديد',
+                                style: TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                  color: _C.crimson2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     _iconButton(
                       'x',
-                      onTap: () => setState(() => _dropdown = ''),
+                      onTap: () => setState(() {
+                        _dropdown = '';
+                        _chapterSelection.exit();
+                      }),
                     ),
                   ],
                 ),
               ),
               Flexible(child: _chaptersBody()),
+              if (_chapterSelection.active)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+                  child: _chapterSelectionBar(),
+                ),
             ],
           ),
         ),
@@ -3017,10 +3086,22 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   Widget _chaptersBody() {
     // Newest first in the sheet, like the details chapter list.
+    unawaited(chapterBookmarks.load(_chapterWorkKey));
     final readNumbers = _readEventNumbers();
+    final dlStates = chapterDownloadStates(
+      _downloads,
+      _title,
+      mediaId: _mediaId,
+    );
     Widget rowAt(int i) {
       final index = _chapters.length - 1 - i;
-      return _chapterRow(_chapters[index], index, readNumbers);
+      final chapter = _chapters[index];
+      return _chapterRow(
+        chapter,
+        index,
+        readNumbers,
+        dlStates[num.tryParse(chapter.number)] ?? ChapterDownloadState.none,
+      );
     }
 
     // Long lists build lazily (ListView.builder) instead of every
@@ -3046,7 +3127,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  Widget _chapterRow(Chapter c, int index, Set<num> readNumbers) {
+  Widget _chapterRow(
+    Chapter c,
+    int index,
+    Set<num> readNumbers,
+    ChapterDownloadState dlState,
+  ) {
     final current = index == _chapterIndex;
     final n = num.tryParse(c.number);
     // Read means actually read (dated event / marked this session),
@@ -3055,110 +3141,350 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         !current &&
         n != null &&
         (readNumbers.contains(n) || _markedRead.contains(c.id));
+    final selecting = _chapterSelection.active;
+    final selected = selecting && _chapterSelection.contains(c);
+    final bookmarked =
+        n != null && chapterBookmarks.isBookmarked(_chapterWorkKey, n);
     return GestureDetector(
       key: ValueKey('chapter${c.number}'),
-      onTap: () {
-        setState(() => _dropdown = '');
-        unawaited(_openChapter(index));
-      },
+      onLongPress: () => setState(() {
+        if (selecting) {
+          _chapterSelection.toggle(c);
+        } else {
+          _chapterSelection.start(c);
+        }
+      }),
+      onTap: selecting
+          ? () => setState(() => _chapterSelection.toggle(c))
+          : () {
+              setState(() => _dropdown = '');
+              unawaited(_openChapter(index));
+            },
       behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 62),
-        margin: const EdgeInsets.only(bottom: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-        decoration: BoxDecoration(
-          color: current ? const Color(0x1CE11D48) : null,
-          borderRadius: BorderRadius.circular(17),
-          border: current ? Border.all(color: const Color(0x66E11D48)) : null,
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: current ? _C.crimson : const Color(0x12FFFFFF),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: current ? _C.crimson : _C.glassLine),
-              ),
-              child: Center(
-                child: Text(
-                  c.number,
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w900,
-                    color: _C.txt,
+      child: Semantics(
+        button: true,
+        selected: selecting ? selected : null,
+        label: selecting
+            ? (selected
+                  ? 'إلغاء تحديد الفصل ${c.number}'
+                  : 'تحديد الفصل ${c.number}')
+            : 'الفصل ${c.number}',
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 62),
+          margin: const EdgeInsets.only(bottom: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+          decoration: BoxDecoration(
+            color: selected
+                ? const Color(0x2EE11D48)
+                : current
+                ? const Color(0x1CE11D48)
+                : null,
+            borderRadius: BorderRadius.circular(17),
+            border: selected
+                ? Border.all(color: _C.crimson, width: 1.6)
+                : current
+                ? Border.all(color: const Color(0x66E11D48))
+                : null,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: current ? _C.crimson : const Color(0x12FFFFFF),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: current ? _C.crimson : _C.glassLine,
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    c.title.trim().isEmpty
-                        ? 'الفصل ${c.number}'
-                        : c.title.trim(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                child: Center(
+                  child: Text(
+                    c.number,
+                    textDirection: TextDirection.ltr,
                     style: const TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w800,
+                      fontFamily: AnivioType.latinFace,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900,
                       color: _C.txt,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    current && _pageCount > 0
-                        ? 'صفحة $_page من $_pageCount'
-                        : 'ترجمة عربية',
-                    style: const TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: _C.muted,
+                ),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      c.title.trim().isEmpty
+                          ? 'الفصل ${c.number}'
+                          : c.title.trim(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: _C.txt,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        if (current && _pageCount > 0)
+                          'صفحة $_page من $_pageCount'
+                        else
+                          'ترجمة عربية',
+                        if (bookmarked) 'علامة مرجعية',
+                        switch (dlState) {
+                          ChapterDownloadState.completed => 'منزّل',
+                          ChapterDownloadState.active => 'ينزّل…',
+                          ChapterDownloadState.queued => 'في طابور التنزيل',
+                          ChapterDownloadState.failed => 'فشل التنزيل',
+                          ChapterDownloadState.none => null,
+                        },
+                      ].whereType<String>().join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: _C.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (selecting)
+                ChapterSelectCheck(selected: selected)
+              else if (current)
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: const BoxDecoration(
+                    color: _C.crimson,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Center(
+                    child: AnivioIcon(
+                      'check',
+                      size: 16,
+                      color: Color(0xFFFFFFFF),
+                      strokeWidth: 3,
                     ),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            if (current)
-              Container(
-                width: 28,
-                height: 28,
-                decoration: const BoxDecoration(
-                  color: _C.crimson,
-                  shape: BoxShape.circle,
-                ),
-                child: const Center(
-                  child: AnivioIcon(
-                    'check',
-                    size: 16,
-                    color: Color(0xFFFFFFFF),
-                    strokeWidth: 3,
+                )
+              else if (read)
+                const Text(
+                  'مقروء',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _C.faint,
                   ),
                 ),
-              )
-            else if (read)
-              const Text(
-                'مقروء',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: _C.faint,
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  // ------------------------------------------------ chapter multi-select
+
+  void _selectRebuild() {
+    if (mounted && _dropdown == 'chapters') setState(() {});
+  }
+
+  String get _chapterWorkKey =>
+      chapterBookmarkWorkKey(mediaId: _mediaId, title: _title);
+
+  List<Chapter> get _selectedChapters =>
+      _chapterSelection.selectedIn(_chapters);
+
+  List<num> get _selectedNumbers => [
+    for (final c in _selectedChapters) ?num.tryParse(c.number),
+  ];
+
+  int get _selectedDownloadedCount => _selectedNumbers
+      .where(
+        (n) =>
+            chapterDownloadState(_downloads, _title, n, mediaId: _mediaId) ==
+            ChapterDownloadState.completed,
+      )
+      .length;
+
+  bool get _selectedAllBookmarked {
+    final numbers = _selectedNumbers;
+    return numbers.isNotEmpty &&
+        numbers.every((n) => chapterBookmarks.isBookmarked(_chapterWorkKey, n));
+  }
+
+  Widget _chapterSelectionBar() {
+    return ChapterSelectionBar(
+      count: _chapterSelection.count,
+      downloadedCount: _selectedDownloadedCount,
+      allBookmarked: _selectedAllBookmarked,
+      onClose: () => setState(() => _chapterSelection.exit()),
+      onSelectAll: () => setState(() => _chapterSelection.selectAll(_chapters)),
+      onRange: () => setState(() => _selectSheet = 'range'),
+      onInvert: () => setState(() => _chapterSelection.invert(_chapters)),
+      onUnreadOnly: () => setState(
+        () => _chapterSelection.selectUnread(
+          _chapters,
+          _mediaId == null ? const {} : historyStore.readOf(_mediaId!),
+        ),
+      ),
+      onMarkRead: () => _bulkMarkRead(true),
+      onMarkUnread: () => _bulkMarkRead(false),
+      onDownload: _bulkDownload,
+      onBookmark: _bulkBookmark,
+      onDeleteDownloads: () => setState(() => _selectSheet = 'deleteDownloads'),
+    );
+  }
+
+  Widget _selectSheetView() {
+    return Positioned.fill(
+      child: switch (_selectSheet) {
+        'range' => ChapterRangeSheet(
+          onRange: (from, to) =>
+              _chapterSelection.selectRange(_chapters, from, to),
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+        'queue' => BulkDownloadQueueSheet(
+          engine: _downloads,
+          title: _title,
+          mediaId: _mediaId,
+          downloader: _bulkDownloader,
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+        _ => ChapterDeleteDownloadsSheet(
+          count: _selectedDownloadedCount,
+          onConfirmed: _bulkDeleteDownloads,
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+      },
+    );
+  }
+
+  void _showUndoToast(String message, Future<void> Function() undo) {
+    _undoToastTimer?.cancel();
+    setState(() => _undoToast = (message: message, undo: undo));
+    _undoToastTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _undoToast = null);
+    });
+  }
+
+  Widget _undoToastView() {
+    final toast = _undoToast!;
+    final media = MediaQuery.of(context);
+    return Positioned(
+      left: 18,
+      right: 18,
+      bottom: media.padding.bottom + 92,
+      child: Center(
+        child: ChapterUndoToast(
+          message: toast.message,
+          onUndo: () {
+            _undoToastTimer?.cancel();
+            setState(() => _undoToast = null);
+            unawaited(toast.undo());
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _bulkMarkRead(bool seen) async {
+    final id = _mediaId;
+    final numbers = _selectedNumbers;
+    if (id == null || numbers.isEmpty) {
+      _showToast('تعليم الفصول يحتاج عملاً معروفاً');
+      return;
+    }
+    final undo = await historyStore.setReadBulk(
+      id,
+      numbers,
+      seen,
+      title: _title,
+    );
+    if (!mounted) return;
+    _showUndoToast(
+      seen
+          ? 'تعليم ${numbers.length} فصل كمقروء'
+          : 'إلغاء تعليم ${numbers.length} فصل كمقروء',
+      () => historyStore.undoReadBulk(undo),
+    );
+  }
+
+  Future<void> _bulkBookmark() async {
+    final numbers = _selectedNumbers;
+    if (numbers.isEmpty) return;
+    final bookmarked = !_selectedAllBookmarked;
+    final before = await chapterBookmarks.setBulk(
+      _chapterWorkKey,
+      numbers,
+      bookmarked,
+    );
+    if (!mounted) return;
+    _showUndoToast(
+      bookmarked
+          ? 'أُضيفت علامة إلى ${numbers.length} فصل'
+          : 'أُزيلت العلامة من ${numbers.length} فصل',
+      () => chapterBookmarks.restore(_chapterWorkKey, numbers, before),
+    );
+  }
+
+  Future<void> _bulkDownload() async {
+    final chapters = _selectedChapters;
+    if (chapters.isEmpty || _bulkDownloader.preparing) {
+      if (_bulkDownloader.preparing) {
+        setState(() => _selectSheet = 'queue');
+      }
+      return;
+    }
+    setState(() => _selectSheet = 'queue');
+    final result = await _bulkDownloader.start(
+      engine: _downloads,
+      title: _title,
+      poster: widget.args?.cover ?? '',
+      mediaId: _mediaId,
+      chapters: chapters,
+      fetchPages: (c) =>
+          widget.pagesLoader?.call(c) ??
+          mangaRepo.pages(c.id, title: _title, chapterNumber: c.number),
+    );
+    if (!mounted) return;
+    _showToast(
+      [
+        if (result.queued > 0) 'في طابور التنزيل: ${result.queued} فصل',
+        if (result.already > 0) 'منزّلة أو بالطابور أصلاً: ${result.already}',
+        if (result.failed > 0) 'تعذّر تجهيز: ${result.failed}',
+        if (result.remaining > 0) 'ما تجهّز: ${result.remaining}',
+      ].join(' · '),
+    );
+  }
+
+  void _bulkDeleteDownloads() {
+    var deleted = 0;
+    for (final n in _selectedNumbers) {
+      final item = chapterDownloadItem(
+        _downloads,
+        _title,
+        n,
+        mediaId: _mediaId,
+      );
+      if (item != null && _downloads.completed.contains(item)) {
+        _downloads.deleteCompleted(item.id);
+        deleted++;
+      }
+    }
+    setState(() => _selectSheet = '');
+    _showToast('انحذفت تنزيلات $deleted فصل من جهازك');
   }
 
   Widget _settingsBody() {

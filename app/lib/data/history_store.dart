@@ -358,6 +358,103 @@ class HistoryStore extends ChangeNotifier {
     }
   }
 
+  /// Bulk eye for chapters (multi-select): mark/unmark many chapters
+  /// in ONE write + one notify, with the same rules as [setRead] per
+  /// chapter (marking logs a dated event, same-day replays dedupe;
+  /// unmarking removes the set entry and its dated events). Returns
+  /// the undo token that restores the exact prior state — including
+  /// the original dated events an unmark removed, so undo never
+  /// rewrites reading dates to today.
+  Future<ReadBulkUndo> setReadBulk(
+    int mediaId,
+    Iterable<num> chapters,
+    bool seen, {
+    String title = '',
+    List<String> genres = const [],
+  }) async {
+    final affected = chapters.toSet();
+    final before = readOf(mediaId).intersection(affected);
+    final removedEvents = <HistoryEvent>[];
+    final addedEvents = <HistoryEvent>[];
+    final now = DateTime.now();
+    if (seen) {
+      final set = _read[mediaId] ??= {};
+      for (final n in affected) {
+        set.add(n);
+        final sameDay = _events.any(
+          (x) =>
+              x.mediaId == mediaId &&
+              x.manga &&
+              x.number == n &&
+              x.at.year == now.year &&
+              x.at.month == now.month &&
+              x.at.day == now.day,
+        );
+        if (!sameDay) {
+          final event = HistoryEvent(
+            mediaId: mediaId,
+            manga: true,
+            number: n,
+            at: now,
+            title: title,
+            genres: genres,
+          );
+          _events.add(event);
+          addedEvents.add(event);
+        }
+      }
+      if (_events.length > _maxEvents) {
+        _events.removeRange(0, _events.length - _maxEvents);
+      }
+    } else {
+      _read[mediaId]?.removeAll(affected);
+      _events.removeWhere((e) {
+        final hit =
+            e.manga && e.mediaId == mediaId && affected.contains(e.number);
+        if (hit) removedEvents.add(e);
+        return hit;
+      });
+    }
+    notifyListeners();
+    await _saveEvents();
+    await _saveSets();
+    return ReadBulkUndo._(
+      mediaId,
+      affected,
+      before,
+      removedEvents,
+      addedEvents,
+      seen,
+    );
+  }
+
+  /// Undo one [setReadBulk] exactly: chapters that were read before
+  /// are read again (with their original dated events when the bulk
+  /// action had removed them), chapters that were not are not, and
+  /// events the bulk mark added today are removed again. Chapters
+  /// outside the bulk action are untouched.
+  Future<void> undoReadBulk(ReadBulkUndo undo) async {
+    final mediaId = undo.mediaId;
+    final set = _read[mediaId] ??= {};
+    set
+      ..removeAll(undo.affected)
+      ..addAll(undo.before);
+    if (undo.marked) {
+      // Remove exactly the events the bulk mark added (captured by
+      // identity), so older genuine reads keep their dates.
+      _events.removeWhere(undo.addedEvents.contains);
+    } else {
+      // Restore the exact events the unmark removed (original dates).
+      for (final e in undo.removedEvents) {
+        if (!_events.contains(e)) _events.add(e);
+      }
+      _events.sort((a, b) => a.at.compareTo(b.at));
+    }
+    notifyListeners();
+    await _saveEvents();
+    await _saveSets();
+  }
+
   /// The user's own 1–10 rating for a title, or null.
   int? ratingOf(int mediaId) => _ratings[mediaId];
 
@@ -535,6 +632,29 @@ class HistoryStore extends ChangeNotifier {
       );
     } catch (_) {}
   }
+}
+
+/// Undo token for one [HistoryStore.setReadBulk]: the exact prior
+/// read subset plus the dated events the action removed/added.
+class ReadBulkUndo {
+  const ReadBulkUndo._(
+    this.mediaId,
+    this.affected,
+    this.before,
+    this.removedEvents,
+    this.addedEvents,
+    this.marked,
+  );
+  final int mediaId;
+  final Set<num> affected;
+
+  /// Chapters from [affected] that were read before the action.
+  final Set<num> before;
+  final List<HistoryEvent> removedEvents;
+  final List<HistoryEvent> addedEvents;
+
+  /// True when the action marked read, false when it unmarked.
+  final bool marked;
 }
 
 /// The shared store. Loaded at startup (main) and by screens that need
