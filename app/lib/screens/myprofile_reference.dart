@@ -39,14 +39,10 @@ Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _statInk => AnivioColour.ink;
 Color get _track => anivioTone(0x217F7F8C);
 Color get _barFill => anivioTone(0xFF9F1239);
-Color get _legendFill => anivioTone(0x177F7F8C);
-Color get _legendBorder => anivioTone(0x297F7F8C);
 Color get _gridLine => anivioTone(0x3D7F7F8C);
 Color get _areaFill => anivioTone(0x29E11D48);
 Color get _totalFill => anivioTone(0x21E11D48);
 Color get _totalBorder => anivioTone(0x61FB7185);
-Color get _hoursFill => anivioTone(0xFF1E1218);
-Color get _hoursBorder => anivioTone(0x6BE11D48);
 
 /// Flat colours for the genre donut, in rank order.
 List<Color> get _segmentColours => [
@@ -86,6 +82,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   AuthGateway get _auth => widget.auth ?? authGateway;
   String? _name;
   int? _memberSinceYear;
+  String _type = 'anime';
 
   @override
   void initState() {
@@ -288,7 +285,47 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       }
     }
 
+    // Per-medium split (anime / manga / manhwa) from the real
+    // library medium + dated events; unknown-medium manga events
+    // count as manga, never guessed as manhwa.
+    final mediumOf = {for (final e in entries) e.id: e.medium};
+    String mediumFor(HistoryEvent e) =>
+        e.manga ? (mediumOf[e.mediaId] ?? 'manga') : 'anime';
+    final types = <String, _TypeStats>{};
+    for (final medium in const ['anime', 'manga', 'manhwa']) {
+      final mine = entries.where((e) => e.medium == medium).toList();
+      final dayCounts = List<int>.filled(7, 0);
+      final monthCounts = List<int>.filled(6, 0);
+      final units = <String>{};
+      final today = DateTime(now.year, now.month, now.day);
+      for (final e in historyStore.events) {
+        if (mediumFor(e) != medium) continue;
+        units.add('${e.mediaId}:${e.number}');
+        final d = DateTime(e.at.year, e.at.month, e.at.day);
+        final ago = DateTime.utc(
+          today.year,
+          today.month,
+          today.day,
+        ).difference(DateTime.utc(d.year, d.month, d.day)).inDays;
+        if (ago >= 0 && ago < 7) dayCounts[6 - ago]++;
+        final mAgo =
+            (now.year * 12 + now.month) - (e.at.year * 12 + e.at.month);
+        if (mAgo >= 0 && mAgo < 6) monthCounts[5 - mAgo]++;
+      }
+      types[medium] = _TypeStats(
+        works: mine.length,
+        completed: mine.where((e) => e.status == 'completed').length,
+        inProgress: mine
+            .where((e) => e.status == 'watching' || e.status == 'reading')
+            .length,
+        units: medium == 'anime' ? episodesWatched : units.length,
+        week: dayCounts,
+        months: [for (final c in monthCounts) c.toDouble()],
+      );
+    }
+
     return _ProfileStats(
+      types: types,
       stats: [
         ('≈ ${_hoursLabel(hoursEstimate)}', 'ساعة مشاهدة (تقدير)'),
         ('${historyStore.chaptersRead}', 'فصل قرأته'),
@@ -328,14 +365,12 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _head(),
-              _card(),
+              _card(stats),
               _statRow(stats),
               _sectionTitle(),
-              _weekChart(stats),
-              _monthsChart(stats),
+              _typeTabs(),
+              _typePanel(stats),
               _donutChart(stats),
-              _numbers(stats),
-              _hours(stats),
             ],
           ),
         ),
@@ -345,14 +380,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
 
   /// .app-head: the back button, the title and the line under it.
   Widget _head() {
-    return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 8),
       child: Row(
         children: [
           AnivioPressable(
@@ -398,212 +427,343 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     );
   }
 
-  /// .profile-card: the avatar with its camera badge, the name and the hint.
-  Widget _card() {
-    return AnivioPressable(
-      onTap: widget.onOpenAvatar,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(18, 24, 18, 20),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(AnivioShape.r_card),
-          border: Border.all(color: _surfaceBorder),
+  /// Avatar inside the library distribution ring (anime/manga/
+  /// manhwa), name under it — no card surface (approved preview).
+  Widget _card(_ProfileStats stats) {
+    final total = stats.types.values.fold(0, (a, t) => a + t.works);
+    final ring = <(String, int, Color)>[
+      for (final m in const ['anime', 'manga', 'manhwa'])
+        (
+          _typeLabel(m),
+          total == 0 ? 0 : (stats.types[m]!.works * 100 / total).round(),
+          _typeColour(m),
         ),
-        child: Column(
-          children: [
-            SizedBox(
-              width: 86,
-              height: 86,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    width: 86,
-                    height: 86,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: AnivioColour.accent, width: 2),
+    ];
+    return Column(
+      children: [
+        AnivioPressable(
+          onTap: widget.onOpenAvatar,
+          behavior: HitTestBehavior.opaque,
+          semanticLabel: 'اضغط الصورة لتغييرها',
+          child: SizedBox(
+            width: 168,
+            height: 168,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: _Reveal(
+                    curve: Curves.easeOutCubic,
+                    builder: (t) => CustomPaint(
+                      painter: _DonutPainter(progress: t, segments: ring),
                     ),
-                    child: ClipOval(
-                      child: AvatarImage(
-                        index: historyStore.avatarIndex,
-                        url: historyStore.avatarUrl,
+                  ),
+                ),
+                Container(
+                  width: 118,
+                  height: 118,
+                  decoration: const BoxDecoration(shape: BoxShape.circle),
+                  child: ClipOval(
+                    child: AvatarImage(
+                      index: historyStore.avatarIndex,
+                      url: historyStore.avatarUrl,
+                    ),
+                  ),
+                ),
+                PositionedDirectional(
+                  bottom: 14,
+                  end: 14,
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: AnivioColour.accent,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AnivioColour.bg, width: 2.5),
+                    ),
+                    child: Center(
+                      child: AnivioIcon(
+                        'camera',
+                        size: 15,
+                        color: anivioTone(0xFFFFFFFF),
                       ),
                     ),
                   ),
-                  PositionedDirectional(
-                    bottom: -2,
-                    end: -4,
-                    child: Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        color: AnivioColour.accent,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AnivioColour.bg, width: 2.5),
-                      ),
-                      child: Center(
-                        child: AnivioIcon(
-                          'camera',
-                          size: 15,
-                          color: anivioTone(0xFFFFFFFF),
-                        ),
-                      ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 16,
+          children: [
+            for (final r in ring)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: r.$3,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${r.$1} ${r.$2}%',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AnivioColour.muted,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 14, bottom: 3),
+          child: Text(
+            _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 24,
+              fontWeight: FontWeight.w900,
+              height: 1.35,
+              color: _statInk,
+            ),
+          ),
+        ),
+        Text(
+          _auth.signedIn
+              ? (_memberSinceYear == null
+                    ? (_auth.email ?? 'مسجّل الدخول')
+                    : 'عضو منذ $_memberSinceYear')
+              : 'سجّل دخولك عشان يتزامن تقدمك',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+            height: 1.26,
+            color: AnivioColour.muted,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'اضغط الصورة لتغييرها',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: AnivioColour.accent2,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _typeLabel(String m) =>
+      m == 'anime' ? 'أنمي' : (m == 'manhwa' ? 'مانهوا' : 'مانغا');
+  static Color _typeColour(String m) => m == 'anime'
+      ? AnivioColour.accent
+      : (m == 'manhwa' ? anivioTone(0xFFA78BFA) : anivioTone(0xFFF59E0B));
+
+  /// Big numbers in one typographic row, hairline dividers, no cards.
+  Widget _statRow(_ProfileStats profile) {
+    final stats = profile.stats;
+    return Padding(
+      padding: const EdgeInsets.only(top: 22, bottom: 4),
+      child: Row(
+        children: [
+          for (var i = 0; i < stats.length; i++) ...[
+            if (i > 0) Container(width: 1, height: 44, color: _surfaceBorder),
+            Expanded(
+              child: Column(
+                children: [
+                  Text(
+                    stats[i].$1,
+                    style: TextStyle(
+                      fontFamily: AnivioType.latinFace,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                      color: _statInk,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    stats[i].$2,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AnivioColour.muted,
                     ),
                   ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(top: 14, bottom: 3),
-              child: Text(
-                _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  height: 1.35,
-                  color: _statInk,
-                ),
-              ),
-            ),
-            Text(
-              _auth.signedIn
-                  ? (_memberSinceYear == null
-                        ? (_auth.email ?? 'مسجّل الدخول')
-                        : 'عضو منذ $_memberSinceYear')
-                  : 'سجّل دخولك عشان يتزامن تقدمك',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
-                height: 1.26,
-                color: AnivioColour.muted,
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 11),
-              child: Text(
-                'اضغط الصورة لتغييرها',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  height: 1.2,
-                  color: AnivioColour.accent2,
-                ),
-              ),
-            ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionTitle() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 28, bottom: 6),
+      child: Text(
+        'إحصاءات المشاهدة',
+        style: TextStyle(
+          fontFamily: AnivioType.arabicFace,
+          fontSize: 20,
+          fontWeight: FontWeight.w900,
+          height: 1.2,
+          color: _statInk,
         ),
       ),
     );
   }
 
-  /// .stat-row: three counters, the first one rightmost.
-  Widget _statRow(_ProfileStats profile) {
-    final stats = profile.stats;
-    return Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 4),
+  /// Underline type tabs: anime / manga / manhwa, each its own diagrams.
+  Widget _typeTabs() {
+    return Row(
+      children: [
+        for (final m in const ['anime', 'manga', 'manhwa'])
+          Expanded(
+            child: AnivioPressable(
+              onTap: () => setState(() => _type = m),
+              semanticLabel: _typeLabel(m),
+              selected: _type == m,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: _type == m ? _typeColour(m) : _surfaceBorder,
+                      width: _type == m ? 3 : 1,
+                    ),
+                  ),
+                ),
+                child: Text(
+                  _typeLabel(m),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: _type == m ? _statInk : AnivioColour.muted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _typePanel(_ProfileStats stats) {
+    final t = stats.types[_type]!;
+    final unit = _type == 'anime' ? 'حلقة شاهدتها' : 'فصل قرأته';
+    final pct = t.works == 0 ? 0 : (t.completed * 100 / t.works).round();
+    Widget row(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
         children: [
-          for (var i = 0; i < stats.length; i++) ...[
-            if (i > 0) const SizedBox(width: 12),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 15,
-                  horizontal: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: _surface,
-                  borderRadius: BorderRadius.circular(AnivioShape.r_row),
-                  border: Border.all(color: _surfaceBorder),
-                ),
-                child: Column(
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AnivioColour.muted,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontFamily: AnivioType.latinFace,
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: _statInk,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 18),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 92,
+                height: 92,
+                child: Stack(
+                  alignment: Alignment.center,
                   children: [
-                    Text(
-                      stats[i].$1,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        height: 1.1,
-                        color: _statInk,
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _DonutPainter(
+                          progress: 1,
+                          segments: [
+                            (_typeLabel(_type), pct, _typeColour(_type)),
+                          ],
+                        ),
                       ),
                     ),
                     Text(
-                      stats[i].$2,
+                      '$pct%',
                       style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AnivioColour.muted,
+                        fontFamily: AnivioType.latinFace,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: _statInk,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// .sec-head with the round icon before the title.
-  Widget _sectionTitle() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 24, bottom: 14),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: _surface,
-              shape: BoxShape.circle,
-              border: Border.all(color: _surfaceBorder),
-            ),
-            child: Center(
-              child: AnivioIcon(
-                'activity',
-                size: 18,
-                color: AnivioColour.accent2,
+              const SizedBox(width: 18),
+              Expanded(
+                child: Column(
+                  children: [
+                    row('أعمال ${_typeLabel(_type)}', '${t.works}'),
+                    row(unit, '${t.units}'),
+                    row('قيد المتابعة', '${t.inProgress}'),
+                    row('مكتمل', '${t.completed}'),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              'إحصاءات المشاهدة',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 19,
-                fontWeight: FontWeight.w900,
-                height: 1.2,
-                color: _statInk,
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+        _weekChart(stats, t),
+        _monthsChart(stats, t),
+      ],
     );
   }
 
   /// .pf-chart: the card every chart sits in.
   Widget _chartCard({required Widget child}) {
     return Container(
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 15),
+      margin: const EdgeInsets.only(top: 22),
+      padding: const EdgeInsets.only(top: 18),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(top: BorderSide(color: _surfaceBorder)),
       ),
       child: child,
     );
@@ -655,14 +815,27 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .pf-bars: seven day columns, today's bar in full crimson.
-  Widget _weekChart(_ProfileStats profile) {
-    final week = profile.week;
+  Widget _weekChart(_ProfileStats profile, _TypeStats t) {
+    final dayMax = t.week.fold(0, (a, b) => b > a ? b : a);
+    final week = <(String, int, int, bool)>[
+      for (var i = 0; i < 7; i++)
+        (
+          profile.week[i].$1,
+          t.week[i],
+          dayMax == 0 ? 0 : (t.week[i] * 100 / dayMax).round(),
+          profile.week[i].$4,
+        ),
+    ];
     final total = week.fold(0, (a, d) => a + d.$2);
     return _chartCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _chartHead('حلقات آخر 7 أيام', 'clapperboard', '$total حلقة'),
+          _chartHead(
+            '${_type == 'anime' ? 'حلقات' : 'فصول'} آخر 7 أيام',
+            'clapperboard',
+            '$total ${_type == 'anime' ? 'حلقة' : 'فصل'}',
+          ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -703,7 +876,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                               child: Container(
                                 decoration: BoxDecoration(
                                   color: week[i].$4
-                                      ? AnivioColour.accent
+                                      ? _typeColour(_type)
                                       : _barFill,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
@@ -735,17 +908,27 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   }
 
   /// .pf-line: the six month points from the dated record.
-  Widget _monthsChart(_ProfileStats profile) {
-    final months = profile.months;
+  Widget _monthsChart(_ProfileStats profile, _TypeStats t) {
+    final months = <(String, double)>[
+      for (var i = 0; i < 6; i++)
+        (
+          profile.months[i].$1,
+          _type == 'anime' ? t.months[i] * 24 / 60 : t.months[i],
+        ),
+    ];
     final total = months.fold(0.0, (a, m) => a + m.$2);
     return _chartCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _chartHead(
-            'ساعات المشاهدة — آخر 6 أشهر',
+            _type == 'anime'
+                ? 'ساعات المشاهدة — آخر 6 أشهر'
+                : 'فصول آخر 6 أشهر',
             'trending-up',
-            '≈ ${_hoursLabel(total)} ساعة',
+            _type == 'anime'
+                ? '≈ ${_hoursLabel(total)} ساعة'
+                : '${total.round()} فصل',
           ),
           if (profile.trackingNote != null)
             Padding(
@@ -767,7 +950,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               builder: (t) => CustomPaint(
                 painter: _LineChartPainter(
                   reveal: t,
-                  values: profile.monthValues,
+                  values: [for (final m in months) m.$2],
                 ),
               ),
             ),
@@ -882,18 +1065,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                     children: [
                       for (var i = 0; i < segments.length; i++) ...[
                         if (i > 0) const SizedBox(height: 7),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _legendFill,
-                            borderRadius: BorderRadius.circular(
-                              AnivioShape.r_thumb,
-                            ),
-                            border: Border.all(color: _legendBorder),
-                          ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
                           child: Row(
                             children: [
                               Container(
@@ -939,104 +1112,6 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       ),
     );
   }
-
-  /// .pf-nums: four small counters in two columns.
-  Widget _numbers(_ProfileStats profile) {
-    final nums = profile.nums;
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        children: [
-          for (var row = 0; row < 2; row++) ...[
-            if (row > 0) const SizedBox(height: 12),
-            Row(
-              children: [
-                for (var col = 0; col < 2; col++) ...[
-                  if (col > 0) const SizedBox(width: 12),
-                  Expanded(child: _num(nums[row * 2 + col])),
-                ],
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _num((String, String, String) n) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _surfaceBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AnivioIcon(n.$3, size: 20, color: AnivioColour.accent2),
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              n.$1,
-              style: TextStyle(
-                fontFamily: AnivioType.latinFace,
-                fontSize: 25,
-                fontWeight: FontWeight.w800,
-                height: 1.1,
-                color: _statInk,
-              ),
-            ),
-          ),
-          Text(
-            n.$2,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: AnivioColour.muted,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// .pf-hours: the estimate line under the counters.
-  Widget _hours(_ProfileStats profile) {
-    return Container(
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      decoration: BoxDecoration(
-        color: _hoursFill,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _hoursBorder),
-      ),
-      child: Row(
-        children: [
-          AnivioIcon('clock', size: 26, color: AnivioColour.accent2),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '≈ ${_hoursLabel(profile.hoursEstimate)} ساعة مشاهدة (تقدير)',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                    height: 1.2,
-                    color: _statInk,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// Everything the profile charts/counters draw, computed in one
@@ -1051,6 +1126,7 @@ class _ProfileStats {
     required this.segments,
     required this.nums,
     required this.hoursEstimate,
+    required this.types,
   });
 
   final List<(String, String)> stats;
@@ -1064,6 +1140,21 @@ class _ProfileStats {
   final List<(String, int, Color)> segments;
   final List<(String, String, String)> nums;
   final double hoursEstimate;
+  final Map<String, _TypeStats> types;
+}
+
+class _TypeStats {
+  const _TypeStats({
+    required this.works,
+    required this.completed,
+    required this.inProgress,
+    required this.units,
+    required this.week,
+    required this.months,
+  });
+  final int works, completed, inProgress, units;
+  final List<int> week;
+  final List<double> months;
 }
 
 /// Runs a chart's entrance the first time it scrolls into view, the way the

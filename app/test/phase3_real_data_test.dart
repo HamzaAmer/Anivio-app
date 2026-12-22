@@ -502,8 +502,9 @@ void main() {
     );
     await t.pump(const Duration(milliseconds: 1000));
     expect(find.text('مكتبتي'), findsOneWidget);
-    expect(find.text('عمل في مكتبتي'), findsOneWidget);
-    expect(find.text('حلقة شاهدتها'), findsOneWidget);
+    // Approved preview: no stat cards on top of the library.
+    expect(find.text('عمل في مكتبتي'), findsNothing);
+    expect(find.text('حلقة شاهدتها'), findsNothing);
     expect(find.text('Watch Library'), findsOneWidget);
     expect(find.text('Read Library'), findsOneWidget);
 
@@ -1295,11 +1296,14 @@ void main() {
     expect(find.text('دراما'), findsWidgets);
     expect(_says('67'), findsWidgets);
     expect(_says('33'), findsWidgets);
-    expect(find.text('في المكتبة'), findsOneWidget);
-    expect(find.text('حلقات شوهدت'), findsOneWidget);
-    // Exact watched sets: 101 ep1 (eye) + 601 eps 1-2. 603's resume
-    // pointer at episode 5 adds nothing.
+    // Approved preview: no number cards; per-type underline tabs.
+    expect(find.text('في المكتبة'), findsNothing);
+    expect(find.text('أنمي'), findsWidgets);
+    expect(find.text('أعمال أنمي'), findsOneWidget);
     expect(find.text('3'), findsWidgets);
+    await _tapText(t, 'مانهوا');
+    expect(find.text('أعمال مانهوا'), findsOneWidget);
+    // Exact watched sets checked above: 101 ep1 (eye) + 601 eps 1-2.
   });
 
   testWidgets('home because-you-watched appears only with real history', (

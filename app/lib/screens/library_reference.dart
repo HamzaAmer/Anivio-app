@@ -26,7 +26,6 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
-import '../design/anivio_design_system.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
@@ -151,33 +150,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
   List<ListEntry> get _shown =>
       myList.entries.reversed.where(_matches).toList();
 
-  /// Episodes watched across the library: exactly the watched sets
-  /// (completed/eye-marked/imported episodes). The resume pointer
-  /// never counts — a half-watched episode is not watched.
-  int get _episodesWatched {
-    var total = 0;
-    final ids = <int>{
-      ...lastEpisode.value.keys,
-      for (final e in myList.entries)
-        if (!e.manga) e.id,
-    };
-    for (final id in ids) {
-      // seenEpisodeCount's exact rule (watched minus explicit
-      // unmarks) without allocating a difference set per title.
-      for (final ep in historyStore.watchedOf(id)) {
-        if (!historyStore.isUnwatched(id, ep)) total++;
-      }
-    }
-    return total;
-  }
-
   @override
   Widget build(BuildContext context) {
     // Filtered rows and both stat counts are computed once per
     // build and handed down; nothing reloads or rescans per row.
     final shown = _shown;
-    final episodesWatched = _episodesWatched;
-    final streakDays = historyStore.streakDays();
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
@@ -205,7 +182,6 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _head(),
-                      _stats(episodesWatched, streakDays),
                       _chips(),
                       if (myList.count == 0)
                         const StatePanel(
@@ -302,64 +278,6 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  /// .stat-row: three stat cards at radius 18.
-  Widget _stats(int episodesWatched, int streakDays) {
-    final stats = [
-      ('${myList.count}', 'عمل في مكتبتي'),
-      ('$episodesWatched', 'حلقة شاهدتها'),
-      ('${historyStore.chaptersRead}', 'فصل قرأته'),
-      ('$streakDays', 'يوم متتالي'),
-    ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
-        children: [
-          for (var i = 0; i < stats.length; i++) ...[
-            if (i > 0) const SizedBox(width: 11),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 15,
-                ),
-                decoration: BoxDecoration(
-                  color: anivioTone(0xFF141418),
-                  borderRadius: BorderRadius.circular(AnivioRadius.row),
-                  border: Border.all(color: anivioTone(0xFF26262E)),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      stats[i].$1,
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: AnivioColour.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      stats[i].$2,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AnivioColour.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
         ],
       ),
     );
