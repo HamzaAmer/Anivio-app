@@ -24,10 +24,23 @@
 // double-tap zoom, tap zones, per-page loading/error/retry, bookmarks
 // persisted per chapter, resume position (reading_progress +
 // HistoryStore), end-of-chapter card with the real next chapter.
+//
+// Reader v2 engine (PR2, logic in data/reader_engine.dart): true page
+// dimensions (backend page_dimensions when sent, else learned from
+// the decoded image and cached per URL) with reserved aspect ratios
+// — no layout jumps; in-page resume (page + offset fraction);
+// in-place zoom (paged: InteractiveViewer in the page; vertical: a
+// transparent zoom layer exactly over the page's on-screen rect, the
+// scroll position never moves); content-aware border crop replacing
+// the fixed 4.5% scale; per-mode page gap and tap zones; per-title
+// auto mode (manhwa strip vertical, manga paged RTL) and per-title
+// settings; full decode width (never capped below the screen's
+// physical width on high/max) with FilterQuality.high and a real
+// image-quality option.
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageByteFormat, ImageFilter;
 
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, DeviceOrientation, SystemChrome;
@@ -44,6 +57,7 @@ import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
 import '../data/prefs.dart';
 import '../data/progress_marking.dart';
+import '../data/reader_engine.dart';
 import '../data/reading_progress.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_icons.dart';
@@ -184,12 +198,31 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// centre-tap hide.
   bool _pagePill = false;
 
-  /// Reader v2 settings, all persisted (see _loadPrefs).
+  /// Reader v2 settings, all persisted (see _loadPrefs). Global
+  /// values are the defaults for new titles; a title pins its own
+  /// (ReaderTitleSettings) once the user changes something while
+  /// reading it, and auto mode pins the mode it decided.
   bool _scrollHide = true;
   String _rotation = 'auto'; // auto | portrait | landscape
-  bool _tapZonesReversed = false;
+  String _tapZonesVertical = 'default'; // default | reverse | off
+  String _tapZonesPaged = 'default';
   double _sidePadding = 0; // percent of width, each side
   bool _borderCrop = false;
+  double _gapVertical = 0; // px between pages, vertical mode
+  double _gapPaged = 0; // px between pages, paged mode
+  String _quality = readerQualityHigh; // saver | high | max
+  ReaderTitleSettings _titleSettings = const ReaderTitleSettings();
+
+  /// Learned true page sizes + border crops, cached per page URL
+  /// across chapters and sessions (reserved aspects, no jumps).
+  PageDimensionCache _dims = PageDimensionCache();
+  final Set<String> _learning = <String>{};
+  Timer? _dimsSaveTimer;
+  Timer? _positionSaveTimer;
+
+  /// Fraction through the current page where reading sits (vertical
+  /// mode), saved for in-page resume.
+  double _offsetFraction = 0;
 
   /// Floating dropdown under the top chrome: '' | 'chapters' | 'menu'.
   String _dropdown = '';
@@ -203,15 +236,27 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   bool _programmaticPageJump = false;
   bool _hint = false;
   bool _auto = false;
+
+  /// Vertical in-place zoom: a transparent layer exactly over the
+  /// page's on-screen rect (scroll never moves, neighbours stay
+  /// visible around it, closing returns to the identical place).
+  /// Paged zoom is a real InteractiveViewer inside the page itself.
   bool _zoomed = false;
   int _zoomPage = 0;
+  Rect? _zoomRect;
 
-  /// Live pointers on the page stage: two fingers = pinch = open
-  /// the zoom overlay (the overlay owns pinch/pan from there, with
-  /// tap / ✕ / pinch-out / back as reliable exits). Tracking via
-  /// Listener never competes with scroll or page-turn gestures.
+  /// Live pointers on the page stage: two fingers = pinch = zoom
+  /// this page in place. Tracking via Listener never competes with
+  /// scroll or page-turn gestures.
   final Set<int> _stagePointers = <int>{};
+  final Map<int, Offset> _pointerPositions = {};
+  Offset? _doubleTapAt;
   final TransformationController _zoomTransform = TransformationController();
+
+  /// Per-page zoom controllers (paged mode), reset when the page is
+  /// left so returning to it starts unzoomed in place.
+  final Map<int, TransformationController> _pagedZoom = {};
+  bool _pagedZoomed = false;
   bool _doubleTapZoom = true;
   String _sheet = '';
   String _bg = 'black';
@@ -267,10 +312,16 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
     _toastTimer?.cancel();
     _autoTimer?.cancel();
+    _dimsSaveTimer?.cancel();
+    _positionSaveTimer?.cancel();
+    _flushDims();
     _scroll.dispose();
     _chaptersScroll.dispose();
     _paged.dispose();
     _zoomTransform.dispose();
+    for (final c in _pagedZoom.values) {
+      c.dispose();
+    }
     _downloads.removeListener(_rebuild);
     super.dispose();
   }
@@ -484,6 +535,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     return best;
   }
 
+  String get _titleKey =>
+      AccountScope.key('reader_title_${_mediaId ?? _title}');
+
   Future<void> _loadPrefs() async {
     try {
       _prefs = await SharedPreferences.getInstance();
@@ -495,11 +549,63 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       _hint = p.getBool('reader_hint_seen') != true;
       _scrollHide = p.getBool('reader_scroll_hide') ?? true;
       _rotation = p.getString('reader_rotation') ?? 'auto';
-      _tapZonesReversed = p.getString('reader_tap_zones') == 'reverse';
+      // Per-mode tap zones; the old single setting seeds both.
+      final legacyZones = p.getString('reader_tap_zones') ?? 'default';
+      _tapZonesVertical =
+          p.getString('reader_tap_zones_vertical') ?? legacyZones;
+      _tapZonesPaged = p.getString('reader_tap_zones_paged') ?? legacyZones;
       _sidePadding = (p.getDouble('reader_side_padding') ?? 0).clamp(0, 20);
       _borderCrop = p.getBool('reader_border_crop') ?? false;
+      _gapVertical = (p.getDouble('reader_gap_vertical') ?? 0).clamp(0, 32);
+      _gapPaged = (p.getDouble('reader_gap_paged') ?? 0).clamp(0, 32);
+      _quality = p.getString('reader_quality') ?? readerQualityHigh;
+      _dims = PageDimensionCache.decode(p.getString('reader_page_dims'));
+      // Per-title settings override the global defaults. Mode: a
+      // pinned per-title mode wins; otherwise auto mode decides from
+      // the work's origin (manhwa strip vertical, manga paged RTL)
+      // and pins its decision for this title; page shape refines it
+      // in _maybeAutoModeByShape when the origin is unknown.
+      _titleSettings = ReaderTitleSettings.decode(p.getString(_titleKey));
+      final t = _titleSettings;
+      if (t.rtl != null) _rtl = t.rtl!;
+      if (t.tapZonesVertical != null) _tapZonesVertical = t.tapZonesVertical!;
+      if (t.tapZonesPaged != null) _tapZonesPaged = t.tapZonesPaged!;
+      if (t.sidePadding != null) _sidePadding = t.sidePadding!.clamp(0, 20);
+      if (t.borderCrop != null) _borderCrop = t.borderCrop!;
+      if (t.gapVertical != null) _gapVertical = t.gapVertical!.clamp(0, 32);
+      if (t.gapPaged != null) _gapPaged = t.gapPaged!.clamp(0, 32);
+      if (t.vertical != null) {
+        _vertical = t.vertical!;
+      } else {
+        final auto = readerAutoVertical(
+          country: widget.args?.country,
+          format: widget.args?.format,
+        );
+        if (auto != null) {
+          _vertical = auto;
+          if (!_vertical) _rtl = true; // manga reads paged RTL
+          _pinTitleSettings(_titleSettings.copyWith(vertical: auto));
+        }
+      }
       _applyRotation();
     } catch (_) {}
+  }
+
+  /// Pin [next] as this title's settings (and keep it in memory).
+  void _pinTitleSettings(ReaderTitleSettings next) {
+    _titleSettings = next;
+    _prefs?.setString(_titleKey, next.encode());
+  }
+
+  void _flushDims() {
+    try {
+      _prefs?.setString('reader_page_dims', _dims.encode());
+    } catch (_) {}
+  }
+
+  void _scheduleDimsSave() {
+    _dimsSaveTimer?.cancel();
+    _dimsSaveTimer = Timer(const Duration(milliseconds: 600), _flushDims);
   }
 
   String get _bookmarkKey => AccountScope.key(
@@ -579,16 +685,36 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         });
         return;
       }
+      // Backend-provided dimensions seed the learned cache at once.
+      for (final page in pages) {
+        if (page.width != null && page.height != null) {
+          _dims.learn(
+            page.url,
+            LearnedPage(
+              width: page.width!,
+              height: page.height!,
+              crop: _dims[page.url]?.crop,
+            ),
+          );
+        }
+      }
+      _maybeAutoModeByShape(pages);
       var startPage = 1;
+      var startOffset = 0.0;
       if (resume && _mediaId != null) {
         try {
           final saved = await readingProgress.load(_mediaId!);
           if (saved != null &&
-              num.tryParse(saved.chapterNumber) == _chapterNumber &&
-              saved.scrollFraction > 0) {
-            startPage = (1 + saved.scrollFraction * (pages.length - 1))
-                .round()
-                .clamp(1, pages.length);
+              num.tryParse(saved.chapterNumber) == _chapterNumber) {
+            if (saved.page != null && saved.page! > 0) {
+              // In-page resume: exact page + fraction through it.
+              startPage = saved.page!.clamp(1, pages.length);
+              startOffset = saved.offsetFraction;
+            } else if (saved.scrollFraction > 0) {
+              startPage = (1 + saved.scrollFraction * (pages.length - 1))
+                  .round()
+                  .clamp(1, pages.length);
+            }
           }
         } catch (_) {}
       }
@@ -596,15 +722,23 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         _pages = pages;
         _loading = false;
         _page = startPage;
+        _offsetFraction = startOffset;
+        _zoomed = false;
+        _zoomRect = null;
+        _pagedZoomed = false;
       });
+      for (final c in _pagedZoom.values) {
+        c.value = Matrix4.identity();
+      }
       _recordOpen();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (startPage > 1) {
+        if (startPage > 1 || startOffset > 0) {
           if (_vertical && _scroll.hasClients) {
             _scroll.jumpTo(
-              _scroll.position.maxScrollExtent *
-                  ((startPage - 1) / pages.length),
+              _layout()
+                  .offsetFor(startPage - 1, startOffset)
+                  .clamp(0.0, _scroll.position.maxScrollExtent),
             );
           } else if (!_vertical && _paged.hasClients) {
             _jumpPaged(startPage - 1);
@@ -613,6 +747,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         // Warm the cache around the page the reader opens on (the
         // resume page), current page first.
         _prefetch(startPage - 1);
+        _learnWindow(startPage - 1);
       });
     } catch (_) {
       if (mounted && generation == _openGeneration) {
@@ -638,6 +773,163 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       for (var i = 0; i < files.length; i++)
         ChapterPage(index: i, url: files[i].path),
     ];
+  }
+
+  // ------------------------------------------------------------ engine
+
+  /// True aspect of a page when known: backend dimensions first,
+  /// then the learned cache.
+  double? _knownAspect(ChapterPage page) =>
+      page.aspect ?? _dims[page.url]?.aspect;
+
+  /// Aspect actually shown: cropped when border crop is on and the
+  /// page's frame has been analysed.
+  double? _visibleAspect(ChapterPage page) {
+    final raw = _knownAspect(page);
+    if (raw == null) return null;
+    final crop = _borderCrop ? _dims[page.url]?.crop : null;
+    return crop == null || crop.isEmpty ? raw : crop.croppedAspect(raw);
+  }
+
+  /// Reserved aspects for the open chapter: each page's own true
+  /// aspect, unknown pages borrowing the chapter median so the
+  /// layout is strip-shaped (or manga-shaped) from the start.
+  List<double> _reservedAspects() {
+    final pages = _pages ?? const <ChapterPage>[];
+    final known = [
+      for (final p in pages)
+        if (_visibleAspect(p) != null) _visibleAspect(p)!,
+    ];
+    return [
+      for (final p in pages)
+        reservedAspect(own: _visibleAspect(p), chapterAspects: known),
+    ];
+  }
+
+  ReaderLayout _layout() => ReaderLayout(
+    aspects: _reservedAspects(),
+    contentWidth: MediaQuery.of(context).size.width - 2 * _sidePaddingPx,
+    gap: _gapVertical,
+    header: 58,
+  );
+
+  /// Auto mode from page shape when the origin is unknown and the
+  /// user has not pinned a mode for this title: a strip-shaped
+  /// median aspect reads vertical, a manga-shaped one paged RTL.
+  /// Only before reading actually starts — never yank the mode
+  /// from under a reader who already scrolled or turned a page.
+  void _maybeAutoModeByShape(List<ChapterPage> pages) {
+    if (_titleSettings.vertical != null || _userScrolled || _page > 1) {
+      return;
+    }
+    final aspects = [
+      for (final p in pages)
+        if (_knownAspect(p) != null) _knownAspect(p)!,
+    ];
+    if (aspects.length < 3 && aspects.length < pages.length) return;
+    final auto = readerAutoVertical(
+      country: widget.args?.country,
+      format: widget.args?.format,
+      aspects: aspects,
+    );
+    if (auto == null) return;
+    if (auto != _vertical) {
+      _vertical = auto;
+      if (!_vertical) _rtl = true;
+    }
+    _pinTitleSettings(_titleSettings.copyWith(vertical: auto));
+  }
+
+  ImageProvider _pageProvider(ChapterPage page) => page.url.startsWith('http')
+      ? CachedNetworkImageProvider(
+          page.url,
+          headers: page.headers.isEmpty ? null : page.headers,
+        )
+      : FileImage(File(page.url));
+
+  /// Learn a page's true aspect (and border crop, when crop is on)
+  /// from a small decode, cache it per URL, and rebuild so the
+  /// reserved space becomes exact. The sample decode rides the same
+  /// disk cache as the page itself, so it costs no extra download.
+  void _learnPage(int index) {
+    final pages = _pages;
+    if (pages == null || index < 0 || index >= pages.length) return;
+    final page = pages[index];
+    final known = _dims[page.url];
+    if (known != null && (!_borderCrop || known.crop != null)) return;
+    if (!_learning.add(page.url)) return;
+    final oldAspect = _visibleAspect(page);
+    final stream = ResizeImage(
+      _pageProvider(page),
+      width: 480,
+    ).resolve(const ImageConfiguration());
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) async {
+        stream.removeListener(listener);
+        _learning.remove(page.url);
+        var crop = _dims[page.url]?.crop;
+        if (_borderCrop && crop == null) {
+          try {
+            final bytes = await info.image.toByteData(
+              format: ImageByteFormat.rawRgba,
+            );
+            if (bytes != null) {
+              crop = detectBorderCrop(
+                bytes.buffer.asUint8List(),
+                info.image.width,
+                info.image.height,
+              );
+            }
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        _dims.learn(
+          page.url,
+          LearnedPage(
+            width: info.image.width,
+            height: info.image.height,
+            crop: crop,
+          ),
+        );
+        _scheduleDimsSave();
+        // A page above the viewport changing height must not shove
+        // what is being read: compensate the scroll offset by the
+        // exact delta.
+        final newAspect = _visibleAspect(page);
+        if (_vertical &&
+            _scroll.hasClients &&
+            oldAspect != null &&
+            newAspect != null &&
+            newAspect != oldAspect &&
+            index < _page - 1) {
+          final width = MediaQuery.of(context).size.width - 2 * _sidePaddingPx;
+          final delta = width * (1 / newAspect - 1 / oldAspect);
+          _scroll.jumpTo(
+            (_scroll.offset + delta).clamp(
+              0.0,
+              _scroll.position.maxScrollExtent,
+            ),
+          );
+        }
+        setState(() {});
+        final current = _pages;
+        if (current != null) _maybeAutoModeByShape(current);
+      },
+      onError: (_, _) {
+        stream.removeListener(listener);
+        _learning.remove(page.url);
+      },
+    );
+    stream.addListener(listener);
+  }
+
+  void _learnWindow(int currentIndex) {
+    final pages = _pages;
+    if (pages == null) return;
+    for (final i in readerPrefetchIndices(currentIndex, pages.length)) {
+      _learnPage(i);
+    }
   }
 
   void _recordOpen() {
@@ -692,14 +984,30 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   void _savePosition() {
     final id = _mediaId;
     if (id == null || _pageCount == 0) return;
+    // Chapter fraction stays for progress displays; page + offset
+    // fraction is what resume actually uses.
     final fraction = _pageCount <= 1
-        ? 0.0
-        : ((_page - 1) / (_pageCount - 1)).clamp(0.0, 1.0);
+        ? _offsetFraction
+        : (((_page - 1) + _offsetFraction) / _pageCount).clamp(0.0, 1.0);
     unawaited(
       readingProgress.save(
         id,
-        ReadingPosition(_chapter?.id ?? '', '$_chapterNumber', fraction),
+        ReadingPosition(
+          _chapter?.id ?? '',
+          '$_chapterNumber',
+          fraction,
+          page: _page,
+          offsetFraction: _vertical ? _offsetFraction : 0,
+        ),
       ),
+    );
+  }
+
+  void _savePositionSoon() {
+    _positionSaveTimer?.cancel();
+    _positionSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      _savePosition,
     );
   }
 
@@ -710,6 +1018,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     _savePosition();
     _maybeMarkRead();
     _prefetch(clamped - 1);
+    _learnWindow(clamped - 1);
   }
 
   void _onScroll() {
@@ -717,11 +1026,19 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     final max = _scroll.position.maxScrollExtent;
     if (max <= 0) return;
     final fraction = (_scroll.offset / max).clamp(0.0, 1.0);
-    final page = (1 + fraction * _pageCount).floor().clamp(1, _pageCount);
+    // Exact page + in-page fraction from the reserved layout, not
+    // scroll-fraction guessing (pages are not all the same height).
+    final at = _layout().positionAt(_scroll.offset);
+    final page = (at.page + 1).clamp(1, _pageCount);
+    final moved = (at.fraction - _offsetFraction).abs() > 0.02;
+    _offsetFraction = at.fraction;
     if (page != _page) {
       setState(() => _page = page);
       _savePosition();
       _prefetch(page - 1);
+      _learnWindow(page - 1);
+    } else if (moved) {
+      _savePositionSoon();
     }
     // Vertical strips (manhwa): scroll fraction is the honest
     // measure, checked even when the derived page did not change.
@@ -892,16 +1209,17 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   // ------------------------------------------------------------ pages
 
-  /// Decode-width cap for a page bitmap: the screen width in physical
-  /// pixels, clamped to ~1200 so a multi-megabyte page is never decoded
-  /// at full source size just to be shown fit-to-width. Paged/zoom
-  /// ([highRes]) decodes larger (up to 1600) so pinch zoom stays sharp.
-  int _decodeWidth({bool highRes = false}) {
+  /// Decode width for a page bitmap, from the image-quality setting:
+  /// high = the screen's full physical width (never capped below
+  /// it — the old 1200/1600 caps softened wide phones), max = twice
+  /// it for sharp pinch zoom, saver = 0.6x by the user's choice.
+  /// Very tall strips are held to 1.25x (see readerDecodeWidth).
+  int _decodeWidth({double? aspect}) {
     final mq = MediaQuery.of(context);
-    final physical = mq.size.width * mq.devicePixelRatio;
-    return (highRes ? physical * 1.5 : physical).round().clamp(
-      320,
-      highRes ? 1600 : 1200,
+    return readerDecodeWidth(
+      physicalWidth: mq.size.width * mq.devicePixelRatio,
+      quality: _quality,
+      aspect: aspect,
     );
   }
 
@@ -913,10 +1231,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   void _prefetch(int currentIndex) {
     final pages = _pages;
     if (!mounted || pages == null || pages.isEmpty) return;
-    final width = _decodeWidth(highRes: !_vertical);
     for (final i in readerPrefetchIndices(currentIndex, pages.length)) {
       final page = pages[i];
       if (!page.url.startsWith('http')) continue;
+      final width = _decodeWidth(aspect: _knownAspect(page));
       final key = '${page.url}@$width';
       if (!_prefetched.add(key)) continue;
       unawaited(
@@ -935,50 +1253,77 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     }
   }
 
-  /// Border crop: a fixed-percentage edge crop (scale + clip) that
-  /// removes the uniform white/black frame many pages carry. It is
-  /// a real visual crop, not content-aware border detection — that
-  /// belongs to the reader-engine pass.
-  Widget _maybeCrop(Widget child) {
+  /// Content-aware border crop: clip exactly the uniform paper
+  /// frame detected for this page (reader_engine.detectBorderCrop,
+  /// cached per URL). No frame detected — or not analysed yet —
+  /// means no crop: content is never cut by a fixed percentage
+  /// the way the old 4.5% scale cut it.
+  Widget _cropClip(int index, Widget child) {
     if (!_borderCrop) return child;
-    return ClipRect(child: Transform.scale(scale: 1.045, child: child));
+    final crop = _dims[_pages![index].url]?.crop;
+    if (crop == null || crop.isEmpty) return child;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final contentW = box.maxWidth / (1 - crop.left - crop.right);
+        final contentH = box.maxHeight / (1 - crop.top - crop.bottom);
+        return Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            Positioned(
+              left: -crop.left * contentW,
+              top: -crop.top * contentH,
+              width: contentW,
+              height: contentH,
+              child: child,
+            ),
+          ],
+        );
+      },
+    );
   }
 
   double get _sidePaddingPx =>
       MediaQuery.of(context).size.width * _sidePadding / 100;
 
-  Widget _pageImage(
-    int index, {
-    BoxFit fit = BoxFit.fitWidth,
-    bool highRes = false,
-  }) {
+  /// One page in its reserved aspect box: the box is exact once the
+  /// page's true size is known (backend or learned cache), so the
+  /// image landing never moves the layout. FilterQuality.high
+  /// everywhere; decode width from the quality setting.
+  Widget _pageImage(int index, {required double aspect}) {
     final page = _pages![index];
     final retry = _pageRetry[index] ?? 0;
-    final width = _decodeWidth(highRes: highRes);
+    final width = _decodeWidth(aspect: _knownAspect(page));
+    final Widget image;
     if (!page.url.startsWith('http')) {
-      return Image.file(
+      image = Image.file(
         File(page.url),
         key: ValueKey('page-$index-$retry'),
-        fit: fit,
+        fit: BoxFit.fitWidth,
+        alignment: Alignment.topCenter,
         cacheWidth: width,
+        filterQuality: FilterQuality.high,
         errorBuilder: (_, _, _) => _pageError(index),
       );
+    } else {
+      // Disk-cached: reopening a chapter (or revisiting a page) does
+      // not re-download multi-megabyte pages. Headers ride along for
+      // sources that gate page URLs (e.g. Referer).
+      image = CachedNetworkImage(
+        key: ValueKey('page-$index-$retry'),
+        imageUrl: page.url,
+        httpHeaders: page.headers.isEmpty ? null : page.headers,
+        fit: BoxFit.fitWidth,
+        alignment: Alignment.topCenter,
+        memCacheWidth: width,
+        filterQuality: FilterQuality.high,
+        fadeInDuration: const Duration(milliseconds: 150),
+        placeholder: (_, _) => const Center(child: SakuraLoading(size: 56)),
+        errorWidget: (_, _, _) => _pageError(index),
+      );
     }
-    // Disk-cached: reopening a chapter (or revisiting a page) does not
-    // re-download multi-megabyte pages. Headers ride along for sources
-    // that gate page URLs (e.g. Referer).
-    return CachedNetworkImage(
-      key: ValueKey('page-$index-$retry'),
-      imageUrl: page.url,
-      httpHeaders: page.headers.isEmpty ? null : page.headers,
-      fit: fit,
-      memCacheWidth: width,
-      fadeInDuration: const Duration(milliseconds: 150),
-      placeholder: (_, _) => const AspectRatio(
-        aspectRatio: 600 / 880,
-        child: Center(child: SakuraLoading(size: 56)),
-      ),
-      errorWidget: (_, _, _) => _pageError(index),
+    return AspectRatio(
+      aspectRatio: aspect,
+      child: ClipRect(child: _cropClip(index, image)),
     );
   }
 
@@ -989,17 +1334,27 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     final page = _pages?[index];
     if (page != null && page.url.startsWith('http')) {
       _prefetched.removeWhere((k) => k.startsWith('${page.url}@'));
+      final mq = MediaQuery.of(context);
+      final physical = mq.size.width * mq.devicePixelRatio;
       try {
         await CachedNetworkImage.evictFromCache(page.url);
-        // The page is displayed through a ResizeImage cap; evict those
-        // memory entries too (both caps, whichever mode failed).
-        for (final width in {_decodeWidth(), _decodeWidth(highRes: true)}) {
+        // The page is displayed through a ResizeImage decode width;
+        // evict those memory entries too (every quality width).
+        for (final quality in [
+          readerQualitySaver,
+          readerQualityHigh,
+          readerQualityMax,
+        ]) {
           await ResizeImage(
             CachedNetworkImageProvider(
               page.url,
               headers: page.headers.isEmpty ? null : page.headers,
             ),
-            width: width,
+            width: readerDecodeWidth(
+              physicalWidth: physical,
+              quality: quality,
+              aspect: _knownAspect(page),
+            ),
           ).evict();
         }
       } catch (_) {}
@@ -1010,104 +1365,137 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   }
 
   Widget _pageError(int index) {
-    return AspectRatio(
-      aspectRatio: 600 / 880,
-      child: Container(
-        color: const Color(0xFF111116),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const AnivioIcon('image', size: 34, color: _C.faint),
-            const SizedBox(height: 10),
-            Text(
-              'تعذّر تحميل الصفحة ${index + 1}',
-              style: const TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: _C.muted,
-              ),
+    // Fills the page's reserved aspect box (see _pageImage).
+    return Container(
+      color: const Color(0xFF111116),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const AnivioIcon('image', size: 34, color: _C.faint),
+          const SizedBox(height: 10),
+          Text(
+            'تعذّر تحميل الصفحة ${index + 1}',
+            style: const TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: _C.muted,
             ),
-            const SizedBox(height: 12),
-            GestureDetector(
-              onTap: () => unawaited(_retryPage(index)),
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(horizontal: 22),
-                decoration: BoxDecoration(
-                  color: _C.crimson,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: const Center(
-                  widthFactor: 1,
-                  child: Text(
-                    'حاول مجددًا',
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFFFFFFFF),
-                    ),
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () => unawaited(_retryPage(index)),
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              decoration: BoxDecoration(
+                color: _C.crimson,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: const Center(
+                widthFactor: 1,
+                child: Text(
+                  'حاول مجددًا',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFFFFFFFF),
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _verticalView() {
+    final aspects = _reservedAspects();
     return Listener(
       onPointerDown: (e) {
         _stagePointers.add(e.pointer);
-        if (_stagePointers.length >= 2 && !_zoomed) _openZoom();
+        _pointerPositions[e.pointer] = e.position;
+        if (_stagePointers.length >= 2 && !_zoomed) {
+          final points = _pointerPositions.values.toList();
+          final focal = points.length >= 2
+              ? (points[0] + points[1]) / 2
+              : e.position;
+          _openZoomAt(focal);
+        }
       },
-      onPointerUp: (e) => _stagePointers.remove(e.pointer),
-      onPointerCancel: (e) => _stagePointers.remove(e.pointer),
+      onPointerMove: (e) => _pointerPositions[e.pointer] = e.position,
+      onPointerUp: (e) {
+        _stagePointers.remove(e.pointer);
+        _pointerPositions.remove(e.pointer);
+      },
+      onPointerCancel: (e) {
+        _stagePointers.remove(e.pointer);
+        _pointerPositions.remove(e.pointer);
+      },
       child: GestureDetector(
         // Opaque: a tap anywhere on the stage is heard, even on a
         // still-loading placeholder or the gaps between pages —
         // deferring to the child left those taps dead and the hidden
         // chrome unrecoverable (stuck black screen). Centre third
-        // toggles chrome (manual override); side zones page-scroll.
+        // toggles chrome (manual override); side zones page-scroll
+        // per the vertical tap-zones setting.
         behavior: HitTestBehavior.opaque,
         onTapUp: (d) {
           final width = MediaQuery.of(context).size.width;
-          final x = d.globalPosition.dx;
-          if (x > width / 3 && x < width * 2 / 3) {
-            _toggleChromeByTap();
-            return;
+          switch (readerTapAction(
+            x: d.globalPosition.dx,
+            width: width,
+            rtl: _rtl,
+            zones: _tapZonesVertical,
+          )) {
+            case ReaderTapAction.chrome:
+              _toggleChromeByTap();
+            case ReaderTapAction.forward:
+              _verticalTapScroll(forward: true);
+            case ReaderTapAction.back:
+              _verticalTapScroll(forward: false);
+            case ReaderTapAction.none:
+              break;
           }
-          _verticalTapScroll(forward: _tapIsForward(x, width));
         },
-        // Lazy builder with a bounded cache extent: only the visible pages
-        // (plus ~two screens of lookahead, already prefetched to disk) are
-        // built/decoded. The old SingleChildScrollView+Column built every
-        // page at once, so all ~17 multi-megabyte pages downloaded and
-        // decoded in contention and page 1 waited behind all of them.
-        // Items: header spacer, pages, transition page, bottom spacer.
-        // Scroll position math stays scroll-fraction based (see _onScroll).
+        // Lazy builder with a bounded cache extent: only the visible
+        // pages (plus ~two screens of lookahead, already prefetched
+        // to disk) are built/decoded. Every page reserves its true
+        // aspect up front, so offsets are exact (ReaderLayout) and
+        // nothing jumps when an image lands.
+        // Items: header spacer, pages (+gap), transition, spacer.
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: _sidePaddingPx),
           child: ListView.builder(
             controller: _scroll,
+            physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
             scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
             itemCount: _pageCount + 3,
             itemBuilder: (context, i) {
               if (i == 0) return const SizedBox(height: 58);
               if (i <= _pageCount) {
-                // Double-tap zooms THIS page, not whichever page the
-                // scroll fraction happens to call current.
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onDoubleTap: _doubleTapZoom ? () => _openZoom(i - 1) : null,
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: _maybeCrop(_pageImage(i - 1)),
-                  ),
+                final index = i - 1;
+                // Double-tap zooms THIS page in place, around the
+                // tapped point — not whichever page is current.
+                return Column(
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onDoubleTapDown: (d) => _doubleTapAt = d.globalPosition,
+                      onDoubleTap: _doubleTapZoom
+                          ? () => _openZoom(index, focal: _doubleTapAt)
+                          : null,
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: _pageImage(index, aspect: aspects[index]),
+                      ),
+                    ),
+                    if (_gapVertical > 0 && index < _pageCount - 1)
+                      SizedBox(height: _gapVertical),
+                  ],
                 );
               }
               if (i == _pageCount + 1) return _transitionPage();
@@ -1117,14 +1505,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         ),
       ),
     );
-  }
-
-  /// Which side tap means "forward": reading direction decides
-  /// (RTL manga forwards on the left), the tap-zones setting can
-  /// reverse it.
-  bool _tapIsForward(double x, double width) {
-    final forwardOnLeft = _rtl != _tapZonesReversed;
-    return forwardOnLeft ? x < width / 2 : x > width / 2;
   }
 
   void _verticalTapScroll({required bool forward}) {
@@ -1144,17 +1524,29 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
+  TransformationController _zoomControllerFor(int index) =>
+      _pagedZoom.putIfAbsent(index, TransformationController.new);
+
   Widget _pagedView() {
+    final aspects = _reservedAspects();
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: _sidePaddingPx),
       child: PageView.builder(
         controller: _paged,
         reverse: !_rtl,
+        // While a page is zoomed in place, panning owns the drag;
+        // page turns resume the moment it is back at scale 1.
+        physics: _pagedZoomed ? const NeverScrollableScrollPhysics() : null,
         // One extra page: the black chapter-transition page.
         itemCount: _pageCount + 1,
         onPageChanged: (i) {
           final previous = _lastPagedPage;
           _lastPagedPage = i;
+          // Leaving a page resets its in-place zoom.
+          if (previous != i) {
+            _pagedZoom[previous]?.value = Matrix4.identity();
+            if (_pagedZoomed) setState(() => _pagedZoomed = false);
+          }
           if (i < _pageCount) _setPage(i + 1);
           // Paged analogue of scroll-hide: turning forward hides all
           // chrome, turning back shows it. Programmatic jumps (slider
@@ -1168,30 +1560,55 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         },
         itemBuilder: (context, i) {
           if (i >= _pageCount) return _transitionPage(paged: true);
+          final controller = _zoomControllerFor(i);
           return LayoutBuilder(
             builder: (context, box) {
-              return Listener(
-                onPointerDown: (e) {
-                  _stagePointers.add(e.pointer);
-                  if (_stagePointers.length >= 2 && !_zoomed) _openZoom(i);
-                },
-                onPointerUp: (e) => _stagePointers.remove(e.pointer),
-                onPointerCancel: (e) => _stagePointers.remove(e.pointer),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onDoubleTap: _doubleTapZoom ? () => _openZoom(i) : null,
-                  onTapUp: (d) {
-                    final x = d.localPosition.dx;
-                    if (x > box.maxWidth / 3 && x < box.maxWidth * 2 / 3) {
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
+                onDoubleTap: _doubleTapZoom
+                    ? () => _togglePagedZoom(i, box.biggest)
+                    : null,
+                onTapUp: (d) {
+                  final action = readerTapAction(
+                    x: d.localPosition.dx,
+                    width: box.maxWidth,
+                    rtl: _rtl,
+                    zones: _tapZonesPaged,
+                  );
+                  // Zoomed in place: side taps never turn the page
+                  // out from under the pan; centre still toggles.
+                  if (_pagedZoomed && action != ReaderTapAction.chrome) {
+                    return;
+                  }
+                  switch (action) {
+                    case ReaderTapAction.chrome:
                       _toggleChromeByTap();
-                      return;
-                    }
-                    _turn(_tapIsForward(x, box.maxWidth));
-                  },
-                  child: Center(
-                    child: _maybeCrop(
-                      _pageImage(i, fit: BoxFit.contain, highRes: true),
-                    ),
+                    case ReaderTapAction.forward:
+                      _turn(true);
+                    case ReaderTapAction.back:
+                      _turn(false);
+                    case ReaderTapAction.none:
+                      break;
+                  }
+                },
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: _gapPaged / 2),
+                  // True in-place zoom: pinch/pan inside the page,
+                  // context and place preserved, no overlay.
+                  child: InteractiveViewer(
+                    transformationController: controller,
+                    minScale: 1,
+                    maxScale: 4,
+                    panEnabled: _pagedZoomed,
+                    onInteractionUpdate: (_) => _syncPagedZoomed(i),
+                    onInteractionEnd: (_) {
+                      if (controller.value.getMaxScaleOnAxis() <= 1.05) {
+                        controller.value = Matrix4.identity();
+                      }
+                      _syncPagedZoomed(i);
+                    },
+                    child: Center(child: _pageImage(i, aspect: aspects[i])),
                   ),
                 ),
               );
@@ -1200,6 +1617,34 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         },
       ),
     );
+  }
+
+  void _syncPagedZoomed(int index) {
+    final zoomed = _zoomControllerFor(index).value.getMaxScaleOnAxis() > 1.05;
+    if (zoomed != _pagedZoomed && mounted) {
+      setState(() => _pagedZoomed = zoomed);
+    }
+  }
+
+  /// Double-tap in paged mode: zoom to 2.5x around the tapped
+  /// point, or back to exactly scale 1 in place.
+  void _togglePagedZoom(int index, Size viewport) {
+    final controller = _zoomControllerFor(index);
+    if (controller.value.getMaxScaleOnAxis() > 1.05) {
+      controller.value = Matrix4.identity();
+    } else {
+      final focal = _doubleTapAt ?? viewport.center(Offset.zero);
+      const scale = 2.5;
+      controller.value = Matrix4.identity()
+        ..translateByDouble(
+          -focal.dx * (scale - 1),
+          -focal.dy * (scale - 1),
+          0,
+          1,
+        )
+        ..scaleByDouble(scale, scale, scale, 1);
+    }
+    _syncPagedZoomed(index);
   }
 
   void _jumpPaged(int pageIndex) {
@@ -1425,7 +1870,11 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   }
 
   bool get _chromeExempt =>
-      _sheet.isNotEmpty || _dropdown.isNotEmpty || _zoomed || _hint;
+      _sheet.isNotEmpty ||
+      _dropdown.isNotEmpty ||
+      _zoomed ||
+      _pagedZoomed ||
+      _hint;
 
   bool _onStageScroll(ScrollNotification n) {
     if (!_vertical || n.metrics.axis != Axis.vertical) return false;
@@ -1992,12 +2441,16 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       rtl: _rtl,
       pageCount: _pageCount,
     );
+    _offsetFraction = 0;
     _setPage(page);
     if (!_vertical && _paged.hasClients) {
       _jumpPaged(_page - 1);
     } else if (_vertical && _scroll.hasClients) {
-      final max = _scroll.position.maxScrollExtent;
-      _scroll.jumpTo(max * ((_page - 1) / _pageCount));
+      _scroll.jumpTo(
+        _layout()
+            .offsetOf(_page - 1)
+            .clamp(0.0, _scroll.position.maxScrollExtent),
+      );
     }
   }
 
@@ -2066,8 +2519,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   // ------------------------------------------------------------ behaviour
 
   void _toggleMode() {
-    setState(() => _vertical = !_vertical);
+    setState(() {
+      _vertical = !_vertical;
+      _zoomed = false;
+      _zoomRect = null;
+      _pagedZoomed = false;
+    });
     _prefs?.setBool('reader_vertical', _vertical);
+    // The user's explicit choice pins this title's mode over auto.
+    _pinTitleSettings(_titleSettings.copyWith(vertical: _vertical));
     _restartAuto();
     _showToast(_vertical ? 'وضع عمودي' : 'وضع الصفحات');
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2075,11 +2535,13 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       if (!_vertical && _paged.hasClients) _jumpPaged(_page - 1);
       if (_vertical && _scroll.hasClients && _pageCount > 0) {
         _scroll.jumpTo(
-          _scroll.position.maxScrollExtent * ((_page - 1) / _pageCount),
+          _layout()
+              .offsetFor(_page - 1, _offsetFraction)
+              .clamp(0.0, _scroll.position.maxScrollExtent),
         );
       }
-      // The other mode decodes at a different cap; warm that variant.
       _prefetch(_page - 1);
+      _learnWindow(_page - 1);
     });
   }
 
@@ -2282,17 +2744,50 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  void _openZoom([int? index]) {
-    if (_pageCount == 0) return;
-    // Open already zoomed (2x, centred) on the exact page that was
-    // tapped/pinched: opening at scale 1 over a black backdrop, or
-    // on a different page, read as a stuck black screen.
+  /// Pinch in vertical mode: zoom the page under the fingers, in
+  /// place, around their midpoint.
+  void _openZoomAt(Offset focal) {
+    if (_pageCount == 0 || !_scroll.hasClients) return;
+    final layout = _layout();
+    final at = layout.positionAt(_scroll.offset + focal.dy);
+    _openZoom(at.page, focal: focal);
+  }
+
+  /// Vertical in-place zoom: a transparent layer exactly over the
+  /// page's current on-screen rect, opened at 2x around the focal
+  /// point. The scroll position never moves and the neighbouring
+  /// pages stay visible around it, so closing (double-tap, pinch
+  /// back to 1, ✕, back) returns to the identical place — unlike
+  /// the old black overlay that lost the reading context.
+  void _openZoom(int index, {Offset? focal}) {
+    if (_pageCount == 0 || !_scroll.hasClients) return;
+    final page = index.clamp(0, _pageCount - 1);
+    final layout = _layout();
+    final rect = Rect.fromLTWH(
+      _sidePaddingPx,
+      layout.offsetOf(page) - _scroll.offset,
+      layout.contentWidth,
+      layout.pageHeight(page),
+    );
     final size = MediaQuery.of(context).size;
+    final point = focal ?? Offset(size.width / 2, size.height / 2);
+    // Focal point in the page rect's own coordinates.
+    final local = Offset(
+      (point.dx - rect.left).clamp(0.0, rect.width),
+      (point.dy - rect.top).clamp(0.0, rect.height),
+    );
+    const scale = 2.0;
     _zoomTransform.value = Matrix4.identity()
-      ..translateByDouble(-size.width / 2, -size.height / 2, 0, 1)
-      ..scaleByDouble(2, 2, 2, 1);
+      ..translateByDouble(
+        -local.dx * (scale - 1),
+        -local.dy * (scale - 1),
+        0,
+        1,
+      )
+      ..scaleByDouble(scale, scale, scale, 1);
     setState(() {
-      _zoomPage = (index ?? _page - 1).clamp(0, _pageCount - 1);
+      _zoomPage = page;
+      _zoomRect = rect;
       _zoomed = true;
       _chrome = true;
     });
@@ -2300,67 +2795,61 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   void _closeZoom() {
     _zoomTransform.value = Matrix4.identity();
-    setState(() => _zoomed = false);
+    setState(() {
+      _zoomed = false;
+      _zoomRect = null;
+    });
   }
 
   Widget _zoomOverlay() {
+    final rect = _zoomRect;
+    if (rect == null) return const SizedBox.shrink();
+    final aspects = _reservedAspects();
     return Positioned.fill(
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _closeZoom();
         },
-        child: Container(
-          color: const Color(0xE6050505),
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  // No onDoubleTap here: a single tap must close at
-                  // once, never wait out a double-tap arena.
-                  onTap: _closeZoom,
-                  child: InteractiveViewer(
-                    transformationController: _zoomTransform,
-                    minScale: 1,
-                    maxScale: 4,
-                    onInteractionEnd: (_) {
-                      if (_zoomTransform.value.getMaxScaleOnAxis() <= 1.05) {
-                        _closeZoom();
-                      }
-                    },
-                    child: Center(
-                      child: _pageImage(
-                        _zoomPage.clamp(0, _pageCount - 1),
-                        fit: BoxFit.contain,
-                        highRes: true,
-                      ),
-                    ),
+        child: Stack(
+          children: [
+            // Transparent: the chapter stays visible around the
+            // zoomed page; tapping outside it closes in place.
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _closeZoom,
+                child: const ColoredBox(color: Color(0x00000000)),
+              ),
+            ),
+            Positioned.fromRect(
+              rect: rect,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onDoubleTap: _closeZoom,
+                child: InteractiveViewer(
+                  transformationController: _zoomTransform,
+                  minScale: 1,
+                  maxScale: 4,
+                  clipBehavior: Clip.none,
+                  onInteractionEnd: (_) {
+                    if (_zoomTransform.value.getMaxScaleOnAxis() <= 1.05) {
+                      _closeZoom();
+                    }
+                  },
+                  child: _pageImage(
+                    _zoomPage.clamp(0, _pageCount - 1),
+                    aspect: aspects[_zoomPage.clamp(0, _pageCount - 1)],
                   ),
                 ),
               ),
-              Positioned(
-                top: 18,
-                left: 14,
-                child: _iconButton('x', onTap: _closeZoom),
-              ),
-              const Positioned(
-                left: 0,
-                right: 0,
-                bottom: 28,
-                child: Text(
-                  'قرّب بإصبعين — المس أي مكان أو ✕ للإغلاق',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xB3FFFFFF),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 18,
+              left: 14,
+              child: _iconButton('x', onTap: _closeZoom),
+            ),
+          ],
         ),
       ),
     );
@@ -2707,6 +3196,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
             (v) {
               setState(() => _rtl = v == 'rtl');
               _prefs?.setBool('reader_rtl', _rtl);
+              _pinTitleSettings(_titleSettings.copyWith(rtl: _rtl));
             },
           ),
         ),
@@ -2729,13 +3219,35 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         ),
         _group(
           'hand',
-          'مناطق اللمس',
+          'مناطق اللمس — عمودي',
           _seg(
-            [('default', 'افتراضي', null), ('reverse', 'معكوس', null)],
-            _tapZonesReversed ? 'reverse' : 'default',
+            [
+              ('default', 'افتراضي', null),
+              ('reverse', 'معكوس', null),
+              ('off', 'إيقاف', null),
+            ],
+            _tapZonesVertical,
             (v) {
-              setState(() => _tapZonesReversed = v == 'reverse');
-              _prefs?.setString('reader_tap_zones', v);
+              setState(() => _tapZonesVertical = v);
+              _prefs?.setString('reader_tap_zones_vertical', v);
+              _pinTitleSettings(_titleSettings.copyWith(tapZonesVertical: v));
+            },
+          ),
+        ),
+        _group(
+          'hand',
+          'مناطق اللمس — صفحات',
+          _seg(
+            [
+              ('default', 'افتراضي', null),
+              ('reverse', 'معكوس', null),
+              ('off', 'إيقاف', null),
+            ],
+            _tapZonesPaged,
+            (v) {
+              setState(() => _tapZonesPaged = v);
+              _prefs?.setString('reader_tap_zones_paged', v);
+              _pinTitleSettings(_titleSettings.copyWith(tapZonesPaged: v));
             },
           ),
         ),
@@ -2749,7 +3261,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                 child: _valueSlider(_sidePadding / 20, (t) {
                   setState(() => _sidePadding = (t * 20).roundToDouble());
                   _prefs?.setDouble('reader_side_padding', _sidePadding);
-                }),
+                  _pinTitleSettings(
+                    _titleSettings.copyWith(sidePadding: _sidePadding),
+                  );
+                }, sliderKey: const ValueKey('readerSidePaddingSlider')),
               ),
               const SizedBox(width: 12),
               SizedBox(
@@ -2771,11 +3286,59 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           ),
         ),
         _group(
+          'rows-3',
+          'فجوة الصفحات — عمودي',
+          _gapRow(
+            _gapVertical,
+            sliderKey: const ValueKey('readerGapVerticalSlider'),
+            valueKey: const ValueKey('readerGapVerticalValue'),
+            onChanged: (v) {
+              setState(() => _gapVertical = v);
+              _prefs?.setDouble('reader_gap_vertical', v);
+              _pinTitleSettings(_titleSettings.copyWith(gapVertical: v));
+            },
+          ),
+        ),
+        _group(
+          'book-open',
+          'فجوة الصفحات — صفحات',
+          _gapRow(
+            _gapPaged,
+            sliderKey: const ValueKey('readerGapPagedSlider'),
+            valueKey: const ValueKey('readerGapPagedValue'),
+            onChanged: (v) {
+              setState(() => _gapPaged = v);
+              _prefs?.setDouble('reader_gap_paged', v);
+              _pinTitleSettings(_titleSettings.copyWith(gapPaged: v));
+            },
+          ),
+        ),
+        _group(
+          'image',
+          'جودة الصور',
+          _seg(
+            [
+              (readerQualitySaver, 'توفير', null),
+              (readerQualityHigh, 'عالية', null),
+              (readerQualityMax, 'قصوى', null),
+            ],
+            _quality,
+            (v) {
+              setState(() => _quality = v);
+              _prefs?.setString('reader_quality', v);
+              _prefetched.clear();
+              _prefetch(_page - 1);
+            },
+          ),
+        ),
+        _group(
           'crop',
           'قص حدود الصورة',
-          _toggleRow('يزيل الإطارات حول الصفحة', _borderCrop, (v) {
+          _toggleRow('يزيل الإطارات حول الصفحة تلقائيًا', _borderCrop, (v) {
             setState(() => _borderCrop = v);
             _prefs?.setBool('reader_border_crop', v);
+            _pinTitleSettings(_titleSettings.copyWith(borderCrop: v));
+            if (v) _learnWindow(_page - 1);
           }),
         ),
         _group(
@@ -2815,6 +3378,16 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                 onTap: _downloadChapter,
               ),
               const SizedBox(height: 9),
+              if (!_titleSettings.isEmpty) ...[
+                _actionRow(
+                  'eraser',
+                  'إعدادات هذا العمل',
+                  'إرجاعها للإعدادات العامة',
+                  key: const ValueKey('readerResetTitleSettings'),
+                  onTap: _resetTitleSettings,
+                ),
+                const SizedBox(height: 9),
+              ],
               _actionRow(
                 'bookmark',
                 'العلامات المرجعية',
@@ -2897,7 +3470,74 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   }
 
   /// 0..1 value slider, fill from the reading-start edge (right).
-  Widget _valueSlider(double t, ValueChanged<double> onChanged) {
+  Widget _gapRow(
+    double gap, {
+    required Key sliderKey,
+    required Key valueKey,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: _valueSlider(
+            gap / 32,
+            (t) => onChanged((t * 32).roundToDouble()),
+            sliderKey: sliderKey,
+          ),
+        ),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 44,
+          child: Text(
+            '${gap.round()}',
+            key: valueKey,
+            textDirection: TextDirection.ltr,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: AnivioType.latinFace,
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: _C.txt,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Forget this title's pinned settings; globals (and auto mode
+  /// next open) take over again.
+  void _resetTitleSettings() {
+    _titleSettings = const ReaderTitleSettings();
+    _prefs?.remove(_titleKey);
+    // Apply the global defaults right now, not just next open.
+    final p = _prefs;
+    if (p != null) {
+      final legacyZones = p.getString('reader_tap_zones') ?? 'default';
+      setState(() {
+        _rtl = p.getBool('reader_rtl') ?? true;
+        _tapZonesVertical =
+            p.getString('reader_tap_zones_vertical') ?? legacyZones;
+        _tapZonesPaged = p.getString('reader_tap_zones_paged') ?? legacyZones;
+        _sidePadding = (p.getDouble('reader_side_padding') ?? 0).clamp(0, 20);
+        _borderCrop = p.getBool('reader_border_crop') ?? false;
+        _gapVertical = (p.getDouble('reader_gap_vertical') ?? 0).clamp(0, 32);
+        _gapPaged = (p.getDouble('reader_gap_paged') ?? 0).clamp(0, 32);
+      });
+      final globalVertical = p.getBool('reader_vertical') ?? true;
+      if (globalVertical != _vertical) _toggleMode();
+      // _toggleMode pins the mode per title; a reset must not.
+      _titleSettings = const ReaderTitleSettings();
+      _prefs?.remove(_titleKey);
+    }
+    _showToast('رجعت إعدادات هذا العمل للعامة');
+  }
+
+  Widget _valueSlider(
+    double t,
+    ValueChanged<double> onChanged, {
+    Key? sliderKey,
+  }) {
     return LayoutBuilder(
       builder: (context, box) {
         void pick(double dx) {
@@ -2906,7 +3546,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         }
 
         return GestureDetector(
-          key: const ValueKey('readerSidePaddingSlider'),
+          key: sliderKey,
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => pick(d.localPosition.dx),
           onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
@@ -3224,8 +3864,11 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
               if (!_vertical && _paged.hasClients) {
                 _jumpPaged(p - 1);
               } else if (_vertical && _scroll.hasClients && _pageCount > 0) {
+                _offsetFraction = 0;
                 _scroll.jumpTo(
-                  _scroll.position.maxScrollExtent * ((p - 1) / _pageCount),
+                  _layout()
+                      .offsetOf(p - 1)
+                      .clamp(0.0, _scroll.position.maxScrollExtent),
                 );
               }
             },

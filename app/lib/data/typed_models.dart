@@ -54,9 +54,21 @@ class ChapterPage {
     required this.index,
     required this.url,
     this.headers = const {},
+    this.width,
+    this.height,
   });
   final int index;
   final String url;
+
+  /// True pixel size when the backend provides it (page_dimensions);
+  /// null until then — the reader learns it from the decoded image
+  /// and caches it per URL (reader_engine.dart).
+  final int? width, height;
+
+  double? get aspect =>
+      (width != null && height != null && width! > 0 && height! > 0)
+      ? width! / height!
+      : null;
 
   /// Request headers the page needs (e.g. Referer for scraped sources).
   /// Empty when the URL loads without special headers (MangaDex).

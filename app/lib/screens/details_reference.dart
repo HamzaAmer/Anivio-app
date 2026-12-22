@@ -2654,6 +2654,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 chapter: n,
                 chapterId: c.id,
                 cover: _detail?.cover ?? widget.args?.cover,
+                country: _detail?.country ?? widget.args?.country,
+                format: _detail?.format,
                 altTitles: _detail?.titleVariants ?? const [],
                 // Hand the reader the chapter list this page already
                 // resolved, so opening a chapter goes straight to its

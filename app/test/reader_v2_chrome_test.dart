@@ -187,13 +187,15 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       expect(find.text('وضع القراءة'), findsOneWidget);
       expect(find.text('الدوران'), findsOneWidget);
-      expect(find.text('مناطق اللمس'), findsOneWidget);
+      // PR2: tap zones are per mode (vertical / paged separately).
+      expect(find.text('مناطق اللمس — عمودي'), findsOneWidget);
+      expect(find.text('مناطق اللمس — صفحات'), findsOneWidget);
       expect(find.text('خلفية القارئ'), findsOneWidget);
 
       // Rotation + tap zones persist.
       await t.tap(find.text('أفقي'));
       await t.pump();
-      await t.tap(find.text('معكوس'));
+      await t.tap(find.text('معكوس').first);
       await t.pump();
 
       // Side padding slider persists a percentage.
@@ -215,7 +217,7 @@ void main() {
         scrollable: find.byType(Scrollable).last,
       );
       await t.pump();
-      await t.tap(find.text('يزيل الإطارات حول الصفحة'));
+      await t.tap(find.text('يزيل الإطارات حول الصفحة تلقائيًا'));
       await t.pump();
       await t.scrollUntilVisible(
         find.text('إخفاء الأدوات عند التمرير'),
@@ -228,7 +230,7 @@ void main() {
 
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('reader_rotation'), 'landscape');
-      expect(prefs.getString('reader_tap_zones'), 'reverse');
+      expect(prefs.getString('reader_tap_zones_vertical'), 'reverse');
       expect(prefs.getDouble('reader_side_padding'), greaterThan(0));
       expect(prefs.getBool('reader_border_crop'), isTrue);
       expect(prefs.getBool('reader_scroll_hide'), isFalse);
