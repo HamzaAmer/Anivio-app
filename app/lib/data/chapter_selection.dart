@@ -123,3 +123,84 @@ class ChapterSelection {
     _ids.removeWhere((id) => !alive.contains(id));
   }
 }
+
+/// Selection state for one anime episode list — the episode twin of
+/// [ChapterSelection] (Hamza: «حتي الانمي مش شرط المانغا و
+/// المانهوا»). Keyed by episode number; same shortcuts and rules.
+class EpisodeSelection {
+  final Set<int> _numbers = <int>{};
+  bool _active = false;
+
+  bool get active => _active;
+  int get count => _numbers.length;
+  bool get isEmpty => _numbers.isEmpty;
+  bool contains(int episode) => _numbers.contains(episode);
+
+  void start(int episode) {
+    _active = true;
+    _numbers
+      ..clear()
+      ..add(episode);
+  }
+
+  void startEmpty() {
+    _active = true;
+    _numbers.clear();
+  }
+
+  void toggle(int episode) {
+    if (!_numbers.remove(episode)) _numbers.add(episode);
+  }
+
+  void exit() {
+    _active = false;
+    _numbers.clear();
+  }
+
+  void selectAll(Iterable<int> episodes) {
+    _active = true;
+    _numbers
+      ..clear()
+      ..addAll(episodes);
+  }
+
+  void invert(Iterable<int> episodes) {
+    _active = true;
+    final flipped = episodes.toSet().difference(_numbers);
+    _numbers
+      ..clear()
+      ..addAll(flipped);
+  }
+
+  /// Pick exactly the episodes not in [watched] (exact watched set
+  /// minus unmarks — the caller passes the eye's own rule).
+  void selectUnwatched(Iterable<int> episodes, Set<int> watched) {
+    _active = true;
+    _numbers
+      ..clear()
+      ..addAll(episodes.where((n) => !watched.contains(n)));
+  }
+
+  /// Pick episodes numbered between [from] and [to] inclusive.
+  /// Zero matches keeps the previous picks untouched.
+  int selectRange(Iterable<int> episodes, num from, num to) {
+    final lo = from <= to ? from : to;
+    final hi = from <= to ? to : from;
+    final matched = episodes.where((n) => n >= lo && n <= hi).toList();
+    if (matched.isEmpty) return 0;
+    _active = true;
+    _numbers
+      ..clear()
+      ..addAll(matched);
+    return matched.length;
+  }
+
+  /// Picked episodes, oldest first — bulk actions run in watch order.
+  List<int> selectedIn(Iterable<int> episodes) =>
+      episodes.where(_numbers.contains).toList()..sort();
+
+  void prune(Iterable<int> episodes) {
+    final alive = episodes.toSet();
+    _numbers.removeWhere((n) => !alive.contains(n));
+  }
+}

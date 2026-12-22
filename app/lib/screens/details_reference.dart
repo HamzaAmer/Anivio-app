@@ -25,6 +25,11 @@ import '../data/history_store.dart';
 import '../data/my_list.dart';
 import '../data/repositories/comments_repository.dart';
 import '../data/search_merge.dart' show isAniListWorkId, syntheticWorkId;
+import '../data/downloads/download_engine.dart' show DownloadKind;
+import '../data/sources/arabic_first_stream_source.dart';
+import '../data/subtitle_addons/subtitle_file.dart' show containsArabic;
+import '../data/typed_models.dart' show Episode;
+import 'player_reference.dart' show playerDownloadVariant;
 import '../data/sources/anilist_source.dart' show BrowseSource;
 import '../data/supabase/sync_repository.dart' show LibraryRow;
 import '../data/title_match.dart' show canonicalTitle, sameTitle;
@@ -166,6 +171,13 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// bookmark/delete. Manga only; episodes keep their exact rows.
   final ChapterSelection _chapterSelection = ChapterSelection();
   final BulkChapterDownloader _bulkDownloader = BulkChapterDownloader();
+
+  /// Episode multi-select (anime twin): same bar, same rules.
+  final EpisodeSelection _episodeSelection = EpisodeSelection();
+  final BulkEpisodeDownloader _bulkEpisodeDownloader = BulkEpisodeDownloader();
+
+  bool get _selectionActive =>
+      _manga ? _chapterSelection.active : _episodeSelection.active;
 
   /// Multi-select sheet: '' | 'range' | 'queue' | 'deleteDownloads'.
   String _selectSheet = '';
@@ -952,9 +964,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                         ),
                     ],
                     SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: _chapterSelection.active ? 300 : 108,
-                      ),
+                      child: SizedBox(height: _selectionActive ? 300 : 108),
                     ),
                   ],
                 ),
@@ -962,7 +972,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             ),
             if (_sheet != _Sheet.none) _sheetView(),
             if (_confirm != null) _confirmView(),
-            if (_chapterSelection.active && _tab == 1) _chapterSelectionBar(),
+            if (_selectionActive && _tab == 1) _selectionBar(),
             if (_selectToast != null) _selectToastView(),
             if (_selectSheet.isNotEmpty) _selectSheetView(),
           ],
@@ -2370,16 +2380,17 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 _epFilter,
                 (i) => setState(() => _epFilter = i),
               ),
-              if (_manga &&
-                  _unitsState == _Units.ready &&
-                  _chapters.isNotEmpty &&
-                  !_chapterSelection.active) ...[
+              if (_unitsState == _Units.ready &&
+                  (_manga ? _chapters.isNotEmpty : _episodes.isNotEmpty) &&
+                  !_selectionActive) ...[
                 const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
                       child: Text(
-                        'اضغط مطوّلاً على أي فصل لتحديد فصول كثيرة مرة وحدة',
+                        _manga
+                            ? 'اضغط مطوّلاً على أي فصل لتحديد فصول كثيرة مرة وحدة'
+                            : 'اضغط مطوّلاً على أي حلقة لتحديد حلقات كثيرة مرة وحدة',
                         style: TextStyle(
                           fontFamily: AnivioType.arabicFace,
                           fontSize: AnivioType.s12_5,
@@ -2391,9 +2402,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                     const SizedBox(width: 10),
                     AnivioPressable(
                       key: const ValueKey('chapterSelectEnter'),
-                      semanticLabel: 'تحديد فصول',
-                      onTap: () =>
-                          setState(() => _chapterSelection.startEmpty()),
+                      semanticLabel: _manga ? 'تحديد فصول' : 'تحديد حلقات',
+                      onTap: () => setState(
+                        () => _manga
+                            ? _chapterSelection.startEmpty()
+                            : _episodeSelection.startEmpty(),
+                      ),
                       child: Container(
                         constraints: const BoxConstraints(minHeight: 38),
                         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -2507,12 +2521,24 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       final seen = seenOf(n);
       return _epFilter == 1 ? seen : !seen;
     }).toList();
+    _episodeSelection.prune(_episodes);
+    unawaited(chapterBookmarks.load(_episodeWorkKey));
     if (rows.isEmpty) return _noUnitsMatchSliver();
+    final dlStates = episodeDownloadStates(
+      downloadEngine,
+      _title,
+      mediaId: _mediaId,
+    );
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 18),
       sliver: SliverList.builder(
         itemCount: rows.length,
-        itemBuilder: (context, i) => _epRow(rows[i], d, seen: seenOf(rows[i])),
+        itemBuilder: (context, i) => _epRow(
+          rows[i],
+          d,
+          seen: seenOf(rows[i]),
+          dlState: dlStates[rows[i]] ?? ChapterDownloadState.none,
+        ),
       ),
     );
   }
@@ -2537,8 +2563,35 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     }).toList();
   }
 
+  /// Episodes exactly as listed now (sort + watched filter).
+  List<int> _visibleEpisodes() {
+    var numbers = [..._episodes];
+    if (_newestFirst) numbers.sort((a, b) => b.compareTo(a));
+    if (_epFilter == 0) return numbers;
+    final watched = _watchedEpisodeNumbers();
+    return numbers
+        .where(
+          (n) => _epFilter == 1 ? watched.contains(n) : !watched.contains(n),
+        )
+        .toList();
+  }
+
+  /// Exact watched set (watched minus explicit unmarks) — the eye's rule.
+  Set<int> _watchedEpisodeNumbers() {
+    final id = _mediaId;
+    if (id == null) return const {};
+    return historyStore
+        .watchedOf(id)
+        .where((n) => !historyStore.isUnwatched(id, n))
+        .toSet();
+  }
+
   String get _chapterWorkKey =>
       chapterBookmarkWorkKey(mediaId: _mediaId, title: _title);
+
+  /// Episode bookmarks live under their own key so an anime and a
+  /// manga sharing an id/title never share flags.
+  String get _episodeWorkKey => 'episodes:$_chapterWorkKey';
 
   Set<num> _readChapterNumbers() {
     final id = _mediaId;
@@ -2725,7 +2778,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _epRow(int n, RichDetail d, {required bool seen}) {
+  Widget _epRow(
+    int n,
+    RichDetail d, {
+    required bool seen,
+    ChapterDownloadState dlState = ChapterDownloadState.none,
+  }) {
+    final selecting = _episodeSelection.active;
+    final bookmarked = chapterBookmarks.isBookmarked(_episodeWorkKey, n);
     final last = d.episodes != null && n == d.episodes;
     return _unitRow(
       tile: '$n',
@@ -2735,9 +2795,28 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         if (d.duration != null) '${d.duration} دقيقة',
         if (_episodesArabic == true) 'ترجمة عربية',
         if (_episodesArabic == false) 'ترجمة بواسطة الإضافات',
-      ].join(' · '),
+        if (seen) 'مشاهد',
+        if (bookmarked) 'علامة مرجعية',
+        switch (dlState) {
+          ChapterDownloadState.completed => 'منزّلة',
+          ChapterDownloadState.active => 'تنزّل…',
+          ChapterDownloadState.queued => 'في طابور التنزيل',
+          ChapterDownloadState.failed => 'فشل التنزيل',
+          ChapterDownloadState.none => null,
+        },
+      ].whereType<String>().join(' · '),
       seen: seen,
-      onTap: widget.onOpenPlayer == null
+      selectionSelected: selecting ? _episodeSelection.contains(n) : null,
+      onLongPress: () => setState(() {
+        if (selecting) {
+          _episodeSelection.toggle(n);
+        } else {
+          _episodeSelection.start(n);
+        }
+      }),
+      onTap: selecting
+          ? () => setState(() => _episodeSelection.toggle(n))
+          : widget.onOpenPlayer == null
           ? null
           : () {
               // Variants travel inside PlayerArgs only; global state
@@ -2882,6 +2961,27 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         numbers.every((n) => chapterBookmarks.isBookmarked(_chapterWorkKey, n));
   }
 
+  List<int> get _selectedEpisodes => _episodeSelection.selectedIn(_episodes);
+
+  int get _selectedEpisodeDownloadedCount => _selectedEpisodes
+      .where(
+        (n) =>
+            episodeDownloadState(
+              downloadEngine,
+              _title,
+              n,
+              mediaId: _mediaId,
+            ) ==
+            ChapterDownloadState.completed,
+      )
+      .length;
+
+  bool get _selectedEpisodesAllBookmarked {
+    final numbers = _selectedEpisodes;
+    return numbers.isNotEmpty &&
+        numbers.every((n) => chapterBookmarks.isBookmarked(_episodeWorkKey, n));
+  }
+
   void _showSelectToast(String message, {Future<void> Function()? undo}) {
     _selectToastTimer?.cancel();
     setState(() => _selectToast = (message: message, undo: undo));
@@ -2890,7 +2990,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     });
   }
 
-  Widget _chapterSelectionBar() {
+  Widget _selectionBar() {
     return Positioned(
       left: 14,
       right: 14,
@@ -2899,29 +2999,60 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       bottom: MediaQuery.paddingOf(context).bottom + 94,
       child: AnivioMiaLift(
         lift: 192,
-        child: ChapterSelectionBar(
-          count: _chapterSelection.count,
-          downloadedCount: _selectedDownloadedCount,
-          allBookmarked: _selectedAllBookmarked,
-          onClose: () => setState(() => _chapterSelection.exit()),
-          onSelectAll: () =>
-              setState(() => _chapterSelection.selectAll(_visibleChapters())),
-          onRange: () => setState(() => _selectSheet = 'range'),
-          onInvert: () =>
-              setState(() => _chapterSelection.invert(_visibleChapters())),
-          onUnreadOnly: () => setState(
-            () => _chapterSelection.selectUnread(
-              _visibleChapters(),
-              _readChapterNumbers(),
-            ),
-          ),
-          onMarkRead: () => _bulkMarkRead(true),
-          onMarkUnread: () => _bulkMarkRead(false),
-          onDownload: _bulkDownload,
-          onBookmark: _bulkBookmark,
-          onDeleteDownloads: () =>
-              setState(() => _selectSheet = 'deleteDownloads'),
-        ),
+        child: _manga
+            ? ChapterSelectionBar(
+                count: _chapterSelection.count,
+                downloadedCount: _selectedDownloadedCount,
+                allBookmarked: _selectedAllBookmarked,
+                onClose: () => setState(() => _chapterSelection.exit()),
+                onSelectAll: () => setState(
+                  () => _chapterSelection.selectAll(_visibleChapters()),
+                ),
+                onRange: () => setState(() => _selectSheet = 'range'),
+                onInvert: () => setState(
+                  () => _chapterSelection.invert(_visibleChapters()),
+                ),
+                onUnreadOnly: () => setState(
+                  () => _chapterSelection.selectUnread(
+                    _visibleChapters(),
+                    _readChapterNumbers(),
+                  ),
+                ),
+                onMarkRead: () => _bulkMarkRead(true),
+                onMarkUnread: () => _bulkMarkRead(false),
+                onDownload: _bulkDownload,
+                onBookmark: _bulkBookmark,
+                onDeleteDownloads: () =>
+                    setState(() => _selectSheet = 'deleteDownloads'),
+              )
+            : ChapterSelectionBar(
+                count: _episodeSelection.count,
+                downloadedCount: _selectedEpisodeDownloadedCount,
+                allBookmarked: _selectedEpisodesAllBookmarked,
+                unseenChipLabel: 'غير المشاهد',
+                seenActionLabel: 'مشاهد',
+                unseenActionLabel: 'غير مشاهد',
+                onClose: () => setState(() => _episodeSelection.exit()),
+                onSelectAll: () => setState(
+                  () => _episodeSelection.selectAll(_visibleEpisodes()),
+                ),
+                onRange: () => setState(() => _selectSheet = 'range'),
+                onInvert: () => setState(
+                  () => _episodeSelection.invert(_visibleEpisodes()),
+                ),
+                onUnreadOnly: () => setState(
+                  () => _episodeSelection.selectUnwatched(
+                    _visibleEpisodes(),
+                    _watchedEpisodeNumbers(),
+                  ),
+                ),
+                onMarkRead: () => _bulkMarkWatched(true),
+                onMarkUnread: () => _bulkMarkWatched(false),
+                onDownload: _bulkDownloadEpisodes,
+                onBookmark: _bulkBookmarkEpisodes,
+                onDeleteDownloads: () =>
+                    setState(() => _selectSheet = 'deleteDownloads'),
+              ),
       ),
     );
   }
@@ -2932,8 +3063,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       left: 18,
       right: 18,
       bottom:
-          MediaQuery.paddingOf(context).bottom +
-          (_chapterSelection.active ? 288 : 24),
+          MediaQuery.paddingOf(context).bottom + (_selectionActive ? 288 : 24),
       child: Center(
         child: toast.undo == null
             ? Container(
@@ -2974,10 +3104,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Positioned.fill(
       child: switch (_selectSheet) {
         'range' => ChapterRangeSheet(
+          unitNoun: _manga ? 'فصل' : 'حلقة',
+          unitPlural: _manga ? 'الفصول' : 'الحلقات',
           onRange: (from, to) {
-            // Range names chapters by number across the whole list;
+            // Range names units by number across the whole list;
             // on a hit the filter resets so every pick is visible.
-            final matched = _chapterSelection.selectRange(_chapters, from, to);
+            final matched = _manga
+                ? _chapterSelection.selectRange(_chapters, from, to)
+                : _episodeSelection.selectRange(_episodes, from, to);
             if (matched > 0) setState(() => _epFilter = 0);
             return matched;
           },
@@ -2987,12 +3121,21 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           engine: downloadEngine,
           title: _title,
           mediaId: _mediaId,
-          downloader: _bulkDownloader,
+          downloader: _manga ? _bulkDownloader : _bulkEpisodeDownloader,
+          kind: _manga ? DownloadKind.chapter : DownloadKind.episode,
+          unitNoun: _manga ? 'فصل' : 'حلقة',
+          preparingLabel: _manga ? 'جارٍ تجهيز الفصول…' : 'جارٍ تجهيز الحلقات…',
           onClose: () => setState(() => _selectSheet = ''),
         ),
         _ => ChapterDeleteDownloadsSheet(
-          count: _selectedDownloadedCount,
-          onConfirmed: _bulkDeleteDownloads,
+          count: _manga
+              ? _selectedDownloadedCount
+              : _selectedEpisodeDownloadedCount,
+          unitNoun: _manga ? 'فصل' : 'حلقة',
+          seenNoun: _manga ? 'مقروءاً' : 'مشاهداً',
+          onConfirmed: _manga
+              ? _bulkDeleteDownloads
+              : _bulkDeleteEpisodeDownloads,
           onClose: () => setState(() => _selectSheet = ''),
         ),
       },
@@ -3086,6 +3229,151 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     }
     setState(() => _selectSheet = '');
     _showSelectToast('انحذفت تنزيلات $deleted فصل من جهازك');
+  }
+
+  Future<void> _bulkMarkWatched(bool seen) async {
+    final id = _mediaId;
+    final numbers = _selectedEpisodes;
+    if (id == null || numbers.isEmpty) {
+      _showSelectToast('تعليم الحلقات يحتاج عملاً معروفاً');
+      return;
+    }
+    _markNegativeKeyTouched();
+    final undo = await historyStore.setWatchedBulk(
+      id,
+      numbers,
+      seen,
+      title: _title,
+      genres: _detail?.genres ?? const [],
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      seen
+          ? 'تعليم ${numbers.length} حلقة كمشاهدة'
+          : 'إلغاء تعليم ${numbers.length} حلقة كمشاهدة',
+      undo: () => historyStore.undoWatchedBulk(undo),
+    );
+  }
+
+  Future<void> _bulkBookmarkEpisodes() async {
+    final numbers = _selectedEpisodes;
+    if (numbers.isEmpty) return;
+    final bookmarked = !_selectedEpisodesAllBookmarked;
+    final before = await chapterBookmarks.setBulk(
+      _episodeWorkKey,
+      numbers,
+      bookmarked,
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      bookmarked
+          ? 'أُضيفت علامة إلى ${numbers.length} حلقة'
+          : 'أُزيلت العلامة من ${numbers.length} حلقة',
+      undo: () => chapterBookmarks.restore(_episodeWorkKey, numbers, before),
+    );
+  }
+
+  /// Bulk episode download: resolve each episode through the same
+  /// Arabic-first source the player uses, pick the download variant
+  /// exactly like the player's download button, and preserve Arabic
+  /// subtitles (hardsub, or the variant's soft Arabic track saved
+  /// beside the file). No Arabic-preserving copy = counted failed,
+  /// never a raw file. Addon-only episodes resolve in the player;
+  /// here they fail honestly instead of downloading raw video.
+  Future<void> _bulkDownloadEpisodes() async {
+    final episodes = _selectedEpisodes;
+    if (episodes.isEmpty || _bulkEpisodeDownloader.preparing) {
+      if (_bulkEpisodeDownloader.preparing) {
+        setState(() => _selectSheet = 'queue');
+      }
+      return;
+    }
+    setState(() => _selectSheet = 'queue');
+    final source = ArabicFirstStreamSource(
+      title: _title,
+      altTitle: _detail?.titleVariants.firstOrNull,
+      altTitles: _detail?.titleVariants ?? const [],
+      presetHits: _listing?.hits ?? const [],
+      presetEpisodes: (_listing != null && _listing!.complete)
+          ? _listing!.numbers
+          : const [],
+      backend: backendClient,
+    );
+    List<Episode>? resolved;
+    Future<EpisodeDownloadRequest?> resolve(int number) async {
+      resolved ??= await source
+          .episodes(_title)
+          .timeout(const Duration(seconds: 95));
+      Episode? episode;
+      for (final e in resolved!) {
+        if (e.number == number) episode = e;
+      }
+      if (episode == null) return null;
+      final variants = await source
+          .streams(episode)
+          .timeout(const Duration(seconds: 95));
+      final pick = playerDownloadVariant(
+        variants,
+        wantQuality: downloadEngine.settings.quality,
+      );
+      if (pick == null) return null;
+      String? subtitleSrt;
+      if (!pick.hardsub) {
+        for (final t in pick.subtitles) {
+          if (t.lang != 'ar') continue;
+          try {
+            final srt = await t.loadSrt().timeout(const Duration(seconds: 30));
+            if (containsArabic(srt)) subtitleSrt = srt;
+          } catch (_) {}
+          if (subtitleSrt != null) break;
+        }
+        if (subtitleSrt == null) return null;
+      }
+      return (
+        url: pick.url,
+        headers: pick.headers,
+        quality: pick.qualityKey == 'auto' ? null : pick.qualityKey,
+        hardsub: pick.hardsub,
+        subtitleSrt: subtitleSrt,
+        masterUrl: pick.masterUrl,
+      );
+    }
+
+    final result = await _bulkEpisodeDownloader.start(
+      engine: downloadEngine,
+      title: _title,
+      poster: _detail?.cover ?? widget.args?.cover ?? '',
+      mediaId: _mediaId,
+      episodes: episodes,
+      resolve: resolve,
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      [
+        if (result.queued > 0) 'في طابور التنزيل: ${result.queued} حلقة',
+        if (result.already > 0) 'منزّلة أو بالطابور أصلاً: ${result.already}',
+        if (result.failed > 0) 'تعذّر تجهيز: ${result.failed}',
+        if (result.remaining > 0) 'ما تجهّز: ${result.remaining}',
+      ].join(' · '),
+    );
+  }
+
+  void _bulkDeleteEpisodeDownloads() {
+    var deleted = 0;
+    for (final n in _selectedEpisodes) {
+      final item = episodeDownloadItem(
+        downloadEngine,
+        _title,
+        n,
+        mediaId: _mediaId,
+      );
+      if (item != null && downloadEngine.completed.contains(item)) {
+        downloadEngine.deleteCompleted(item.id);
+        deleted++;
+      }
+    }
+    setState(() => _selectSheet = '');
+    _showSelectToast('انحذفت تنزيلات $deleted حلقة من جهازك');
   }
 
   /// The statistics tab: AniList's vote bars and user-list donut.

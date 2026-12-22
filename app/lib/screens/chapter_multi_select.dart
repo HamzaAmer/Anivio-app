@@ -259,6 +259,201 @@ class BulkChapterDownloader extends ChangeNotifier {
   }
 }
 
+/// Where one episode stands with the download engine — the episode
+/// twin of [chapterDownloadState], same enum, DownloadKind.episode.
+DownloadItem? episodeDownloadItem(
+  DownloadEngine engine,
+  String title,
+  int episode, {
+  int? mediaId,
+}) {
+  for (final item in [
+    ...engine.active,
+    ...engine.queued,
+    ...engine.completed,
+  ]) {
+    if (downloadMatches(
+      item,
+      DownloadKind.episode,
+      title,
+      episode,
+      mediaId: mediaId,
+    )) {
+      return item;
+    }
+  }
+  return null;
+}
+
+ChapterDownloadState episodeDownloadState(
+  DownloadEngine engine,
+  String title,
+  int episode, {
+  int? mediaId,
+}) {
+  final item = episodeDownloadItem(engine, title, episode, mediaId: mediaId);
+  if (item == null) return ChapterDownloadState.none;
+  if (engine.completed.contains(item)) return ChapterDownloadState.completed;
+  if (engine.queued.contains(item)) return ChapterDownloadState.queued;
+  return item.failed
+      ? ChapterDownloadState.failed
+      : ChapterDownloadState.active;
+}
+
+/// Single-pass episode download states for one work (row map).
+Map<int, ChapterDownloadState> episodeDownloadStates(
+  DownloadEngine engine,
+  String title, {
+  int? mediaId,
+}) {
+  final states = <int, ChapterDownloadState>{};
+  void collect(List<DownloadItem> items, ChapterDownloadState state) {
+    for (final item in items) {
+      if (item.kind != DownloadKind.episode) continue;
+      final sameWork = (mediaId != null && item.mediaId != null)
+          ? item.mediaId == mediaId
+          : item.title == title;
+      if (sameWork) states[item.unit.toInt()] = state;
+    }
+  }
+
+  collect(engine.queued, ChapterDownloadState.queued);
+  for (final item in engine.active) {
+    collect([
+      item,
+    ], item.failed ? ChapterDownloadState.failed : ChapterDownloadState.active);
+  }
+  collect(engine.completed, ChapterDownloadState.completed);
+  return states;
+}
+
+/// One episode resolved for download: the exact enqueueEpisode
+/// inputs. Null from the resolver = no Arabic-preserving copy could
+/// be had — counted failed, never a raw file (Arabic-only rule).
+typedef EpisodeDownloadRequest = ({
+  String url,
+  Map<String, String> headers,
+  String? quality,
+  bool hardsub,
+  String? subtitleSrt,
+  String? masterUrl,
+});
+
+/// Feeds selected episodes into the real [DownloadEngine] one
+/// resolution at a time, in watch order — the episode twin of
+/// [BulkChapterDownloader], same skip/retry/failure/cancel honesty.
+class BulkEpisodeDownloader extends ChangeNotifier {
+  bool _preparing = false;
+  bool _cancelled = false;
+  bool _disposed = false;
+  int _total = 0;
+  int _done = 0;
+
+  bool get preparing => _preparing;
+  int get total => _total;
+  int get done => _done;
+
+  void cancelPreparing() {
+    if (_preparing) _cancelled = true;
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _cancelled = true;
+    _disposed = true;
+    super.dispose();
+  }
+
+  Future<BulkDownloadResult> start({
+    required DownloadEngine engine,
+    required String title,
+    required String poster,
+    required int? mediaId,
+    required List<int> episodes,
+    required Future<EpisodeDownloadRequest?> Function(int episode) resolve,
+  }) async {
+    _preparing = true;
+    _cancelled = false;
+    _total = episodes.length;
+    _done = 0;
+    _notify();
+    var queued = 0;
+    var already = 0;
+    var failed = 0;
+    outer:
+    for (final episode in episodes) {
+      if (_cancelled) break;
+      final state = episodeDownloadState(
+        engine,
+        title,
+        episode,
+        mediaId: mediaId,
+      );
+      switch (state) {
+        case ChapterDownloadState.completed:
+        case ChapterDownloadState.queued:
+        case ChapterDownloadState.active:
+          already++;
+        case ChapterDownloadState.failed:
+          final item = episodeDownloadItem(
+            engine,
+            title,
+            episode,
+            mediaId: mediaId,
+          );
+          if (item != null) {
+            engine.resume(item.id);
+            queued++;
+          } else {
+            failed++;
+          }
+        case ChapterDownloadState.none:
+          try {
+            final request = await resolve(episode);
+            if (_cancelled) break outer;
+            if (request == null) {
+              failed++;
+            } else {
+              final item = await engine.enqueueEpisode(
+                mediaId: mediaId,
+                title: title,
+                poster: poster,
+                episode: episode,
+                url: request.url,
+                headers: request.headers,
+                quality: request.quality,
+                hardsub: request.hardsub,
+                subtitleSrt: request.subtitleSrt,
+                masterUrl: request.masterUrl,
+              );
+              if (item == null) {
+                failed++;
+              } else {
+                queued++;
+              }
+            }
+          } catch (_) {
+            failed++;
+          }
+      }
+      _done++;
+      _notify();
+    }
+    _preparing = false;
+    _notify();
+    return BulkDownloadResult(
+      queued: queued,
+      already: already,
+      failed: failed,
+      remaining: _total - _done,
+    );
+  }
+}
+
 /// The selection check shown on a chapter row while selecting:
 /// crimson filled circle with a check, or an empty ring.
 class ChapterSelectCheck extends StatelessWidget {
@@ -311,6 +506,9 @@ class ChapterSelectionBar extends StatelessWidget {
     required this.onDownload,
     required this.onBookmark,
     required this.onDeleteDownloads,
+    this.unseenChipLabel = 'غير المقروء',
+    this.seenActionLabel = 'مقروء',
+    this.unseenActionLabel = 'غير مقروء',
   });
 
   final int count;
@@ -329,6 +527,12 @@ class ChapterSelectionBar extends StatelessWidget {
   final VoidCallback onDownload;
   final VoidCallback onBookmark;
   final VoidCallback onDeleteDownloads;
+
+  /// Unit wording: chapters by default, episodes pass
+  /// «غير المشاهد» / «مشاهد» / «غير مشاهد» — same approved bar.
+  final String unseenChipLabel;
+  final String seenActionLabel;
+  final String unseenActionLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -404,7 +608,7 @@ class ChapterSelectionBar extends StatelessWidget {
               ),
               _chip(
                 'eye-off',
-                'غير المقروء',
+                unseenChipLabel,
                 onUnreadOnly,
                 key: const ValueKey('chapterSelectUnread'),
                 last: true,
@@ -416,13 +620,13 @@ class ChapterSelectionBar extends StatelessWidget {
             children: [
               _action(
                 'eye',
-                'مقروء',
+                seenActionLabel,
                 has ? onMarkRead : null,
                 key: const ValueKey('chapterBulkRead'),
               ),
               _action(
                 'eye-off',
-                'غير مقروء',
+                unseenActionLabel,
                 has ? onMarkUnread : null,
                 key: const ValueKey('chapterBulkUnread'),
               ),
@@ -578,9 +782,13 @@ class ChapterRangeSheet extends StatefulWidget {
     super.key,
     required this.onRange,
     required this.onClose,
+    this.unitNoun = 'فصل',
+    this.unitPlural = 'الفصول',
   });
   final int Function(num from, num to) onRange;
   final VoidCallback onClose;
+  final String unitNoun;
+  final String unitPlural;
 
   @override
   State<ChapterRangeSheet> createState() => _ChapterRangeSheetState();
@@ -602,11 +810,11 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
     final from = num.tryParse(_from.text.trim());
     final to = num.tryParse(_to.text.trim());
     if (from == null || to == null) {
-      setState(() => _error = 'اكتب رقم فصل صحيح في الخانتين');
+      setState(() => _error = 'اكتب رقم ${widget.unitNoun} صحيح في الخانتين');
       return;
     }
     if (widget.onRange(from, to) == 0) {
-      setState(() => _error = 'لا فصول بهذا النطاق في القائمة');
+      setState(() => _error = 'لا ${widget.unitPlural} بهذا النطاق في القائمة');
       return;
     }
     widget.onClose();
@@ -622,7 +830,7 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'حدّد كل الفصول من رقم إلى رقم مرة وحدة، مثلاً من 187 إلى 260 لتعليمها أو تنزيلها دفعة واحدة.',
+            'حدّد كل ${widget.unitPlural} من رقم إلى رقم مرة وحدة، مثلاً من 187 إلى 260 لتعليمها أو تنزيلها دفعة واحدة.',
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 13.5,
@@ -634,9 +842,21 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
           const SizedBox(height: 16),
           Row(
             children: [
-              Expanded(child: _field(_from, 'من الفصل', 'chapterRangeFrom')),
+              Expanded(
+                child: _field(
+                  _from,
+                  'من ${widget.unitNoun == 'فصل' ? 'الفصل' : 'الحلقة'}',
+                  'chapterRangeFrom',
+                ),
+              ),
               const SizedBox(width: 10),
-              Expanded(child: _field(_to, 'إلى الفصل', 'chapterRangeTo')),
+              Expanded(
+                child: _field(
+                  _to,
+                  'إلى ${widget.unitNoun == 'فصل' ? 'الفصل' : 'الحلقة'}',
+                  'chapterRangeTo',
+                ),
+              ),
             ],
           ),
           if (_error != null) ...[
@@ -729,18 +949,34 @@ class BulkDownloadQueueSheet extends StatelessWidget {
     required this.mediaId,
     required this.downloader,
     required this.onClose,
+    this.kind = DownloadKind.chapter,
+    this.unitNoun = 'فصل',
+    this.preparingLabel = 'جارٍ تجهيز الفصول…',
   });
   final DownloadEngine engine;
   final String title;
   final int? mediaId;
-  final BulkChapterDownloader downloader;
+
+  /// BulkChapterDownloader or BulkEpisodeDownloader — both expose
+  /// preparing/done/total/cancelPreparing and notify on change.
+  final ChangeNotifier downloader;
   final VoidCallback onClose;
+  final DownloadKind kind;
+  final String unitNoun;
+  final String preparingLabel;
+
+  bool get _preparing => (downloader as dynamic).preparing as bool;
+  int get _done => (downloader as dynamic).done as int;
+  int get _total => (downloader as dynamic).total as int;
+  void _cancelPreparing() {
+    (downloader as dynamic).cancelPreparing();
+  }
 
   // This work's chapter items: media id decides when both sides
   // know it (same-title works never collide), title is the fallback.
   List<DownloadItem> _items(List<DownloadItem> source) => [
     for (final i in source)
-      if (i.kind == DownloadKind.chapter &&
+      if (i.kind == kind &&
           ((mediaId != null && i.mediaId != null)
               ? i.mediaId == mediaId
               : i.title == title))
@@ -763,12 +999,12 @@ class BulkDownloadQueueSheet extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (downloader.preparing) ...[
+              if (_preparing) ...[
                 Row(
                   children: [
                     Expanded(
                       child: Text(
-                        'جارٍ تجهيز الفصول… ${downloader.done} من ${downloader.total}',
+                        '$preparingLabel $_done من $_total',
                         key: const ValueKey('bulkQueuePreparing'),
                         style: TextStyle(
                           fontFamily: AnivioType.arabicFace,
@@ -780,14 +1016,14 @@ class BulkDownloadQueueSheet extends StatelessWidget {
                     ),
                     _smallButton(
                       'إيقاف التجهيز',
-                      downloader.cancelPreparing,
+                      _cancelPreparing,
                       key: const ValueKey('bulkQueueStopPreparing'),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
               ],
-              if (pending.isEmpty && !downloader.preparing)
+              if (pending.isEmpty && !_preparing)
                 Padding(
                   padding: EdgeInsets.symmetric(vertical: 18),
                   child: Text(
@@ -815,7 +1051,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
               if (completed.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'منزّلة على جهازك: ${completed.length} فصل',
+                  'منزّلة على جهازك: ${completed.length} $unitNoun',
                   style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
                     fontSize: 12.5,
@@ -853,7 +1089,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
     final line = item.failed
         ? (item.error ?? 'فشل التنزيل')
         : active
-        ? item.pagesTotal > 0
+        ? item.pagesTotal > 0 && kind == DownloadKind.chapter
               ? 'ينزّل… $percent% · صفحة ${item.pagesDone} من ${item.pagesTotal}'
               : 'ينزّل… $percent%'
         : 'في الطابور';
@@ -987,8 +1223,12 @@ class ChapterDeleteDownloadsSheet extends StatelessWidget {
     required this.count,
     required this.onConfirmed,
     required this.onClose,
+    this.unitNoun = 'فصل',
+    this.seenNoun = 'مقروءاً',
   });
   final int count;
+  final String unitNoun;
+  final String seenNoun;
   final VoidCallback onConfirmed;
   final VoidCallback onClose;
 
@@ -1002,7 +1242,7 @@ class ChapterDeleteDownloadsSheet extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'بينحذف $count فصل منزّل من جهازك. يبقى كل فصل مقروءاً كما هو، وتقدر تنزّله من جديد وقت ما تبي.',
+            'بينحذف $count $unitNoun منزّل من جهازك. يبقى كل $unitNoun $seenNoun كما هو، وتقدر تنزّله من جديد وقت ما تبي.',
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 13.5,
@@ -1014,7 +1254,7 @@ class ChapterDeleteDownloadsSheet extends StatelessWidget {
           const SizedBox(height: 18),
           HoldConfirmButton(
             key: const ValueKey('chapterDeleteDownloadsHold'),
-            label: 'حذف تنزيلات $count فصل',
+            label: 'حذف تنزيلات $count $unitNoun',
             onConfirmed: onConfirmed,
           ),
           const SizedBox(height: 10),

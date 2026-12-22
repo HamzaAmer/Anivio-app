@@ -225,6 +225,107 @@ class HistoryStore extends ChangeNotifier {
     await _saveWatched();
   }
 
+  /// Bulk eye for episodes (multi-select): mark/unmark many
+  /// episodes in ONE write + one notify, same rules as [setWatched]
+  /// per episode (marking logs a dated event, same-day dedupe and
+  /// clears the unmark; unmarking removes the set entry and its
+  /// dated events and remembers the unmark). Returns the undo token
+  /// restoring the exact prior watched/unwatched/event state.
+  Future<WatchedBulkUndo> setWatchedBulk(
+    int mediaId,
+    Iterable<int> episodes,
+    bool seen, {
+    String title = '',
+    List<String> genres = const [],
+  }) async {
+    final affected = episodes.where((e) => e > 0).toSet();
+    final beforeWatched = watchedOf(mediaId).intersection(affected);
+    final beforeUnwatched = (_unwatched[mediaId] ?? const <int>{}).intersection(
+      affected,
+    );
+    final removedEvents = <HistoryEvent>[];
+    final addedEvents = <HistoryEvent>[];
+    final now = DateTime.now();
+    if (seen) {
+      final set = _watched[mediaId] ??= {};
+      for (final n in affected) {
+        set.add(n);
+        _unwatched[mediaId]?.remove(n);
+        final sameDay = _events.any(
+          (x) =>
+              x.mediaId == mediaId &&
+              !x.manga &&
+              x.number == n &&
+              x.at.year == now.year &&
+              x.at.month == now.month &&
+              x.at.day == now.day,
+        );
+        if (!sameDay) {
+          final event = HistoryEvent(
+            mediaId: mediaId,
+            manga: false,
+            number: n,
+            at: now,
+            title: title,
+            genres: genres,
+          );
+          _events.add(event);
+          addedEvents.add(event);
+        }
+      }
+      if (_events.length > _maxEvents) {
+        _events.removeRange(0, _events.length - _maxEvents);
+      }
+    } else {
+      _watched[mediaId]?.removeAll(affected);
+      (_unwatched[mediaId] ??= {}).addAll(affected);
+      _events.removeWhere((e) {
+        final hit =
+            !e.manga && e.mediaId == mediaId && affected.contains(e.number);
+        if (hit) removedEvents.add(e);
+        return hit;
+      });
+    }
+    notifyListeners();
+    await _saveEvents();
+    await _saveWatched();
+    await _saveSets();
+    return WatchedBulkUndo._(
+      mediaId,
+      affected,
+      beforeWatched,
+      beforeUnwatched,
+      removedEvents,
+      addedEvents,
+      seen,
+    );
+  }
+
+  /// Undo one [setWatchedBulk] exactly, original event dates included.
+  Future<void> undoWatchedBulk(WatchedBulkUndo undo) async {
+    final mediaId = undo.mediaId;
+    final watched = _watched[mediaId] ??= {};
+    watched
+      ..removeAll(undo.affected)
+      ..addAll(undo.beforeWatched);
+    final unwatched = _unwatched[mediaId] ??= {};
+    unwatched
+      ..removeAll(undo.affected)
+      ..addAll(undo.beforeUnwatched);
+    if (undo.marked) {
+      _events.removeWhere(undo.addedEvents.contains);
+    } else {
+      for (final e in undo.removedEvents) {
+        if (!_events.contains(e)) _events.add(e);
+      }
+      _events.sort((a, b) => a.at.compareTo(b.at));
+    }
+    notifyListeners();
+    await _saveEvents();
+    await _saveWatched();
+    await _saveSets();
+  }
+
   /// First dated event, or null: when tracking in Anivio began. The
   /// profile graphs label themselves from this instead of implying
   /// the empty months before it were zero viewing.
@@ -654,6 +755,26 @@ class ReadBulkUndo {
   final List<HistoryEvent> addedEvents;
 
   /// True when the action marked read, false when it unmarked.
+  final bool marked;
+}
+
+/// Undo token for one [HistoryStore.setWatchedBulk].
+class WatchedBulkUndo {
+  const WatchedBulkUndo._(
+    this.mediaId,
+    this.affected,
+    this.beforeWatched,
+    this.beforeUnwatched,
+    this.removedEvents,
+    this.addedEvents,
+    this.marked,
+  );
+  final int mediaId;
+  final Set<int> affected;
+  final Set<int> beforeWatched;
+  final Set<int> beforeUnwatched;
+  final List<HistoryEvent> removedEvents;
+  final List<HistoryEvent> addedEvents;
   final bool marked;
 }
 
