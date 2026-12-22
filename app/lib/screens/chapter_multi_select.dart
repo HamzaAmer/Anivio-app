@@ -19,17 +19,27 @@ import '../data/models.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_tokens.dart';
+import '../design/anivio_palette.dart';
 import '../design/hold_confirm.dart';
 
 abstract final class _C {
   static const crimson = Color(0xFFE11D48);
   static const crimson2 = Color(0xFFFB2C5D);
-  static const bar = Color(0xF20C0C10);
-  static const line = Color(0x24FFFFFF);
-  static const chip = Color(0x14FFFFFF);
-  static const txt = Color(0xFFF5F5F7);
-  static const muted = Color(0xFFA1A1AA);
-  static const faint = Color(0xFF71717A);
+  // Theme-aware: light appearance gets a white surface with ink
+  // text (the device bug was a black panel on the light theme);
+  // dark keeps the approved near-black.
+  static Color get bar =>
+      anivioLightMode ? const Color(0xF7FFFFFF) : const Color(0xF20C0C10);
+  static Color get line =>
+      anivioLightMode ? const Color(0xFFE3D8DE) : const Color(0x24FFFFFF);
+  static Color get chip =>
+      anivioLightMode ? const Color(0xFFF3EEF1) : const Color(0x14FFFFFF);
+  static Color get txt =>
+      anivioLightMode ? const Color(0xFF15151B) : const Color(0xFFF5F5F7);
+  static Color get muted =>
+      anivioLightMode ? const Color(0xFF5D545F) : const Color(0xFFA1A1AA);
+  static Color get faint =>
+      anivioLightMode ? const Color(0xFF948C96) : const Color(0xFF71717A);
 }
 
 /// Where one chapter stands with the download engine.
@@ -325,7 +335,7 @@ class ChapterSelectionBar extends StatelessWidget {
     final has = count > 0;
     return Container(
       key: const ValueKey('chapterSelectBar'),
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       decoration: BoxDecoration(
         color: _C.bar,
         borderRadius: BorderRadius.circular(24),
@@ -348,7 +358,7 @@ class ChapterSelectionBar extends StatelessWidget {
                 child: Text(
                   'تم تحديد $count',
                   key: const ValueKey('chapterSelectCount'),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
                     fontSize: 15,
                     fontWeight: FontWeight.w900,
@@ -360,9 +370,9 @@ class ChapterSelectionBar extends StatelessWidget {
                 key: const ValueKey('chapterSelectClose'),
                 label: 'إنهاء التحديد',
                 onTap: onClose,
-                child: const SizedBox(
-                  width: 40,
-                  height: 40,
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
                   child: Center(
                     child: AnivioIcon('x', size: 20, color: _C.muted),
                   ),
@@ -397,10 +407,11 @@ class ChapterSelectionBar extends StatelessWidget {
                 'غير المقروء',
                 onUnreadOnly,
                 key: const ValueKey('chapterSelectUnread'),
+                last: true,
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Row(
             children: [
               _action(
@@ -447,38 +458,40 @@ class ChapterSelectionBar extends StatelessWidget {
     VoidCallback onTap, {
     Key? key,
     String? semantic,
+    bool last = false,
   }) {
     return Expanded(
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(end: 6),
+        padding: EdgeInsetsDirectional.only(end: last ? 0 : 8),
         child: _tap(
           key: key,
           label: semantic ?? label,
           onTap: onTap,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 38),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
+            // Approved preview spec: flex 1, gap 8, height 56,
+            // radius 16, crimson icon 18 above a 12.5/700 label —
+            // «غير المقروء» stays whole on a 390-wide phone.
+            height: 56,
+            padding: const EdgeInsets.symmetric(horizontal: 2),
             decoration: BoxDecoration(
               color: _C.chip,
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: _C.line),
             ),
-            child: Row(
+            child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnivioIcon(icon, size: 16, color: _C.crimson2),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: _C.txt,
-                    ),
+                AnivioIcon(icon, size: 18, color: _C.crimson2),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: _C.txt,
                   ),
                 ),
               ],
@@ -504,7 +517,7 @@ class ChapterSelectionBar extends StatelessWidget {
           label: label,
           onTap: onTap,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 56),
+            constraints: const BoxConstraints(minHeight: 50),
             margin: const EdgeInsets.symmetric(horizontal: 3),
             padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
             decoration: BoxDecoration(
@@ -521,7 +534,7 @@ class ChapterSelectionBar extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
@@ -608,7 +621,7 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             'حدّد كل الفصول من رقم إلى رقم مرة وحدة، مثلاً من 187 إلى 260 لتعليمها أو تنزيلها دفعة واحدة.',
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
@@ -658,7 +671,7 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
       children: [
         Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontFamily: AnivioType.arabicFace,
             fontSize: 12.5,
             fontWeight: FontWeight.w800,
@@ -674,7 +687,7 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textDirection: TextDirection.ltr,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: AnivioType.latinFace,
               fontSize: 17,
               fontWeight: FontWeight.w800,
@@ -685,11 +698,11 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
               fillColor: _C.chip,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: _C.line),
+                borderSide: BorderSide(color: _C.line),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: _C.line),
+                borderSide: BorderSide(color: _C.line),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -757,7 +770,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
                       child: Text(
                         'جارٍ تجهيز الفصول… ${downloader.done} من ${downloader.total}',
                         key: const ValueKey('bulkQueuePreparing'),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: AnivioType.arabicFace,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w800,
@@ -775,7 +788,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
                 const SizedBox(height: 12),
               ],
               if (pending.isEmpty && !downloader.preparing)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 18),
                   child: Text(
                     'الطابور فارغ',
@@ -803,7 +816,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   'منزّلة على جهازك: ${completed.length} فصل',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -863,7 +876,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
                   children: [
                     Text(
                       item.kindLabel,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: AnivioType.arabicFace,
                         fontSize: 14.5,
                         fontWeight: FontWeight.w900,
@@ -900,7 +913,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
                   onTap: () => active
                       ? engine.cancel(item.id)
                       : engine.removeFromQueue(item.id),
-                  child: const SizedBox(
+                  child: SizedBox(
                     width: 40,
                     height: 40,
                     child: Center(
@@ -940,7 +953,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 38),
+          constraints: const BoxConstraints(minHeight: 34),
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             color: const Color(0x24E11D48),
@@ -990,7 +1003,7 @@ class ChapterDeleteDownloadsSheet extends StatelessWidget {
         children: [
           Text(
             'بينحذف $count فصل منزّل من جهازك. يبقى كل فصل مقروءاً كما هو، وتقدر تنزّله من جديد وقت ما تبي.',
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 13.5,
               height: 1.7,
@@ -1046,7 +1059,7 @@ class ChapterUndoToast extends StatelessWidget {
             child: Text(
               message,
               maxLines: 2,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
                 fontSize: 13.5,
                 fontWeight: FontWeight.w800,
@@ -1063,7 +1076,7 @@ class ChapterUndoToast extends StatelessWidget {
               onTap: onUndo,
               behavior: HitTestBehavior.opaque,
               child: Container(
-                constraints: const BoxConstraints(minHeight: 38),
+                constraints: const BoxConstraints(minHeight: 34),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 decoration: BoxDecoration(
                   color: _C.crimson,
@@ -1122,7 +1135,7 @@ class _SheetShell extends StatelessWidget {
           child: Container(
             constraints: BoxConstraints(maxHeight: media.size.height * 0.86),
             padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + media.padding.bottom),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: Color(0xFF121218),
               borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
               border: Border(top: BorderSide(color: _C.line)),
@@ -1148,7 +1161,7 @@ class _SheetShell extends StatelessWidget {
                       Expanded(
                         child: Text(
                           title,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: AnivioType.arabicFace,
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
@@ -1162,7 +1175,7 @@ class _SheetShell extends StatelessWidget {
                         child: GestureDetector(
                           onTap: onClose,
                           behavior: HitTestBehavior.opaque,
-                          child: const SizedBox(
+                          child: SizedBox(
                             width: 40,
                             height: 40,
                             child: Center(
@@ -1233,7 +1246,7 @@ Widget _ghostButton(String label, VoidCallback onTap, {Key? key}) {
         child: Center(
           child: Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 15,
               fontWeight: FontWeight.w900,

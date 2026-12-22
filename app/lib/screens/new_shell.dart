@@ -942,9 +942,16 @@ class _NewShellState extends State<NewShell> {
                     // home settles first, the capsule rises at .5s and
                     // Mia at .68s, last. Without a LaunchGate (tests,
                     // first run) both are simply there.
-                    PositionedDirectional(
-                      end: 18,
-                      bottom: barBottom + 82,
+                    ValueListenableBuilder<double>(
+                      valueListenable: anivioMiaLift,
+                      builder: (context, lift, child) =>
+                          AnimatedPositionedDirectional(
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeOut,
+                            end: 18,
+                            bottom: barBottom + 82 + lift,
+                            child: child!,
+                          ),
                       child: LaunchEntranceReveal(
                         delay: const Duration(milliseconds: 680),
                         dy: 16,

@@ -2894,29 +2894,34 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Positioned(
       left: 14,
       right: 14,
-      bottom: MediaQuery.paddingOf(context).bottom + 14,
-      child: ChapterSelectionBar(
-        count: _chapterSelection.count,
-        downloadedCount: _selectedDownloadedCount,
-        allBookmarked: _selectedAllBookmarked,
-        onClose: () => setState(() => _chapterSelection.exit()),
-        onSelectAll: () =>
-            setState(() => _chapterSelection.selectAll(_visibleChapters())),
-        onRange: () => setState(() => _selectSheet = 'range'),
-        onInvert: () =>
-            setState(() => _chapterSelection.invert(_visibleChapters())),
-        onUnreadOnly: () => setState(
-          () => _chapterSelection.selectUnread(
-            _visibleChapters(),
-            _readChapterNumbers(),
+      // Approved preview: compact card ABOVE the capsule
+      // (14 inset + 70 capsule + 10 gap); Mia lifts above the card.
+      bottom: MediaQuery.paddingOf(context).bottom + 94,
+      child: AnivioMiaLift(
+        lift: 192,
+        child: ChapterSelectionBar(
+          count: _chapterSelection.count,
+          downloadedCount: _selectedDownloadedCount,
+          allBookmarked: _selectedAllBookmarked,
+          onClose: () => setState(() => _chapterSelection.exit()),
+          onSelectAll: () =>
+              setState(() => _chapterSelection.selectAll(_visibleChapters())),
+          onRange: () => setState(() => _selectSheet = 'range'),
+          onInvert: () =>
+              setState(() => _chapterSelection.invert(_visibleChapters())),
+          onUnreadOnly: () => setState(
+            () => _chapterSelection.selectUnread(
+              _visibleChapters(),
+              _readChapterNumbers(),
+            ),
           ),
+          onMarkRead: () => _bulkMarkRead(true),
+          onMarkUnread: () => _bulkMarkRead(false),
+          onDownload: _bulkDownload,
+          onBookmark: _bulkBookmark,
+          onDeleteDownloads: () =>
+              setState(() => _selectSheet = 'deleteDownloads'),
         ),
-        onMarkRead: () => _bulkMarkRead(true),
-        onMarkUnread: () => _bulkMarkRead(false),
-        onDownload: _bulkDownload,
-        onBookmark: _bulkBookmark,
-        onDeleteDownloads: () =>
-            setState(() => _selectSheet = 'deleteDownloads'),
       ),
     );
   }
@@ -2928,7 +2933,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       right: 18,
       bottom:
           MediaQuery.paddingOf(context).bottom +
-          (_chapterSelection.active ? 216 : 24),
+          (_chapterSelection.active ? 288 : 24),
       child: Center(
         child: toast.undo == null
             ? Container(

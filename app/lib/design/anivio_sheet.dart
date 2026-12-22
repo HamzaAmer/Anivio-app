@@ -16,6 +16,43 @@ import 'package:material_ui/material_ui.dart' show Material, MaterialType;
 /// sheet is the topmost thing on screen and every option is reachable.
 final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
 
+/// Extra bottom lift for floating Mia while a compact bar sits above
+/// the capsule (chapter multi-select, approved preview): Mia rises
+/// above that bar instead of covering it. 0 = her usual spot.
+final ValueNotifier<double> anivioMiaLift = ValueNotifier<double>(0);
+
+/// While mounted, lifts floating Mia by [lift] logical px.
+class AnivioMiaLift extends StatefulWidget {
+  const AnivioMiaLift({super.key, required this.lift, required this.child});
+  final double lift;
+  final Widget child;
+  @override
+  State<AnivioMiaLift> createState() => _AnivioMiaLiftState();
+}
+
+class _AnivioMiaLiftState extends State<AnivioMiaLift> {
+  bool _disposed = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) anivioMiaLift.value = widget.lift;
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (anivioMiaLift.value == widget.lift) anivioMiaLift.value = 0;
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Dismiss callbacks of the sheets currently open, innermost last.
 ///
 /// Sheets are built inside their screens, not as routes, so the
