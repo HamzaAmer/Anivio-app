@@ -1781,14 +1781,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
+          SizedBox(
             width: 54,
             height: 54,
-            decoration: BoxDecoration(
-              color: const Color(0x24E11D48),
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0x59E11D48)),
-            ),
             child: const Center(
               child: AnivioIcon('check', size: 26, color: _C.crimson2),
             ),
@@ -2027,21 +2022,27 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     final top = media.padding.top + 72;
     return Positioned(
       top: top,
-      left: 14,
-      right: 14,
+      left: 0,
+      right: 0,
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight:
               media.size.height * (_chapterSelection.active ? 0.8 : 0.58),
         ),
-        child: _glass(
-          radius: 26,
+        child: Container(
+          decoration: const BoxDecoration(
+            color: _C.stage,
+            border: Border(
+              top: BorderSide(color: _C.glassLine),
+              bottom: BorderSide(color: _C.glassLine),
+            ),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 8, 8),
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
                 child: Row(
                   children: [
                     Expanded(
@@ -2114,7 +2115,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
               Flexible(child: _chaptersBody()),
               if (_chapterSelection.active)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
                   child: _chapterSelectionBar(),
                 ),
             ],
@@ -2415,11 +2416,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       key: const ValueKey('readerSliderPill'),
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: const Color(0x14FFFFFF),
-        borderRadius: BorderRadius.circular(23),
-        border: Border.all(color: _C.glassLine),
-      ),
       child: Row(
         children: [
           Expanded(child: _slider()),
@@ -2823,14 +2819,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
+            SizedBox(
               width: 52,
               height: 52,
-              decoration: BoxDecoration(
-                color: const Color(0x24FFFFFF),
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0x4DFFFFFF)),
-              ),
               child: Center(
                 child: AnivioIcon(
                   icon,
@@ -3441,14 +3432,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     if (_chapters.length > 20) {
       return ListView.builder(
         controller: _chaptersScroll,
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
         itemCount: _chapters.length,
         itemBuilder: (context, i) => rowAt(i),
       );
     }
     return SingleChildScrollView(
       controller: _chaptersScroll,
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [for (var i = 0; i < _chapters.length; i++) rowAt(i)],
@@ -3500,42 +3491,24 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             : 'الفصل ${c.number}',
         child: Container(
           constraints: const BoxConstraints(minHeight: 62),
-          margin: const EdgeInsets.only(bottom: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-          decoration: BoxDecoration(
-            color: selected
-                ? const Color(0x2EE11D48)
-                : current
-                ? const Color(0x1CE11D48)
-                : null,
-            borderRadius: BorderRadius.circular(17),
-            border: selected
-                ? Border.all(color: _C.crimson, width: 1.6)
-                : current
-                ? Border.all(color: const Color(0x66E11D48))
-                : null,
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 13),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: _C.glassLine)),
           ),
           child: Row(
             children: [
-              Container(
+              SizedBox(
                 width: 46,
                 height: 46,
-                decoration: BoxDecoration(
-                  color: current ? _C.crimson : const Color(0x12FFFFFF),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: current ? _C.crimson : _C.glassLine,
-                  ),
-                ),
                 child: Center(
                   child: Text(
                     c.number,
                     textDirection: TextDirection.ltr,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: AnivioType.latinFace,
-                      fontSize: 14.5,
+                      fontSize: 17,
                       fontWeight: FontWeight.w900,
-                      color: _C.txt,
+                      color: current || selected ? _C.crimson2 : _C.faint,
                     ),
                   ),
                 ),
@@ -3882,7 +3855,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             },
           ),
         ],
-        const SizedBox(height: 9),
         _actionRow(
           'share-2',
           'مشاركة',
@@ -3890,7 +3862,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           key: const ValueKey('readerShare'),
           onTap: _shareChapter,
         ),
-        const SizedBox(height: 9),
         _actionRow(
           read ? 'check' : 'eye',
           read ? 'الفصل مقروء' : 'تعليم كمقروء',
@@ -3898,7 +3869,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           key: const ValueKey('readerMarkRead'),
           onTap: _markCurrentRead,
         ),
-        const SizedBox(height: 9),
         _actionRow(
           'bookmark',
           'العلامات المرجعية',
@@ -3953,28 +3923,23 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           : _downloadChapter,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: _C.crimson,
-          borderRadius: BorderRadius.circular(17),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: _C.glassLine)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Container(
+                SizedBox(
                   width: 44,
                   height: 44,
-                  decoration: BoxDecoration(
-                    color: const Color(0x2EFFFFFF),
-                    borderRadius: BorderRadius.circular(13),
-                  ),
                   child: Center(
                     child: AnivioIcon(
                       completed != null ? 'check' : 'download',
                       size: 20,
-                      color: const Color(0xFFFFFFFF),
+                      color: _C.crimson2,
                     ),
                   ),
                 ),
@@ -3989,7 +3954,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                           fontFamily: AnivioType.arabicFace,
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFFFFFFFF),
+                          color: _C.txt,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -3999,14 +3964,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                           fontFamily: AnivioType.arabicFace,
                           fontSize: 12.5,
                           fontWeight: FontWeight.w500,
-                          color: Color(0xD9FFFFFF),
+                          color: _C.muted,
                         ),
                       ),
                     ],
                   ),
                 ),
                 if (running != null)
-                  const AnivioIcon('x', size: 18, color: Color(0xFFFFFFFF)),
+                  const AnivioIcon('x', size: 18, color: _C.muted),
               ],
             ),
             if (running != null) ...[
@@ -4016,10 +3981,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                 child: LinearProgressIndicator(
                   value: running.progress.clamp(0.0, 1.0),
                   minHeight: 5,
-                  backgroundColor: const Color(0x40FFFFFF),
-                  valueColor: const AlwaysStoppedAnimation<Color>(
-                    Color(0xFFFFFFFF),
-                  ),
+                  backgroundColor: const Color(0x29FFFFFF),
+                  valueColor: const AlwaysStoppedAnimation<Color>(_C.crimson),
                 ),
               ),
             ],
@@ -4244,21 +4207,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: const Color(0x0AFFFFFF),
-          borderRadius: BorderRadius.circular(17),
-          border: Border.all(color: _C.glassLine),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: _C.glassLine)),
         ),
         child: Row(
           children: [
-            Container(
+            SizedBox(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(
-                color: const Color(0x24E11D48),
-                borderRadius: BorderRadius.circular(13),
-              ),
               child: Center(
                 child: AnivioIcon(icon, size: 20, color: _C.crimson2),
               ),
@@ -4468,10 +4425,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   ) {
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0x0FFFFFFF),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _C.glassLine),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: _C.glassLine)),
       ),
       child: Row(
         children: [
@@ -4645,14 +4600,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             SizedBox(
               width: 62,
               height: 62,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color(0x0FFFFFFF),
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: AnivioIcon('bookmark', size: 26, color: _C.faint),
-                ),
+              child: Center(
+                child: AnivioIcon('bookmark', size: 26, color: _C.faint),
               ),
             ),
             SizedBox(height: 14),
@@ -4702,22 +4651,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             },
             behavior: HitTestBehavior.opaque,
             child: Container(
-              margin: const EdgeInsets.only(bottom: 9),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0x0AFFFFFF),
-                borderRadius: BorderRadius.circular(17),
-                border: Border.all(color: _C.glassLine),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: _C.glassLine)),
               ),
               child: Row(
                 children: [
-                  Container(
+                  SizedBox(
                     width: 44,
                     height: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0x24E11D48),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
                     child: const Center(
                       child: AnivioIcon(
                         'bookmark',

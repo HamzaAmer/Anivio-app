@@ -42,7 +42,6 @@ Color get _surface => anivioTone(0xFF141418);
 Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _headInk => anivioTone(0xFFF5F3F4);
 Color get _noteInk => anivioTone(0xFFE6CDD4);
-Color get _closingFill => anivioTone(0xFF1E1214);
 Color get _closingLine => anivioTone(0x6BE11D48);
 
 /// One importable service (Anime Cloud, Anime Slayer, Anime Witcher).
@@ -432,25 +431,18 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
   /// .app-head: the back button, the title and the line under it.
   Widget _header() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(bottom: BorderSide(color: _surfaceBorder)),
       ),
       child: Row(
         children: [
           AnivioPressable(
             onTap: widget.onBack,
             behavior: HitTestBehavior.opaque,
-            child: Container(
+            child: SizedBox(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(
-                color: _surface,
-                shape: BoxShape.circle,
-                border: Border.all(color: _surfaceBorder),
-              ),
               child: Center(
                 child: AnivioIcon(
                   'chevron-right',
@@ -498,14 +490,10 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
   Widget _card(_Service s, {required int index}) {
     final open = _open.contains(s.id);
     return Container(
-      margin: EdgeInsets.only(
-        top: index == 0 ? 0 : 13,
-        bottom: index == _services.length - 1 ? 0 : 13,
-      ),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
+        border: index == _services.length - 1
+            ? null
+            : Border(bottom: BorderSide(color: _surfaceBorder)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -516,7 +504,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
             }),
             behavior: HitTestBehavior.opaque,
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
               child: Row(
                 children: [
                   // Official app icon (user 2026-12-15), same 48 tile.
@@ -590,7 +578,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
           ),
           if (open)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 17),
+              padding: const EdgeInsets.fromLTRB(2, 0, 2, 17),
               child: _cardBody(s),
             ),
         ],
@@ -758,11 +746,12 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
   /// own panel style. Numbered steps, no invented shortcuts.
   Widget _googleGuide(_Service s) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
       decoration: BoxDecoration(
-        color: rdPanel2,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: rdSurfaceBorder),
+        border: Border(
+          top: BorderSide(color: rdSurfaceBorder),
+          bottom: BorderSide(color: rdSurfaceBorder),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -826,11 +815,12 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
   Widget _connectedLine(_Service s, ImportConnection connection) {
     final last = connection.lastImportAt;
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
       decoration: BoxDecoration(
-        color: rdPanel2,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: rdSurfaceBorder),
+        border: Border(
+          top: BorderSide(color: rdSurfaceBorder),
+          bottom: BorderSide(color: rdSurfaceBorder),
+        ),
       ),
       child: Row(
         children: [
@@ -1238,12 +1228,9 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
     ].join(' · ');
     return Container(
       key: ValueKey('import-review-${imported.sourceId}'),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 13),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(bottom: BorderSide(color: _surfaceBorder)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1376,11 +1363,9 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
   Widget _closing() {
     return Container(
       margin: const EdgeInsets.only(top: 18),
-      padding: const EdgeInsets.all(17),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 17),
       decoration: BoxDecoration(
-        color: _closingFill,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _closingLine),
+        border: Border(top: BorderSide(color: _closingLine)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

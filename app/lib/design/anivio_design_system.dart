@@ -354,13 +354,11 @@ ThemeData _anivioTheme({
         ),
       ),
     ),
-    cardTheme: CardThemeData(
-      color: tokens.surface,
+    // No-cards: Material cards render flat on the background.
+    cardTheme: const CardThemeData(
+      color: Color(0x00000000),
       elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AnivioRadius.card),
-        side: BorderSide(color: tokens.border),
-      ),
+      shape: RoundedRectangleBorder(),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: tokens.surface,
@@ -383,12 +381,11 @@ class AnivioCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).anivio;
+    // No-cards: content on the background with a hairline below.
     return Container(
       padding: padding ?? const EdgeInsets.all(AnivioSpacing.lg),
       decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(t.cardRadius),
-        border: Border.all(color: t.border),
+        border: Border(bottom: BorderSide(color: t.border)),
       ),
       child: child,
     );

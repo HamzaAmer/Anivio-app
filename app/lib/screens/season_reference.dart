@@ -528,17 +528,11 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     );
   }
 
-  /// .app-head in the library/profile shape: title, the season label
-  /// under it, and the calendar circle at the end.
+  /// .app-head, unboxed (no-cards): title, the season label under it,
+  /// and the calendar circle at the end, directly on the background.
   Widget _head() {
-    return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 26),
       child: Row(
         children: [
           Expanded(
@@ -997,20 +991,16 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
     );
   }
 
-  /// Empty / error / offline panel with an optional retry button.
+  /// Empty / error / offline state, unboxed (no-cards), with an
+  /// optional retry button.
   Widget _notice(
     String icon,
     String title,
     String body, {
     VoidCallback? onRetry,
   }) {
-    return Container(
+    return Padding(
       padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
       child: Column(
         children: [
           AnivioIcon(icon, size: 34, color: AnivioColour.accent2),
@@ -1119,7 +1109,8 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
       _Load.ready => [
         SliverList.builder(
           itemCount: works.length,
-          itemBuilder: (_, i) => _upcomingRow(works[i]),
+          itemBuilder: (_, i) =>
+              _upcomingRow(works[i], last: i == works.length - 1),
         ),
         if (_upMoreFailed.contains(_upTab))
           SliverToBoxAdapter(
@@ -1190,86 +1181,85 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
 
   /// One upcoming work: cover, English title, release date, countdown,
   /// and the reminder bell (a local persisted mark — see the file doc).
-  Widget _upcomingRow(Media work) {
+  Widget _upcomingRow(Media work, {bool last = false}) {
     final id = work.id;
     final reminded = id != null && Prefs.reminderOn(id);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 11),
-      child: AnivioPressable(
-        onTap: widget.onOpenDetails == null
+    // No-cards: the row on the background, hairline under it
+    // (none under the last row).
+    return AnivioPressable(
+      onTap: widget.onOpenDetails == null
+          ? null
+          : () => widget.onOpenDetails!(DetailsArgs.fromMedia(work)),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        decoration: last
             ? null
-            : () => widget.onOpenDetails!(DetailsArgs.fromMedia(work)),
-        child: Container(
-          padding: const EdgeInsets.all(11),
-          decoration: BoxDecoration(
-            color: _surface,
-            borderRadius: BorderRadius.circular(19),
-            border: Border.all(color: _surfaceBorder),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 52,
-                child: PosterImage(work.cover, decodeWidth: 120, radius: 11),
+            : BoxDecoration(
+                border: Border(bottom: BorderSide(color: _surfaceBorder)),
               ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      work.name,
-                      textDirection: TextDirection.ltr,
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        color: AnivioColour.ink,
-                      ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 52,
+              child: PosterImage(work.cover, decodeWidth: 120, radius: 11),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    work.name,
+                    textDirection: TextDirection.ltr,
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AnivioType.latinFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: AnivioColour.ink,
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      _releaseLine(work),
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AnivioColour.muted,
-                      ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _releaseLine(work),
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AnivioColour.muted,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              if (id != null)
-                AnivioPressable(
-                  key: ValueKey('reminder-$id'),
-                  onTap: () => _toggleReminder(work),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: reminded ? AnivioColour.accent : _surface,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: reminded ? AnivioColour.accent : _surfaceBorder,
-                      ),
+            ),
+            const SizedBox(width: 10),
+            if (id != null)
+              AnivioPressable(
+                key: ValueKey('reminder-$id'),
+                onTap: () => _toggleReminder(work),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: reminded ? AnivioColour.accent : _surface,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: reminded ? AnivioColour.accent : _surfaceBorder,
                     ),
-                    child: Center(
-                      child: AnivioIcon(
-                        reminded ? 'bell' : 'bell-off',
-                        size: 19,
-                        color: reminded ? anivioTone(0xFFFFFFFF) : _rowInk,
-                      ),
+                  ),
+                  child: Center(
+                    child: AnivioIcon(
+                      reminded ? 'bell' : 'bell-off',
+                      size: 19,
+                      color: reminded ? anivioTone(0xFFFFFFFF) : _rowInk,
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );

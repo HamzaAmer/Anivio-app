@@ -1167,10 +1167,8 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
               _saveRecent();
             },
           ),
-          for (var i = 0; i < _recent.length; i++) ...[
-            if (i > 0) const SizedBox(height: 9),
-            _recentRow(_recent[i]),
-          ],
+          for (var i = 0; i < _recent.length; i++)
+            _recentRow(_recent[i], last: i == _recent.length - 1),
         ],
         _secHead(icon: 'flame', title: 'رائج الآن'),
         if (_trendingFailed)
@@ -1189,28 +1187,28 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
             body: 'المصدر ما رجّع أعمالًا رائجة في هذه اللحظة.',
           )
         else
-          for (var i = 0; i < trending.length; i++) ...[
-            if (i > 0) const SizedBox(height: 9),
-            _trendRow(trending[i], i + 1),
-          ],
+          for (var i = 0; i < trending.length; i++)
+            _trendRow(trending[i], i + 1, last: i == trending.length - 1),
       ],
     );
   }
 
-  Widget _recentRow(String term) {
+  Widget _recentRow(String term, {bool last = false}) {
+    // No-cards: the row on the background, hairline under it
+    // (none under the last row).
     return Container(
       constraints: const BoxConstraints(minHeight: 54),
       padding: const EdgeInsetsDirectional.only(
-        start: 8,
-        end: 14,
+        start: 2,
+        end: 2,
         top: 6,
         bottom: 6,
       ),
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _line),
-      ),
+      decoration: last
+          ? null
+          : BoxDecoration(
+              border: Border(bottom: BorderSide(color: _line)),
+            ),
       child: Row(
         children: [
           AnivioIcon('clock', size: 17, color: AnivioColour.faint),
@@ -1256,19 +1254,21 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     );
   }
 
-  Widget _trendRow(_Work work, int rank) {
+  Widget _trendRow(_Work work, int rank, {bool last = false}) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () =>
           widget.onOpenDetails?.call(DetailsArgs.fromMedia(work.media)),
+      // No-cards: the row on the background, hairline under it
+      // (none under the last row).
       child: Container(
         constraints: const BoxConstraints(minHeight: 66),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: _panel,
-          borderRadius: BorderRadius.circular(AnivioShape.r_row),
-          border: Border.all(color: _line),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
+        decoration: last
+            ? null
+            : BoxDecoration(
+                border: Border(bottom: BorderSide(color: _line)),
+              ),
         child: Row(
           children: [
             Text(
@@ -1388,25 +1388,17 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     final query = _q.text.trim();
     final titles = _suggestions;
     if (titles.isEmpty) return _loading();
+    // No-cards: suggestion rows on the background, hairline
+    // separators between them, no enclosing panel.
     return Padding(
       padding: const EdgeInsets.only(top: 14),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        child: Container(
-          decoration: BoxDecoration(
-            color: _panel,
-            border: Border.all(color: _line),
-            borderRadius: BorderRadius.circular(AnivioShape.r_card),
-          ),
-          child: Column(
-            children: [
-              for (var i = 0; i < titles.length; i++) ...[
-                if (i > 0) Container(height: 1, color: _line),
-                _suggestRow(titles[i], query),
-              ],
-            ],
-          ),
-        ),
+      child: Column(
+        children: [
+          for (var i = 0; i < titles.length; i++) ...[
+            if (i > 0) Container(height: 1, color: _line),
+            _suggestRow(titles[i], query),
+          ],
+        ],
       ),
     );
   }
@@ -1423,7 +1415,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       onTap: () => _run(title, remember: true),
       child: Container(
         constraints: const BoxConstraints(minHeight: 62),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
         child: Row(
           children: [
             _poster(work, width: 32, height: 48, radius: 8),

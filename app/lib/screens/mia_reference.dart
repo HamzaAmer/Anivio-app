@@ -1313,14 +1313,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       key: key,
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Container(
+      child: SizedBox(
         width: 40,
         height: 40,
-        decoration: BoxDecoration(
-          color: _panel2,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _line),
-        ),
         child: Center(
           child: AnivioIcon(icon, size: 19, color: AnivioColour.ink),
         ),
@@ -1358,19 +1353,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       Container(
         padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              _panel.withValues(alpha: 0.72),
-              _panel.withValues(alpha: 0.35),
-            ],
-          ),
-          border: Border(
-            bottom: BorderSide(
-              color: anivioTone(0x0FFFFFFF), // rgba(255,255,255,.06)
-            ),
-          ),
+          border: Border(bottom: BorderSide(color: _line)),
         ),
         child: Row(
           children: [
@@ -1487,11 +1470,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     return Container(
       key: const ValueKey('miaGuestBanner'),
       margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 11),
       decoration: BoxDecoration(
-        color: _warn.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _warn.withValues(alpha: 0.35)),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
@@ -1537,11 +1518,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     );
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
       decoration: BoxDecoration(
-        color: _panel2.withValues(alpha: 0.82),
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
@@ -1679,9 +1658,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: _panel2,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
@@ -1761,11 +1738,12 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     return Container(
       key: const ValueKey('miaCtxCard'),
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(15),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 15),
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(
+          top: BorderSide(color: _line),
+          bottom: BorderSide(color: _line),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2257,11 +2235,12 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         onTap: () => _openCard(card),
         behavior: HitTestBehavior.opaque,
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
           decoration: BoxDecoration(
-            color: _panel2,
-            borderRadius: BorderRadius.circular(AnivioShape.r_card),
-            border: Border.all(color: _line),
+            border: Border(
+              top: BorderSide(color: _line),
+              bottom: BorderSide(color: _line),
+            ),
           ),
           child: IntrinsicHeight(
             child: Row(
@@ -2501,11 +2480,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   Widget _listenBar() {
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
       decoration: BoxDecoration(
-        color: AnivioColour.accent_soft,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: AnivioColour.accent2.withValues(alpha: 0.35)),
+        border: Border(top: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
@@ -2555,11 +2532,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   Widget _voiceBanner() {
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 11),
       decoration: BoxDecoration(
-        color: _warn.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _warn.withValues(alpha: 0.35)),
+        border: Border(top: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
@@ -2597,15 +2572,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                   : MediaQuery.viewInsetsOf(context).bottom),
         ),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.bottomCenter,
-            end: Alignment.topCenter,
-            colors: [
-              _panel.withValues(alpha: 0.85),
-              _panel.withValues(alpha: 0.45),
-            ],
-          ),
-          border: Border(top: BorderSide(color: anivioTone(0x0FFFFFFF))),
+          border: Border(top: BorderSide(color: _line)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -2961,28 +2928,21 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                                       behavior: HitTestBehavior.opaque,
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
+                                          horizontal: 2,
                                           vertical: 13,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: _panel,
-                                          borderRadius: BorderRadius.circular(
-                                            AnivioShape.r_row,
+                                          border: Border(
+                                            bottom: BorderSide(color: _line),
                                           ),
-                                          border: Border.all(color: _line),
                                         ),
                                         child: Row(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
-                                            Container(
+                                            SizedBox(
                                               width: 36,
                                               height: 36,
-                                              decoration: BoxDecoration(
-                                                color: AnivioColour.accent_soft,
-                                                borderRadius:
-                                                    BorderRadius.circular(11),
-                                              ),
                                               child: Center(
                                                 child: AnivioIcon(
                                                   'mia-msg',
@@ -3053,14 +3013,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                                       }
                                     },
                                     behavior: HitTestBehavior.opaque,
-                                    child: Container(
+                                    child: SizedBox(
                                       width: 36,
                                       height: 36,
-                                      decoration: BoxDecoration(
-                                        color: _panel2,
-                                        borderRadius: BorderRadius.circular(11),
-                                        border: Border.all(color: _line),
-                                      ),
                                       child: Center(
                                         child: AnivioIcon(
                                           'mia-trash',
@@ -3190,13 +3145,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               ),
         child: Row(
           children: [
-            Container(
+            SizedBox(
               width: 36,
               height: 36,
-              decoration: BoxDecoration(
-                color: AnivioColour.accent_soft,
-                borderRadius: BorderRadius.circular(11),
-              ),
               child: Center(
                 child: AnivioIcon(icon, size: 17, color: AnivioColour.accent2),
               ),
@@ -3238,11 +3189,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         _sheetTitle('mia-sliders', 'إعدادات ميا'),
         const SizedBox(height: 16),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
           decoration: BoxDecoration(
-            color: _panel,
-            borderRadius: BorderRadius.circular(AnivioShape.r_card),
-            border: Border.all(color: _line),
+            border: Border(top: BorderSide(color: _line)),
           ),
           child: Column(
             children: [
@@ -3325,12 +3274,15 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       onDismiss: () => setState(() => _pendingReveal = null),
       children: [
         Container(
-          padding: const EdgeInsets.all(15),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 15),
           decoration: BoxDecoration(
-            color: AnivioColour.accent.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(AnivioShape.r_card),
-            border: Border.all(
-              color: AnivioColour.accent.withValues(alpha: 0.40),
+            border: Border(
+              top: BorderSide(
+                color: AnivioColour.accent.withValues(alpha: 0.40),
+              ),
+              bottom: BorderSide(
+                color: AnivioColour.accent.withValues(alpha: 0.40),
+              ),
             ),
           ),
           child: Row(

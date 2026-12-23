@@ -37,8 +37,6 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 
 // From the reference CSS.
-Color get _line => AnivioColour.line; // #232329
-Color get _line2 => anivioTone(0xFF26262E); // #26262e
 Color get _rowRule => anivioTone(0xFF1E1E24); // the row's own hairline
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
@@ -255,7 +253,7 @@ class _ReferenceNotificationSettingsScreenState
             ),
         ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          padding: const EdgeInsets.fromLTRB(0, 8, 0, 0),
           child: Text(
             'تنبيه على هاتفك الساعة 8 مساءً قبل ما تضيع سلسلة أيامك المتتالية. يشتغل بس بعد ما تفعّله وتوافق على إذن النظام.',
             style: TextStyle(
@@ -304,11 +302,6 @@ class _ReferenceNotificationSettingsScreenState
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line2),
-              ),
               child: _RefIcon(_Ic.back, size: 20, color: _ink),
             ),
           ),
@@ -330,16 +323,10 @@ class _ReferenceNotificationSettingsScreenState
     );
   }
 
-  /// .menu: the panel the rows sit in.
+  /// .menu: rows directly on the background.
   Widget _menu(List<Widget> children, {double top = 12}) {
     return Container(
       margin: EdgeInsets.only(top: top),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: AnivioColour.panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -366,7 +353,7 @@ class _ReferenceNotificationSettingsScreenState
   }) {
     final content = Container(
       constraints: const BoxConstraints(minHeight: 52),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         border: last ? null : Border(bottom: BorderSide(color: _rowRule)),
       ),

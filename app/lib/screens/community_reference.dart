@@ -51,13 +51,15 @@ import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
-/// The reference's own surfaces, read from its `glass-off` cascade.
-Color get _surface => anivioTone(0xFF141418);
-Color get _surfaceBorder => anivioTone(0xFF26262E);
+/// Field/pill fill kept for inputs and sheets (fields and chips
+/// are allowed in the no-cards preview; cards are not).
 Color get _pill => anivioTone(0xFF1D1D23);
 Color get _pillBorder => anivioTone(0xFF2E2E37);
-Color get _liveFill => anivioTone(0xFF1E1218);
-Color get _liveBorder => anivioTone(0x6BE11D48);
+
+/// Approved no-cards preview hairline: white .09 on dark,
+/// ink .10 on light — rows sit directly on the background.
+Color get _hairline =>
+    anivioLightMode ? const Color(0x1A171216) : const Color(0x17FFFFFF);
 Color get _postBody => anivioTone(0xFFE3DFE5);
 Color get _avatarRing => anivioTone(0x47FFFFFF);
 
@@ -914,14 +916,10 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       _pad(
         SliverList.list(
           children: [
-            // .live-card: watch-party entry — create or join by code.
+            // Watch-party entry — create or join by code, directly
+            // on the background (no-cards preview).
             Container(
-              padding: const EdgeInsets.all(17),
-              decoration: BoxDecoration(
-                color: _liveFill,
-                borderRadius: BorderRadius.circular(AnivioShape.r_card),
-                border: Border.all(color: _liveBorder),
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -994,7 +992,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                             borderRadius: BorderRadius.circular(
                               AnivioShape.r_btn,
                             ),
-                            border: Border.all(color: _pillBorder),
                           ),
                           alignment: Alignment.center,
                           child: TextField(
@@ -1032,11 +1029,10 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                             vertical: 13,
                           ),
                           decoration: BoxDecoration(
-                            color: _pill,
                             borderRadius: BorderRadius.circular(
                               AnivioShape.r_btn,
                             ),
-                            border: Border.all(color: _pillBorder),
+                            border: Border.all(color: _hairline, width: 1.5),
                           ),
                           child: Text(
                             'انضم',
@@ -1087,12 +1083,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
   Widget _roomCard(Room room) {
     final host = room.hostId == _rooms.me && room.hostId.isNotEmpty;
     return Container(
-      margin: const EdgeInsets.only(bottom: 13),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1163,9 +1156,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                   vertical: 11,
                 ),
                 decoration: BoxDecoration(
-                  color: _pill,
                   borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                  border: Border.all(color: _pillBorder),
+                  border: Border.all(color: _hairline, width: 1.5),
                 ),
                 child: Text(
                   room.joined ? 'افتح الغرفة' : 'انضم للغرفة',
@@ -2099,12 +2091,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
 
   Widget _replyRow(Reply r) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioRadius.row),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2153,13 +2142,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
   /// .app-head: the name, the line under it and the bell with its dot.
   Widget _head() {
     return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      margin: const EdgeInsets.only(top: 8, bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
       child: Row(
         children: [
           Expanded(
@@ -2196,18 +2180,13 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Container(
+                  SizedBox(
                     width: 44,
                     height: 44,
-                    decoration: BoxDecoration(
-                      color: _surface,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: _surfaceBorder),
-                    ),
                     child: Center(
                       child: AnivioIcon(
                         'bell',
-                        size: 21,
+                        size: 22,
                         color: anivioWhiteInDark,
                       ),
                     ),
@@ -2239,11 +2218,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
   Widget _composer() {
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
       child: Row(
         children: [
@@ -2365,12 +2342,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
     final mine = p.userId == _source.me && p.userId.isNotEmpty;
     final initial = p.author.trim().isEmpty ? '؟' : p.author.trim()[0];
     return Container(
-      margin: const EdgeInsets.only(bottom: 13),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2495,11 +2469,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
             ),
           ),
           Container(
-            margin: const EdgeInsets.only(top: 11),
-            padding: const EdgeInsets.only(top: 10),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: anivioTone(0x14FFFFFF))),
-            ),
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: 4),
             child: Row(
               children: [
                 _action(
@@ -2558,12 +2529,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 38),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-        decoration: BoxDecoration(
-          color: _pill,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: _pillBorder),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

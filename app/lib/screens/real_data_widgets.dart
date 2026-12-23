@@ -310,26 +310,12 @@ class StatePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    // No-cards: state sits directly on the background, bare icon.
+    return Padding(
       padding: const EdgeInsets.fromLTRB(20, 26, 20, 26),
-      decoration: BoxDecoration(
-        color: rdSurface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: rdSurfaceBorder),
-      ),
       child: Column(
         children: [
-          Container(
-            width: 62,
-            height: 62,
-            decoration: BoxDecoration(
-              color: anivioTone(0x24E11D48),
-              shape: BoxShape.circle,
-            ),
-            child: Center(
-              child: AnivioIcon(icon, size: 27, color: AnivioColour.accent2),
-            ),
-          ),
+          AnivioIcon(icon, size: 34, color: AnivioColour.accent2),
           const SizedBox(height: 14),
           Text(
             title,

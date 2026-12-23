@@ -2365,15 +2365,16 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Widget _resumeCard({required bool landscape}) {
     return Container(
       padding: EdgeInsets.fromLTRB(
-        16,
+        2,
         landscape ? 15 : 11,
-        16,
+        2,
         landscape ? 15 : 11,
       ),
-      decoration: BoxDecoration(
-        color: const Color(0xEB141418),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0x1AFFFFFF)),
+      decoration: const BoxDecoration(
+        border: Border(
+          top: BorderSide(color: Color(0x24FFFFFF)),
+          bottom: BorderSide(color: Color(0x24FFFFFF)),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2608,11 +2609,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             key: const ValueKey('episodesButton'),
             onTap: () {
               _episodesScroll.dispose();
-              // Row extent is ~86 at default text scale (52 content
-              // + 24 padding + 10 margin); park one row above current
+              // Row extent is ~74 at default text scale (50 thumb
+              // + 24 padding); park one row above current
               // so it opens in view with context, not flush to the top.
               _episodesScroll = ScrollController(
-                initialScrollOffset: _i <= 1 ? 0 : (_i - 1) * 86.0,
+                initialScrollOffset: _i <= 1 ? 0 : (_i - 1) * 74.0,
               );
               setState(() => _sheet = _Sheet.episodes);
             },
@@ -2864,11 +2865,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if (item != null) {
       final percent = (item.progress * 100).round();
       boxBottom = Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: const Color(0xD6101013),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0x24FFFFFF)),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0x38FFFFFF))),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2960,25 +2959,18 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       );
     } else if (_downloaded) {
       boxBottom = Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: const Color(0xD6101013),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0x24FFFFFF)),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0x38FFFFFF))),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Center(
-              child: Container(
+              child: SizedBox(
                 width: 44,
                 height: 44,
-                decoration: BoxDecoration(
-                  color: const Color(0x2634D399),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0x7334D399)),
-                ),
                 child: const Center(
                   child: AnivioIcon('check', size: 22, color: AnivioColors.ok),
                 ),
@@ -3342,14 +3334,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Center(
-                child: Container(
+                child: SizedBox(
                   width: 72,
                   height: 72,
-                  decoration: BoxDecoration(
-                    color: const Color(0x24E11D48),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0x73E11D48)),
-                  ),
                   child: Center(
                     child: AnivioIcon(
                       'wifi-off',
@@ -3480,11 +3467,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       right: 16,
       bottom: 92 + bottomInset,
       child: Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: const Color(0xF0141418),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: const Color(0x1AFFFFFF)),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 18),
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: Color(0x24FFFFFF)),
+            bottom: BorderSide(color: Color(0x24FFFFFF)),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3725,12 +3713,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             const SizedBox(height: 14),
           ],
           Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF101013),
-              borderRadius: BorderRadius.circular(AnivioRadius.card),
-              border: Border.all(color: const Color(0x1AFFFFFF)),
-            ),
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+            padding: const EdgeInsets.fromLTRB(2, 18, 2, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -4190,16 +4173,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                             _armChromeTimer();
                           },
                           behavior: HitTestBehavior.opaque,
-                          child: Container(
+                          child: SizedBox(
                             width: 36,
                             height: 36,
-                            decoration: BoxDecoration(
-                              color: AnivioColors.surfaceRaised,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: const Color(0x1FFFFFFF),
-                              ),
-                            ),
                             child: Center(
                               child: AnivioIcon(
                                 'x',
@@ -4261,10 +4237,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 54),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-        decoration: BoxDecoration(
-          color: on ? const Color(0x24E11D48) : null,
-          borderRadius: BorderRadius.circular(15),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
         ),
         child: Row(
           children: [
@@ -4284,7 +4259,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
                       color: on
-                          ? const Color(0xFFFFFFFF)
+                          ? AnivioColour.accent2
                           : const Color(0xFFDDD9DE),
                     ),
                   ),
@@ -4448,7 +4423,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       onTap: () => onChanged(!value),
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 13),
         decoration: BoxDecoration(
           border: last
               ? null
@@ -4495,10 +4470,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
 
   Widget _menuBox(List<Widget> rows) {
     return Container(
-      decoration: BoxDecoration(
-        color: AnivioColors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0x1FFFFFFF)),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: Color(0x1AFFFFFF))),
       ),
       child: Column(children: rows),
     );
@@ -4665,10 +4638,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         const SizedBox(height: 10),
         Container(
           padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: AnivioColors.surfaceRaised,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0x1FFFFFFF)),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
           ),
           child: Row(
             children: [
@@ -4747,16 +4718,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         onTap: () => _go(k),
         behavior: HitTestBehavior.opaque,
         child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: k == _i ? const Color(0x2EE11D48) : AnivioColors.surface,
-            borderRadius: BorderRadius.circular(17),
-            border: Border.all(
-              color: k == _i
-                  ? const Color(0x99E11D48)
-                  : const Color(0x1FFFFFFF),
-            ),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
           ),
           child: Row(
             children: [

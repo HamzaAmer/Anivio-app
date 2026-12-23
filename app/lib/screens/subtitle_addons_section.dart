@@ -30,7 +30,6 @@ import '../design/sakura_loading.dart';
 
 // Preview tokens (its :root), resolved mode-aware like the rest of
 // the settings screens.
-Color get _panel => anivioTone(0xFF101013);
 Color get _panel3 => anivioTone(0xFF1E1E24);
 Color get _ink => AnivioColour.ink;
 Color get _muted => AnivioColour.muted;
@@ -43,7 +42,6 @@ Color get _field => anivioTone(0xFF0A0A0C);
 Color get _green => anivioTone(0xFF30D158);
 Color get _red => anivioTone(0xFFFF6961);
 Color get _switchOff => anivioTone(0xFF39393F);
-Color get _dashed => anivioTone(0xFF2C2C33);
 const Color _white = Color(0xFFFFFFFF);
 
 /// The preview's own icon paths.
@@ -350,13 +348,13 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
                               ),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 15,
                                   vertical: 13,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: _panel,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(color: _line),
+                                  border: Border(
+                                    top: BorderSide(color: _line),
+                                    bottom: BorderSide(color: _line),
+                                  ),
                                 ),
                                 child: Row(
                                   children: [
@@ -576,7 +574,7 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
   }
 
   Widget _secHead() => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 22, 4, 10),
+    padding: const EdgeInsets.fromLTRB(0, 22, 0, 10),
     child: Row(
       children: [
         _RefIcon(_Ic.plug, size: 19, color: _accent2),
@@ -602,18 +600,12 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
     ),
   );
 
-  Widget _card({required Widget child, EdgeInsets? padding}) => Container(
-    padding: padding,
-    decoration: BoxDecoration(
-      color: _panel,
-      borderRadius: BorderRadius.circular(AnivioShape.r_card),
-      border: Border.all(color: _line),
-    ),
-    child: child,
-  );
+  /// No card: the section's content sits directly on the background.
+  Widget _card({required Widget child, EdgeInsets? padding}) =>
+      Padding(padding: padding ?? EdgeInsets.zero, child: child);
 
   Widget _leadCard() => _card(
-    padding: const EdgeInsets.all(16),
+    padding: const EdgeInsets.symmetric(vertical: 4),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -645,7 +637,7 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
   );
 
   Widget _subHead() => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
+    padding: const EdgeInsets.fromLTRB(0, 18, 0, 10),
     child: Row(
       children: [
         Expanded(
@@ -666,23 +658,16 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
     );
     final reviewing = _reviewing == rec.name;
     return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
           Container(
-            width: 42,
+            width: 24,
             height: 42,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _accentSoft,
-              borderRadius: BorderRadius.circular(13),
-            ),
             child: Text(
               rec.name.characters.first,
               textDirection: TextDirection.ltr,
@@ -779,7 +764,7 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
   Widget _addByUrlCard() => Padding(
     padding: const EdgeInsets.only(top: 5),
     child: _card(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -979,12 +964,9 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
     return Opacity(
       opacity: addon.enabled ? 1 : .45,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 9),
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
-          color: _panel,
-          borderRadius: BorderRadius.circular(AnivioShape.r_row),
-          border: Border.all(color: _line),
+          border: Border(bottom: BorderSide(color: _line)),
         ),
         child: Row(
           children: [
@@ -992,10 +974,6 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
               width: 26,
               height: 26,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _accentSoft,
-                borderRadius: BorderRadius.circular(9),
-              ),
               child: Text(
                 '${index + 1}',
                 textDirection: TextDirection.ltr,
@@ -1085,10 +1063,6 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
 
   Widget _emptyState() => Container(
     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 26),
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(AnivioShape.r_row),
-      border: Border.all(color: _dashed, width: 1.5),
-    ),
     child: Column(
       children: [
         _RefIcon(_Ic.plug, size: 34, color: _faint, strokeWidth: 1.6),
@@ -1110,7 +1084,7 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
     padding: const EdgeInsets.only(top: 5),
     child: _card(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        padding: const EdgeInsets.symmetric(vertical: 15),
         child: Row(
           children: [
             Expanded(
@@ -1140,18 +1114,14 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
   Widget _securityCard() => Padding(
     padding: const EdgeInsets.only(top: 14),
     child: _card(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 40,
+            width: 20,
             height: 40,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _accentSoft,
-              borderRadius: BorderRadius.circular(13),
-            ),
             child: _RefIcon(_Ic.shield, size: 20, color: _accent2),
           ),
           const SizedBox(width: 12),

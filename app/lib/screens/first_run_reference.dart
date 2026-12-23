@@ -35,7 +35,6 @@ import '../data/streak_reminder.dart';
 import 'real_data_widgets.dart' show anivioGenres;
 
 // From the reference CSS.
-Color get _panel => anivioTone(0xFF141418);
 Color get _panel2 => anivioTone(0xFF17171C);
 Color get _line => anivioTone(0xFF26262E);
 const Color _accent = AnivioColour.accent;
@@ -225,14 +224,9 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
           if (index > 0)
             AnivioPressable(
               onTap: _back,
-              child: Container(
+              child: SizedBox(
                 width: 44,
                 height: 44,
-                decoration: BoxDecoration(
-                  color: _panel2,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: _line),
-                ),
                 child: Center(
                   child: AnivioIcon(
                     'chevron-right',
@@ -511,14 +505,9 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
             fromScale: 0.7,
             rise: 14,
             duration: 500,
-            child: Container(
+            child: SizedBox(
               width: 92,
               height: 92,
-              decoration: BoxDecoration(
-                color: _accentSoft,
-                borderRadius: BorderRadius.circular(30),
-                border: Border.all(color: _accentLine),
-              ),
               child: Center(
                 child: AnivioIcon(slide.icon, size: 42, color: _accent2),
               ),
@@ -654,16 +643,14 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
   Widget _miniMenu(List<(String, String)> rows) {
     return Container(
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(top: BorderSide(color: _line)),
       ),
       child: Column(
         children: [
           for (var i = 0; i < rows.length; i++)
             Container(
               constraints: const BoxConstraints(minHeight: 52),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
               decoration: BoxDecoration(
                 border: i == rows.length - 1
                     ? null
@@ -671,13 +658,9 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
               ),
               child: Row(
                 children: [
-                  Container(
+                  SizedBox(
                     width: 34,
                     height: 34,
-                    decoration: BoxDecoration(
-                      color: _accentSoft,
-                      shape: BoxShape.circle,
-                    ),
                     child: Center(
                       child: AnivioIcon(
                         'refresh-cw',
@@ -979,22 +962,18 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
           ),
           const SizedBox(height: 18),
           Container(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+            padding: const EdgeInsets.fromLTRB(2, 24, 2, 24),
             decoration: BoxDecoration(
-              color: _panel,
-              borderRadius: BorderRadius.circular(AnivioShape.r_card),
-              border: Border.all(color: _line),
+              border: Border(
+                top: BorderSide(color: _line),
+                bottom: BorderSide(color: _line),
+              ),
             ),
             child: Column(
               children: [
-                Container(
+                SizedBox(
                   width: 80,
                   height: 80,
-                  decoration: BoxDecoration(
-                    color: _accentSoft,
-                    borderRadius: BorderRadius.circular(26),
-                    border: Border.all(color: _accentLine),
-                  ),
                   child: Center(
                     child: AnivioIcon('bell', size: 36, color: _accent2),
                   ),
@@ -1030,13 +1009,11 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
                     duration: 400,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
+                        horizontal: 2,
                         vertical: 14,
                       ),
                       decoration: BoxDecoration(
-                        color: _panel2,
-                        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-                        border: Border.all(color: _line),
+                        border: Border(top: BorderSide(color: _line)),
                       ),
                       child: Row(
                         children: [
@@ -1168,9 +1145,7 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
           const SizedBox(height: 18),
           Container(
             decoration: BoxDecoration(
-              color: _panel,
-              borderRadius: BorderRadius.circular(AnivioShape.r_card),
-              border: Border.all(color: _line),
+              border: Border(top: BorderSide(color: _line)),
             ),
             child: Column(
               children: [
@@ -1214,7 +1189,7 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
   Widget _summaryRow(String label, String value, {bool last = false}) {
     return Container(
       constraints: const BoxConstraints(minHeight: 58),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
       decoration: BoxDecoration(
         border: last ? null : Border(bottom: BorderSide(color: _menuDivider)),
       ),

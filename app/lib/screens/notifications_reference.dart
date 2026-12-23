@@ -131,14 +131,11 @@ class _Tag {
 }
 
 // From the reference CSS.
-Color get _panel => anivioTone(0xFF141418);
 Color get _panel2 => anivioTone(0xFF17171C);
 Color get _line => anivioTone(0xFF26262E);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
 Color get _accentSoft => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
-Color get _unreadFill =>
-    anivioTone(0xFF241419); // the flat stand-in for its tint
 Color get _unreadLine => anivioTone(0x61E11D48); // rgba(225,29,72,.38)
 Color get _pillFill => anivioTone(0xFF1D1D23);
 Color get _pillLine => anivioTone(0xFF2E2E37);
@@ -968,7 +965,8 @@ class _ReferenceNotificationsScreenState
         _pad(
           SliverList.builder(
             itemCount: group.items.length,
-            itemBuilder: (_, i) => _row(group.items[i]),
+            itemBuilder: (_, i) =>
+                _row(group.items[i], last: i == group.items.length - 1),
           ),
         ),
       );
@@ -1076,15 +1074,19 @@ class _ReferenceNotificationsScreenState
     );
   }
 
-  /// .lib-row: one notification, with its swipe-to-delete panel behind it.
-  Widget _row(_Notification item) {
+  /// One notification, unboxed (no-cards): the row on the background
+  /// with a hairline under it (crimson-tinted while unread, none
+  /// under the last row), swipe-to-delete behind it.
+  Widget _row(_Notification item, {bool last = false}) {
     final row = Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: item.unread ? _unreadFill : _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: item.unread ? _unreadLine : _line),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+      decoration: last
+          ? null
+          : BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: item.unread ? _unreadLine : _line),
+              ),
+            ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1151,26 +1153,20 @@ class _ReferenceNotificationsScreenState
       ),
     );
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 11),
-      child: Dismissible(
-        key: ValueKey(item.id),
-        direction: DismissDirection.endToStart,
-        onDismissed: (_) => _delete(item),
-        background: Container(
-          alignment: AlignmentDirectional.centerEnd,
-          padding: const EdgeInsetsDirectional.only(end: 22),
-          decoration: BoxDecoration(
-            color: _accent,
-            borderRadius: BorderRadius.circular(AnivioShape.r_row),
-          ),
-          child: AnivioIcon('trash-2', size: 23, color: anivioTone(0xFFFFFFFF)),
-        ),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _openDetail(item),
-          child: row,
-        ),
+    return Dismissible(
+      key: ValueKey(item.id),
+      direction: DismissDirection.endToStart,
+      onDismissed: (_) => _delete(item),
+      background: Container(
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: 22),
+        color: _accent,
+        child: AnivioIcon('trash-2', size: 23, color: anivioTone(0xFFFFFFFF)),
+      ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _openDetail(item),
+        child: row,
       ),
     );
   }

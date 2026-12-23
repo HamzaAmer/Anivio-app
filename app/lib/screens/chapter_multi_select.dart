@@ -539,18 +539,12 @@ class ChapterSelectionBar extends StatelessWidget {
     final has = count > 0;
     return Container(
       key: const ValueKey('chapterSelectBar'),
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      padding: const EdgeInsets.fromLTRB(2, 10, 2, 6),
+      // No-cards preview: plain bar on the background colour with
+      // a top hairline only — no card fill, border or shadow.
       decoration: BoxDecoration(
-        color: _C.bar,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: _C.line),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x73000000),
-            blurRadius: 24,
-            offset: Offset(0, 8),
-          ),
-        ],
+        color: AnivioColour.bg,
+        border: Border(top: BorderSide(color: _C.line)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -677,11 +671,6 @@ class ChapterSelectionBar extends StatelessWidget {
             // «غير المقروء» stays whole on a 390-wide phone.
             height: 56,
             padding: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: BoxDecoration(
-              color: _C.chip,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: _C.line),
-            ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -724,11 +713,6 @@ class ChapterSelectionBar extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 50),
             margin: const EdgeInsets.symmetric(horizontal: 3),
             padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-            decoration: BoxDecoration(
-              color: _C.chip,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: _C.line),
-            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

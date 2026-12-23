@@ -59,8 +59,6 @@ const Color _crimson = AnivioColour.accent; // --crimson (#E11D48)
 Color get _toastFill => anivioTone(0xFF1D1D23); // .toast background
 
 // The reference's own tints, kept as written.
-Color get _roseTint => anivioTone(0x1FE11D48); // rgba(225,29,72,.12)
-Color get _roseLine => anivioTone(0x47E11D48); // rgba(225,29,72,.28)
 Color get _roseRing => anivioTone(0x8CFB7185); // rgba(251,113,133,.55)
 Color get _focusLine => anivioTone(0xA6FB7185); // rgba(251,113,133,.65)
 Color get _errLine => anivioTone(0xCCE11D48); // rgba(225,29,72,.8)
@@ -458,14 +456,9 @@ class _ReferenceEmailConfirmScreenState
               AnivioPressable(
                 scale: 0.97,
                 onTap: widget.onBack ?? () => _go(EmailConfirmState.sent),
-                child: Container(
+                child: SizedBox(
                   width: 42,
                   height: 42,
-                  decoration: BoxDecoration(
-                    color: _surface2,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: _line),
-                  ),
                   child: Center(
                     child: AnivioIcon(
                       'chevron-right',
@@ -586,14 +579,14 @@ class _ReferenceEmailConfirmScreenState
 
   // ------------------------------------------------------------ components --
 
-  /// .icon-hero: 92x92 at radius 30, one of the reference's four tones.
+  /// Icon hero: plain icon on the background, ping ring only.
   Widget _iconHero(
     String icon,
     _HeroTone tone, {
     bool ping = false,
     double top = 34,
   }) {
-    final (bg, line, ink) = (_roseTint, _roseLine, _rose);
+    final ink = _rose;
     return Padding(
       padding: EdgeInsets.only(top: top),
       child: Center(
@@ -604,19 +597,12 @@ class _ReferenceEmailConfirmScreenState
             clipBehavior: Clip.none,
             children: [
               Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: BorderRadius.circular(30),
-                    border: Border.all(color: line),
-                  ),
-                  child: Center(
-                    child: AnivioIcon(
-                      icon,
-                      size: 42,
-                      color: ink,
-                      strokeWidth: 1.8,
-                    ),
+                child: Center(
+                  child: AnivioIcon(
+                    icon,
+                    size: 42,
+                    color: ink,
+                    strokeWidth: 1.8,
                   ),
                 ),
               ),
@@ -631,7 +617,7 @@ class _ReferenceEmailConfirmScreenState
                           scale: 1 + 0.22 * t,
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(30),
+                              shape: BoxShape.circle,
                               border: Border.all(color: _roseRing),
                             ),
                           ),
@@ -727,11 +713,12 @@ class _ReferenceEmailConfirmScreenState
   }) => Padding(
     padding: const EdgeInsets.only(top: 22),
     child: Container(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+      padding: const EdgeInsets.fromLTRB(2, 16, 2, 16),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(
+          top: BorderSide(color: _line),
+          bottom: BorderSide(color: _line),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

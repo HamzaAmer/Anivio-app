@@ -15,7 +15,6 @@ import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 
-Color get _surface => anivioTone(0xFF141418);
 Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _rowRule => anivioTone(0x14FFFFFF);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
@@ -81,12 +80,7 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
   Widget _head() {
     return Container(
       margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           AnivioPressable(
@@ -96,11 +90,6 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: AnivioColour.line),
-              ),
               child: AnivioIcon(
                 'chevron-right',
                 size: 21,
@@ -136,12 +125,7 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
   Widget _supportCard() {
     return Container(
       margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -247,12 +231,7 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
         ),
         const SizedBox(height: 14),
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-          decoration: BoxDecoration(
-            color: AnivioColour.panel2,
-            borderRadius: BorderRadius.circular(AnivioShape.r_row),
-            border: Border.all(color: _surfaceBorder),
-          ),
+          padding: const EdgeInsets.fromLTRB(0, 18, 0, 16),
           child: Column(
             children: [
               // White in both appearances: a QR needs its quiet zone
@@ -348,14 +327,7 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
         ),
         const SizedBox(height: 12),
         Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFBBF24).withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(AnivioShape.r_row),
-            border: Border.all(
-              color: const Color(0xFFFBBF24).withValues(alpha: 0.35),
-            ),
-          ),
+          padding: const EdgeInsets.symmetric(vertical: 14),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

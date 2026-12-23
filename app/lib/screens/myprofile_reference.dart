@@ -500,7 +500,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
           textAlign: TextAlign.center,
           style: _t(29, FontWeight.w900, _ink, h: 1.25),
         ),
-        const SizedBox(height: 3),
+        const SizedBox(height: 10),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

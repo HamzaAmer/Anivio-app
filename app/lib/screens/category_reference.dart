@@ -5,8 +5,8 @@
 // itself, continued.
 //
 // Design: the approved system only — crimson #E11D48 on #050505
-// (AnivioColour), Thmanyah Sans, the home section head's glass icon
-// circle, the search screen's 44px round back button, the
+// (AnivioColour), Thmanyah Sans, the home section head's plain icon
+// (no-cards), the search screen's 44px round back button, the
 // discover/season three-column poster grid (gap 13) built from the
 // shared PosterCard, SakuraLoading, and SakuraRefresh pull-to-
 // refresh. The floating capsule and Mia are shell chrome over this
@@ -30,7 +30,6 @@ import '../data/app_state.dart' show anilistSource;
 import '../data/models.dart';
 import '../data/sources/anilist_source.dart' show BrowseSource;
 import '../design/anivio_icons.dart';
-import '../design/anivio_material.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
@@ -489,8 +488,8 @@ class _ReferenceCategoryScreenState extends State<ReferenceCategoryScreen> {
     return const SizedBox.shrink();
   }
 
-  /// Back circle (the search topbar's 44px panel circle), then the
-  /// home section head itself: 34px glass circle with the section's
+  /// Back circle (the search topbar's 44px button circle), then the
+  /// home section head itself, unboxed (no-cards): the section's plain
   /// accent2 icon, its title, and the chip it came from under it.
   Widget _head() {
     return Padding(
@@ -520,18 +519,14 @@ class _ReferenceCategoryScreenState extends State<ReferenceCategoryScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          AnivioSurface(
-            spec: AnivioMaterial.panel,
-            radius: const BorderRadius.all(Radius.circular(17)),
-            child: SizedBox(
-              width: 34,
-              height: 34,
-              child: Center(
-                child: AnivioIcon(
-                  _args.icon,
-                  size: 18,
-                  color: AnivioColour.accent2,
-                ),
+          SizedBox(
+            width: 34,
+            height: 34,
+            child: Center(
+              child: AnivioIcon(
+                _args.icon,
+                size: 18,
+                color: AnivioColour.accent2,
               ),
             ),
           ),

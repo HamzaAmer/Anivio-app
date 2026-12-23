@@ -204,7 +204,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
                     itemCount: shown.length,
                     itemBuilder: (context, i) => KeyedSubtree(
                       key: ValueKey('${shown[i].manga}:${shown[i].id}'),
-                      child: _row(shown[i]),
+                      child: _row(shown[i], last: i == shown.length - 1),
                     ),
                   ),
                 ),
@@ -216,16 +216,11 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     );
   }
 
-  /// .app-head: the name, the line under it and the sync button.
+  /// .app-head, unboxed (no-cards): the name, the line under it and
+  /// the sync button, directly on the background.
   Widget _head() {
-    return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: anivioTone(0xFF141418),
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: anivioTone(0xFF26262E)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 26),
       child: Row(
         children: [
           Expanded(
@@ -377,8 +372,10 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     );
   }
 
-  /// .lib-row: the cover at 52x72, the title, its line and the progress bar.
-  Widget _row(ListEntry item) {
+  /// Library row, unboxed (no-cards): the cover at 52x78, the title,
+  /// its line and the progress bar on the background, hairline under
+  /// it (none under the last row).
+  Widget _row(ListEntry item, {bool last = false}) {
     final ep = lastEpisode.value[item.id];
     final pos = _readPos[item.id];
     final String meta;
@@ -418,13 +415,14 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
             ),
       behavior: HitTestBehavior.opaque,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 11),
-        padding: const EdgeInsets.all(11),
-        decoration: BoxDecoration(
-          color: anivioTone(0xFF141418),
-          borderRadius: BorderRadius.circular(19),
-          border: Border.all(color: anivioTone(0xFF26262E)),
-        ),
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        decoration: last
+            ? null
+            : BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: anivioTone(0xFF26262E)),
+                ),
+              ),
         child: Row(
           children: [
             ClipRRect(

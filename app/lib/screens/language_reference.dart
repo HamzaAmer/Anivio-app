@@ -34,7 +34,6 @@ Color get _line => anivioTone(0xFF26262E); // --line on this page
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _selected => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
 Color get _toastFill => anivioTone(0xFF1D1D23);
 Color get _toastLine => anivioTone(0xFF2E2E37);
 
@@ -250,12 +249,7 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
   Widget _appHead(_Copy t) {
     return Container(
       margin: const EdgeInsets.fromLTRB(0, 8, 0, 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: AnivioColour.panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           GestureDetector(
@@ -265,11 +259,6 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line),
-              ),
               child: _RefIcon(
                 t.dir == TextDirection.rtl ? _Ic.chevronRight : _Ic.chevronLeft,
                 size: 21,
@@ -307,19 +296,13 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
   }) {
     return Container(
       margin: EdgeInsets.only(top: first ? 0 : 16),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: AnivioColour.panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // .menu-head
           Container(
             constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            padding: const EdgeInsets.fromLTRB(0, 16, 0, 4),
             child: Row(
               children: [
                 _RefIcon(headIcon, size: 20, color: _accent2),
@@ -352,12 +335,12 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
           ),
           // .opt-list
           Padding(
-            padding: EdgeInsets.fromLTRB(8, 6, 8, note == null ? 16 : 8),
+            padding: EdgeInsets.fromLTRB(0, 6, 0, note == null ? 16 : 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (var i = 0; i < opts.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 4),
+                  if (i > 0) Container(height: 1, color: _line),
                   opts[i],
                 ],
               ],
@@ -366,7 +349,7 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
           // .menu-note
           if (note != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
               child: Text(
                 note,
                 style: TextStyle(
@@ -395,11 +378,7 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 58),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-        decoration: BoxDecoration(
-          color: selected ? _selected : null,
-          borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        ),
+        padding: const EdgeInsets.symmetric(vertical: 13),
         child: Row(
           children: [
             Expanded(child: _optMain(name, sub)),

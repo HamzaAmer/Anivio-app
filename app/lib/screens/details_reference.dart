@@ -107,6 +107,11 @@ class ReferenceDetailsScreen extends StatefulWidget {
 }
 
 class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
+  /// Approved no-cards preview hairline: white .09 on dark,
+  /// ink .10 on light — rows sit directly on the background.
+  Color get _hairline =>
+      anivioLightMode ? const Color(0x1A171216) : const Color(0x17FFFFFF);
+
   int _tab = 0;
   bool _synOpen = false;
   bool _newestFirst = false;
@@ -1339,10 +1344,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final avg = d.averageScore;
     return Padding(
       padding: const EdgeInsets.only(top: 13),
-      child: AnivioSurface(
-        spec: AnivioMaterial.panel,
-        radius: BorderRadius.circular(22),
-        padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: _hairline),
+            bottom: BorderSide(color: _hairline),
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
         child: Row(
           children: [
             const AnivioIcon(
@@ -1469,9 +1478,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   ? null
                   : () => setState(() => _sheet = _Sheet.status),
               behavior: HitTestBehavior.opaque,
-              child: AnivioSurface(
-                spec: AnivioMaterial.panel,
-                radius: BorderRadius.circular(17),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(17),
+                  border: Border.all(color: _hairline, width: 1.5),
+                ),
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 54),
                   child: Row(
@@ -1609,43 +1620,26 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           ),
         ],
         _h('معلومات العمل'),
-        LayoutBuilder(
-          builder: (context, box) {
-            const gap = 10.0;
-            final half = (box.maxWidth - gap) / 2;
-            final facts = <Widget>[
-              if (d.source != null) _fact('المصدر', _sourceAr(d.source!), half),
-              if (!_manga && d.duration != null)
-                _fact('مدة الحلقة', '${d.duration} دقيقة', half),
-              if (_manga && d.volumes != null)
-                _fact('المجلدات', '${d.volumes}', half),
-              if (d.studios.isNotEmpty)
-                _fact('الاستوديو', d.studios.join('، '), half, latin: true),
-              if (d.status != null) _fact('الحالة', _statusAr(d.status!), half),
-              if (d.popularity != null)
-                _fact('في قوائم المستخدمين', thousands(d.popularity!), half),
-              if (d.favourites != null)
-                _fact('المفضلة عند', thousands(d.favourites!), half),
-              if (d.englishTitle != null && d.englishTitle != d.title)
-                _fact(
-                  'العنوان الإنجليزي',
-                  d.englishTitle!,
-                  box.maxWidth,
-                  latin: true,
-                ),
-              if (d.startDate != null)
-                _fact(
-                  _manga ? 'فترة النشر' : 'فترة العرض',
-                  d.endDate == null
-                      ? 'من ${_date(d.startDate!)}'
-                      : 'من ${_date(d.startDate!)} إلى ${_date(d.endDate!)}',
-                  box.maxWidth,
-                ),
-            ];
-            if (facts.isEmpty) return const SizedBox.shrink();
-            return Wrap(spacing: gap, runSpacing: gap, children: facts);
-          },
-        ),
+        if (d.source != null) _fact('المصدر', _sourceAr(d.source!)),
+        if (!_manga && d.duration != null)
+          _fact('مدة الحلقة', '${d.duration} دقيقة'),
+        if (_manga && d.volumes != null) _fact('المجلدات', '${d.volumes}'),
+        if (d.studios.isNotEmpty)
+          _fact('الاستوديو', d.studios.join('، '), latin: true),
+        if (d.status != null) _fact('الحالة', _statusAr(d.status!)),
+        if (d.popularity != null)
+          _fact('في قوائم المستخدمين', thousands(d.popularity!)),
+        if (d.favourites != null)
+          _fact('المفضلة عند', thousands(d.favourites!)),
+        if (d.englishTitle != null && d.englishTitle != d.title)
+          _fact('العنوان الإنجليزي', d.englishTitle!, latin: true),
+        if (d.startDate != null)
+          _fact(
+            _manga ? 'فترة النشر' : 'فترة العرض',
+            d.endDate == null
+                ? 'من ${_date(d.startDate!)}'
+                : 'من ${_date(d.startDate!)} إلى ${_date(d.endDate!)}',
+          ),
         _classification(d),
         if ((d.trailerId?.isNotEmpty ?? false)) _trailer(d),
         if (d.related.isNotEmpty) _related(d),
@@ -1737,15 +1731,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         _sectionHead('تصنيف المحتوى', ''),
         Container(
           decoration: BoxDecoration(
-            color: anivioTone(0xFF101013),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: anivioTone(0xFF1D1D22)),
+            border: Border(top: BorderSide(color: _hairline)),
           ),
-          clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
-              for (var i = 0; i < rows.length; i++)
-                _classRow(rows[i], last: i == rows.length - 1),
+              for (var i = 0; i < rows.length; i++) _classRow(rows[i]),
             ],
           ),
         ),
@@ -1785,7 +1775,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _classRow((String, int) row, {required bool last}) {
+  Widget _classRow((String, int) row) {
     final (label, rank) = row;
     // No tag is absence of evidence, not evidence of absence:
     // unknown in grey, never a green "none".
@@ -1801,23 +1791,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         : const Color(0xFFF87171);
     return Container(
       decoration: BoxDecoration(
-        border: last
-            ? null
-            : Border(bottom: BorderSide(color: anivioTone(0xFF1A1A1F))),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 15),
       child: Row(
         children: [
           Container(
             width: 9,
             height: 9,
-            decoration: BoxDecoration(
-              color: colour,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(color: colour.withValues(alpha: 0.7), blurRadius: 8),
-              ],
-            ),
+            decoration: BoxDecoration(color: colour, shape: BoxShape.circle),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -2227,23 +2209,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  /// .d-hero-top .icon-btn: 42 circle. Measured in the reference's default
-  /// (glass off) state: rgba(10,10,14,.82), a rgba(255,255,255,.34) border and
-  /// the 0 10 24 shadow.
+  /// Hero top icons: bare, 42 tap box (no-cards preview).
   Widget _heroIcon(String name, {bool filled = false}) {
-    return AnivioSurface(
-      spec: AnivioMaterial.heroButton,
-      radius: const BorderRadius.all(Radius.circular(21)),
-      child: SizedBox(
-        width: 42,
-        height: 42,
-        child: Center(
-          child: AnivioIcon(
-            name,
-            size: 20,
-            color: anivioTone(0xFFFFFFFF),
-            filled: filled,
-          ),
+    // Bare icon over the banner (no-cards preview); the banner
+    // shade keeps it legible.
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: Center(
+        child: AnivioIcon(
+          name,
+          size: 22,
+          color: anivioTone(0xFFFFFFFF),
+          filled: filled,
         ),
       ),
     );
@@ -2256,11 +2234,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Padding(
       padding: const EdgeInsets.only(top: 17),
       child: Container(
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         decoration: BoxDecoration(
-          color: anivioTone(0x57000000),
-          borderRadius: BorderRadius.circular(17),
-          border: Border.all(color: anivioTone(0x21FFFFFF), width: 1),
+          border: Border(
+            top: BorderSide(color: _hairline),
+            bottom: BorderSide(color: _hairline),
+          ),
         ),
         child: Row(
           children: [
@@ -2275,7 +2254,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                     ),
                     decoration: BoxDecoration(
                       color: i == _tab ? AnivioColour.accent : null,
-                      borderRadius: BorderRadius.circular(13),
+                      borderRadius: BorderRadius.circular(999),
                     ),
                     child: Center(
                       child: Padding(
@@ -2326,90 +2305,82 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// The details tab: synopsis with its own expander, genres, the fact grid and
   /// the similar works.
 
-  /// .d-info: the panel material at radius 17, padding 13/15; the label 12 w800
-  /// faint, the value 14.5 w900.
-  Widget _fact(String label, String value, double width, {bool latin = false}) {
-    return SizedBox(
-      width: width,
-      child: AnivioSurface(
-        spec: AnivioMaterial.panel,
-        radius: BorderRadius.circular(17),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s12,
-                fontWeight: FontWeight.w800,
-                color: AnivioColour.faint,
-              ),
+  /// Info row on the background: faint label, value at the end,
+  /// hairline underneath (no-cards preview).
+  Widget _fact(String label, String value, {bool latin = false}) {
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: _hairline)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 15),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s13_5,
+              fontWeight: FontWeight.w700,
+              color: AnivioColour.faint,
             ),
-            const SizedBox(height: 4),
-            Text(
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Text(
               value,
               textDirection: latin ? TextDirection.ltr : null,
-              textAlign: latin ? TextAlign.right : TextAlign.start,
+              textAlign: TextAlign.end,
               style: TextStyle(
                 fontFamily: latin
                     ? AnivioType.latinFace
                     : AnivioType.arabicFace,
                 fontSize: latin ? AnivioType.s13_5 : AnivioType.s14_5,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w800,
                 height: 1.55,
                 color: AnivioColour.ink,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   /// .d-sim: a poster at 2/3 radius 13 with a 0 10 22 shadow, the English title
-  /// .d-seg: the two segmented controls, radius 15, padding 4, on
-  /// rgba(0,0,0,.34); the active segment is the accent at radius 11.
+  /// Segmented controls as bare chips: active segment is the
+  /// accent pill, the rest plain text (no-cards preview).
   Widget _seg(List<String> labels, int selected, void Function(int) onPick) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: anivioTone(0x57000000),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: anivioTone(0x1FFFFFFF), width: 1),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: AnivioPressable(
-                onTap: () => onPick(i),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 40),
-                  margin: EdgeInsets.only(left: i == labels.length - 1 ? 0 : 4),
-                  decoration: BoxDecoration(
-                    color: i == selected ? AnivioColour.accent : null,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Center(
-                    child: Text(
-                      labels[i],
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s13_5,
-                        fontWeight: FontWeight.w800,
-                        color: i == selected
-                            ? anivioTone(0xFFFFFFFF)
-                            : AnivioColour.muted,
-                      ),
+    return Row(
+      children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: AnivioPressable(
+              onTap: () => onPick(i),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 40),
+                margin: EdgeInsets.only(left: i == labels.length - 1 ? 0 : 4),
+                decoration: BoxDecoration(
+                  color: i == selected ? AnivioColour.accent : null,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Center(
+                  child: Text(
+                    labels[i],
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13_5,
+                      fontWeight: FontWeight.w800,
+                      color: i == selected
+                          ? anivioTone(0xFFFFFFFF)
+                          : AnivioColour.muted,
                     ),
                   ),
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
@@ -2674,8 +2645,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     ),
   );
 
-  /// .d-ep: the panel material at radius 18, padding 12/13, with the
-  /// number tile, the title block and the two round buttons.
+  /// Episode/chapter row on the background: bare number, title
+  /// block and bare icons, hairline underneath (no-cards preview).
   Widget _unitRow({
     required String tile,
     required String title,
@@ -2701,139 +2672,122 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   : 'تحديد $title')
             : null,
         selected: selectionSelected,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Container(
-            decoration: selectionSelected == true
-                ? BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: anivioTone(0xCCE11D48),
-                      width: 1.6,
-                    ),
-                  )
-                : null,
-            child: AnivioSurface(
-              spec: AnivioMaterial.panel,
-              radius: BorderRadius.circular(18),
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-              child: Row(
-                children: [
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 42),
-                    height: 42,
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    decoration: BoxDecoration(
-                      color: anivioTone(0x38E11D48),
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(
-                        color: anivioTone(0x66FB7185),
-                        width: 1,
-                      ),
-                    ),
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        tile,
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                          fontFamily: AnivioType.latinFace,
-                          fontSize: AnivioType.s16,
-                          fontWeight: FontWeight.w800,
-                          color: anivioWhiteInDark,
-                        ),
-                      ),
-                    ),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selectionSelected == true
+                    ? AnivioColour.accent
+                    : _hairline,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 34,
+                child: Text(
+                  tile,
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioType.latinFace,
+                    fontSize: AnivioType.s17,
+                    fontWeight: FontWeight.w900,
+                    color: seen || selectionSelected == true
+                        ? AnivioColour.accent
+                        : AnivioColour.faint,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: AnivioType.s15,
-                                  fontWeight: FontWeight.w900,
-                                  color: AnivioColour.ink,
-                                ),
-                              ),
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s15,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
                             ),
-                            if (isFresh) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AnivioColour.accent,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: const Text(
-                                  'جديد',
-                                  style: TextStyle(
-                                    fontFamily: AnivioType.arabicFace,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFFFFFFFF),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          line,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s12,
-                            fontWeight: FontWeight.w700,
-                            color: AnivioColour.faint,
                           ),
                         ),
+                        if (isFresh) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AnivioColour.accent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Text(
+                              'جديد',
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFFFFFFF),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  if (selecting)
-                    ChapterSelectCheck(selected: selectionSelected == true)
-                  else ...[
-                    AnivioPressable(
-                      onTap: onComment,
-                      semanticLabel: 'تعليقات $title',
-                      expandHitTarget: true,
-                      child: Opacity(
-                        opacity: onComment == null ? 0.35 : 1,
-                        child: _roundIcon('message-circle', false),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    AnivioPressable(
-                      onTap: onToggleSeen,
-                      semanticLabel: seen
-                          ? 'إلغاء تعليم $title كمُشاهَد'
-                          : 'تعليم $title كمُشاهَد',
-                      toggled: seen,
-                      expandHitTarget: true,
-                      child: Opacity(
-                        opacity: onToggleSeen == null ? 0.35 : 1,
-                        child: _roundIcon(seen ? 'eye' : 'eye-off', seen),
+                    const SizedBox(height: 2),
+                    Text(
+                      line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s12,
+                        fontWeight: FontWeight.w700,
+                        color: AnivioColour.faint,
                       ),
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
+              const SizedBox(width: 12),
+              if (selecting)
+                ChapterSelectCheck(selected: selectionSelected == true)
+              else ...[
+                AnivioPressable(
+                  onTap: onComment,
+                  semanticLabel: 'تعليقات $title',
+                  expandHitTarget: true,
+                  child: Opacity(
+                    opacity: onComment == null ? 0.35 : 1,
+                    child: _roundIcon('message-circle', false),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AnivioPressable(
+                  onTap: onToggleSeen,
+                  semanticLabel: seen
+                      ? 'إلغاء تعليم $title كمُشاهَد'
+                      : 'تعليم $title كمُشاهَد',
+                  toggled: seen,
+                  expandHitTarget: true,
+                  child: Opacity(
+                    opacity: onToggleSeen == null ? 0.35 : 1,
+                    child: _roundIcon(seen ? 'eye' : 'eye-off', seen),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),
@@ -3056,8 +3010,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Positioned(
       left: 14,
       right: 14,
-      // Approved preview: compact card ABOVE the capsule
-      // (14 inset + 70 capsule + 10 gap); Mia lifts above the card.
+      // Plain bar above the capsule (14 inset + 70 capsule + 10
+      // gap); Mia lifts above the bar.
       bottom: MediaQuery.paddingOf(context).bottom + 94,
       child: AnivioMiaLift(
         lift: 192,
@@ -3458,10 +3412,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           if (d.voteCount == 0)
             const StatePanel(icon: 'chart-pie', title: 'لا أصوات بعد')
           else
-            AnivioSurface(
-              spec: AnivioMaterial.panel,
-              radius: BorderRadius.circular(22),
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 15),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
               child: Column(
                 children: [
                   SizedBox(
@@ -3510,10 +3462,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           if (total == 0)
             const StatePanel(icon: 'users', title: 'لا بيانات قوائم بعد')
           else
-            AnivioSurface(
-              spec: AnivioMaterial.panel,
-              radius: BorderRadius.circular(22),
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 15),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
               child: Column(
                 children: [
                   SizedBox(
@@ -3565,18 +3515,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   const SizedBox(height: 16),
                   for (final s in slices)
                     Container(
-                      margin: const EdgeInsets.only(bottom: 4),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 9,
+                        horizontal: 2,
+                        vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: anivioTone(0x0BFFFFFF),
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(
-                          color: anivioTone(0x14FFFFFF),
-                          width: 1,
-                        ),
+                        border: Border(bottom: BorderSide(color: _hairline)),
                       ),
                       child: Row(
                         children: [
@@ -3801,10 +3745,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             for (final p in shown)
               SizedBox(
                 width: w,
-                child: AnivioSurface(
-                  spec: AnivioMaterial.panel,
-                  radius: BorderRadius.circular(18),
-                  padding: const EdgeInsets.fromLTRB(7, 15, 7, 13),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(7, 6, 7, 4),
                   child: Column(
                     children: [
                       Container(
@@ -3895,49 +3837,38 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     _ => role,
   };
 
-  /// .d-ep-btn: 40 circle; seen swaps it to the accent fill.
+  /// Episode/chapter row icon: bare; seen reads accent.
   Widget _roundIcon(String name, bool on) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: on ? AnivioColour.accent : anivioTone(0x0FFFFFFF),
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: on ? anivioTone(0x6BFFFFFF) : anivioTone(0x21FFFFFF),
-          width: 1,
-        ),
-      ),
+    // Bare icon, no circle (no-cards preview); seen reads accent.
+    return SizedBox(
+      width: 38,
+      height: 38,
       child: Center(
         child: AnivioIcon(
           name,
-          size: 18,
-          color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
+          size: 20,
+          color: on ? AnivioColour.accent2 : AnivioColour.muted,
         ),
       ),
     );
   }
 
-  /// .d-show-all: full width, min-height 46, radius 15, accent2 on the panel.
+  /// Show-all: bare accent2 text, full width (no-cards preview).
   Widget _showAll(bool expanded, void Function(bool) onToggle) {
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: AnivioPressable(
         onTap: () => onToggle(!expanded),
-        child: AnivioSurface(
-          spec: AnivioMaterial.panel,
-          radius: BorderRadius.circular(15),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 46),
-            alignment: Alignment.center,
-            child: Text(
-              expanded ? 'عرض أقل' : 'عرض الكل',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s13_5,
-                fontWeight: FontWeight.w900,
-                color: AnivioColour.accent2,
-              ),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          alignment: Alignment.center,
+          child: Text(
+            expanded ? 'عرض أقل' : 'عرض الكل',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s13_5,
+              fontWeight: FontWeight.w900,
+              color: AnivioColour.accent2,
             ),
           ),
         ),
@@ -4627,12 +4558,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final mine = c.userId == _comments.me && c.userId.isNotEmpty;
     final name = c.username.trim().isEmpty ? 'مستخدم' : c.username;
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
       decoration: BoxDecoration(
-        color: rdSurface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: rdSurfaceBorder),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

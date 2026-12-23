@@ -69,7 +69,6 @@ enum _RecoveryMethod { link, code }
 // From the reference CSS.
 Color get _cardFill => anivioTone(0xFF141418); // .login-card, .field
 Color get _line => anivioTone(0xFF26262E); // #26262e
-Color get _segTrack => anivioTone(0x57000000); // rgba(0,0,0,.34)
 Color get _segLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
 Color get _checkFill => anivioTone(0xFF0C0C0F); // checkbox at rest
 Color get _controlLine => anivioTone(0xFF3A3A44); // checkbox / radio border
@@ -405,16 +404,11 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     );
   }
 
-  /// .login-card: the one card every state lives in.
+  /// Every auth state lives directly on the background (no card).
   Widget _card() {
     return Container(
       margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
-      decoration: BoxDecoration(
-        color: _cardFill,
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: _line),
-      ),
+      padding: const EdgeInsets.fromLTRB(2, 26, 2, 22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -670,11 +664,12 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
           if (error != null && error.isNotEmpty) ...[
             const SizedBox(height: 16),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
               decoration: BoxDecoration(
-                color: _accentSoft,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _accentLine),
+                border: Border(
+                  top: BorderSide(color: _accentLine),
+                  bottom: BorderSide(color: _accentLine),
+                ),
               ),
               child: Row(
                 children: [
@@ -870,9 +865,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
       height: 52,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: _segTrack,
-        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-        border: Border.all(color: _segLine),
+        border: Border(bottom: BorderSide(color: _segLine)),
       ),
       child: Stack(
         children: [
@@ -2045,14 +2038,9 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                 _go(AccountScreenState.login);
             }
           },
-          child: Container(
+          child: SizedBox(
             width: 40,
             height: 40,
-            decoration: BoxDecoration(
-              color: AnivioColour.panel2,
-              borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: _line),
-            ),
             child: Center(
               child: AnivioIcon(
                 'arrow-right',
@@ -2094,23 +2082,16 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     return AnivioPressable(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
         decoration: BoxDecoration(
-          color: on ? _accentSoft : _cardFill,
-          borderRadius: BorderRadius.circular(AnivioShape.r_row),
-          border: Border.all(color: on ? _accentOn : _line),
+          border: Border(bottom: BorderSide(color: on ? _accentOn : _line)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
+            SizedBox(
               width: 40,
               height: 40,
-              decoration: BoxDecoration(
-                color: on ? _accentSoft : AnivioColour.panel2,
-                borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
-                border: Border.all(color: on ? _accentLine : _line),
-              ),
               child: Center(
                 child: AnivioIcon(
                   icon,
@@ -2254,11 +2235,12 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 15),
         decoration: BoxDecoration(
-          color: _cardFill,
-          borderRadius: BorderRadius.circular(AnivioShape.r_row),
-          border: Border.all(color: _line),
+          border: Border(
+            top: BorderSide(color: _line),
+            bottom: BorderSide(color: _line),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2336,14 +2318,9 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(
-            child: Container(
+            child: SizedBox(
               width: 88,
               height: 88,
-              decoration: BoxDecoration(
-                color: _accentSoft,
-                shape: BoxShape.circle,
-                border: Border.all(color: _accentLine),
-              ),
               child: Center(child: AnivioIcon(icon, size: 42, color: _accent2)),
             ),
           ),

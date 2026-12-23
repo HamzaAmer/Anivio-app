@@ -218,25 +218,15 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
   Widget _head() {
     return Container(
       margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           AnivioPressable(
             onTap: widget.onBack,
             behavior: HitTestBehavior.opaque,
-            child: Container(
+            child: SizedBox(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(
-                color: _surface,
-                shape: BoxShape.circle,
-                border: Border.all(color: _surfaceBorder),
-              ),
               child: Center(
                 child: AnivioIcon(
                   'chevron-right',

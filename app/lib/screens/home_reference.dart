@@ -339,13 +339,14 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   }
 
   Widget _supportCard() {
+    // No-cards: a plain section on the background, hairlines only.
     return Container(
       margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.all(17),
+      padding: const EdgeInsets.symmetric(vertical: 17),
       decoration: BoxDecoration(
-        color: rdSurface,
-        borderRadius: BorderRadius.circular(AnivioRadius.card),
-        border: Border.all(color: rdSurfaceBorder),
+        border: Border.symmetric(
+          horizontal: BorderSide(color: rdSurfaceBorder),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -864,7 +865,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                           trailing: 'الكل',
                           onTrailing: widget.onOpenLibrary,
                         ),
-                        for (final e in cont) _continueEntry(e),
+                        for (var i = 0; i < cont.length; i++)
+                          _continueEntry(cont[i], last: i == cont.length - 1),
                       ] else if (!_hintDismissed) ...[
                         _sectionHead('أكمل المشاهدة', icon: 'history'),
                         _hintCard(),
@@ -1437,12 +1439,13 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   }
 
   Widget _hintCard() {
+    // No-cards: a plain section on the background, hairlines only.
     return Container(
-      padding: const EdgeInsets.all(17),
+      padding: const EdgeInsets.symmetric(vertical: 17),
       decoration: BoxDecoration(
-        color: rdSurface,
-        borderRadius: BorderRadius.circular(AnivioRadius.card),
-        border: Border.all(color: rdSurfaceBorder),
+        border: Border.symmetric(
+          horizontal: BorderSide(color: rdSurfaceBorder),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1505,11 +1508,12 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     );
   }
 
-  Widget _continueEntry(ListEntry e) {
+  Widget _continueEntry(ListEntry e, {bool last = false}) {
     if (e.manga) {
       final pos = _readPos[e.id];
       final chapter = pos?.chapterNumber;
       return _continueCard(
+        last: last,
         poster: e.cover,
         title: e.title,
         line: chapter == null
@@ -1531,6 +1535,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     }
     final ep = lastEpisode.value[e.id];
     return _continueCard(
+      last: last,
       poster: e.cover,
       title: e.title,
       line: ep == null
@@ -1561,16 +1566,13 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     return name == null || name.isEmpty ? hello : '$hello، $name';
   }
 
-  /// .app-head: the glass panel (measured: blur 12, saturate 1.48, brightness
-  /// 1.07, rgba(255,255,255,.2) border, the four inner strokes, 0 11 30 shadow),
-  /// radius 22, padding 10/12, margin 8 0 16. Name 18 w900, hi 13 muted.
+  /// .app-head, unboxed (no-cards): Mia, the greeting and the icon
+  /// buttons directly on the background. Name 18 w900, hi 13 muted.
   Widget _appHead() {
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 16),
-      child: AnivioSurface(
-        spec: AnivioMaterial.panel,
-        radius: BorderRadius.circular(AnivioRadius.card),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
         child: Row(
           children: [
             // Mia herself heads the home screen (replacing the logo);
@@ -1727,10 +1729,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     );
   }
 
-  /// .hero: aspect 4/4.6. Measured from the reference: radius 22 (the later
-  /// --r-card rule), a rgba(255,255,255,.24) border, the two inner strokes and a
-  /// 0 20 46 shadow, with the poster cover and the 180deg shade over it. The meta
-  /// panel is inset 12, radius 22, padding 16/18/18, on its own 122deg wash.
+  /// .hero: aspect 4/4.6, poster cover with the 180deg shade over it.
+  /// No-cards: the meta sits directly on that shade — no panel box.
   Widget _hero(Media media, {String badge = 'الأعلى تقييمًا'}) {
     return AnivioPressable(
       onTap: widget.onOpenDetails == null
@@ -1769,10 +1769,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                 left: 12,
                 right: 12,
                 bottom: 12,
-                child: AnivioSurface(
-                  spec: AnivioMaterial.heroMeta,
-                  radius: BorderRadius.circular(AnivioRadius.card),
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1826,8 +1824,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                               : AnivioType.s26,
                           fontWeight: FontWeight.w900,
                           height: 1.15,
-                          // On the hero's dark meta panel over the
-                          // poster: white in both appearances.
+                          // On the hero shade over the poster:
+                          // white in both appearances.
                           color: Color(0xFFFFFFFF),
                         ),
                       ),
@@ -1966,9 +1964,9 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     );
   }
 
-  /// .sec-head: margin 24 0 14; h3 19 w900 with a 34px glass circle carrying an
-  /// 18px accent2 Lucide icon; the trailing control is the reference's glass
-  /// button (radius 999, padding 7/15, accent2 13.5 w800).
+  /// .sec-head: margin 24 0 14; h3 19 w900 with a plain 18px accent2
+  /// icon (no-cards: no glass circle); the trailing control keeps its
+  /// glass button shape (radius 999, padding 7/15, accent2 13.5 w800).
   Widget _sectionHead(
     String title, {
     String? icon,
@@ -1981,19 +1979,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (icon != null) ...[
-            AnivioSurface(
-              spec: AnivioMaterial.panel,
-              radius: const BorderRadius.all(Radius.circular(17)),
-              child: SizedBox(
-                width: 34,
-                height: 34,
-                child: Center(
-                  child: AnivioIcon(
-                    icon,
-                    size: 18,
-                    color: AnivioColour.accent2,
-                  ),
-                ),
+            SizedBox(
+              width: 34,
+              height: 34,
+              child: Center(
+                child: AnivioIcon(icon, size: 18, color: AnivioColour.accent2),
               ),
             ),
             const SizedBox(width: 9),
@@ -2037,10 +2027,12 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     );
   }
 
-  /// .continue-card: row gap 14, panel fill, line border, radius 20, padding 12,
-  /// margin-bottom 12; poster 58x80 radius 12; h4 15.5 w900; p muted 13;
-  /// .progress 5px #2a2a31 with an accent fill; .play-fab 46 circle accent.
+  /// Continue row, unboxed (no-cards): gap 14 on the background with a
+  /// hairline separator under it (none under the last row); poster
+  /// 58x87 radius 12; h4 15.5 w900; p muted 13; .progress 5px #2a2a31
+  /// with an accent fill; .play-fab 46 circle accent.
   Widget _continueCard({
+    bool last = false,
     required String poster,
     required String title,
     required String line,
@@ -2048,118 +2040,115 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     required String icon,
     VoidCallback? onTap,
   }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: AnivioPressable(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        // .continue-card: the panel material at radius 22, padding 12; its poster
-        // takes the cascade's later 58x87 rather than the first 58x80.
-        child: AnivioSurface(
-          spec: AnivioMaterial.panel,
-          radius: BorderRadius.circular(AnivioRadius.card),
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 58,
-                  height: 87,
-                  child: CoverImage(poster, decodeWidth: 160),
-                ),
+    return AnivioPressable(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: last
+            ? null
+            : BoxDecoration(
+                border: Border(bottom: BorderSide(color: rdSurfaceBorder)),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: AnivioType.s15_5,
-                        fontWeight: FontWeight.w900,
-                        color: AnivioColour.ink,
-                      ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                width: 58,
+                height: 87,
+                child: CoverImage(poster, decodeWidth: 160),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontFamily: AnivioType.latinFace,
+                      fontSize: AnivioType.s15_5,
+                      fontWeight: FontWeight.w900,
+                      color: AnivioColour.ink,
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      line,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s13,
-                        color: AnivioColour.muted,
-                      ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    line,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13,
+                      color: AnivioColour.muted,
                     ),
-                    if (progress != null) ...[
-                      const SizedBox(height: 9),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(99),
-                        child: SizedBox(
-                          height: 5,
-                          child: LayoutBuilder(
-                            builder: (context, box) => Stack(
-                              children: [
-                                // #2a2a31 track, from the reference CSS.
-                                Positioned.fill(
-                                  child: ColoredBox(
-                                    color: anivioTone(0xFF2A2A31),
-                                  ),
+                  ),
+                  if (progress != null) ...[
+                    const SizedBox(height: 9),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: SizedBox(
+                        height: 5,
+                        child: LayoutBuilder(
+                          builder: (context, box) => Stack(
+                            children: [
+                              // #2a2a31 track, from the reference CSS.
+                              Positioned.fill(
+                                child: ColoredBox(
+                                  color: anivioTone(0xFF2A2A31),
                                 ),
-                                Positioned(
-                                  top: 0,
-                                  bottom: 0,
-                                  right: 0,
-                                  width: box.maxWidth * progress,
-                                  child: AnivioReveal(
-                                    fade: false,
-                                    from: Offset.zero,
-                                    duration: const Duration(milliseconds: 900),
-                                    builder: (context, t) => Align(
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                      child: FractionallySizedBox(
-                                        widthFactor: t.clamp(0.0, 1.0),
-                                        child: const ColoredBox(
-                                          color: AnivioColour.accent,
-                                        ),
+                              ),
+                              Positioned(
+                                top: 0,
+                                bottom: 0,
+                                right: 0,
+                                width: box.maxWidth * progress,
+                                child: AnivioReveal(
+                                  fade: false,
+                                  from: Offset.zero,
+                                  duration: const Duration(milliseconds: 900),
+                                  builder: (context, t) => Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: FractionallySizedBox(
+                                      widthFactor: t.clamp(0.0, 1.0),
+                                      child: const ColoredBox(
+                                        color: AnivioColour.accent,
                                       ),
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    ],
+                    ),
                   ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 14),
+            Container(
+              width: 46,
+              height: 46,
+              decoration: const BoxDecoration(
+                color: AnivioColour.accent,
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: AnivioIcon(
+                  icon,
+                  size: 19,
+                  color: anivioTone(0xFFFFFFFF),
+                  filled: true,
                 ),
               ),
-              const SizedBox(width: 14),
-              Container(
-                width: 46,
-                height: 46,
-                decoration: const BoxDecoration(
-                  color: AnivioColour.accent,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: AnivioIcon(
-                    icon,
-                    size: 19,
-                    color: anivioTone(0xFFFFFFFF),
-                    filled: true,
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
