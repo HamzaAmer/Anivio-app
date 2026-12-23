@@ -33,6 +33,8 @@ import 'package:app_settings/app_settings.dart';
 
 import '../data/notification_preferences.dart';
 import '../data/streak_reminder.dart';
+import '../data/my_list.dart' show myList;
+import '../data/episode_reminder.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 
@@ -127,16 +129,14 @@ class _ReferenceNotificationSettingsScreenState
     });
   }
 
-  void _savePreferences() {
-    unawaited(
-      NotificationPreferences(
+  Future<void> _savePreferences() {
+    return NotificationPreferences(
         enabled: _master,
         episodes: _types[0].on,
         community: _types[1].on,
         system: _types[2].on,
         streakReminder: _streakReminder,
-      ).save(),
-    );
+      ).save();
   }
 
   void _toggleMaster() {
@@ -145,7 +145,14 @@ class _ReferenceNotificationSettingsScreenState
     // The streak reminder follows this switch too; off cancels it.
     if (_master) {
       unawaited(StreakReminder.instance.refresh());
+      unawaited(
+        EpisodeReminder.instance.refresh(
+          entries: myList.entries,
+          askPermission: _types[0].on,
+        ),
+      );
     } else {
+      unawaited(EpisodeReminder.instance.refresh(entries: myList.entries));
       unawaited(StreakReminder.instance.cancel());
     }
   }
@@ -175,6 +182,16 @@ class _ReferenceNotificationSettingsScreenState
     final t = _types[i];
     setState(() => _types[i] = _Type(t.icon, t.label, !t.on));
     _savePreferences();
+    // «حلقات جديدة» is also the phone alert: turning it on asks
+    // the OS permission in context and schedules upcoming library
+    // episodes; turning it off cancels them (refresh reads prefs).
+    if (i == 0) {
+      unawaited(_savePreferences().then((_) =>
+        EpisodeReminder.instance.refresh(
+          entries: myList.entries,
+          askPermission: _types[0].on && _master,
+        )));
+    }
   }
 
   @override

@@ -28,6 +28,7 @@ import '../data/account_scope.dart';
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart';
 import '../data/notification_preferences.dart';
+import '../data/episode_reminder.dart';
 import '../data/my_list.dart';
 import '../data/reading_progress.dart';
 import '../data/sources/anilist_source.dart' show BrowseSource;
@@ -117,6 +118,12 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
 
   String? _name;
   bool _bellDot = false;
+  // Episode-notification read/dismissed keys (same store the
+  // notifications page writes): a read episode must not light
+  // the bell (Hamza 2026-12-23: dot stayed after كل شيء مقروء).
+  Set<String> _episodeReadKeys = {};
+  Set<String> _episodeDismissedKeys = {};
+  bool _episodesAllowed = true;
   bool _hintDismissed = true; // until prefs answer; no flash of the hint
   bool _supportCardDismissed = true; // same: never flash it at a returning user
   final Map<int, ReadingPosition?> _readPos = {};
@@ -436,21 +443,43 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// The bell dot: unread community notifications when signed in. New
   /// episodes for library titles also light it (computed in build).
   Future<void> _loadBell() async {
+    // Episode read/dismissed state first: notificationsTick bumps
+    // on every mark-read/delete in the notifications page, so the
+    // dot follows unread-only both ways.
+    try {
+      final sp = await SharedPreferences.getInstance();
+      _episodeReadKeys =
+          (sp.getStringList(
+                    AccountScope.key('notifications_episode_read_v1'),
+                  ) ??
+                  const [])
+              .toSet();
+      _episodeDismissedKeys =
+          (sp.getStringList(
+                    AccountScope.key('notifications_dismissed_v1'),
+                  ) ??
+                  const [])
+              .toSet();
+      final prefs = await NotificationPreferences.load();
+      _episodesAllowed = prefs.allows('episodes');
+      _hasNewCache = null;
+      if (mounted) setState(() {});
+      // Phone alerts for upcoming library episodes: re-planned on
+      // launch/return, never prompting for permission here.
+      unawaited(EpisodeReminder.instance.refresh(entries: myList.entries));
+      if (!prefs.allows('community')) {
+        if (mounted && _bellDot) setState(() => _bellDot = false);
+        return;
+      }
+    } catch (_) {}
     final source = widget.communitySource ?? communityRepo;
     if (!source.signedIn) {
       if (mounted && _bellDot) setState(() => _bellDot = false);
       return;
     }
     try {
-      final prefs = await NotificationPreferences.load();
-      if (!prefs.allows('community')) {
-        if (mounted && _bellDot) setState(() => _bellDot = false);
-        return;
-      }
       final notes = await source.notifications();
       if (!mounted) return;
-      // The dot follows the real unread state both ways: reading
-      // or deleting everything turns it off again.
       final dot = notes.any((n) => !n.read);
       if (dot != _bellDot) setState(() => _bellDot = dot);
     } catch (_) {}
@@ -715,6 +744,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   bool get _hasNewEpisodes => _hasNewCache ??= _computeHasNewEpisodes();
 
   bool _computeHasNewEpisodes() {
+    if (!_episodesAllowed) return false;
     for (final aired in airedFeed.items.value) {
       final id = aired.media.id;
       if (id == null) continue;
@@ -723,7 +753,13 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       if (entry.status != 'watching' && entry.status != 'planned') continue;
       // Beyond highest watched, not the resume pointer (which
       // already points at the next episode after a completion).
-      if (aired.episode > historyStore.highestWatched(id)) return true;
+      if (aired.episode <= historyStore.highestWatched(id)) continue;
+      final key = 'ep:$id:${aired.episode}';
+      if (_episodeReadKeys.contains(key) ||
+          _episodeDismissedKeys.contains(key)) {
+        continue;
+      }
+      return true;
     }
     return false;
   }
