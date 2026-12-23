@@ -131,6 +131,80 @@ class HlsHeaderProxy {
         '?t=$_token&u=$encoded';
   }
 
+  /// Known byte lengths of registered ranged files, by upstream
+  /// URL. Seeded from the resolver when it knows the length and
+  /// learned from the first upstream `Content-Range` otherwise.
+  final Map<String, int> _fileLengths = {};
+
+  /// Loopback URL for a single media file whose CDN only answers
+  /// bounded range requests (googlevideo trailer URLs: the
+  /// open-ended `Range: bytes=0-` mpv sends first is a 403, a
+  /// bounded `bytes=start-end` inside the file is a 206 — verified
+  /// live 2026-12-23; that 403 is why trailers never started even
+  /// though bounded-range probes kept passing). Every mpv request
+  /// is rewritten into a bounded chunk of at most
+  /// [rangedChunkBytes], clamped to the file length when known;
+  /// mpv re-requests the next chunk as it consumes, exactly as it
+  /// does for any 206 partial response.
+  String registerFile(
+    String upstreamUrl, {
+    int? contentLength,
+    String? extension,
+  }) {
+    _credentialOrigin ??= Uri.parse(upstreamUrl);
+    if (contentLength != null && contentLength > 0) {
+      _fileLengths[upstreamUrl] = contentLength;
+    }
+    final ext = extension ?? _extensionOf(upstreamUrl);
+    final name = _segmentExtensions.contains(ext) ? 'file.$ext' : 'file.mp4';
+    final encoded = base64UrlEncode(utf8.encode(upstreamUrl));
+    return 'http://127.0.0.1:${_server.port}/file/$name'
+        '?t=$_token&u=$encoded';
+  }
+
+  /// Upstream chunk size for ranged files. 512 KiB: large enough
+  /// that request overhead stays trivial at trailer bitrates,
+  /// small enough to stay inside googlevideo's bounded-range
+  /// allowance (1 MiB chunks were refused part-way into a file
+  /// where 256–512 KiB chunks at the same offset were served).
+  static const rangedChunkBytes = 512 * 1024;
+
+  /// The bounded `(start, end)` to ask upstream for, given mpv's
+  /// [rangeHeader] (missing, open-ended, oversized, or suffix),
+  /// the known file [total] (null when unknown yet), and the chunk
+  /// cap. Pure and static so tests pin the rewriting exactly.
+  static (int, int) boundedRangeFor(
+    String? rangeHeader,
+    int? total, {
+    int chunkBytes = rangedChunkBytes,
+  }) {
+    var start = 0;
+    int? end;
+    final match = rangeHeader == null
+        ? null
+        : RegExp(r'bytes=(\d*)-(\d*)').firstMatch(rangeHeader);
+    if (match != null) {
+      final first = match.group(1)!;
+      final last = match.group(2)!;
+      if (first.isEmpty && last.isNotEmpty && total != null) {
+        // Suffix range: the last N bytes (mpv probing the moov).
+        final suffix = int.parse(last);
+        start = total > suffix ? total - suffix : 0;
+        end = total - 1;
+      } else {
+        if (first.isNotEmpty) start = int.parse(first);
+        if (last.isNotEmpty) end = int.parse(last);
+      }
+    }
+    if (total != null && start >= total) start = total - 1;
+    if (start < 0) start = 0;
+    var boundedEnd = start + chunkBytes - 1;
+    if (end != null && end < boundedEnd) boundedEnd = end;
+    if (total != null && boundedEnd > total - 1) boundedEnd = total - 1;
+    if (boundedEnd < start) boundedEnd = start;
+    return (start, boundedEnd);
+  }
+
   /// Loopback URL for one video variant plus its separate audio
   /// rendition, rebuilt from [masterUrl] as a one-variant master.
   String registerVariant(String masterUrl, String variantUrl) {
@@ -180,7 +254,8 @@ class HlsHeaderProxy {
     try {
       if (_closed ||
           !(request.uri.path == '/hls' ||
-              request.uri.path.startsWith('/hls/')) ||
+              request.uri.path.startsWith('/hls/') ||
+              request.uri.path.startsWith('/file/')) ||
           request.uri.queryParameters['t'] != _token) {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
@@ -198,6 +273,10 @@ class HlsHeaderProxy {
       if (upstream.scheme != 'http' && upstream.scheme != 'https') {
         request.response.statusCode = HttpStatus.badRequest;
         await request.response.close();
+        return;
+      }
+      if (request.uri.path.startsWith('/file/')) {
+        await _proxyFile(request, upstream);
         return;
       }
       final variantEncoded = request.uri.queryParameters['v'];
@@ -354,6 +433,103 @@ class HlsHeaderProxy {
     }
 
     await response.pipe(request.response);
+  }
+
+  /// Serves one bounded chunk of a ranged file. The upstream
+  /// request always carries an explicit `bytes=start-end` inside
+  /// the file (see [registerFile]); the answer to mpv is a plain
+  /// 206 with the real total, so seeking and duration work. An
+  /// upstream refusal retries once with a quarter-size chunk
+  /// (googlevideo's allowance shrinks part-way into SABR-served
+  /// files); a second refusal is a 502, which mpv surfaces as an
+  /// error so the caller can fall through to the next strategy
+  /// instead of buffering forever.
+  Future<void> _proxyFile(HttpRequest request, Uri upstream) async {
+    final key = upstream.toString();
+    final total = _fileLengths[key] ?? _clenOf(upstream);
+    if (total != null) _fileLengths[key] = total;
+    final method = request.method.toUpperCase() == 'HEAD' ? 'HEAD' : 'GET';
+    var chunkBytes = rangedChunkBytes;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final (start, end) = boundedRangeFor(
+        request.headers.value(HttpHeaders.rangeHeader),
+        _fileLengths[key],
+        chunkBytes: chunkBytes,
+      );
+      final fetched = await _fetchUpstream(
+        method,
+        upstream,
+        range: 'bytes=$start-$end',
+      );
+      final response = fetched.response;
+      final learned = _totalOf(response);
+      if (learned != null) _fileLengths[key] = learned;
+      if (response.statusCode == HttpStatus.forbidden && attempt == 0) {
+        await response.drain<void>();
+        chunkBytes ~/= 4;
+        continue;
+      }
+      if (response.statusCode >= 400) {
+        await response.drain<void>();
+        request.response.statusCode = HttpStatus.badGateway;
+        await request.response.close();
+        return;
+      }
+      final knownTotal = _fileLengths[key];
+      if (response.statusCode == HttpStatus.partialContent) {
+        // Present the chunk as the partial response it is, with
+        // the real total when known so mpv knows the file size.
+        // (An upstream 200 means the range was ignored and the
+        // whole file is coming; that is served as-is below.)
+        request.response.statusCode = HttpStatus.partialContent;
+        request.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        if (knownTotal != null) {
+          request.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-${_rangeEndOf(response) ?? end}/$knownTotal',
+          );
+        }
+      } else {
+        request.response.statusCode = response.statusCode;
+      }
+      final contentType = response.headers.contentType;
+      if (contentType != null) {
+        request.response.headers.contentType = contentType;
+      }
+      if (response.contentLength >= 0) {
+        request.response.contentLength = response.contentLength;
+      }
+      if (method == 'HEAD') {
+        await response.drain<void>();
+        await request.response.close();
+        return;
+      }
+      await response.pipe(request.response);
+      return;
+    }
+  }
+
+  /// `clen` query parameter googlevideo URLs carry: the exact
+  /// file length, when the resolver did not pass one.
+  static int? _clenOf(Uri uri) {
+    final clen = int.tryParse(uri.queryParameters['clen'] ?? '');
+    return (clen != null && clen > 0) ? clen : null;
+  }
+
+  static int? _totalOf(HttpClientResponse response) {
+    final range = response.headers.value(HttpHeaders.contentRangeHeader);
+    final match = range == null
+        ? null
+        : RegExp(r'bytes \d+-\d+/(\d+)').firstMatch(range);
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
+  static int? _rangeEndOf(HttpClientResponse response) {
+    final range = response.headers.value(HttpHeaders.contentRangeHeader);
+    final match = range == null
+        ? null
+        : RegExp(r'bytes \d+-(\d+)/').firstMatch(range);
+    return match == null ? null : int.tryParse(match.group(1)!);
   }
 
   Future<({HttpClientResponse response, Uri uri})> _fetchUpstream(

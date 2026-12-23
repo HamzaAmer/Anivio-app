@@ -323,6 +323,42 @@ const _multiSearch = [
   },
 ];
 
+// The top tier's token is bound to the backend's address
+// (`ip_bound: true` per source, the live router shape): it parses
+// into PlayableStream.ipBound and sorts below every playable copy.
+const _ipBoundEpisode = {
+  'anime_id': 'animeify:naruto',
+  'episode_number': 1,
+  'title': 'Episode 1',
+  'provider': 'arabic_backend',
+  'requested_provider': 'arabic_backend',
+  'fallback': false,
+  'sources': [
+    {
+      'quality': '1080p',
+      'url': 'http://x/bound1080.mp4',
+      'is_m3u8': false,
+      'headers': {},
+      'ip_bound': true,
+    },
+    {
+      'quality': '480p',
+      'url': 'http://x/free480.mp4',
+      'is_m3u8': false,
+      'headers': {},
+      'ip_bound': false,
+    },
+    {
+      'quality': '720p',
+      'url': 'http://x/bound720.mp4',
+      'is_m3u8': false,
+      'headers': {},
+      'ip_bound': true,
+    },
+  ],
+  'subtitles': [],
+};
+
 BackendClient _backend({
   String base = 'https://backend.example.com',
   List<Map<String, dynamic>>? animeSearch,
@@ -699,6 +735,70 @@ void main() {
         isTrue,
       ); // still listed, just never the default
     });
+    test(
+      'streams parses ip_bound and demotes bound copies below playable',
+      () async {
+        final s = BackendStreamSource(
+          title: 'Naruto',
+          backend: _backend(
+            animeSearch: _arabicSearch,
+            animeEpisodes: _arabicEpisodes,
+            animeEpisode: _ipBoundEpisode,
+          ),
+        );
+        final eps = await s.episodes('999');
+        final streams = await s.streams(eps.first);
+        // Playable 480p first; bound copies stay listed, tier order
+        // among themselves, as the final fallback only.
+        expect(streams.map((v) => v.url), [
+          'http://x/free480.mp4',
+          'http://x/bound1080.mp4',
+          'http://x/bound720.mp4',
+        ]);
+        expect(streams.map((v) => v.ipBound), [false, true, true]);
+      },
+    );
+    test(
+      'IP-bound-only answer waits past 450ms for a playable hit',
+      () async {
+        // Bound copy answers at once; the playable hit lands at
+        // 600ms. The old flat 450ms grace would have cut it off
+        // and left only the bound copy to fail on the phone.
+        final b = BackendClient(
+          ApiClient(
+            client: MockClient((r) async {
+              final path = r.url.path;
+              if (path == '/anime/search') return _json(_multiSearch);
+              if (path.endsWith('/episodes')) return _json(_arabicEpisodes);
+              if (path.contains('/episode/')) {
+                if (path.contains('animesdk_gogo')) {
+                  await Future<void>.delayed(
+                    const Duration(milliseconds: 600),
+                  );
+                  return _json(_animeEpisode);
+                }
+                // Bound copies only (no playable 480p in this one).
+                return _json({
+                  ..._ipBoundEpisode,
+                  'sources': [
+                    for (final src in _ipBoundEpisode['sources'] as List)
+                      if ((src as Map)['ip_bound'] == true) src,
+                  ],
+                });
+              }
+              return _json({}, 404);
+            }),
+          ),
+          baseUrlOverride: 'https://backend.example.com',
+        );
+        final s = BackendStreamSource(title: 'Naruto', backend: b);
+        final eps = await s.episodes('999');
+        final streams = await s.streams(eps.first);
+        expect(streams.first.ipBound, isFalse);
+        expect(streams.any((v) => v.url == 'http://x/1080.m3u8'), isTrue);
+        expect(streams.last.ipBound, isTrue);
+      },
+    );
   });
 
   group('ArabicFirstStreamSource', () {

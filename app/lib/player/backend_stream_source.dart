@@ -286,6 +286,7 @@ class BackendStreamSource implements StreamSource {
                 ? s['master_url'] as String
                 : null,
             rawVideo: rawEpisode && s['raw_video'] == true,
+            ipBound: s['ip_bound'] == true,
             subtitles: subtitles,
             headers: Map<String, String>.from((s['headers'] as Map?) ?? {}),
           ),
@@ -302,6 +303,7 @@ class BackendStreamSource implements StreamSource {
     final done = Completer<void>();
     var remaining = wanted.length;
     Timer? grace;
+    var graceForPlayable = false;
     void finish() {
       grace?.cancel();
       if (!done.isCompleted) done.complete();
@@ -319,16 +321,33 @@ class BackendStreamSource implements StreamSource {
           );
           if (!done.isCompleted) {
             addAnswer(j);
-            final usable = out.any((v) => v.isArabic || v.isAddonEligible);
-            // Short 450ms window for a better tier / another
-            // variant from a near-simultaneous answer — the old
-            // flat 1.2s was mostly dead time before the watch
-            // button (measured 2026-12-20: first usable source
-            // ~0.7-1.5s, then +1.2s of nothing). Finishing with
-            // zero grace on a 1080p answer dropped later variants
-            // (softsub track, fallback source) from the menu.
-            if (usable && grace == null) {
+            final usablePlayable = out.any(
+              (v) => !v.ipBound && (v.isArabic || v.isAddonEligible),
+            );
+            final usableBound = out.any(
+              (v) => v.ipBound && (v.isArabic || v.isAddonEligible),
+            );
+            if (usablePlayable && !graceForPlayable) {
+              // Short 450ms window for a better tier / another
+              // variant from a near-simultaneous answer — the old
+              // flat 1.2s was mostly dead time before the watch
+              // button (measured 2026-12-20: first usable source
+              // ~0.7-1.5s, then +1.2s of nothing). Finishing with
+              // zero grace on a 1080p answer dropped later variants
+              // (softsub track, fallback source) from the menu.
+              grace?.cancel();
+              graceForPlayable = true;
               grace = Timer(const Duration(milliseconds: 450), finish);
+            } else if (usableBound && grace == null) {
+              // IP-bound only so far: its token is bound to the
+              // backend's address and will usually refuse the
+              // phone, so the other matched hits get a longer —
+              // but bounded — chance to answer playably instead of
+              // being cut off at 450ms. A playable answer inside
+              // the window shortens it back to 450ms above; a
+              // hanging hit cannot hold the button past 3s, and
+              // the bound copy is still tried, then re-resolved.
+              grace = Timer(const Duration(seconds: 3), finish);
             }
           }
         } on ApiException catch (e) {
@@ -354,6 +373,12 @@ class BackendStreamSource implements StreamSource {
       out.removeWhere((s) => s.quality == '360p');
     }
     out.sort((a, b) {
+      // IP-bound last: a token bound to the backend's address will
+      // usually refuse the phone, so every playable variant comes
+      // first whatever its tier/container; the bound copy stays
+      // listed as the final fallback only.
+      final bound = (a.ipBound ? 1 : 0).compareTo(b.ipBound ? 1 : 0);
+      if (bound != 0) return bound;
       // Container first: an MKV must never be the automatic default when
       // a playable container exists. The backend serves e.g. Attack on
       // Titan ep 1 as 1080p MKV + 720p/480p MP4; the old quality-first

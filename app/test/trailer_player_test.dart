@@ -72,6 +72,25 @@ class _PlayErrorBackend extends _CountingBackend {
   }
 }
 
+/// Plays, then errors mid-playback (the InnerTube SABR allowance
+/// running out): the screen must resume on the next strategy at
+/// the same position, not restart or fail.
+class _MidErrorBackend extends _CountingBackend {
+  String? _midError;
+  @override
+  String? get error => _midError;
+  @override
+  Future<void> open(PlayableStream s) async {
+    _midError = null; // like the real backend: open clears error
+    await super.open(s);
+  }
+
+  void failMidPlayback() {
+    _midError = 'stream refused: 403';
+    notifyListeners();
+  }
+}
+
 /// Opens but never becomes ready/playing: the stall watchdog must
 /// move to the next strategy.
 class _StallBackend extends _CountingBackend {
@@ -280,7 +299,7 @@ void main() {
       );
     });
 
-    test('HLS manifest and muxed formats win over adaptive', () {
+    test('HLS wins; adaptive pair beats muxed (itag 18 is refused)', () {
       final hls = youtubeTrailerStream({
         'playabilityStatus': {'status': 'OK'},
         'streamingData': {
@@ -290,20 +309,182 @@ void main() {
       });
       expect(hls?.isM3u8, isTrue);
 
+      // The only muxed format clients still offer (ANDROID_VR
+      // itag 18) is 403 even for bounded ranges, verified live
+      // 2026-12-23: the adaptive pair must win when both exist.
       final payload = adaptivePayload();
       (payload['streamingData']! as Map)['formats'] = [
         {
-          'itag': 22,
-          'mimeType': 'video/mp4; codecs="avc1.64001F, mp4a.40.2"',
-          'height': 720,
-          'qualityLabel': '720p',
+          'itag': 18,
+          'mimeType': 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+          'height': 360,
+          'qualityLabel': '360p',
           'url': 'https://cdn.example/muxed.mp4',
         },
       ];
-      final muxed = youtubeTrailerStream(payload);
-      expect(muxed?.url, 'https://cdn.example/muxed.mp4');
-      expect(muxed?.externalAudioUrl, isNull);
+      final stream = youtubeTrailerStream(payload);
+      expect(stream?.url, 'https://cdn.example/720.mp4');
+      expect(stream?.externalAudioUrl, 'https://cdn.example/audio.m4a');
+      // googlevideo refuses mpv's open-ended first Range: the
+      // stream must open through the bounded-range proxy.
+      expect(stream?.boundedRange, isTrue);
+
+      // Muxed alone still plays (bounded-range proxied).
+      final muxedOnly = youtubeTrailerStream({
+        'playabilityStatus': {'status': 'OK'},
+        'streamingData': {
+          'formats': [
+            {
+              'itag': 22,
+              'mimeType': 'video/mp4; codecs="avc1.64001F, mp4a.40.2"',
+              'height': 720,
+              'qualityLabel': '720p',
+              'contentLength': '1234567',
+              'url': 'https://cdn.example/muxed.mp4',
+            },
+          ],
+          'adaptiveFormats': <Object?>[],
+        },
+      });
+      expect(muxedOnly?.url, 'https://cdn.example/muxed.mp4');
+      expect(muxedOnly?.externalAudioUrl, isNull);
+      expect(muxedOnly?.boundedRange, isTrue);
+      expect(muxedOnly?.contentLength, 1234567);
     });
+
+    test('adaptive pair carries exact content lengths for clamping', () {
+      final payload = adaptivePayload();
+      final formats =
+          (payload['streamingData']! as Map)['adaptiveFormats'] as List;
+      for (final f in formats) {
+        if (f is Map && f['itag'] == 136) f['contentLength'] = '7460128';
+        if (f is Map && f['itag'] == 140) f['contentLength'] = '1793749';
+      }
+      final stream = youtubeTrailerStream(payload);
+      expect(stream?.contentLength, 7460128);
+      expect(stream?.externalAudioContentLength, 1793749);
+    });
+
+    test('Arabic caption track rides along, manual before ASR', () {
+      final payload = adaptivePayload();
+      payload['captions'] = {
+        'playerCaptionsTracklistRenderer': {
+          'captionTracks': [
+            {
+              'languageCode': 'ja',
+              'kind': 'asr',
+              'baseUrl': 'https://cdn.example/ja',
+            },
+            {
+              'languageCode': 'ar',
+              'kind': 'asr',
+              'baseUrl': 'https://cdn.example/ar-asr',
+            },
+            {'languageCode': 'ar', 'baseUrl': 'https://cdn.example/ar'},
+          ],
+        },
+      };
+      final stream = youtubeTrailerStream(payload);
+      expect(stream?.subtitles, hasLength(1));
+      expect(stream?.subtitles.single.lang, 'ar');
+      // No Arabic captions: plays without, never an English track.
+      final bare = youtubeTrailerStream(adaptivePayload());
+      expect(bare?.subtitles, isEmpty);
+    });
+  });
+
+  test('timedtext json3 converts to SRT', () {
+    final srt = timedtextJson3ToSrt(
+      jsonEncode({
+        'events': [
+          {
+            'tStartMs': 1000,
+            'dDurationMs': 2000,
+            'segs': [
+              {'utf8': 'مرحبا '},
+              {'utf8': 'بالعالم'},
+            ],
+          },
+          {'tStartMs': 4000, 'segs': <Object?>[]},
+          {
+            'tStartMs': 65000,
+            'dDurationMs': 1500,
+            'segs': [
+              {'utf8': 'سطر ثانٍ'},
+            ],
+          },
+        ],
+      }),
+    );
+    expect(srt, contains('00:00:01,000 --> 00:00:03,000'));
+    expect(srt, contains('مرحبا بالعالم'));
+    expect(srt, contains('00:01:05,000 --> 00:01:06,500'));
+  });
+
+  test('WebVTT converts to SRT', () {
+    final srt = vttToSrt(
+      'WEBVTT\n\n00:00:01.000 --> 00:00:03.000 align:start\n'
+      '<c>مرحبا</c>\n\n00:00:04.500 --> 00:00:06.000\nسطر\n',
+    );
+    expect(srt, contains('00:00:01,000 --> 00:00:03,000'));
+    expect(srt, contains('مرحبا'));
+    expect(srt, isNot(contains('<c>')));
+  });
+
+  test('invidious payload yields local-proxy pair at most 480p first', () {
+    final stream = invidiousTrailerStream(
+      {
+        'adaptiveFormats': [
+          {
+            'itag': '136',
+            'type': 'video/mp4; codecs="avc1.4D401F"',
+            'qualityLabel': '720p',
+            'clen': '7460128',
+            'url': 'https://rr.example/googlevideo-bound-to-instance',
+          },
+          {
+            'itag': '135',
+            'type': 'video/mp4; codecs="avc1.4D401E"',
+            'qualityLabel': '480p',
+            'clen': '4262759',
+          },
+          {
+            'itag': '140',
+            'type': 'audio/mp4; codecs="mp4a.40.2"',
+            'bitrate': '130000',
+            'clen': '1793749',
+          },
+        ],
+        'captions': [
+          {
+            'label': 'Japanese',
+            'language_code': 'ja',
+            'url': '/api/v1/captions/x?label=Japanese',
+          },
+          {
+            'label': 'Arabic',
+            'language_code': 'ar',
+            'url': '/api/v1/captions/x?label=Arabic',
+          },
+        ],
+      },
+      base: 'https://inv.example',
+      id: 'Iwr1aLEDpe4',
+    );
+    // 480p preferred (instance throughput), via the instance's
+    // local proxy — never the IP-bound googlevideo URL.
+    expect(
+      stream?.url,
+      'https://inv.example/latest_version?id=Iwr1aLEDpe4&itag=135&local=true',
+    );
+    expect(
+      stream?.externalAudioUrl,
+      'https://inv.example/latest_version?id=Iwr1aLEDpe4&itag=140&local=true',
+    );
+    expect(stream?.boundedRange, isTrue);
+    expect(stream?.contentLength, 4262759);
+    expect(stream?.externalAudioContentLength, 1793749);
+    expect(stream?.subtitles.single.lang, 'ar');
   });
 
   test('trailer subtitle query is work-level, never an episode id', () {
@@ -482,10 +663,72 @@ void main() {
       ],
     );
     expect(backend.opened, hasLength(1));
-    await t.pump(const Duration(seconds: 11));
+    await t.pump(const Duration(seconds: 16));
     await t.pump(const Duration(milliseconds: 100));
     expect(backend.opened, hasLength(2));
     expect(backend.playing, isTrue);
+    await _finish(t);
+  });
+
+  testWidgets('mid-playback error resumes on next strategy at position', (
+    t,
+  ) async {
+    final backend = _MidErrorBackend();
+    await _pumpTrailer(
+      t,
+      backend: backend,
+      strategies: [
+        () async => _stream('https://cdn.example/innertube.mp4'),
+        () async => _stream('https://cdn.example/invidious.mp4'),
+      ],
+    );
+    expect(backend.playing, isTrue);
+    backend.setPosition(const Duration(seconds: 65));
+    await t.pump();
+    backend.failMidPlayback();
+    await _settle(t);
+    expect(backend.opened.map((s) => s.url), [
+      'https://cdn.example/innertube.mp4',
+      'https://cdn.example/invidious.mp4',
+    ]);
+    // Resumed where the first stream died, not from zero.
+    expect(backend.seeks, contains(const Duration(seconds: 65)));
+    expect(backend.playing, isTrue);
+    expect(find.textContaining('تعذّر تشغيل التريلر'), findsNothing);
+    await _finish(t);
+  });
+
+  testWidgets('Arabic caption from the stream applies automatically', (
+    t,
+  ) async {
+    final backend = _CountingBackend();
+    await _pumpTrailer(
+      t,
+      backend: backend,
+      strategies: [
+        () async => PlayableStream(
+          url: 'https://cdn.example/trailer.mp4',
+          audio: AudioKind.sub,
+          quality: '720p',
+          subtitles: [
+            SubtitleTrack(
+              lang: 'ar',
+              label: 'العربية',
+              loadSrt: () async => '1\n00:00:01,000 --> 00:00:03,000\nمرحبا\n',
+            ),
+          ],
+        ),
+      ],
+    );
+    await _settle(t);
+    expect(backend.subtitlesSet, hasLength(1));
+    expect(backend.subtitlesSet.single?.lang, 'ar');
+    expect(backend.playing, isTrue);
+    await t.tap(find.byKey(const ValueKey('trailerSubtitleToggle')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('ترجمة التريلر نفسه'), findsOneWidget);
+    expect(find.text('لا ترجمة متاحة للتريلر'), findsNothing);
     await _finish(t);
   });
 

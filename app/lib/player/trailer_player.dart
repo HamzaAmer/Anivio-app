@@ -25,11 +25,17 @@ const _trailerUa =
 typedef TrailerStrategy = Future<PlayableStream> Function();
 
 /// Ordered resolution strategies for a trailer. YouTube: the iOS
-/// InnerTube client, then the Android (sdkless) client, then public
-/// Piped instances as a last resort. Dailymotion: its player
-/// metadata HLS. Every strategy is individually time-bounded by the
-/// caller, so the whole chain fails honestly in seconds, not after
-/// the old ~45s of racing clients retrying five times each.
+/// InnerTube client, then the Android (sdkless) client, the same
+/// pair at 360p, then public Invidious instances (their local
+/// proxy serves the complete file — the InnerTube adaptive URLs
+/// are SABR-probe URLs that stop answering bounded ranges roughly
+/// a minute in, verified live 2026-12-23, so a long trailer that
+/// starts on InnerTube and dies mid-way resumes on Invidious),
+/// then public Piped instances as a last resort. Dailymotion: its
+/// player metadata HLS. Every strategy is individually
+/// time-bounded by the caller, so the whole chain fails honestly
+/// in seconds, not after the old ~45s of racing clients retrying
+/// five times each.
 List<TrailerStrategy> trailerStrategies({
   required String id,
   required String? site,
@@ -43,9 +49,10 @@ List<TrailerStrategy> trailerStrategies({
     () => _resolveYoutube(id, _androidClient, client: client),
     // Same clients at 360p (payload cached, so this is free): a
     // 720p adaptive pair that will not start on a slow link still
-    // has a lighter pair to fall through to before Piped.
+    // has a lighter pair to fall through to before Invidious.
     () => _resolveYoutube(id, _iosClient, client: client, maxHeight: 360),
     () => _resolveYoutube(id, _androidClient, client: client, maxHeight: 360),
+    () => _resolveInvidious(id, client: client),
     () => _resolvePiped(id, client: client),
   ];
 }
@@ -101,6 +108,22 @@ Future<T> _firstSuccess<T>(List<Future<T>> futures) {
 /// first googlevideo URL — which answers 403/hangs — retrying the
 /// whole extraction five times per client. That chain is why every
 /// trailer loaded for a very long time and then failed.
+///
+/// Root cause of "trailers never work" after that, verified live
+/// 2026-12-23 (Frieren/AoT/Demon Slayer/One Punch Man/Death Note
+/// trailer IDs, ffprobe = the same Lavf stack mpv uses): the
+/// adaptive URLs are SABR-probe URLs. googlevideo answers a
+/// bounded `Range: bytes=start-end` inside the file with 206 but
+/// the open-ended `Range: bytes=0-` mpv/ffmpeg sends first — and
+/// a missing Range, and an end past EOF — with 403. Every bounded
+/// probe (including [validateTrailerStream]) passed while mpv's
+/// own first request was refused, on every strategy. Bounded
+/// ranges also stop being served roughly a minute into the file
+/// (position-based allowance, fresh URLs included), so these
+/// streams additionally need the mid-playback resume onto the
+/// Invidious strategy for longer trailers. Playback therefore
+/// goes through the loopback bounded-range proxy
+/// ([PlayableStream.boundedRange]), never direct to googlevideo.
 class _InnerTubeClient {
   const _InnerTubeClient(this.userAgent, this.context);
   final String userAgent;
@@ -295,13 +318,19 @@ Future<void> validateTrailerStream(PlayableStream stream) async {
 /// age gate — the caller tries the next strategy and ultimately
 /// fails honestly; no watch page is ever substituted).
 ///
-/// Preference: HLS manifest when offered, else a muxed format, else
-/// the adaptive pair — best AVC MP4 video at most 720p plus the
-/// highest-bitrate MP4 audio as [PlayableStream.externalAudioUrl],
-/// which the backend attaches as an external audio track. AVC is
-/// preferred over AV1/VP9 for phone decoder compatibility. Formats
-/// carrying only a `signatureCipher` (no plain `url`) are skipped:
-/// deciphering them needs a JS solver the app does not ship.
+/// Preference: HLS manifest when offered, else the adaptive pair
+/// — best AVC MP4 video at most 720p plus the highest-bitrate MP4
+/// audio as [PlayableStream.externalAudioUrl], which the backend
+/// attaches as an external audio track — else a muxed format.
+/// Adaptive beats muxed here: the only muxed format any client
+/// still offers is ANDROID_VR's itag 18, which googlevideo
+/// refuses even for bounded ranges (403, verified 2026-12-23).
+/// AVC is preferred over AV1/VP9 for phone decoder compatibility.
+/// Formats carrying only a `signatureCipher` (no plain `url`) are
+/// skipped: deciphering them needs a JS solver the app does not
+/// ship. File streams are marked [PlayableStream.boundedRange]
+/// (see the root-cause note on [_InnerTubeClient]) and carry an
+/// Arabic caption track when the payload offers one.
 PlayableStream? youtubeTrailerStream(
   Object? payload, {
   String userAgent = _trailerUa,
@@ -314,6 +343,7 @@ PlayableStream? youtubeTrailerStream(
   if (streaming is! Map) return null;
   final headers = {'User-Agent': userAgent};
 
+  final subtitles = arabicCaptionTracks(payload, userAgent: userAgent);
   final hls = streaming['hlsManifestUrl'];
   if (hls is String && hls.isNotEmpty) {
     return PlayableStream(
@@ -322,6 +352,7 @@ PlayableStream? youtubeTrailerStream(
       quality: 'auto',
       isM3u8: true,
       headers: headers,
+      subtitles: subtitles,
     );
   }
 
@@ -339,29 +370,14 @@ PlayableStream? youtubeTrailerStream(
     return h > 0 ? '${h}p' : 'auto';
   }
 
-  // Muxed (audio+video in one file), at most 720p, MP4 first.
-  final muxed =
-      formatsOf(
-        'formats',
-      ).where((f) => heightOf(f) <= maxHeight).toList()..sort((a, b) {
-        final byMime = (mimeOf(b).startsWith('video/mp4') ? 1 : 0).compareTo(
-          mimeOf(a).startsWith('video/mp4') ? 1 : 0,
-        );
-        if (byMime != 0) return byMime;
-        final byHeight = heightOf(b).compareTo(heightOf(a));
-        return byHeight != 0 ? byHeight : bitrateOf(b).compareTo(bitrateOf(a));
-      });
-  if (muxed.isNotEmpty) {
-    final f = muxed.first;
-    return PlayableStream(
-      url: f['url'] as String,
-      audio: AudioKind.sub,
-      quality: qualityOf(f),
-      headers: headers,
-    );
+  int? lengthOf(Map f) {
+    final raw = f['contentLength'];
+    final value = raw is num ? raw.toInt() : int.tryParse('$raw');
+    return (value != null && value > 0) ? value : null;
   }
 
-  // Adaptive pair: split video + audio, played together by mpv.
+  // Adaptive pair first: split video + audio, played together by
+  // mpv through the bounded-range proxy.
   final adaptive = formatsOf('adaptiveFormats');
   final videos =
       adaptive
@@ -387,23 +403,370 @@ PlayableStream? youtubeTrailerStream(
       );
       return byMime != 0 ? byMime : bitrateOf(b).compareTo(bitrateOf(a));
     });
+  if (videos.isNotEmpty && audios.isNotEmpty) {
+    final video = videos.first;
+    final audio = audios.first;
+    return PlayableStream(
+      url: video['url'] as String,
+      audio: AudioKind.sub,
+      quality: qualityOf(video),
+      headers: headers,
+      subtitles: subtitles,
+      externalAudioUrl: audio['url'] as String,
+      boundedRange: true,
+      contentLength: lengthOf(video),
+      externalAudioContentLength: lengthOf(audio),
+    );
+  }
+
+  // Muxed (audio+video in one file) only when no adaptive pair
+  // exists — see the preference note above.
+  final muxed =
+      formatsOf(
+        'formats',
+      ).where((f) => heightOf(f) <= maxHeight).toList()..sort((a, b) {
+        final byMime = (mimeOf(b).startsWith('video/mp4') ? 1 : 0).compareTo(
+          mimeOf(a).startsWith('video/mp4') ? 1 : 0,
+        );
+        if (byMime != 0) return byMime;
+        final byHeight = heightOf(b).compareTo(heightOf(a));
+        return byHeight != 0 ? byHeight : bitrateOf(b).compareTo(bitrateOf(a));
+      });
+  if (muxed.isEmpty) return null;
+  final f = muxed.first;
+  return PlayableStream(
+    url: f['url'] as String,
+    audio: AudioKind.sub,
+    quality: qualityOf(f),
+    headers: headers,
+    subtitles: subtitles,
+    boundedRange: true,
+    contentLength: lengthOf(f),
+  );
+}
+
+/// Arabic caption tracks from an InnerTube payload, manual before
+/// auto-generated. Empty when the trailer has no Arabic captions
+/// (the common case) — the trailer then plays without, per
+/// Hamza's trailer-only exception, and addon subtitles stay
+/// available through CC. The track loads YouTube's timedtext as
+/// json3 and converts it to SRT for mpv.
+List<SubtitleTrack> arabicCaptionTracks(
+  Object? payload, {
+  String userAgent = _trailerUa,
+  http.Client? client,
+}) {
+  if (payload is! Map) return const [];
+  final captions = payload['captions'];
+  if (captions is! Map) return const [];
+  final renderer = captions['playerCaptionsTracklistRenderer'];
+  if (renderer is! Map) return const [];
+  final tracks = renderer['captionTracks'];
+  if (tracks is! List) return const [];
+  final arabic =
+      <Map>[
+        for (final t in tracks)
+          if (t is Map &&
+              (t['languageCode'] as String? ?? '').toLowerCase().startsWith(
+                'ar',
+              ) &&
+              t['baseUrl'] is String &&
+              (t['baseUrl'] as String).isNotEmpty)
+            t,
+      ]..sort(
+        (a, b) => ((a['kind'] == 'asr') ? 1 : 0).compareTo(
+          (b['kind'] == 'asr') ? 1 : 0,
+        ),
+      );
+  return [
+    for (final t in arabic.take(1))
+      SubtitleTrack(
+        lang: 'ar',
+        label: 'العربية',
+        loadSrt: () async {
+          final uri = Uri.parse('${t['baseUrl']}&fmt=json3');
+          final response =
+              await (client?.get(uri, headers: {'User-Agent': userAgent}) ??
+                      http.get(uri, headers: {'User-Agent': userAgent}))
+                  .timeout(const Duration(seconds: 10));
+          if (response.statusCode != 200) {
+            throw StateError('caption ${response.statusCode}');
+          }
+          return timedtextJson3ToSrt(response.body);
+        },
+      ),
+  ];
+}
+
+/// YouTube timedtext json3 (`events[].segs[].utf8`) as SRT.
+String timedtextJson3ToSrt(String body) {
+  final decoded = jsonDecode(body);
+  if (decoded is! Map) return '';
+  final events = decoded['events'];
+  if (events is! List) return '';
+  String stamp(int ms) {
+    final d = Duration(milliseconds: ms);
+    final h = d.inHours.toString().padLeft(2, '0');
+    final m = (d.inMinutes % 60).toString().padLeft(2, '0');
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    final milli = (ms % 1000).toString().padLeft(3, '0');
+    return '$h:$m:$s,$milli';
+  }
+
+  final out = StringBuffer();
+  var index = 0;
+  for (final event in events) {
+    if (event is! Map) continue;
+    final segs = event['segs'];
+    if (segs is! List) continue;
+    final text = [
+      for (final seg in segs)
+        if (seg is Map && seg['utf8'] is String) seg['utf8'] as String,
+    ].join().trim();
+    if (text.isEmpty) continue;
+    final start = (event['tStartMs'] as num?)?.toInt() ?? 0;
+    final duration = (event['dDurationMs'] as num?)?.toInt() ?? 2000;
+    index++;
+    out
+      ..writeln(index)
+      ..writeln('${stamp(start)} --> ${stamp(start + duration)}')
+      ..writeln(text)
+      ..writeln();
+  }
+  return out.toString();
+}
+
+/// WebVTT (Invidious caption format) as SRT: drop the header and
+/// cue settings, comma decimal separator in timestamps.
+String vttToSrt(String body) {
+  final out = StringBuffer();
+  var index = 0;
+  var inCue = false;
+  for (final rawLine in body.split('\n')) {
+    final line = rawLine.trimRight();
+    if (line.startsWith('WEBVTT') || line.startsWith('NOTE')) continue;
+    final timing = RegExp(
+      r'^(\d{2}:\d{2}:\d{2})\.(\d{3})\s+-->\s+(\d{2}:\d{2}:\d{2})\.(\d{3})',
+    ).firstMatch(line);
+    if (timing != null) {
+      index++;
+      inCue = true;
+      out
+        ..writeln(index)
+        ..writeln(
+          '${timing.group(1)},${timing.group(2)} --> '
+          '${timing.group(3)},${timing.group(4)}',
+        );
+      continue;
+    }
+    if (line.isEmpty) {
+      if (inCue) out.writeln();
+      inCue = false;
+      continue;
+    }
+    if (inCue) {
+      out.writeln(line.replaceAll(RegExp(r'<[^>]+>'), ''));
+    }
+  }
+  return out.toString();
+}
+
+/// Invidious strategy: public instances resolve the trailer
+/// server-side and their `latest_version?local=true` endpoint
+/// proxies the complete file (verified live 2026-12-23: the one
+/// API instance api.invidious.io listed served all 7,460,128
+/// bytes of the Frieren 720p trailer in bounded chunks, where
+/// direct googlevideo stopped ~53% in). That completeness is
+/// what the InnerTube strategies cannot offer, and the instance's
+/// address also sidesteps a device network YouTube bot-checks or
+/// region-blocks. Throughput is modest (~58 KB/s measured), so
+/// 480p is preferred over 720p here. Playback still happens in
+/// Anivio's player through the bounded-range proxy; no
+/// Invidious/YouTube interface is ever shown.
+Future<PlayableStream> _resolveInvidious(
+  String id, {
+  http.Client? client,
+}) async {
+  final bases = <String>{'https://yt.chocolatemoo53.com'};
+  // Best-effort discovery of further API instances; the verified
+  // instance above is always tried, discovery only adds options.
+  try {
+    final uri = Uri.parse('https://api.invidious.io/instances.json');
+    final response =
+        await (client?.get(uri, headers: const {'User-Agent': _trailerUa}) ??
+                http.get(uri, headers: const {'User-Agent': _trailerUa}))
+            .timeout(const Duration(seconds: 6));
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+      if (decoded is List) {
+        for (final entry in decoded) {
+          if (entry is List && entry.length > 1 && entry[1] is Map) {
+            final info = entry[1] as Map;
+            final instanceUri = info['uri'];
+            if (info['api'] == true &&
+                info['type'] == 'https' &&
+                instanceUri is String) {
+              bases.add(instanceUri);
+            }
+          }
+          if (bases.length >= 4) break;
+        }
+      }
+    }
+  } catch (_) {
+    // Discovery is optional; the known instance still tries.
+  }
+  return _firstSuccess([
+    for (final base in bases)
+      () async {
+        final uri = Uri.parse(
+          '$base/api/v1/videos/$id'
+          '?fields=adaptiveFormats,captions',
+        );
+        final response =
+            await (client?.get(
+                      uri,
+                      headers: const {'User-Agent': _trailerUa},
+                    ) ??
+                    http.get(uri, headers: const {'User-Agent': _trailerUa}))
+                .timeout(const Duration(seconds: 10));
+        if (response.statusCode != 200) {
+          throw StateError('invidious ${response.statusCode}');
+        }
+        final stream = invidiousTrailerStream(
+          jsonDecode(response.body),
+          base: base,
+          id: id,
+          client: client,
+        );
+        if (stream == null) throw StateError('no invidious stream');
+        return stream;
+      }(),
+  ]).timeout(const Duration(seconds: 12));
+}
+
+/// Direct stream from an Invidious `/api/v1/videos/:id` payload:
+/// the best AVC MP4 video at most 480p (720p only when nothing
+/// lower exists — instance proxy throughput) paired with the
+/// best MP4 audio, both through the instance's local proxy
+/// (`latest_version?local=true`), never the IP-bound googlevideo
+/// URLs the payload also carries. Arabic captions ride along
+/// when the instance lists them.
+PlayableStream? invidiousTrailerStream(
+  Object? payload, {
+  required String base,
+  required String id,
+  http.Client? client,
+}) {
+  if (payload is! Map) return null;
+  final formats = payload['adaptiveFormats'];
+  if (formats is! List) return null;
+  String typeOf(Map f) => (f['type'] as String? ?? '').toLowerCase();
+  int heightOf(Map f) {
+    final quality = f['qualityLabel'] as String? ?? '';
+    return int.tryParse(
+          RegExp(r'(\d+)p').firstMatch(quality)?.group(1) ?? '',
+        ) ??
+        0;
+  }
+
+  int? lengthOf(Map f) {
+    final raw = f['clen'];
+    final value = raw is num ? raw.toInt() : int.tryParse('$raw');
+    return (value != null && value > 0) ? value : null;
+  }
+
+  final videos =
+      <Map>[
+        for (final f in formats)
+          if (f is Map &&
+              typeOf(f).startsWith('video/mp4') &&
+              typeOf(f).contains('avc1') &&
+              f['itag'] != null &&
+              heightOf(f) > 0 &&
+              heightOf(f) <= 720)
+            f,
+      ]..sort((a, b) {
+        // Prefer the highest tier at most 480p; 720p only as the
+        // fallback when no lower AVC tier exists.
+        int rank(Map f) => heightOf(f) <= 480 ? heightOf(f) : 480 - heightOf(f);
+        return rank(b).compareTo(rank(a));
+      });
+  final audios =
+      <Map>[
+        for (final f in formats)
+          if (f is Map &&
+              typeOf(f).startsWith('audio/mp4') &&
+              f['itag'] != null)
+            f,
+      ]..sort((a, b) {
+        int bitrateOf(Map f) {
+          final raw = f['bitrate'];
+          return raw is num ? raw.toInt() : int.tryParse('$raw') ?? 0;
+        }
+
+        return bitrateOf(b).compareTo(bitrateOf(a));
+      });
   if (videos.isEmpty || audios.isEmpty) return null;
   final video = videos.first;
+  final audio = audios.first;
+  String localUrl(Map f) =>
+      '$base/latest_version?id=$id&itag=${f['itag']}&local=true';
+
+  final subtitles = <SubtitleTrack>[];
+  final captions = payload['captions'];
+  if (captions is List) {
+    for (final caption in captions) {
+      if (caption is! Map) continue;
+      final code = (caption['language_code'] as String? ?? '').toLowerCase();
+      final url = caption['url'];
+      if (!code.startsWith('ar') || url is! String || url.isEmpty) continue;
+      final captionUri = Uri.parse(base).resolve(url);
+      subtitles.add(
+        SubtitleTrack(
+          lang: 'ar',
+          label: 'العربية',
+          loadSrt: () async {
+            final response =
+                await (client?.get(
+                          captionUri,
+                          headers: const {'User-Agent': _trailerUa},
+                        ) ??
+                        http.get(
+                          captionUri,
+                          headers: const {'User-Agent': _trailerUa},
+                        ))
+                    .timeout(const Duration(seconds: 10));
+            if (response.statusCode != 200) {
+              throw StateError('caption ${response.statusCode}');
+            }
+            return vttToSrt(response.body);
+          },
+        ),
+      );
+      break;
+    }
+  }
+
   return PlayableStream(
-    url: video['url'] as String,
+    url: localUrl(video),
     audio: AudioKind.sub,
-    quality: qualityOf(video),
-    headers: headers,
-    externalAudioUrl: audios.first['url'] as String,
+    quality: video['qualityLabel'] as String? ?? '${heightOf(video)}p',
+    headers: const {'User-Agent': _trailerUa},
+    subtitles: subtitles,
+    externalAudioUrl: localUrl(audio),
+    boundedRange: true,
+    contentLength: lengthOf(video),
+    externalAudioContentLength: lengthOf(audio),
   );
 }
 
 /// Last resort when YouTube refuses both direct clients from this
 /// device's address: public Piped instances resolve the same direct
 /// stream server-side. Playback still happens in Anivio's player;
-/// no Piped/YouTube interface is ever shown. (Verified 2026-12-20:
-/// two of these instances answer, but their IPs are currently
-/// bot-blocked for uncached videos — hence last resort, bounded.)
+/// no Piped/YouTube interface is ever shown. (Verified 2026-12-23:
+/// every instance below was down or bot-blocked — hence last
+/// resort, bounded; Invidious above is the working fallback.)
 Future<PlayableStream> _resolvePiped(String id, {http.Client? client}) async {
   const bases = [
     'https://pipedapi.ducks.party',
@@ -473,6 +836,7 @@ PlayableStream? pipedTrailerStream(Object? payload) {
         audio: AudioKind.sub,
         quality: muxed.first.$2,
         headers: const {'User-Agent': _trailerUa},
+        boundedRange: true,
       );
     }
     // No usable muxed stream: pair video-only with separate audio.
@@ -499,6 +863,7 @@ PlayableStream? pipedTrailerStream(Object? payload) {
         quality: videoOnly.first.$2,
         headers: const {'User-Agent': _trailerUa},
         externalAudioUrl: audioUrl,
+        boundedRange: true,
       );
     }
     if (muxed.isNotEmpty) {
@@ -509,6 +874,7 @@ PlayableStream? pipedTrailerStream(Object? payload) {
         audio: AudioKind.sub,
         quality: 'auto',
         headers: const {'User-Agent': _trailerUa},
+        boundedRange: true,
       );
     }
   }
@@ -630,6 +996,18 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   bool _attemptInFlight = false;
   int _watchdogRetries = 0;
 
+  /// Position to resume at on the next strategy after a
+  /// mid-playback failure (the InnerTube SABR allowance running
+  /// out roughly a minute in is the expected case): the next
+  /// strategy opens, plays, then seeks here instead of restarting
+  /// the trailer from zero.
+  Duration _resumeAt = Duration.zero;
+
+  /// An Arabic caption track came with the stream itself
+  /// (YouTube/Invidious) and is applied over the trailer; the CC
+  /// sheet can turn it off. Addon entries remain separate.
+  bool _ccAutoAr = false;
+
   // CC / addon subtitle state. The trailer plays regardless; this
   // only ever adds or removes a subtitle track over it.
   bool _ccSheetOpen = false;
@@ -684,8 +1062,17 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     if (_backend.completed) _controls = true;
     if (_backend.error != null && !_failed) {
       if (_started) {
-        // Real playback, then an error: the honest failure state,
-        // controls up, no sakura over it.
+        // Real playback, then an error. With strategies left,
+        // resume on the next one at the same position (InnerTube
+        // streams stop answering ranges roughly a minute in;
+        // Invidious serves the complete file). Only when the
+        // chain is exhausted is this the honest failure state.
+        if (!_backend.completed && _cursor < _strategies.length) {
+          _resumeAt = _backend.position;
+          _started = false;
+          _advance();
+          return;
+        }
         _watchdog?.cancel();
         _hideTimer?.cancel();
         setState(() {
@@ -729,6 +1116,8 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     _cursor = 0;
     _started = false;
     _watchdogRetries = 0;
+    _resumeAt = Duration.zero;
+    _ccAutoAr = false;
     final gen = ++_generation;
     if (mounted) {
       setState(() {
@@ -772,6 +1161,32 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
         await _backend.play().timeout(const Duration(seconds: 5));
         if (!mounted || gen != _generation) return;
         if (_backend.error != null) throw StateError('stream play failed');
+        if (_resumeAt > const Duration(seconds: 2)) {
+          // Mid-playback fall-through: continue where the
+          // previous strategy died, not from the beginning.
+          final resumeAt = _resumeAt;
+          _resumeAt = Duration.zero;
+          try {
+            await _backend.seekTo(resumeAt).timeout(const Duration(seconds: 5));
+          } catch (_) {
+            // A failed seek still leaves a playing trailer.
+          }
+          if (!mounted || gen != _generation) return;
+        }
+        // Arabic captions that came with the stream apply
+        // automatically; failure never blocks the trailer.
+        final arabic = stream.subtitles
+            .where((t) => t.lang == 'ar')
+            .firstOrNull;
+        if (arabic != null && _ccSelectedUrl == null) {
+          try {
+            await _backend
+                .setSubtitle(arabic)
+                .timeout(const Duration(seconds: 10));
+            if (mounted && gen == _generation) _ccAutoAr = true;
+          } catch (_) {}
+          if (!mounted || gen != _generation) return;
+        }
         _attemptInFlight = false;
         setState(() => _loading = false);
         _armHide();
@@ -799,12 +1214,15 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     unawaited(_backend.pause().catchError((Object _) {}));
   }
 
-  /// A stream that neither plays nor errors within 10s is a stall:
+  /// A stream that neither plays nor errors within 15s is a stall:
   /// one extra play() nudge if it loaded but never started, then
   /// the next strategy (or the failure UI) instead of spinning.
+  /// 15s, not 10: first bounded chunks from googlevideo took
+  /// 1–9s each in live probes, and advancing early discards the
+  /// buffering that was about to start playback.
   void _armWatchdog() {
     _watchdog?.cancel();
-    _watchdog = Timer(const Duration(seconds: 10), () {
+    _watchdog = Timer(const Duration(seconds: 15), () {
       if (!mounted || _started || _failed || _backend.completed) return;
       if ((_backend.playing && _backend.ready) ||
           _backend.position > Duration.zero) {
@@ -1026,6 +1444,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     if (!mounted) return;
     setState(() {
       _ccSelectedUrl = null;
+      _ccAutoAr = false;
       _ccSheetOpen = false;
     });
     _armHide();
@@ -1035,7 +1454,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   /// rounded rect, 1.8 border, white when subtitles are on, grey
   /// when off.
   Widget _ccButton() {
-    final on = _ccSelectedUrl != null;
+    final on = _ccSelectedUrl != null || _ccAutoAr;
     return GestureDetector(
       key: const ValueKey('trailerSubtitleToggle'),
       onTap: _openCcSheet,
@@ -1213,6 +1632,18 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (_ccAutoAr) ...[
+                      row(
+                        label: 'العربية',
+                        sub: 'ترجمة التريلر نفسه',
+                        selected: true,
+                      ),
+                      row(
+                        label: 'بدون ترجمة',
+                        sub: 'التريلر يكمل عادي',
+                        onTap: _clearCc,
+                      ),
+                    ],
                     if (_ccSearching)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 18),
@@ -1226,7 +1657,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                           ),
                         ),
                       )
-                    else if (_ccEntries.isEmpty) ...[
+                    else if (_ccEntries.isEmpty && !_ccAutoAr) ...[
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         child: Text(
