@@ -130,6 +130,8 @@ class ReaderArgs {
     this.localDir,
     this.resolvedChapters = const [],
     this.altTitles = const [],
+    this.country,
+    this.format,
   });
 
   /// AniList media id, null for sample-data callers.
@@ -159,6 +161,14 @@ class ReaderArgs {
   /// Other names the work is listed under (AniList variants), so
   /// chapter resolution can try them when the display title misses.
   final List<String> altTitles;
+
+  /// Country of origin when known ('KR' manhwa = long strip,
+  /// 'JP' manga = paged RTL): drives the reader's per-title auto
+  /// mode. Null when the caller does not know; page shape decides.
+  final String? country;
+
+  /// AniList format when known ('MANGA', 'NOVEL', …).
+  final String? format;
 }
 
 /// Opens the bug-report form. [screenContext] names where the report

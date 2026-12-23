@@ -192,9 +192,33 @@ class BackendChapterSource implements ChapterSource {
     );
     final headers = Map<String, String>.from((j['headers'] as Map?) ?? {});
     final pages = j['pages'] as List;
+    // True page dimensions when the backend sends them: a parallel
+    // `page_dimensions` list ([{width, height} | null]) keeps old
+    // app versions working, since they only read `pages` strings.
+    // Object entries in `pages` ({url, width, height}) are accepted
+    // too. Until the backend sends either, dimensions stay null and
+    // the reader learns them from the decoded image.
+    final dims = j['page_dimensions'] as List?;
+    (int?, int?) sizeOf(int i, Object? entry) {
+      final fromEntry = entry is Map ? entry : null;
+      final fromDims = (dims != null && i < dims.length && dims[i] is Map)
+          ? dims[i] as Map
+          : null;
+      final m = fromEntry ?? fromDims;
+      final w = (m?['width'] as num?)?.toInt();
+      final h = (m?['height'] as num?)?.toInt();
+      return (w != null && w > 0 ? w : null, h != null && h > 0 ? h : null);
+    }
+
     return [
       for (var i = 0; i < pages.length; i++)
-        ChapterPage(index: i, url: '${pages[i]}', headers: headers),
+        ChapterPage(
+          index: i,
+          url: pages[i] is Map ? '${(pages[i] as Map)['url']}' : '${pages[i]}',
+          headers: headers,
+          width: sizeOf(i, pages[i]).$1,
+          height: sizeOf(i, pages[i]).$2,
+        ),
     ];
   }
 }

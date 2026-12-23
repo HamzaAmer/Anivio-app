@@ -431,7 +431,7 @@ void main() {
       expect(find.textContaining('الفصل 2'), findsWidgets);
     });
 
-    testWidgets('tap toggles chrome; double-tap zoom exits on tap', (t) async {
+    testWidgets('tap toggles chrome; double-tap zoom in place toggles', (t) async {
       await pumpReader(t, mediaId: 4305);
       await t.pump(const Duration(seconds: 2));
       bool topChromeHidden() => t
@@ -447,15 +447,20 @@ void main() {
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 1000));
       expect(topChromeHidden(), isFalse);
-      // Double-tap opens zoom on that page; one tap exits at once.
+      // PR2 in-place zoom: double-tap zooms that page where it
+      // sits (transparent layer over its exact rect, no black
+      // overlay, no hint bar); double-tap again exits in place.
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 60));
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 400));
-      expect(find.textContaining('للإغلاق'), findsOneWidget);
-      await t.tapAt(const Offset(200, 180));
-      await t.pump(const Duration(milliseconds: 100));
+      expect(find.byType(InteractiveViewer), findsOneWidget);
       expect(find.textContaining('للإغلاق'), findsNothing);
+      await t.tapAt(const Offset(200, 180));
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tapAt(const Offset(200, 180));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.byType(InteractiveViewer), findsNothing);
       expect(topChromeHidden(), isFalse);
     });
 
