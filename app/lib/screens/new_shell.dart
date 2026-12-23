@@ -56,7 +56,6 @@ import '../player/player_backend.dart' show PlayerBackend;
 import '../player/stream_source.dart' show StreamSource;
 import '../design/anivio_design_system.dart';
 import '../design/anivio_palette.dart';
-import '../design/anivio_ambient.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -920,9 +919,9 @@ class _NewShellState extends State<NewShell> {
             child: AppGlassLayer(
               child: Stack(
                 children: [
-                  // Approved whole-app animation: living environment
-                  // behind every screen (glows breathe, petals fall).
-                  const Positioned.fill(child: AnivioAmbient()),
+                  // Living ambient is painted per-route by
+                  // AnivioPageRoute over an opaque background, so
+                  // page transitions never ghost (2026-12-23).
                   Positioned.fill(
                     child: NotificationListener<ScrollNotification>(
                       onNotification: _onScroll,
