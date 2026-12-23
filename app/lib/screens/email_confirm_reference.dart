@@ -324,7 +324,12 @@ class _ReferenceEmailConfirmScreenState
                 bottom: false,
                 // .screen: padding 14px 22px 30px.
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(22, 14, 22, 30),
+                  padding: EdgeInsets.fromLTRB(
+                    22,
+                    14,
+                    22,
+                    30 + MediaQuery.viewInsetsOf(context).bottom,
+                  ),
                   child: AnimatedBuilder(
                     animation: _enter,
                     builder: (context, _) {

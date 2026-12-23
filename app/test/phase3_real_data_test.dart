@@ -331,7 +331,7 @@ void main() {
     final first = heroTitle();
     expect(first, isNotEmpty);
     await t.pump(const Duration(seconds: 9));
-    await t.pump(const Duration(milliseconds: 700));
+    await t.pump(const Duration(milliseconds: 1300));
     final second = heroTitle();
     expect(second, isNotEmpty);
     expect(second, isNot(first));
@@ -1282,7 +1282,7 @@ void main() {
     lastEpisode.value = const {603: 5};
 
     await _pump(t, ReferenceMyProfileScreen(auth: _signedIn()), height: 2800);
-    await t.pump(const Duration(milliseconds: 1700));
+    await t.pump(const Duration(milliseconds: 2800));
     expect(find.text('Hamza Test'), findsOneWidget);
     expect(_says('عضو منذ'), findsWidgets);
     expect(find.text('يوم متتالي'), findsOneWidget);

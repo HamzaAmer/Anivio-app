@@ -32,7 +32,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart'
     show InputBorder, InputDecoration, Material, TextField, TextInputType;
 
-import '../data/app_state.dart' show authGateway, refreshAfterSignOut, userTick;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../data/app_state.dart'
+    show authGateway, pendingDeleteKey, refreshAfterSignOut, userTick;
 import '../data/import/import_job.dart';
 import '../data/import/import_models.dart';
 import '../data/import/import_service.dart';
@@ -1640,15 +1644,28 @@ class _ReferenceAccountSettingsScreenState
           _end = 'deleted';
         });
       },
-      onError: (kind, _) {
-        // Includes the missing delete_account RPC: the account was NOT
-        // deleted, and the sheet stays up saying so.
+      onError: (kind, _) async {
+        // Old Google session: the server wants a fresh sign-in
+        // (ten-minute window), not a retry. Re-authenticate in the
+        // external browser; main completes the confirmed deletion
+        // on the OAuth return.
+        if (kind == AuthErrorKind.reauthenticationRequired &&
+            _passwordlessOnly) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(pendingDeleteKey, true);
+          _showToast(authErrorMessageAr(kind));
+          await launchUrl(
+            await _auth.oauthUrl('google'),
+            mode: LaunchMode.externalApplication,
+          );
+          return;
+        }
+        // The account was NOT deleted, and the sheet stays up
+        // saying so, with the real cause named.
         _showToast(
-          kind == AuthErrorKind.offline ||
-                  kind == AuthErrorKind.notConfigured ||
-                  kind == AuthErrorKind.notSignedIn
-              ? authErrorMessageAr(kind)
-              : 'ما تمّش الحذف — حسابك ما انحذفش، حاول مرة ثانية',
+          kind == AuthErrorKind.unknown
+              ? 'ما تمّش الحذف — حسابك ما انحذفش، حاول مرة ثانية'
+              : authErrorMessageAr(kind),
         );
       },
     );

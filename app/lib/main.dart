@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:media_kit/media_kit.dart' show MediaKit;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/account_scope.dart';
 import 'data/analytics_ping.dart';
@@ -243,6 +244,17 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
         return;
       }
       if (await supabase.completeOAuth(uri)) {
+        // A deletion the user already confirmed («حذف» + Hold) but
+        // whose Google session was too old for delete_account_now:
+        // this fresh session completes it now.
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.getBool(pendingDeleteKey) ?? false) {
+          await prefs.remove(pendingDeleteKey);
+          await deleteAccountAndLocalData(authGateway, null);
+          refreshAfterSignOut();
+          openPage.value = 'signedin';
+          return;
+        }
         // The new build has no profile picker and no username step: the shell
         // is already behind this route, so the session just refreshes.
         await refreshAfterAuth();

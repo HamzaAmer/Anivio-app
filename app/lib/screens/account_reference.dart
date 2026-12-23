@@ -373,7 +373,12 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                 bottom: false,
                 child: SingleChildScrollView(
                   // .screen: padding 14px 18px 36px.
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 36),
+                  padding: EdgeInsets.fromLTRB(
+                    18,
+                    14,
+                    18,
+                    36 + MediaQuery.viewInsetsOf(context).bottom,
+                  ),
                   child: _card(),
                 ),
               ),
@@ -2574,14 +2579,18 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
       _showToast(authErrorMessageAr(AuthErrorKind.notConfigured));
       return;
     }
-    // The browser takes it from here; the session returns through
-    // anivio://login-callback and main refreshes the shell. No success is
+    // External browser, not the in-app one: Google's picker renders
+    // blank inside SFSafariViewController here and the anivio://
+    // redirect then sits behind its X button (device video
+    // 2026-12-23) — the account was linked only after tapping X.
+    // In real Safari the picker shows and the redirect reopens the
+    // app by itself; main refreshes the shell. No success is
     // claimed on this screen.
     var opened = false;
     try {
       opened = await launchUrl(
         await _auth.oauthUrl(provider.toLowerCase()),
-        mode: LaunchMode.inAppBrowserView,
+        mode: LaunchMode.externalApplication,
       );
     } catch (_) {
       opened = false;

@@ -190,6 +190,8 @@ String authErrorMessageAr(AuthErrorKind kind) => switch (kind) {
   AuthErrorKind.weakPassword => 'كلمة السر ضعيفة، جرّب وحدة أقوى',
   AuthErrorKind.rateLimited =>
     'محاولات هلبا في وقت قصير، استنى شوية وحاول مرة ثانية',
+  AuthErrorKind.reauthenticationRequired =>
+    'لحمايتك، أكّد حسابك من جديد وبعدها يتم الحذف',
   AuthErrorKind.offline =>
     'ما فيش اتصال بالإنترنت توا، تأكد من اتصالك وحاول مرة ثانية',
   AuthErrorKind.unknown => 'صار خطأ وما تمّتش العملية، حاول مرة ثانية',

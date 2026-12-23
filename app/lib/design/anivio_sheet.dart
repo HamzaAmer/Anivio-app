@@ -613,3 +613,59 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
     );
   }
 }
+
+/// Whole-app keyboard reveal (device defect 2026-12-23: keyboard
+/// covered the forgot-password email field; same class everywhere).
+/// No Scaffold/resize anywhere in the app, so on every keyboard
+/// inset increase this scrolls the focused field's nearest
+/// scrollable just enough to bring the field — plus room for the
+/// action button under it — above the keyboard. Fields already
+/// visible (search header, Mia composer, lifted sheets) do not
+/// move, so nothing jumps and nothing double-lifts.
+class AnivioKeyboardReveal extends StatefulWidget {
+  const AnivioKeyboardReveal({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AnivioKeyboardReveal> createState() => _AnivioKeyboardRevealState();
+}
+
+class _AnivioKeyboardRevealState extends State<AnivioKeyboardReveal> {
+  double _lastInset = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (inset > _lastInset) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(inset));
+    }
+    _lastInset = inset;
+    return widget.child;
+  }
+
+  void _reveal(double inset) {
+    if (!mounted) return;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return;
+    final scrollable = Scrollable.maybeOf(focusContext);
+    if (scrollable == null) return;
+    final position = scrollable.position;
+    if (position.axis != Axis.vertical || !position.hasContentDimensions) {
+      return;
+    }
+    final field = focusContext.findRenderObject() as RenderBox?;
+    if (field == null || !field.hasSize) return;
+    final fieldRect = field.localToGlobal(Offset.zero) & field.size;
+    final visibleBottom = MediaQuery.of(context).size.height - inset;
+    // Field + the button under it (forgot-password send, login…).
+    const margin = 96.0;
+    if (fieldRect.bottom + margin <= visibleBottom) return;
+    final target = (position.pixels + fieldRect.bottom + margin - visibleBottom)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (target == position.pixels) return;
+    position.animateTo(
+      target,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
+    );
+  }
+}

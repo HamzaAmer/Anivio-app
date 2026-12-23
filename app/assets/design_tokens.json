@@ -134,11 +134,11 @@
     "trackHeight": 31,
     "knob": 27,
     "slide": 20,
-    "durationMs": 300,
+    "durationMs": 450,
     "curve": [
-      0.3,
-      1.28,
-      0.5,
+      0.22,
+      1,
+      0.36,
       1
     ]
   },

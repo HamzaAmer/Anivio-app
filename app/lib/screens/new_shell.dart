@@ -926,12 +926,14 @@ class _NewShellState extends State<NewShell> {
                   Positioned.fill(
                     child: NotificationListener<ScrollNotification>(
                       onNotification: _onScroll,
-                      child: Navigator(
-                        key: _navKey,
-                        observers: [_observer],
-                        onGenerateRoute: (settings) => AnivioPageRoute<void>(
-                          settings: const RouteSettings(name: '/'),
-                          builder: _tabs,
+                      child: AnivioKeyboardReveal(
+                        child: Navigator(
+                          key: _navKey,
+                          observers: [_observer],
+                          onGenerateRoute: (settings) => AnivioPageRoute<void>(
+                            settings: const RouteSettings(name: '/'),
+                            builder: _tabs,
+                          ),
                         ),
                       ),
                     ),

@@ -20,6 +20,7 @@ enum AuthErrorKind {
   invalidEmail,
   weakPassword,
   rateLimited,
+  reauthenticationRequired,
   offline,
   unknown,
 }
@@ -53,6 +54,12 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
       return AuthErrorKind.rateLimited;
   }
   final lower = m.toLowerCase();
+  // delete_account_now (migration 0014) requires a session created
+  // in the last ten minutes; an old Google session fails here even
+  // though the user is online — never report that as offline.
+  if (lower.contains('reauthentication_required')) {
+    return AuthErrorKind.reauthenticationRequired;
+  }
   if (lower.contains('socketexception') ||
       lower.contains('timeoutexception') ||
       lower.contains('clientexception') ||
@@ -62,7 +69,8 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
       lower.contains('network is unreachable')) {
     return AuthErrorKind.offline;
   }
-  if (lower.contains('not confirmed') || lower.contains('email_not_confirmed')) {
+  if (lower.contains('not confirmed') ||
+      lower.contains('email_not_confirmed')) {
     return AuthErrorKind.emailNotConfirmed;
   }
   if (lower.contains('not signed in') || lower.contains('no session')) {
@@ -617,6 +625,9 @@ class SupabaseClient {
         'redirect_to': oauthRedirect,
         'code_challenge': challenge,
         'code_challenge_method': 's256',
+        // Always show Google's account picker instead of silently
+        // reusing whichever account the browser remembers.
+        'prompt': 'select_account',
       },
     );
   }
@@ -704,7 +715,9 @@ class SupabaseClient {
       return false;
     }
     final user = jsonDecode(response.body);
-    if (user is! Map || user['id'] is! String || (user['id'] as String).isEmpty) {
+    if (user is! Map ||
+        user['id'] is! String ||
+        (user['id'] as String).isEmpty) {
       return false;
     }
     session = AuthSession(
