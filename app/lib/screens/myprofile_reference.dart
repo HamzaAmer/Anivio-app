@@ -965,7 +965,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'اضغط أي نوع يفتح دياغراماته فوق',
+            'اضغط أي نوع يفتح إحصائياته فوق',
             style: _t(12.5, FontWeight.w500, _muted),
           ),
           const SizedBox(height: 8),
