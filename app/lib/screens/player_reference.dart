@@ -337,6 +337,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   /// download engine, never faked locally.
   bool _started = false;
   bool _starting = false;
+
+  /// «مشاهدة» tapped while the episode is still resolving: the
+  /// button is live from the first frame (never a disabled
+  /// «نجهّز الحلقة…» hostage to cold resolution — 13s on device
+  /// 2026-12-23), and playback starts by itself the moment an
+  /// Arabic variant lands. Resolution failure still shows the
+  /// honest unavailable/error state.
+  bool _watchQueued = false;
   bool _failed = false;
   bool _unavailable = false;
   bool _switching = false;
@@ -599,6 +607,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         await _loadEpisode(play: false);
       }
       _loadComments();
+      if (_watchQueued && _variants.isNotEmpty) {
+        unawaited(_watch());
+      }
     } on NoArabicSourceException {
       if (mounted) {
         setState(() {
@@ -1492,7 +1503,15 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   /// otherwise the resolved Arabic variant opens (headers forwarded by
   /// the backend, tiers only, no provider names).
   Future<void> _watch() async {
-    if (_starting || _variants.isEmpty) return;
+    if (_starting) return;
+    if (_variants.isEmpty) {
+      // Still resolving: queue the tap, start on arrival.
+      if (_loading && !_watchQueued) {
+        setState(() => _watchQueued = true);
+      }
+      return;
+    }
+    _watchQueued = false;
     _starting = true;
     setState(() {
       _started = true;
@@ -2993,11 +3012,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               children: [
                 gateBtn(
                   key: const ValueKey('watchButton'),
-                  label: preparing ? 'نجهّز الحلقة…' : 'مشاهدة الآن',
+                  label: 'مشاهدة الآن',
                   icon: 'play',
                   primary: true,
-                  loading: preparing,
-                  onTap: preparing ? null : _watch,
+                  loading: preparing && _watchQueued,
+                  onTap: _watch,
                 ),
               ],
             ),
@@ -3009,11 +3028,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         children: [
           gateBtn(
             key: const ValueKey('watchButton'),
-            label: preparing ? 'نجهّز الحلقة…' : 'مشاهدة',
+            label: 'مشاهدة',
             icon: 'play',
             primary: true,
-            loading: preparing,
-            onTap: preparing ? null : _watch,
+            loading: preparing && _watchQueued,
+            onTap: _watch,
           ),
           const SizedBox(width: 10),
           gateBtn(

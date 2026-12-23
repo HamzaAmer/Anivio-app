@@ -711,6 +711,17 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         if (listing != null && !listing.complete) {
           _scheduleIncompleteRetry(detail, gen, 1);
         }
+        // Warm the episode the user most likely taps next (first
+        // unwatched) while they read this page: resolution happens
+        // behind the details screen, not behind the watch button.
+        if (listing != null && listing.hits.isNotEmpty && numbers.isNotEmpty) {
+          final watched = _watchedEpisodeNumbers();
+          final next = numbers.firstWhere(
+            (n) => !watched.contains(n),
+            orElse: () => numbers.last,
+          );
+          _arabic.warmEpisode(listing.hits, next);
+        }
       }
     } catch (_) {
       // A provisional aired list already on screen stays: the
