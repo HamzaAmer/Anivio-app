@@ -102,7 +102,7 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
           child: Column(
@@ -120,12 +120,7 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
   Widget _head() {
     return Container(
       margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           AnivioPressable(
@@ -135,11 +130,6 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: AnivioColour.line),
-              ),
               child: AnivioIcon(
                 'chevron-right',
                 size: 21,
@@ -338,11 +328,12 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
   /// Explicit consent: exactly what is attached, and nothing else.
   Widget _consentRow() {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
+        border: Border(
+          top: BorderSide(color: _surfaceBorder),
+          bottom: BorderSide(color: _surfaceBorder),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -395,12 +386,7 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
       ),
     };
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 26, 18, 22),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.fromLTRB(0, 26, 0, 22),
       child: Column(
         children: [
           AnivioIcon(

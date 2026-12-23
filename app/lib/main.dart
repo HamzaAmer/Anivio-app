@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:media_kit/media_kit.dart' show MediaKit;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/account_scope.dart';
 import 'data/analytics_ping.dart';
@@ -216,13 +217,17 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
   /// Google sign-in returns here as anivio://login-callback?code=...
   @override
   Future<bool> didPushRouteInformation(RouteInformation info) async {
-    if (info.uri.scheme != 'anivio') return false;
+    // Only the exact auth-callback shape is ours; unknown anivio://
+    // links are not claimed and never surface an auth error.
+    if (info.uri.scheme != 'anivio' || info.uri.host != 'login-callback') {
+      return false;
+    }
     await _handleAuthLink(info.uri);
     return true;
   }
 
   Future<void> _handleAuthLink(Uri uri) async {
-    if (uri.scheme != 'anivio') return;
+    if (uri.scheme != 'anivio' || uri.host != 'login-callback') return;
     final key = uri.toString();
     if (_handledAuthLink == key) return;
     _handledAuthLink = key;
@@ -239,6 +244,17 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
         return;
       }
       if (await supabase.completeOAuth(uri)) {
+        // A deletion the user already confirmed («حذف» + Hold) but
+        // whose Google session was too old for delete_account_now:
+        // this fresh session completes it now.
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.getBool(pendingDeleteKey) ?? false) {
+          await prefs.remove(pendingDeleteKey);
+          await deleteAccountAndLocalData(authGateway, null);
+          refreshAfterSignOut();
+          openPage.value = 'signedin';
+          return;
+        }
         // The new build has no profile picker and no username step: the shell
         // is already behind this route, so the session just refreshes.
         await refreshAfterAuth();

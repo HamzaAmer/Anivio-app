@@ -328,6 +328,7 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
       chapters: m['chapters'] as int?,
       country: m['countryOfOrigin'] as String?,
       format: m['format'] as String?,
+      kind: m['countryOfOrigin'] == 'KR' ? 'manhwa' : null,
       genres: [for (final g in (m['genres'] as List? ?? [])) '$g'],
       // Every other name AniList knows (the title variant that is not
       // the display name, plus synonyms), for import matching.
@@ -352,6 +353,30 @@ query ($now: Int, $page: Int, $per: Int) {
     }
   }
 }''';
+
+  /// Next airing (episode + exact time) for the given AniList ids,
+  /// for scheduling phone alerts. Works with no scheduled next
+  /// episode are simply absent — never guessed.
+  Future<Map<int, ({int episode, DateTime at})>> upcomingFor(
+    List<int> ids,
+  ) async {
+    if (ids.isEmpty) return const {};
+    final j = await _post({
+      'query': r'query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids, type: ANIME) { id nextAiringEpisode { episode airingAt } } } }',
+      'variables': {'ids': ids.take(50).toList()},
+    });
+    final list = j['data']['Page']['media'] as List;
+    return {
+      for (final m in list)
+        if (m['nextAiringEpisode'] != null)
+          m['id'] as int: (
+            episode: m['nextAiringEpisode']['episode'] as int,
+            at: DateTime.fromMillisecondsSinceEpoch(
+              (m['nextAiringEpisode']['airingAt'] as int) * 1000,
+            ),
+          ),
+    };
+  }
 
   /// Episodes that already aired, newest first (AniList airing schedule).
   @override
@@ -851,6 +876,7 @@ query ($id: Int) {
       duration: m['duration'] as int?,
       format: m['format'] as String?,
       country: m['countryOfOrigin'] as String?,
+      kind: m['countryOfOrigin'] == 'KR' ? 'manhwa' : null,
       status: m['status'] as String?,
       source: m['source'] as String?,
       season: m['season'] as String?,

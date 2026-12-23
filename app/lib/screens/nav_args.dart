@@ -17,6 +17,7 @@ class DetailsArgs {
     this.cover,
     this.altTitles = const [],
     this.country,
+    this.kind,
   });
 
   factory DetailsArgs.fromMedia(Media m) => DetailsArgs(
@@ -26,6 +27,7 @@ class DetailsArgs {
     cover: m.cover,
     altTitles: m.altTitles,
     country: m.country,
+    kind: m.kind,
   );
 
   /// Positive AniList id, a negative Jikan MAL id, or a synthetic
@@ -47,6 +49,9 @@ class DetailsArgs {
 
   /// Country of origin when known ('KR' = manhwa).
   final String? country;
+
+  /// Source-stated comic kind ('manga' | 'manhwa' | 'manhua').
+  final String? kind;
 
   /// Cover URL or asset path, when the caller already has one.
   final String? cover;

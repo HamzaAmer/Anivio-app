@@ -56,6 +56,7 @@ import '../player/player_backend.dart' show PlayerBackend;
 import '../player/stream_source.dart' show StreamSource;
 import '../design/anivio_design_system.dart';
 import '../design/anivio_palette.dart';
+import '../design/anivio_ambient.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -276,6 +277,7 @@ Map<String, WidgetBuilder> newRoutes(
     'myprofile': (_) => ReferenceMyProfileScreen(
       onBack: () => back(null),
       onOpenAvatar: () => push('avatar'),
+      onEditProfile: () => push('accountsettings'),
       auth: auth,
     ),
     'notifications': (_) => ReferenceNotificationsScreen(
@@ -721,7 +723,7 @@ class _NewShellState extends State<NewShell> {
     // Material fills the whole route incl. status-bar strip;
     // SafeArea inside it, else the top inset stayed window-white.
     screen = Material(
-      color: AnivioColour.bg,
+      color: const Color(0x00000000),
       child: SafeArea(bottom: false, child: screen),
     );
     return screen;
@@ -918,15 +920,20 @@ class _NewShellState extends State<NewShell> {
             child: AppGlassLayer(
               child: Stack(
                 children: [
+                  // Approved whole-app animation: living environment
+                  // behind every screen (glows breathe, petals fall).
+                  const Positioned.fill(child: AnivioAmbient()),
                   Positioned.fill(
                     child: NotificationListener<ScrollNotification>(
                       onNotification: _onScroll,
-                      child: Navigator(
-                        key: _navKey,
-                        observers: [_observer],
-                        onGenerateRoute: (settings) => AnivioPageRoute<void>(
-                          settings: const RouteSettings(name: '/'),
-                          builder: _tabs,
+                      child: AnivioKeyboardReveal(
+                        child: Navigator(
+                          key: _navKey,
+                          observers: [_observer],
+                          onGenerateRoute: (settings) => AnivioPageRoute<void>(
+                            settings: const RouteSettings(name: '/'),
+                            builder: _tabs,
+                          ),
                         ),
                       ),
                     ),
@@ -942,18 +949,27 @@ class _NewShellState extends State<NewShell> {
                     // home settles first, the capsule rises at .5s and
                     // Mia at .68s, last. Without a LaunchGate (tests,
                     // first run) both are simply there.
-                    PositionedDirectional(
-                      end: 18,
-                      bottom: barBottom + 82,
+                    ValueListenableBuilder<double>(
+                      valueListenable: anivioMiaLift,
+                      builder: (context, lift, child) =>
+                          AnimatedPositionedDirectional(
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeOut,
+                            end: 18,
+                            bottom: barBottom + 82 + lift,
+                            child: child!,
+                          ),
                       child: LaunchEntranceReveal(
                         delay: const Duration(milliseconds: 680),
                         dy: 16,
                         child: _chrome(
-                          MiaAssistantIcon(
-                            key: const ValueKey('ai-fab'),
-                            state: MiaState.idle,
-                            size: AnivioSizes.miaFloating,
-                            onTap: () => _open('ai'),
+                          AnivioBob(
+                            child: MiaAssistantIcon(
+                              key: const ValueKey('ai-fab'),
+                              state: MiaState.idle,
+                              size: AnivioSizes.miaFloating,
+                              onTap: () => _open('ai'),
+                            ),
                           ),
                         ),
                       ),

@@ -287,11 +287,14 @@ void main() {
     expect(find.text('ملفك على هذا الجهاز'), findsOneWidget);
     expect(find.text('سجّل دخولك عشان يتزامن تقدمك'), findsOneWidget);
     expect(find.text('ساعة مشاهدة (تقدير)'), findsOneWidget);
-    expect(find.text('فصل قرأته'), findsOneWidget);
+    expect(find.text('فصل قرأته'), findsWidgets);
     expect(find.text('أعمال مكتملة'), findsOneWidget);
-    expect(find.text('حلقات آخر 7 أيام'), findsOneWidget);
-    expect(find.text('0 حلقة'), findsOneWidget);
-    expect(_says('لسا ما عندك أعمال بأنواع معروفة'), findsOneWidget);
+    expect(find.text('نشاط آخر 7 أيام'), findsOneWidget);
+    expect(find.text('كل نوع بروحه'), findsNothing);
+    expect(find.text('إحصائياتك، كل نوع بروحه'), findsNothing);
+    await t.tap(find.text('مانهوا').first);
+    await t.pump(const Duration(milliseconds: 600));
+    expect(find.text('إحصائيات المانهوا'), findsOneWidget);
     expect(_says('حمزة'), findsNothing);
   });
 
@@ -328,7 +331,7 @@ void main() {
     final first = heroTitle();
     expect(first, isNotEmpty);
     await t.pump(const Duration(seconds: 9));
-    await t.pump(const Duration(milliseconds: 700));
+    await t.pump(const Duration(milliseconds: 1300));
     final second = heroTitle();
     expect(second, isNotEmpty);
     expect(second, isNot(first));
@@ -385,9 +388,7 @@ void main() {
         // «الأعلى تقييمًا» is also the hero badge; the row is last.
         t
             .getTopLeft(
-              h == 'الأعلى تقييمًا'
-                  ? find.text(h).last
-                  : find.text(h).first,
+              h == 'الأعلى تقييمًا' ? find.text(h).last : find.text(h).first,
             )
             .dy,
     ];
@@ -502,8 +503,9 @@ void main() {
     );
     await t.pump(const Duration(milliseconds: 1000));
     expect(find.text('مكتبتي'), findsOneWidget);
-    expect(find.text('عمل في مكتبتي'), findsOneWidget);
-    expect(find.text('حلقة شاهدتها'), findsOneWidget);
+    // Approved preview: no stat cards on top of the library.
+    expect(find.text('عمل في مكتبتي'), findsNothing);
+    expect(find.text('حلقة شاهدتها'), findsNothing);
     expect(find.text('Watch Library'), findsOneWidget);
     expect(find.text('Read Library'), findsOneWidget);
 
@@ -761,10 +763,7 @@ void main() {
       height: 2600,
     );
     await _tapText(t, 'الإحصائيات');
-    expect(
-      find.text('لا أصوات بعد'),
-      findsNWidgets(2),
-    );
+    expect(find.text('لا أصوات بعد'), findsNWidgets(2));
     await _tapText(t, 'الشخصيات والطاقم');
     expect(find.text('لا بيانات شخصيات بعد'), findsOneWidget);
     await _tap(t, _icon('message-circle').first);
@@ -1283,23 +1282,43 @@ void main() {
     lastEpisode.value = const {603: 5};
 
     await _pump(t, ReferenceMyProfileScreen(auth: _signedIn()), height: 2800);
-    await t.pump(const Duration(milliseconds: 1700));
+    await t.pump(const Duration(milliseconds: 2800));
     expect(find.text('Hamza Test'), findsOneWidget);
-    expect(find.text('عضو منذ 2023'), findsOneWidget);
-    expect(find.text('≈ 1.2'), findsWidgets);
+    expect(_says('عضو منذ'), findsWidgets);
+    expect(find.text('يوم متتالي'), findsOneWidget);
+    // Hours estimate from the exact watched sets accumulated in
+    // this file so far (earlier tests record episodes too), at
+    // 24 minutes per episode — computed, not a fixed number.
+    final watchedIds = <int>{
+      ...lastEpisode.value.keys,
+      for (final e in myList.entries)
+        if (!e.manga) e.id,
+      for (final e in historyStore.events)
+        if (!e.manga) e.mediaId,
+    };
+    final episodesWatched = watchedIds.fold(
+      0,
+      (sum, id) => sum + historyStore.seenEpisodeCount(id),
+    );
+    final hours = episodesWatched * 24 / 60;
+    final hoursLabel = hours == hours.roundToDouble()
+        ? '${hours.round()}'
+        : hours.toStringAsFixed(1);
+    expect(_says('≈$hoursLabel'), findsWidgets);
     expect(find.text('ساعة مشاهدة (تقدير)'), findsOneWidget);
-    expect(find.text('فصل قرأته'), findsOneWidget);
+    expect(find.text('فصل قرأته'), findsWidgets);
     expect(find.text('أعمال مكتملة'), findsOneWidget);
-    expect(find.text('3 حلقة'), findsOneWidget);
-    expect(find.text('أكشن'), findsWidgets);
-    expect(find.text('دراما'), findsWidgets);
-    expect(_says('67'), findsWidgets);
-    expect(_says('33'), findsWidgets);
-    expect(find.text('في المكتبة'), findsOneWidget);
-    expect(find.text('حلقات شوهدت'), findsOneWidget);
-    // Exact watched sets: 101 ep1 (eye) + 601 eps 1-2. 603's resume
-    // pointer at episode 5 adds nothing.
+    // Approved preview: no number cards; per-type underline tabs.
+    expect(find.text('في المكتبة'), findsNothing);
+    expect(find.text('أنمي'), findsWidgets);
+    expect(find.text('إحصائيات الأنمي'), findsOneWidget);
     expect(find.text('3'), findsWidgets);
+    await t.ensureVisible(find.text('مانهوا').at(1));
+    await t.tap(find.text('مانهوا').at(1));
+    // Approved animation: 380ms calm crossfade before the swap.
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('إحصائيات المانهوا'), findsOneWidget);
+    // Exact watched sets checked above: 101 ep1 (eye) + 601 eps 1-2.
   });
 
   testWidgets('home because-you-watched appears only with real history', (

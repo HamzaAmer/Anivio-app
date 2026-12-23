@@ -4,20 +4,28 @@
 // rendered at 402x874. Tokens: app/lib/design/anivio_tokens.dart. Icons:
 // app/lib/design/anivio_icons.dart.
 //
-// The reference's phone carries `glass-off`, so every surface is the flat
-// fallback: #141418 with a #26262e border, and the hours card #1e1218 with a
-// crimson border. The three standing rules hold: no colour gradients (the bar
-// fills, the area under the line and the hours card are flat), no dark shadow
-// behind any surface, no crimson glow behind a button. The reference's line
-// chart carries a crimson drop-shadow on its stroke; that is a halo, so it is
-// gone.
+// Animation: approved preview anivio-profile-animation-preview
+// (Hamza «نعتمد» 2026-12-23) — slow breathing ambient glow + falling
+// sakura petals behind everything, staggered fade-rise entrance
+// (950ms, cubic-bezier(.22,1,.36,1)), orbit ring drawn segment by
+// segment (1.9s, 220ms stagger), easeOutQuart count-ups, bars growing
+// sequentially (950ms, 100ms stagger), 6-month curve drawing itself
+// right-to-left (1.7s), type switch = 380ms calm crossfade + redraw.
+// Frame-smooth by construction: one ambient ticker repainting a single
+// CustomPaint inside a RepaintBoundary (no per-frame rebuild/layout),
+// transforms/opacity for bars and entrances, paint-only chart progress,
+// scroll listener only flips the detail-seen flag. Ambient pauses when
+// the tab is hidden (TickerMode) or the app is backgrounded, and
+// reduced motion (disableAnimations) renders everything settled with
+// no petals.
 //
-// The charts draw the user's real dated history and library genres; with
+// The charts draw the user's real dated history and library; with
 // no recorded activity they render honest zeroes, never sample numbers.
 //
 // Scope: the myprofile section only. The AI button and the bottom navigation
 // are shell chrome, so they are not built here; the section keeps its own
 // bottom padding.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -31,37 +39,14 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
-import '../design/anivio_design_system.dart';
 import 'real_data_widgets.dart';
-
-Color get _surface => anivioTone(0xFF141418);
-Color get _surfaceBorder => anivioTone(0xFF26262E);
-Color get _statInk => AnivioColour.ink;
-Color get _track => anivioTone(0x217F7F8C);
-Color get _barFill => anivioTone(0xFF9F1239);
-Color get _legendFill => anivioTone(0x177F7F8C);
-Color get _legendBorder => anivioTone(0x297F7F8C);
-Color get _gridLine => anivioTone(0x3D7F7F8C);
-Color get _areaFill => anivioTone(0x29E11D48);
-Color get _totalFill => anivioTone(0x21E11D48);
-Color get _totalBorder => anivioTone(0x61FB7185);
-Color get _hoursFill => anivioTone(0xFF1E1218);
-Color get _hoursBorder => anivioTone(0x6BE11D48);
-
-/// Flat colours for the genre donut, in rank order.
-List<Color> get _segmentColours => [
-  AnivioColors.accent,
-  AnivioColors.accentSoft,
-  anivioTone(0xFFF59E0B),
-  anivioTone(0xFF38BDF8),
-  anivioTone(0xFFA78BFA),
-];
 
 class ReferenceMyProfileScreen extends StatefulWidget {
   const ReferenceMyProfileScreen({
     super.key,
     this.onBack,
     this.onOpenAvatar,
+    this.onEditProfile,
     this.auth,
   });
 
@@ -75,6 +60,9 @@ class ReferenceMyProfileScreen extends StatefulWidget {
   /// avatar picker.
   final VoidCallback? onOpenAvatar;
 
+  /// Header pencil: real profile editing (name/username) in account settings.
+  final VoidCallback? onEditProfile;
+
   @override
   State<ReferenceMyProfileScreen> createState() =>
       _ReferenceMyProfileScreenState();
@@ -86,6 +74,53 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   AuthGateway get _auth => widget.auth ?? authGateway;
   String? _name;
   int? _memberSinceYear;
+  String _type = 'anime';
+  final GlobalKey _detailKey = GlobalKey();
+
+  /// Detail diagrams draw the first time they scroll into view
+  /// (preview IntersectionObserver threshold .12 / scroll fallback),
+  /// then redraw on every type switch.
+  bool _detailSeen = false;
+  bool _panelSwap = false;
+  int _detailGen = 0;
+  Timer? _swapTimer;
+
+  void _switchType(String m) {
+    if (m == _type && !_panelSwap) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      setState(() {
+        _type = m;
+        _detailGen++;
+      });
+      return;
+    }
+    // Preview: panel fades/sinks 380ms, content swaps, diagrams redraw.
+    setState(() => _panelSwap = true);
+    _swapTimer?.cancel();
+    _swapTimer = Timer(const Duration(milliseconds: 380), () {
+      if (!mounted) return;
+      setState(() {
+        _type = m;
+        _panelSwap = false;
+        _detailGen++;
+      });
+    });
+  }
+
+  void _openType(String m) {
+    _switchType(m);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _detailKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 450),
+          curve: Curves.easeOutCubic,
+          alignment: 0.05,
+        );
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -100,6 +135,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
 
   @override
   void dispose() {
+    _swapTimer?.cancel();
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     myList.removeListener(_rebuild);
@@ -109,8 +145,26 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     super.dispose();
   }
 
-  /// Every scroll re-checks which charts have entered the viewport.
-  void _onScroll() => setState(() {});
+  /// Scroll only flips the detail-seen flag once — no rebuild storm
+  /// per scroll pixel (frame smoothness).
+  void _onScroll() {
+    if (_detailSeen) return;
+    if (_scroll.hasClients && _scroll.offset > 40) {
+      // Preview scroll fallback.
+      setState(() => _detailSeen = true);
+      return;
+    }
+    _checkDetailVisible();
+  }
+
+  void _checkDetailVisible() {
+    if (_detailSeen || !mounted) return;
+    final box = _detailKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final height = MediaQuery.of(context).size.height;
+    if (top < height * 0.88) setState(() => _detailSeen = true);
+  }
 
   void _rebuild() {
     _statsCache = null;
@@ -177,16 +231,10 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     // counter; one pass over history events for the watched ids.
     final entries = myList.entries;
     var completed = 0;
-    var inProgress = 0;
-    final genreCounts = <String, int>{};
     final ids = <int>{...lastEpisode.value.keys};
     for (final e in entries) {
       if (e.status == 'completed') completed++;
-      if (e.status == 'watching' || e.status == 'reading') inProgress++;
       if (!e.manga) ids.add(e.id);
-      for (final g in e.genres) {
-        genreCounts[genreAr(g)] = (genreCounts[genreAr(g)] ?? 0) + 1;
-      }
     }
     for (final e in historyStore.events) {
       if (!e.manga) ids.add(e.mediaId);
@@ -255,57 +303,61 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
         ),
     ];
 
-    // "Since tracking began" note for the dated graphs, when tracking
-    // started inside the shown window — the months before it are
-    // unknown, not zero viewing. Null once tracking covers 6 months.
-    String? trackingNote;
-    final since = historyStore.trackingSince;
-    if (since != null) {
-      final windowStart = DateTime(now.year, now.month - 5);
-      if (since.isAfter(windowStart)) {
-        trackingNote =
-            'منذ بدء التتبع في أنيفيو (${since.day}/${since.month}/${since.year}) — ما قبلها غير مسجّل، مو صفر مشاهدة.';
+    // Per-medium split (anime / manga / manhwa) from the real
+    // library medium + dated events; unknown-medium manga events
+    // count as manga, never guessed as manhwa.
+    final mediumOf = {for (final e in entries) e.id: e.medium};
+    String mediumFor(HistoryEvent e) =>
+        e.manga ? (mediumOf[e.mediaId] ?? 'manga') : 'anime';
+    final types = <String, _TypeStats>{};
+    for (final medium in const ['anime', 'manga', 'manhwa']) {
+      final mine = entries.where((e) => e.medium == medium).toList();
+      final dayCounts = List<int>.filled(7, 0);
+      final monthCounts = List<int>.filled(6, 0);
+      final units = <String>{};
+      final today = DateTime(now.year, now.month, now.day);
+      for (final e in historyStore.events) {
+        if (mediumFor(e) != medium) continue;
+        units.add('${e.mediaId}:${e.number}');
+        final d = DateTime(e.at.year, e.at.month, e.at.day);
+        final ago = DateTime.utc(
+          today.year,
+          today.month,
+          today.day,
+        ).difference(DateTime.utc(d.year, d.month, d.day)).inDays;
+        if (ago >= 0 && ago < 7) dayCounts[6 - ago]++;
+        final mAgo =
+            (now.year * 12 + now.month) - (e.at.year * 12 + e.at.month);
+        if (mAgo >= 0 && mAgo < 6) monthCounts[5 - mAgo]++;
       }
-    }
-
-    // Genre distribution across the library, top five by tag count,
-    // each as a percent of all genre tags. Empty until entries carry
-    // genres. Percent of ALL genre tags in the library, not
-    // renormalized over the top five (that presented five genres as
-    // the whole library).
-    final segments = <(String, int, Color)>[];
-    if (genreCounts.isNotEmpty) {
-      final ranked = genreCounts.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
-      final top = ranked.take(5).toList();
-      final total = genreCounts.values.fold(0, (a, b) => a + b);
-      for (var i = 0; i < top.length; i++) {
-        segments.add((
-          top[i].key,
-          (top[i].value * 100 / total).round(),
-          _segmentColours[i],
-        ));
+      if (medium != 'anime') {
+        for (final e in mine) {
+          for (final n in historyStore.readOf(e.id)) {
+            units.add('${e.id}:$n');
+          }
+        }
       }
+      types[medium] = _TypeStats(
+        works: mine.length,
+        completed: mine.where((e) => e.status == 'completed').length,
+        inProgress: mine
+            .where((e) => e.status == 'watching' || e.status == 'reading')
+            .length,
+        units: medium == 'anime' ? episodesWatched : units.length,
+        week: dayCounts,
+        months: [for (final c in monthCounts) c.toDouble()],
+      );
     }
 
     return _ProfileStats(
+      types: types,
       stats: [
-        ('≈ ${_hoursLabel(hoursEstimate)}', 'ساعة مشاهدة (تقدير)'),
+        ('≈${_hoursLabel(hoursEstimate)}', 'ساعة مشاهدة (تقدير)'),
         ('${historyStore.chaptersRead}', 'فصل قرأته'),
         ('$completed', 'أعمال مكتملة'),
       ],
       week: week,
       months: months,
-      monthValues: [for (final m in months) m.$2],
-      trackingNote: trackingNote,
-      segments: segments,
-      nums: [
-        ('${myList.count}', 'في المكتبة', 'library'),
-        // Watching + reading both count here; the label says so.
-        ('$inProgress', 'قيد المتابعة', 'clapperboard'),
-        ('$completed', 'مكتمل', 'badge-check'),
-        ('$episodesWatched', 'حلقات شوهدت', 'play'),
-      ],
       hoursEstimate: hoursEstimate,
     );
   }
@@ -320,22 +372,20 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SingleChildScrollView(
           controller: _scroll,
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
+          // Preview .screen: padding 18px 18px 118px.
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 118),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _head(),
-              _card(),
-              _statRow(stats),
-              _sectionTitle(),
-              _weekChart(stats),
-              _monthsChart(stats),
-              _donutChart(stats),
-              _numbers(stats),
-              _hours(stats),
+              _Rise(delayMs: 50, child: _head()),
+              _hero(stats),
+              _Rise(delayMs: 950, child: _headlineStats(stats)),
+              _Rise(delayMs: 1080, child: _typeTabs()),
+              _detailPanel(stats),
+              _separated(stats),
             ],
           ),
         ),
@@ -343,111 +393,152 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     );
   }
 
-  /// .app-head: the back button, the title and the line under it.
+  // Preview palette (dark values; anivioTone gives light counterparts).
+  Color get _ink => anivioTone(0xFFF5F3F4);
+  Color get _muted => anivioTone(0xFFA7A3AB);
+  Color get _faint => anivioTone(0xFF6F6B75);
+  Color get _line => anivioTone(0x14FFFFFF);
+  Color get _trackC => anivioTone(0x12FFFFFF);
+  static Color _typeColour(String m) => m == 'anime'
+      ? const Color(0xFFE11D48)
+      : (m == 'manhwa' ? const Color(0xFFA78BFA) : const Color(0xFFFB7185));
+  static String _typeLabel(String m) =>
+      m == 'anime' ? 'أنمي' : (m == 'manhwa' ? 'مانهوا' : 'مانغا');
+
+  TextStyle _t(double size, FontWeight w, Color c, {double? h}) => TextStyle(
+    fontFamily: AnivioType.arabicFace,
+    fontSize: size,
+    fontWeight: w,
+    height: h,
+    color: c,
+  );
+  TextStyle _n(double size, FontWeight w, Color c, {double? h}) => TextStyle(
+    fontFamily: AnivioType.latinFace,
+    fontSize: size,
+    fontWeight: w,
+    height: h,
+    color: c,
+  );
+
+  /// Preview .topbar: plain 42px icon buttons, title 23/900 + sub.
   Widget _head() {
-    return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+    Widget iconBtn(String icon, VoidCallback? onTap, String label) =>
+        AnivioPressable(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          semanticLabel: label,
+          child: SizedBox(
+            width: 42,
+            height: 42,
+            child: Center(child: AnivioIcon(icon, size: 19, color: _ink)),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         children: [
-          AnivioPressable(
-            onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: _surface,
-                shape: BoxShape.circle,
-                border: Border.all(color: _surfaceBorder),
-              ),
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 21,
-                  color: anivioWhiteInDark,
-                ),
-              ),
-            ),
-          ),
+          iconBtn('chevron-right', widget.onBack, 'رجوع'),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'الملف الشخصي',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    height: 1.35,
-                    color: _statInk,
-                  ),
+                  style: _t(23, FontWeight.w900, _ink, h: 1.2),
                 ),
+                const SizedBox(height: 1),
+                Text('إحصائياتك', style: _t(12.5, FontWeight.w500, _muted)),
               ],
             ),
+          ),
+          iconBtn(
+            'pencil',
+            widget.onEditProfile ?? widget.onOpenAvatar,
+            'تعديل الملف',
           ),
         ],
       ),
     );
   }
 
-  /// .profile-card: the avatar with its camera badge, the name and the hint.
-  Widget _card() {
-    return AnivioPressable(
-      onTap: widget.onOpenAvatar,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(18, 24, 18, 20),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(AnivioShape.r_card),
-          border: Border.all(color: _surfaceBorder),
+  /// Preview .hero: orbit 186, ring stroke 13, avatar inset 27,
+  /// sakura badge, camera 36, name 29, meta+streak, total, legend.
+  Widget _hero(_ProfileStats stats) {
+    final total = stats.types.values.fold(0, (a, t) => a + t.works);
+    final ring = <(String, double, Color)>[
+      for (final m in const ['anime', 'manga', 'manhwa'])
+        (
+          _typeLabel(m),
+          total == 0 ? 0.0 : stats.types[m]!.works * 100 / total,
+          _typeColour(m),
         ),
-        child: Column(
-          children: [
-            SizedBox(
-              width: 86,
-              height: 86,
+    ];
+    final streak = historyStore.streakDays();
+    return Column(
+      children: [
+        const SizedBox(height: 4),
+        _Rise(
+          delayMs: 180,
+          child: AnivioPressable(
+            onTap: widget.onOpenAvatar,
+            behavior: HitTestBehavior.opaque,
+            semanticLabel: 'اضغط الصورة لتغييرها',
+            child: SizedBox(
+              width: 186,
+              height: 186,
               child: Stack(
-                clipBehavior: Clip.none,
                 children: [
-                  Container(
-                    width: 86,
-                    height: 86,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: AnivioColour.accent, width: 2),
-                    ),
-                    child: ClipOval(
-                      child: AvatarImage(
-                        index: historyStore.avatarIndex,
-                        url: historyStore.avatarUrl,
+                  Positioned.fill(
+                    child: _OrbitDraw(segments: ring, track: _trackC),
+                  ),
+                  Positioned(
+                    left: 27,
+                    right: 27,
+                    top: 27,
+                    bottom: 27,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: anivioTone(0xFF17171C),
+                        border: Border.all(color: _line),
+                      ),
+                      child: ClipOval(
+                        child: AvatarImage(
+                          index: historyStore.avatarIndex,
+                          url: historyStore.avatarUrl,
+                        ),
                       ),
                     ),
                   ),
                   PositionedDirectional(
-                    bottom: -2,
-                    end: -4,
+                    top: 13,
+                    start: 13,
+                    child: SizedBox(
+                      width: 27,
+                      height: 27,
+                      child: CustomPaint(painter: _SakuraPainter()),
+                    ),
+                  ),
+                  Positioned(
+                    left: 20,
+                    bottom: 20,
                     child: Container(
-                      width: 30,
-                      height: 30,
+                      width: 36,
+                      height: 36,
                       decoration: BoxDecoration(
-                        color: AnivioColour.accent,
+                        color: const Color(0xFFE11D48),
                         shape: BoxShape.circle,
-                        border: Border.all(color: AnivioColour.bg, width: 2.5),
+                        border: Border.all(
+                          color: const Color(0x00000000),
+                          width: 3,
+                        ),
                       ),
                       child: Center(
                         child: AnivioIcon(
                           'camera',
-                          size: 15,
-                          color: anivioTone(0xFFFFFFFF),
+                          size: 20,
+                          color: const Color(0xFFFFFFFF),
                         ),
                       ),
                     ),
@@ -455,588 +546,935 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(top: 14, bottom: 3),
-              child: Text(
-                _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  height: 1.35,
-                  color: _statInk,
+          ),
+        ),
+        const SizedBox(height: 14),
+        _Rise(
+          delayMs: 380,
+          child: Text(
+            _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
+            textAlign: TextAlign.center,
+            style: _t(29, FontWeight.w900, _ink, h: 1.25),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _Rise(
+          delayMs: 500,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  _auth.signedIn
+                      ? (_memberSinceYear == null
+                            ? (_auth.email ?? 'مسجّل الدخول')
+                            : 'عضو منذ ')
+                      : 'سجّل دخولك عشان يتزامن تقدمك',
+                  style: _t(13.5, FontWeight.w500, _muted),
                 ),
               ),
-            ),
-            Text(
-              _auth.signedIn
-                  ? (_memberSinceYear == null
-                        ? (_auth.email ?? 'مسجّل الدخول')
-                        : 'عضو منذ $_memberSinceYear')
-                  : 'سجّل دخولك عشان يتزامن تقدمك',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
-                height: 1.26,
-                color: AnivioColour.muted,
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 11),
+              if (_auth.signedIn && _memberSinceYear != null)
+                Text(
+                  '$_memberSinceYear',
+                  style: _n(13.5, FontWeight.w500, _muted),
+                ),
+              Text(' · ', style: _t(13.5, FontWeight.w500, _muted)),
+              AnivioIcon('flame', size: 15, color: const Color(0xFFF97316)),
+              const SizedBox(width: 6),
+              Text('$streak', style: _n(13.5, FontWeight.w900, _ink)),
+              const SizedBox(width: 6),
+              Text('يوم متتالي', style: _t(13.5, FontWeight.w500, _muted)),
+            ],
+          ),
+        ),
+        _Rise(
+          delayMs: 600,
+          child: AnivioPressable(
+            onTap: widget.onOpenAvatar,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               child: Text(
                 'اضغط الصورة لتغييرها',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  height: 1.2,
-                  color: AnivioColour.accent2,
+                style: _t(13, FontWeight.w700, anivioTone(0xFFFB7185)),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _Rise(
+          delayMs: 700,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _CountUp(
+                value: total.toDouble(),
+                durationMs: 1500,
+                delayMs: 650,
+                style: _n(21, FontWeight.w900, _ink),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'عمل في مكتبتي، موزّعة حول صورتك',
+                  style: _t(14, FontWeight.w700, _muted),
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        _Rise(
+          delayMs: 820,
+          child: Row(
+            children: [
+              for (var i = 0; i < 3; i++) ...[
+                if (i > 0) Container(width: 1, height: 58, color: _line),
+                Expanded(
+                  child: AnivioPressable(
+                    onTap: () =>
+                        _openType(const ['anime', 'manga', 'manhwa'][i]),
+                    behavior: HitTestBehavior.opaque,
+                    semanticLabel: ring[i].$1,
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: ring[i].$3,
+                                borderRadius: BorderRadius.circular(3.5),
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              ring[i].$1,
+                              style: _t(13.5, FontWeight.w700, _muted),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          '${stats.types.values.elementAt(i).works}',
+                          style: _n(23, FontWeight.w900, _ink, h: 1.2),
+                        ),
+                        Text(
+                          '${ring[i].$2.round()}%',
+                          style: _n(11.5, FontWeight.w700, _faint),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Preview .headlineStats: hairlines top/bottom, 26px numbers.
+  Widget _headlineStats(_ProfileStats stats) {
+    final items = stats.stats;
+    // Preview count-ups: hours 1700ms@900, chapters 1500@1000,
+    // completed 1300@1100, easeOutQuart.
+    final counters = <Widget>[
+      _CountUp(
+        value: stats.hoursEstimate,
+        durationMs: 1700,
+        delayMs: 900,
+        decimals: stats.hoursEstimate == stats.hoursEstimate.roundToDouble()
+            ? 0
+            : 1,
+        prefix: '≈',
+        style: _n(26, FontWeight.w900, _ink, h: 1.15),
+      ),
+      _CountUp(
+        value: historyStore.chaptersRead.toDouble(),
+        durationMs: 1500,
+        delayMs: 1000,
+        style: _n(26, FontWeight.w900, _ink, h: 1.15),
+      ),
+      _CountUp(
+        value: double.parse(items[2].$1),
+        durationMs: 1300,
+        delayMs: 1100,
+        style: _n(26, FontWeight.w900, _ink, h: 1.15),
+      ),
+    ];
+    return Container(
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.only(top: 17, bottom: 15),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: _line),
+          bottom: BorderSide(color: _line),
+        ),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) Container(width: 1, height: 52, color: _line),
+            Expanded(
+              child: Column(
+                children: [
+                  counters[i],
+                  const SizedBox(height: 3),
+                  Text(
+                    items[i].$2,
+                    textAlign: TextAlign.center,
+                    style: _t(11.5, FontWeight.w700, _muted, h: 1.5),
+                  ),
+                ],
               ),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
 
-  /// .stat-row: three counters, the first one rightmost.
-  Widget _statRow(_ProfileStats profile) {
-    final stats = profile.stats;
-    return Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 4),
+  /// Preview .typeTabs: dot + label, underline inset 16%, 3.5px.
+  Widget _typeTabs() {
+    return Container(
+      margin: const EdgeInsets.only(top: 24),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: _line)),
+      ),
       child: Row(
         children: [
-          for (var i = 0; i < stats.length; i++) ...[
-            if (i > 0) const SizedBox(width: 12),
+          for (final m in const ['anime', 'manga', 'manhwa'])
             Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 15,
-                  horizontal: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: _surface,
-                  borderRadius: BorderRadius.circular(AnivioShape.r_row),
-                  border: Border.all(color: _surfaceBorder),
-                ),
-                child: Column(
+              child: AnivioPressable(
+                onTap: () => _switchType(m),
+                semanticLabel: _typeLabel(m),
+                selected: _type == m,
+                behavior: HitTestBehavior.opaque,
+                child: Stack(
                   children: [
-                    Text(
-                      stats[i].$1,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        height: 1.1,
-                        color: _statInk,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 11, 4, 13),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 9,
+                            height: 9,
+                            decoration: BoxDecoration(
+                              color: _typeColour(m),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 400),
+                            style: _t(
+                              16,
+                              FontWeight.w900,
+                              _type == m ? _ink : _muted,
+                            ),
+                            child: Text(_typeLabel(m)),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      stats[i].$2,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AnivioColour.muted,
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: -0.5,
+                      child: FractionallySizedBox(
+                        widthFactor: 0.68,
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(end: _type == m ? 1.0 : 0.0),
+                          duration: const Duration(milliseconds: 550),
+                          curve: _ease,
+                          builder: (context, t, child) => Opacity(
+                            opacity: t,
+                            child: Transform.scale(
+                              scaleX: 0.3 + 0.7 * t,
+                              child: child,
+                            ),
+                          ),
+                          child: Container(
+                            height: 3.5,
+                            decoration: BoxDecoration(
+                              color: _typeColour(m),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-          ],
         ],
       ),
     );
   }
 
-  /// .sec-head with the round icon before the title.
-  Widget _sectionTitle() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 24, bottom: 14),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: _surface,
-              shape: BoxShape.circle,
-              border: Border.all(color: _surfaceBorder),
-            ),
-            child: Center(
-              child: AnivioIcon(
-                'activity',
-                size: 18,
-                color: AnivioColour.accent2,
-              ),
-            ),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              'إحصاءات المشاهدة',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 19,
-                fontWeight: FontWeight.w900,
-                height: 1.2,
-                color: _statInk,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// .pf-chart: the card every chart sits in.
-  Widget _chartCard({required Widget child}) {
-    return Container(
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 15),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
-      child: child,
-    );
-  }
-
-  /// .pf-chart-head: the title with its icon, and the total pill.
-  Widget _chartHead(String title, String icon, String? total) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        children: [
-          AnivioIcon(icon, size: 18, color: AnivioColour.accent2),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              title,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: 16,
-                fontWeight: FontWeight.w900,
-                height: 1.2,
-                color: _statInk,
-              ),
-            ),
-          ),
-          if (total != null) ...[
-            const SizedBox(width: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-              decoration: BoxDecoration(
-                color: _totalFill,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: _totalBorder),
-              ),
-              child: Text(
-                total,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  color: AnivioColour.accent2,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// .pf-bars: seven day columns, today's bar in full crimson.
-  Widget _weekChart(_ProfileStats profile) {
-    final week = profile.week;
-    final total = week.fold(0, (a, d) => a + d.$2);
-    return _chartCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _chartHead('حلقات آخر 7 أيام', 'clapperboard', '$total حلقة'),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+  /// Preview #detailPanel diagrams exactly.
+  Widget _detailPanel(_ProfileStats stats) {
+    final t = stats.types[_type]!;
+    final total = stats.types.values.fold(0, (a, x) => a + x.works);
+    final share = total == 0 ? 0 : (t.works * 100 / total).round();
+    final unit = _type == 'anime' ? 'حلقة' : 'فصل';
+    final weekTotal = t.week.fold(0, (a, b) => a + b);
+    final avg = t.works == 0 ? '0' : (t.units / t.works).toStringAsFixed(1);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkDetailVisible());
+    final active = _detailSeen && !_panelSwap;
+    return AnimatedOpacity(
+      opacity: _panelSwap ? 0 : 1,
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.ease,
+      child: AnimatedSlide(
+        offset: _panelSwap ? const Offset(0, 0.02) : Offset.zero,
+        duration: const Duration(milliseconds: 380),
+        curve: _ease,
+        child: Padding(
+          key: _detailKey,
+          padding: const EdgeInsets.only(top: 26),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < week.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'إحصائيات ${_type == 'anime'
+                              ? 'الأنمي'
+                              : _type == 'manga'
+                              ? 'المانغا'
+                              : 'المانهوا'}',
+                          style: _t(19, FontWeight.w900, _ink),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _type == 'anime'
+                              ? 'مشاهداتك بس، من غير ما تختلط بالقراءة'
+                              : 'قراءتك بس، من غير ما تختلط بالمشاهدة',
+                          style: _t(12.5, FontWeight.w500, _muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Text(
+                      '${t.works} عمل',
+                      style: _t(13, FontWeight.w900, anivioTone(0xFFFB7185)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _CountUp(
+                    key: ValueKey('big-$_detailGen-$_type'),
+                    value: active ? t.units.toDouble() : 0,
+                    durationMs: 1600,
+                    style: _n(44, FontWeight.w900, _ink, h: 1),
+                  ),
+                  const SizedBox(width: 16),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Text(
+                      _type == 'anime' ? 'حلقة\nشاهدتها' : 'فصل\nقرأته',
+                      style: _t(13.5, FontWeight.w700, _muted, h: 1.35),
+                    ),
+                  ),
+                  const Spacer(),
+                  Column(
                     children: [
-                      Text(
-                        '${week[i].$2}',
-                        style: TextStyle(
-                          fontFamily: AnivioType.latinFace,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: week[i].$4
-                              ? AnivioColour.accent2
-                              : AnivioColour.muted,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Container(
-                        constraints: const BoxConstraints(maxWidth: 26),
-                        height: 104,
-                        decoration: BoxDecoration(
-                          color: _track,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: _Reveal(
-                          curve: const Interval(
-                            0,
-                            0.625,
-                            curve: Curves.easeOutCubic,
-                          ),
-                          builder: (t) => Align(
-                            alignment: Alignment.bottomCenter,
-                            child: FractionallySizedBox(
-                              heightFactor: (week[i].$3 / 100) * t.clamp(0, 1),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: week[i].$4
-                                      ? AnivioColour.accent
-                                      : _barFill,
-                                  borderRadius: BorderRadius.circular(8),
+                      SizedBox(
+                        width: 76,
+                        height: 76,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Positioned.fill(
+                              child: TweenAnimationBuilder<double>(
+                                key: ValueKey('ring-$_detailGen-$_type'),
+                                tween: Tween(
+                                  begin: 0,
+                                  end: active ? share / 100 : 0.0,
+                                ),
+                                duration: const Duration(milliseconds: 1500),
+                                curve: _ease,
+                                builder: (context, v, _) => CustomPaint(
+                                  painter: _RingPainter(
+                                    share: v,
+                                    colour: _typeColour(_type),
+                                    track: _trackC,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        week[i].$1,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: week[i].$4 ? _statInk : AnivioColour.faint,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// .pf-line: the six month points from the dated record.
-  Widget _monthsChart(_ProfileStats profile) {
-    final months = profile.months;
-    final total = months.fold(0.0, (a, m) => a + m.$2);
-    return _chartCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _chartHead(
-            'ساعات المشاهدة — آخر 6 أشهر',
-            'trending-up',
-            '≈ ${_hoursLabel(total)} ساعة',
-          ),
-          if (profile.trackingNote != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                profile.trackingNote!,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AnivioColour.faint,
-                ),
-              ),
-            ),
-          AspectRatio(
-            aspectRatio: 320 / 148,
-            child: _Reveal(
-              curve: const Interval(0.1875, 1, curve: Curves.easeInOutCubic),
-              builder: (t) => CustomPaint(
-                painter: _LineChartPainter(
-                  reveal: t,
-                  values: profile.monthValues,
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Row(
-              children: [
-                // RTL row: first label sits rightmost, over the newest
-                // point; the painter draws oldest→newest left→right.
-                for (final m in months.reversed)
-                  Expanded(
-                    child: Text(
-                      m.$1,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: AnivioColour.faint,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// .pf-donut-row: the donut and its legend.
-  Widget _donutChart(_ProfileStats profile) {
-    final segments = profile.segments;
-    return _chartCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _chartHead('توزيع مكتبتك حسب النوع', 'chart-pie', null),
-          if (segments.isEmpty)
-            Padding(
-              padding: EdgeInsets.symmetric(vertical: 18),
-              child: Text(
-                'لسا ما عندك أعمال بأنواع معروفة في مكتبتك — أضف أعمالًا وبيظهر توزيع أنواعها هنا.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 13.5,
-                  height: 1.8,
-                  fontWeight: FontWeight.w500,
-                  color: AnivioColour.muted,
-                ),
-              ),
-            )
-          else
-            Row(
-              children: [
-                SizedBox(
-                  width: 148,
-                  height: 148,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: _Reveal(
-                          curve: const Interval(
-                            0.125,
-                            1,
-                            curve: Curves.easeOutCubic,
-                          ),
-                          builder: (t) => CustomPaint(
-                            painter: _DonutPainter(
-                              progress: t,
-                              segments: segments,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${segments.first.$2}%',
-                              style: TextStyle(
-                                fontFamily: AnivioType.latinFace,
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800,
-                                height: 1,
-                                color: _statInk,
-                              ),
-                            ),
-                            const SizedBox(height: 1),
-                            Text(
-                              segments.first.$1,
-                              style: TextStyle(
-                                fontFamily: AnivioType.arabicFace,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: AnivioColour.muted,
-                              ),
+                            _CountUp(
+                              key: ValueKey('pct-$_detailGen-$_type'),
+                              value: active ? share.toDouble() : 0,
+                              durationMs: 1400,
+                              suffix: '%',
+                              style: _n(16, FontWeight.w900, _ink),
                             ),
                           ],
                         ),
                       ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'من مكتبتي',
+                        style: _t(10.5, FontWeight.w700, _muted),
+                      ),
                     ],
                   ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              _chartTitle('نشاط آخر 7 أيام', '$unit / يوم'),
+              _bars(stats, t),
+              _chartTitle('آخر 6 شهور', '$unit / شهر'),
+              SizedBox(
+                height: 118,
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey('curve-$_detailGen-$_type'),
+                  tween: Tween(begin: 0, end: active ? 1.0 : 0.0),
+                  duration: const Duration(milliseconds: 1700),
+                  curve: const Cubic(0.4, 0, 0.2, 1),
+                  builder: (context, v, _) => CustomPaint(
+                    painter: _CurvePainter(
+                      values: t.months,
+                      colour: _typeColour(_type),
+                      grid: _trackC,
+                      bg: AnivioColour.bg,
+                      progress: v,
+                    ),
+                    size: Size.infinite,
+                  ),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < segments.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 7),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _legendFill,
-                            borderRadius: BorderRadius.circular(
-                              AnivioShape.r_thumb,
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  for (final m in stats.months)
+                    Expanded(
+                      child: Text(
+                        m.$1,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        style: _t(11, FontWeight.w700, _muted),
+                      ),
+                    ),
+                ],
+              ),
+              Container(
+                margin: const EdgeInsets.only(top: 18),
+                padding: const EdgeInsets.only(top: 15),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: _line)),
+                ),
+                child: Row(
+                  children: [
+                    _mini('${t.works}', 'عمل ${_typeLabel(_type)}'),
+                    Container(width: 1, height: 44, color: _line),
+                    _mini(avg, '$unit لكل عمل'),
+                    Container(width: 1, height: 44, color: _line),
+                    _mini('$weekTotal', '$unit هذا الأسبوع'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _mini(String v, String label) => Expanded(
+    child: Column(
+      children: [
+        Text(v, style: _n(21, FontWeight.w900, _ink)),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: _t(11, FontWeight.w700, _muted),
+        ),
+      ],
+    ),
+  );
+
+  Widget _chartTitle(String title, String unit) => Padding(
+    padding: const EdgeInsets.only(top: 16, bottom: 10),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(title, style: _t(14, FontWeight.w900, _ink)),
+        Text(unit, style: _t(11.5, FontWeight.w700, _muted)),
+      ],
+    ),
+  );
+
+  /// Preview .bars: 104px, gridlines every 26, bar max 30 wide.
+  Widget _bars(_ProfileStats stats, _TypeStats t) {
+    final maxV = t.week.fold(0, (a, b) => b > a ? b : a);
+    final active = _detailSeen && !_panelSwap;
+    final light = _type == 'anime'
+        ? const Color(0xFFFB7185)
+        : _type == 'manga'
+        ? const Color(0xFFFDA4AF)
+        : const Color(0xFFC4B5FD);
+    return Column(
+      children: [
+        Container(
+          height: 104,
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: _line)),
+          ),
+          child: Stack(
+            children: [
+              for (var i = 1; i <= 3; i++)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: i * 26.0,
+                  child: Container(height: 1, color: _trackC),
+                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (var i = 0; i < 7; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TweenAnimationBuilder<double>(
+                            key: ValueKey('barv-$_detailGen-$_type-$i'),
+                            tween: Tween(begin: 0, end: active ? 1.0 : 0.0),
+                            duration: Duration(milliseconds: 500 + i * 100),
+                            curve: Curves.ease,
+                            builder: (context, v, child) =>
+                                Opacity(opacity: v, child: child),
+                            child: Text(
+                              '${t.week[i]}',
+                              style: _n(10.5, FontWeight.w900, _muted),
                             ),
-                            border: Border.all(color: _legendBorder),
                           ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 11,
-                                height: 11,
-                                decoration: BoxDecoration(
-                                  color: segments[i].$3,
-                                  borderRadius: BorderRadius.circular(4),
+                          const SizedBox(height: 4),
+                          TweenAnimationBuilder<double>(
+                            key: ValueKey('bar-$_detailGen-$_type-$i'),
+                            tween: Tween(begin: 0, end: active ? 1.0 : 0.0),
+                            duration: Duration(milliseconds: 950 + i * 100),
+                            curve: _ease,
+                            builder: (context, v, child) => Transform.scale(
+                              scaleY: v.clamp(0.001, 1),
+                              alignment: Alignment.bottomCenter,
+                              child: child,
+                            ),
+                            child: Container(
+                              width: 30,
+                              height: maxV == 0
+                                  ? 3
+                                  : (t.week[i] / maxV * 78).clamp(3, 78),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.bottomCenter,
+                                  end: Alignment.topCenter,
+                                  colors: [_typeColour(_type), light],
+                                ),
+                                borderRadius: const BorderRadius.only(
+                                  topLeft: Radius.circular(8),
+                                  topRight: Radius.circular(8),
+                                  bottomLeft: Radius.circular(3),
+                                  bottomRight: Radius.circular(3),
                                 ),
                               ),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Text(
-                                  segments[i].$1,
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    fontFamily: AnivioType.arabicFace,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: _statInk,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                '${segments[i].$2}%',
-                                style: TextStyle(
-                                  fontFamily: AnivioType.latinFace,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: _statInk,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 7),
+        Row(
+          children: [
+            for (var i = 0; i < 7; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  stats.week[i].$1,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: _t(
+                    11,
+                    i == 6 ? FontWeight.w900 : FontWeight.w700,
+                    i == 6 ? anivioTone(0xFFFB7185) : _muted,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Separated summary rows; tapping a type opens its diagram panel.
+  Widget _separated(_ProfileStats stats) {
+    final total = stats.types.values.fold(0, (a, x) => a + x.works);
+    return Padding(
+      padding: const EdgeInsets.only(top: 26),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'اضغط أي نوع يفتح إحصائياته فوق',
+            style: _t(12.5, FontWeight.w500, _muted),
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < 3; i++)
+            _sepRow(stats, const ['anime', 'manga', 'manhwa'][i], total, i),
         ],
       ),
     );
   }
 
-  /// .pf-nums: four small counters in two columns.
-  Widget _numbers(_ProfileStats profile) {
-    final nums = profile.nums;
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        children: [
-          for (var row = 0; row < 2; row++) ...[
-            if (row > 0) const SizedBox(height: 12),
-            Row(
-              children: [
-                for (var col = 0; col < 2; col++) ...[
-                  if (col > 0) const SizedBox(width: 12),
-                  Expanded(child: _num(nums[row * 2 + col])),
+  Widget _sepRow(_ProfileStats stats, String m, int total, int i) {
+    final t = stats.types[m]!;
+    final share = total == 0 ? 0 : (t.works * 100 / total).round();
+    return AnivioPressable(
+      onTap: () => _openType(m),
+      behavior: HitTestBehavior.opaque,
+      semanticLabel: _typeLabel(m),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 17, horizontal: 2),
+        decoration: BoxDecoration(
+          border: i == 0 ? null : Border(top: BorderSide(color: _line)),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 30,
+              child: Center(
+                child: AnivioIcon(
+                  m == 'anime' ? 'play' : 'book-open',
+                  size: 25,
+                  color: _typeColour(m),
+                ),
+              ),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_typeLabel(m), style: _t(15.5, FontWeight.w900, _ink)),
+                  Text(
+                    '${t.works} عمل · $share% من المكتبة',
+                    style: _t(12, FontWeight.w700, _muted),
+                  ),
                 ],
+              ),
+            ),
+            SizedBox(
+              width: 74,
+              height: 34,
+              child: CustomPaint(
+                painter: _SparkPainter(
+                  values: t.week.map((e) => e.toDouble()).toList(),
+                  colour: _typeColour(m),
+                ),
+              ),
+            ),
+            const SizedBox(width: 13),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${t.units}',
+                  style: _n(19, FontWeight.w900, _ink, h: 1.1),
+                ),
+                Text(
+                  m == 'anime' ? 'حلقة شاهدتها' : 'فصل قرأته',
+                  style: _t(10.5, FontWeight.w700, _muted),
+                ),
               ],
             ),
           ],
-        ],
+        ),
       ),
+    );
+  }
+}
+
+class _OrbitPainter extends CustomPainter {
+  const _OrbitPainter({
+    required this.progress,
+    required this.segments,
+    required this.track,
+  });
+
+  /// One 0..1 draw progress per segment (preview stagger).
+  final List<double> progress;
+  final List<(String, double, Color)> segments;
+  final Color track;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2 - 13;
+    final rect = Rect.fromCircle(center: c, radius: r);
+    final base = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 13
+      ..color = track;
+    canvas.drawCircle(c, r, base);
+    var start = -math.pi / 2;
+    for (var i = 0; i < segments.length; i++) {
+      final s = segments[i];
+      // Preview gap: 9px of arc between segments.
+      final full = s.$2 / 100 * 2 * math.pi;
+      final sweep = math.max(0.0, full - 9 / r) * progress[i];
+      if (sweep > 0) {
+        canvas.drawArc(
+          rect,
+          start,
+          sweep,
+          false,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 13
+            ..strokeCap = StrokeCap.round
+            ..color = s.$3,
+        );
+      }
+      start += full;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_OrbitPainter o) => true;
+}
+
+class _RingPainter extends CustomPainter {
+  const _RingPainter({
+    required this.share,
+    required this.colour,
+    required this.track,
+  });
+  final double share;
+  final Color colour;
+  final Color track;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2 - 4;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8
+        ..color = track,
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: r),
+      -math.pi / 2,
+      share * 2 * math.pi,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8
+        ..strokeCap = StrokeCap.round
+        ..color = colour,
     );
   }
 
-  Widget _num((String, String, String) n) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _surfaceBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AnivioIcon(n.$3, size: 20, color: AnivioColour.accent2),
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              n.$1,
-              style: TextStyle(
-                fontFamily: AnivioType.latinFace,
-                fontSize: 25,
-                fontWeight: FontWeight.w800,
-                height: 1.1,
-                color: _statInk,
-              ),
-            ),
-          ),
-          Text(
-            n.$2,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: AnivioColour.muted,
-            ),
-          ),
-        ],
-      ),
+  @override
+  bool shouldRepaint(_RingPainter o) => o.share != share || o.colour != colour;
+}
+
+class _CurvePainter extends CustomPainter {
+  const _CurvePainter({
+    required this.values,
+    required this.colour,
+    required this.grid,
+    required this.bg,
+    required this.progress,
+  });
+  final List<double> values;
+  final Color colour;
+  final Color grid;
+  final Color bg;
+
+  /// 0..1 self-draw progress, oldest (right) to newest (left).
+  final double progress;
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final f in const [29 / 118, 59 / 118, 89 / 118]) {
+      canvas.drawLine(
+        Offset(0, size.height * f),
+        Offset(size.width, size.height * f),
+        Paint()..color = grid,
+      );
+    }
+    if (values.length < 2) return;
+    final maxV = values.fold(0.0, math.max) * 1.12;
+    const pad = 14.0;
+    final pts = <Offset>[
+      for (var i = 0; i < values.length; i++)
+        Offset(
+          size.width - pad - (size.width - 2 * pad) * i / (values.length - 1),
+          size.height -
+              10 -
+              (maxV == 0 ? 0 : values[i] / maxV) * (size.height - 34),
+        ),
+    ];
+    // Catmull-Rom smoothing, preview smoothPath (/6 control points).
+    final line = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (var i = 0; i < pts.length - 1; i++) {
+      final p0 = pts[math.max(0, i - 1)];
+      final p1 = pts[i];
+      final p2 = pts[i + 1];
+      final p3 = pts[math.min(pts.length - 1, i + 2)];
+      line.cubicTo(
+        p1.dx + (p2.dx - p0.dx) / 6,
+        p1.dy + (p2.dy - p0.dy) / 6,
+        p2.dx - (p3.dx - p1.dx) / 6,
+        p2.dy - (p3.dy - p1.dy) / 6,
+        p2.dx,
+        p2.dy,
+      );
+    }
+    // Area melts in under the line: opacity .16, 1.1s after .45s —
+    // mapped onto draw progress so it tracks the same clock.
+    final areaT = ((progress * 1700 - 450) / 1100).clamp(0.0, 1.0);
+    if (areaT > 0) {
+      final area = Path.from(line)
+        ..lineTo(pts.last.dx, size.height)
+        ..lineTo(pts.first.dx, size.height)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()..color = colour.withValues(alpha: .16 * areaT),
+      );
+    }
+    // Self-draw via path metrics (paint-only, no layout).
+    final metric = line.computeMetrics().first;
+    final drawn = metric.extractPath(0, metric.length * progress);
+    canvas.drawPath(
+      drawn,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = colour,
+    );
+    // Points pop in sequence: 250ms + i*230ms, .45s fade.
+    for (var i = 0; i < pts.length; i++) {
+      final t = ((progress * 1700 - 250 - i * 230) / 450).clamp(0.0, 1.0);
+      if (t <= 0) continue;
+      final r = i == pts.length - 1 ? 5.0 : 3.4;
+      canvas.drawCircle(
+        pts[i],
+        r,
+        Paint()..color = colour.withValues(alpha: t),
+      );
+      canvas.drawCircle(
+        pts[i],
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = bg.withValues(alpha: t),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CurvePainter o) =>
+      o.values != values || o.colour != colour || o.progress != progress;
+}
+
+class _SparkPainter extends CustomPainter {
+  const _SparkPainter({required this.values, required this.colour});
+  final List<double> values;
+  final Color colour;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (values.length < 2) return;
+    final maxV = values.fold(0.0, math.max);
+    final path = Path();
+    for (var i = 0; i < values.length; i++) {
+      final x = 2 + (size.width - 4) * i / (values.length - 1);
+      final y =
+          size.height -
+          3 -
+          (maxV == 0 ? 0 : values[i] / maxV) * (size.height - 8);
+      i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = colour,
     );
   }
 
-  /// .pf-hours: the estimate line under the counters.
-  Widget _hours(_ProfileStats profile) {
-    return Container(
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      decoration: BoxDecoration(
-        color: _hoursFill,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _hoursBorder),
-      ),
-      child: Row(
-        children: [
-          AnivioIcon('clock', size: 26, color: AnivioColour.accent2),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '≈ ${_hoursLabel(profile.hoursEstimate)} ساعة مشاهدة (تقدير)',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                    height: 1.2,
-                    color: _statInk,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+  @override
+  bool shouldRepaint(_SparkPainter o) => o.values != values;
+}
+
+class _SakuraPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final paint = Paint()..color = const Color(0xFFFB7185);
+    for (var i = 0; i < 5; i++) {
+      final a = -math.pi / 2 + i * 2 * math.pi / 5;
+      final p = c + Offset(math.cos(a), math.sin(a)) * size.width * .27;
+      canvas.save();
+      canvas.translate(p.dx, p.dy);
+      canvas.rotate(a + math.pi / 2);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: size.width * .25,
+          height: size.width * .34,
+        ),
+        paint,
+      );
+      canvas.restore();
+    }
+    canvas.drawCircle(
+      c,
+      size.width * .09,
+      Paint()..color = const Color(0xFFFDE68A),
     );
   }
+
+  @override
+  bool shouldRepaint(_SakuraPainter o) => false;
 }
 
 /// Everything the profile charts/counters draw, computed in one
@@ -1046,216 +1484,133 @@ class _ProfileStats {
     required this.stats,
     required this.week,
     required this.months,
-    required this.monthValues,
-    required this.trackingNote,
-    required this.segments,
-    required this.nums,
     required this.hoursEstimate,
+    required this.types,
   });
 
   final List<(String, String)> stats;
   final List<(String, int, int, bool)> week;
   final List<(String, double)> months;
 
-  /// Stable list identity so the line painter's shouldRepaint can
-  /// skip repaints on scroll rebuilds.
-  final List<double> monthValues;
-  final String? trackingNote;
-  final List<(String, int, Color)> segments;
-  final List<(String, String, String)> nums;
   final double hoursEstimate;
+  final Map<String, _TypeStats> types;
 }
 
-/// Runs a chart's entrance the first time it scrolls into view, the way the
-/// reference does, instead of all three starting when the screen builds.
-class _Reveal extends StatefulWidget {
-  const _Reveal({required this.curve, required this.builder});
-
-  final Curve curve;
-  final Widget Function(double t) builder;
-
-  @override
-  State<_Reveal> createState() => _RevealState();
+class _TypeStats {
+  const _TypeStats({
+    required this.works,
+    required this.completed,
+    required this.inProgress,
+    required this.units,
+    required this.week,
+    required this.months,
+  });
+  final int works, completed, inProgress, units;
+  final List<int> week;
+  final List<double> months;
 }
 
-class _RevealState extends State<_Reveal> {
-  final GlobalKey _key = GlobalKey();
-  bool _on = false;
+/// Preview easing cubic-bezier(.22,1,.36,1).
+const _ease = Cubic(0.22, 1, 0.36, 1);
 
+/// Staggered entrance: fade + 16px rise, 950ms, no enlargement/pulse.
+/// Transform/opacity only — compositor work, no layout per frame.
+class _Rise extends StatelessWidget {
+  const _Rise({required this.delayMs, required this.child});
+  final int delayMs;
+  final Widget child;
   @override
   Widget build(BuildContext context) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_on || !mounted) return;
-      final box = _key.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) return;
-      final top = box.localToGlobal(Offset.zero).dy;
-      final height = MediaQuery.of(context).size.height;
-      if (top < height - 24) setState(() => _on = true);
-    });
-    return KeyedSubtree(
-      key: _key,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: _on ? 1.0 : 0.0),
-        duration: const Duration(milliseconds: 1600),
-        curve: widget.curve,
-        builder: (context, t, _) => widget.builder(t),
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 950 + delayMs),
+      curve: Interval(delayMs / (950 + delayMs), 1, curve: _ease),
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, 16 * (1 - t)),
+          child: child,
+        ),
       ),
+      child: child,
     );
   }
 }
 
-/// The six month points, the dashed grid and the flat fill under the line.
-class _LineChartPainter extends CustomPainter {
-  const _LineChartPainter({required this.reveal, required this.values});
-
-  /// 0 draws nothing, 1 draws the whole line.
-  final double reveal;
-
-  /// Estimated hours per month, oldest first.
-  final List<double> values;
-
+/// easeOutQuart count-up (preview countUp): fast start, long gentle
+/// landing. Rebuilds only its own Text.
+class _CountUp extends StatelessWidget {
+  const _CountUp({
+    super.key,
+    required this.value,
+    required this.durationMs,
+    this.delayMs = 0,
+    this.decimals = 0,
+    this.prefix = '',
+    this.suffix = '',
+    required this.style,
+  });
+  final double value;
+  final int durationMs;
+  final int delayMs;
+  final int decimals;
+  final String prefix;
+  final String suffix;
+  final TextStyle style;
+  String _fmt(double v) =>
+      '$prefix${decimals > 0 ? v.toStringAsFixed(decimals) : v.round()}$suffix';
   @override
-  void paint(Canvas canvas, Size size) {
-    final sx = size.width / 320;
-    final sy = size.height / 148;
-    Offset at(double x, double y) => Offset(x * sx, y * sy);
-
-    final grid = Paint()
-      ..color = _gridLine
-      ..strokeWidth = 1;
-    for (final y in const [51.0, 82.0, 114.0]) {
-      var x = 26.0;
-      while (x < 294) {
-        final end = math.min(x + 3, 294.0);
-        canvas.drawLine(at(x, y), at(end, y), grid);
-        x += 8;
-      }
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context) || value == 0) {
+      return Text(_fmt(value), style: style);
     }
-
-    final maxValue = values.fold(0.0, (a, b) => b > a ? b : a);
-    final points = <(double, double, String)>[
-      for (var i = 0; i < values.length; i++)
-        (
-          26 + i * (268 / (values.length - 1)),
-          maxValue == 0 ? 130 : 130 - (values[i] / maxValue) * 96,
-          values[i] == values[i].roundToDouble()
-              ? '${values[i].round()}'
-              : values[i].toStringAsFixed(1),
-        ),
-    ];
-    final line = <Offset>[for (final p in points) at(p.$1, p.$2)];
-    final area = Path()..moveTo(line.first.dx, line.first.dy);
-    for (final p in line.skip(1)) {
-      area.lineTo(p.dx, p.dy);
-    }
-    area.lineTo(at(294, 130).dx, at(294, 130).dy);
-    area.lineTo(at(26, 130).dx, at(26, 130).dy);
-    area.close();
-    canvas.drawPath(
-      area,
-      Paint()..color = _areaFill.withValues(alpha: 0.16 * reveal),
+    final total = durationMs + delayMs;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: total),
+      curve: Interval(
+        delayMs / total,
+        1,
+        curve: const Cubic(0.165, 0.84, 0.44, 1), // easeOutQuart
+      ),
+      builder: (context, t, _) => Text(_fmt(value * t), style: style),
     );
-
-    final stroke = Path()..moveTo(line.first.dx, line.first.dy);
-    for (final p in line.skip(1)) {
-      stroke.lineTo(p.dx, p.dy);
-    }
-    final metrics = stroke.computeMetrics().toList();
-    final shown = Path();
-    if (metrics.isNotEmpty) {
-      final m = metrics.first;
-      shown.addPath(m.extractPath(0, m.length * reveal), Offset.zero);
-    }
-    canvas.drawPath(
-      shown,
-      Paint()
-        ..color = AnivioColour.accent
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3 * sx.clamp(0.6, 1.4)
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
-
-    final dot = Paint()..color = AnivioColour.accent;
-    for (var i = 0; i < line.length; i++) {
-      if (reveal < (i + 0.5) / line.length) break;
-      canvas.drawCircle(line[i], 4.5 * sx.clamp(0.6, 1.4), dot);
-    }
-
-    for (final m in points) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: m.$3,
-          style: TextStyle(
-            fontFamily: AnivioType.latinFace,
-            fontSize: 11.5 * sx.clamp(0.7, 1.6),
-            fontWeight: FontWeight.w800,
-            color: AnivioColour.muted,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final p = at(m.$1, m.$2 - 11);
-      tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - tp.height / 2));
-    }
   }
-
-  @override
-  bool shouldRepaint(covariant _LineChartPainter old) =>
-      old.reveal != reveal || old.values != values;
 }
 
-/// The donut: five segments with a hair of gap between them.
-class _DonutPainter extends CustomPainter {
-  const _DonutPainter({required this.progress, required this.segments});
-
-  /// 0 draws nothing, 1 draws every segment, each one staggered.
-  final double progress;
-
-  /// (genre, percent, colour) in rank order.
-  final List<(String, int, Color)> segments;
-
+/// Orbit ring drawn segment by segment: 1.9s each, 250ms + i*220ms.
+class _OrbitDraw extends StatelessWidget {
+  const _OrbitDraw({required this.segments, required this.track});
+  final List<(String, double, Color)> segments;
+  final Color track;
   @override
-  void paint(Canvas canvas, Size size) {
-    final centre = Offset(size.width / 2, size.height / 2);
-    final radius = size.width * (62 / 160);
-    final stroke = size.width * (24 / 160);
-    final rect = Rect.fromCircle(center: centre, radius: radius);
-    // Faint full track: genres outside the top five are the remainder.
-    canvas.drawCircle(
-      centre,
-      radius,
-      Paint()
-        ..color = anivioTone(0xFF26262E)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke,
-    );
-    var start = -math.pi / 2;
-    const gap = 0.035;
-    for (var i = 0; i < segments.length; i++) {
-      final s = segments[i];
-      final segT = Interval(
-        i * 0.09,
-        0.55 + i * 0.09,
-        curve: Curves.easeOutCubic,
-      ).transform(progress);
-      final sweep = (2 * math.pi * s.$2 / 100 - gap) * segT;
-      canvas.drawArc(
-        rect,
-        start + gap / 2,
-        sweep,
-        false,
-        Paint()
-          ..color = s.$3
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = stroke
-          ..strokeCap = StrokeCap.butt,
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return CustomPaint(
+        painter: _OrbitPainter(
+          progress: const [1, 1, 1],
+          segments: segments,
+          track: track,
+        ),
       );
-      start += 2 * math.pi * s.$2 / 100;
     }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 250 + 2 * 220 + 1900),
+      builder: (context, t, _) {
+        final ms = t * (250 + 2 * 220 + 1900);
+        return CustomPaint(
+          painter: _OrbitPainter(
+            progress: [
+              for (var i = 0; i < 3; i++)
+                _ease.transform(((ms - 250 - i * 220) / 1900).clamp(0, 1)),
+            ],
+            segments: segments,
+            track: track,
+          ),
+        );
+      },
+    );
   }
-
-  @override
-  bool shouldRepaint(covariant _DonutPainter old) =>
-      old.progress != progress || old.segments != segments;
 }

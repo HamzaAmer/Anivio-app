@@ -39,14 +39,10 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 
 // From the reference CSS.
-Color get _panel => anivioTone(0xFF141418); // .app-head, .menu, .icon-btn
-Color get _line => anivioTone(0xFF26262E); // #26262e
 Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _accentSoft => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
-Color get _tileLine => anivioTone(0x59FB7185); // rgba(251,113,133,.35)
 Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _segTrack => anivioTone(0x57000000); // rgba(0,0,0,.34)
 Color get _segLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
@@ -209,7 +205,7 @@ class _ReferenceDownloadsSettingsScreenState
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // The reference's three radial gradients, as on the delete-account
@@ -328,12 +324,7 @@ class _ReferenceDownloadsSettingsScreenState
   }) {
     return Container(
       margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           GestureDetector(
@@ -343,11 +334,6 @@ class _ReferenceDownloadsSettingsScreenState
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _panel,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line),
-              ),
               child: _RefIcon(_Ic.back, size: 21, color: anivioWhiteInDark),
             ),
           ),
@@ -387,16 +373,10 @@ class _ReferenceDownloadsSettingsScreenState
     );
   }
 
-  /// .menu: the rounded panel the rows sit in.
+  /// .menu: rows directly on the background.
   Widget _menu({double top = 16, required List<Widget> children}) {
     return Container(
       margin: EdgeInsets.only(top: top),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -419,7 +399,7 @@ class _ReferenceDownloadsSettingsScreenState
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 58),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 16),
         decoration: BoxDecoration(
           border: rule ? Border(bottom: BorderSide(color: _rowRule)) : null,
         ),
@@ -524,7 +504,7 @@ class _ReferenceDownloadsSettingsScreenState
   /// .quality-seg: three equal choices in their own track.
   Widget _qualitySeg() {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 13, 16, 4),
+      margin: const EdgeInsets.fromLTRB(0, 13, 0, 4),
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: _segTrack,
@@ -567,7 +547,7 @@ class _ReferenceDownloadsSettingsScreenState
     return Padding(
       // The segment's 4px bottom margin and this 9px top margin collapse to 9
       // in the reference, so the gap here is 9 in total, not 13.
-      padding: const EdgeInsets.fromLTRB(16, 5, 16, 16),
+      padding: const EdgeInsets.fromLTRB(0, 5, 0, 16),
       child: Text(
         _qualityNotes[_quality] ?? '',
         style: TextStyle(
@@ -584,21 +564,16 @@ class _ReferenceDownloadsSettingsScreenState
   Widget _downloadRow(DownloadItem d, int index, {required bool last}) {
     return Container(
       constraints: const BoxConstraints(minHeight: 66),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      padding: const EdgeInsets.symmetric(vertical: 15),
       decoration: BoxDecoration(
         border: last ? null : Border(bottom: BorderSide(color: _rowRule)),
       ),
       child: Row(
         children: [
           Container(
-            width: 42,
+            width: 20,
             height: 42,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _accentSoft,
-              borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
-              border: Border.all(color: _tileLine),
-            ),
             child: _RefIcon(_Ic.download, size: 20, color: _accent2),
           ),
           const SizedBox(width: 13),

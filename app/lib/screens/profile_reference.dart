@@ -382,7 +382,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             SingleChildScrollView(
@@ -427,12 +427,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
       behavior: HitTestBehavior.opaque,
       child: Container(
         margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsets.fromLTRB(18, 24, 18, 20),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(AnivioShape.r_card),
-          border: Border.all(color: _surfaceBorder),
-        ),
+        padding: const EdgeInsets.fromLTRB(0, 24, 0, 20),
         child: Column(
           children: [
             Container(
@@ -504,16 +499,10 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
     );
   }
 
-  /// .menu: a rounded list of rows with a hairline between them.
+  /// .menu: rows directly on the background, hairline between them.
   Widget _menu(List<_Row> rows, {required int index}) {
     return Container(
       margin: const EdgeInsets.only(top: 16),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
-      clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
           for (var i = 0; i < rows.length; i++)
@@ -528,7 +517,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
               behavior: HitTestBehavior.opaque,
               child: Container(
                 constraints: const BoxConstraints(minHeight: 58),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 decoration: BoxDecoration(
                   border: i == rows.length - 1
                       ? null

@@ -14,8 +14,6 @@ import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 
-Color get _surface => anivioTone(0xFF141418);
-Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _rowRule => anivioTone(0x14FFFFFF);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 
@@ -34,7 +32,7 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
           child: Column(
@@ -71,12 +69,7 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
   Widget _head() {
     return Container(
       margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           AnivioPressable(
@@ -86,11 +79,6 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: AnivioColour.line),
-              ),
               child: AnivioIcon(
                 'chevron-right',
                 size: 21,
@@ -124,12 +112,7 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
 
   Widget _identityCard() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 26, 18, 22),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.fromLTRB(0, 26, 0, 22),
       child: Column(
         children: [
           const AnivioLogo(size: 96),
@@ -152,12 +135,6 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
   Widget _menu(List<_Row> rows) {
     return Container(
       margin: const EdgeInsets.only(top: 16),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
-      clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
           for (var i = 0; i < rows.length; i++)
@@ -165,7 +142,7 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
               behavior: HitTestBehavior.opaque,
               child: Container(
                 constraints: const BoxConstraints(minHeight: 58),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 decoration: BoxDecoration(
                   border: i == rows.length - 1
                       ? null

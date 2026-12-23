@@ -18,10 +18,18 @@ import 'package:material_ui/material_ui.dart'
 
 import '../data/app_state.dart';
 import '../data/arabic_source.dart';
+import '../data/chapter_bookmarks.dart';
+import '../data/chapter_selection.dart';
+import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
 import '../data/my_list.dart';
 import '../data/repositories/comments_repository.dart';
 import '../data/search_merge.dart' show isAniListWorkId, syntheticWorkId;
+import '../data/downloads/download_engine.dart' show DownloadKind;
+import '../data/sources/arabic_first_stream_source.dart';
+import '../data/subtitle_addons/subtitle_file.dart' show containsArabic;
+import '../data/typed_models.dart' show Episode;
+import 'player_reference.dart' show playerDownloadVariant;
 import '../data/sources/anilist_source.dart' show BrowseSource;
 import '../data/supabase/sync_repository.dart' show LibraryRow;
 import '../data/title_match.dart' show canonicalTitle, sameTitle;
@@ -34,6 +42,7 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
+import 'chapter_multi_select.dart';
 import 'continue_manga_card.dart';
 import '../player/trailer_player.dart';
 import 'nav_args.dart';
@@ -98,6 +107,11 @@ class ReferenceDetailsScreen extends StatefulWidget {
 }
 
 class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
+  /// Approved no-cards preview hairline: white .09 on dark,
+  /// ink .10 on light — rows sit directly on the background.
+  Color get _hairline =>
+      anivioLightMode ? const Color(0x1A171216) : const Color(0x17FFFFFF);
+
   int _tab = 0;
   bool _synOpen = false;
   bool _newestFirst = false;
@@ -157,6 +171,26 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   _Sheet _sheet = _Sheet.none;
 
+  /// Chapter multi-select (PR3): long-press a chapter row (or the
+  /// «تحديد» entry) to pick many chapters for bulk mark/download/
+  /// bookmark/delete. Manga only; episodes keep their exact rows.
+  final ChapterSelection _chapterSelection = ChapterSelection();
+  final BulkChapterDownloader _bulkDownloader = BulkChapterDownloader();
+
+  /// Episode multi-select (anime twin): same bar, same rules.
+  final EpisodeSelection _episodeSelection = EpisodeSelection();
+  final BulkEpisodeDownloader _bulkEpisodeDownloader = BulkEpisodeDownloader();
+
+  bool get _selectionActive =>
+      _manga ? _chapterSelection.active : _episodeSelection.active;
+
+  /// Multi-select sheet: '' | 'range' | 'queue' | 'deleteDownloads'.
+  String _selectSheet = '';
+
+  /// Toast above the selection bar; [undo] non-null shows «تراجع».
+  ({String message, Future<void> Function()? undo})? _selectToast;
+  Timer? _selectToastTimer;
+
   /// Destructive-action confirmation (heart remove, comment
   /// delete): title/body/label + the action, shown as its own
   /// sheet above everything. Nothing destructive runs on one tap.
@@ -190,6 +224,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     myList.addListener(_rebuild);
     historyStore.addListener(_rebuild);
     lastEpisode.addListener(_rebuild);
+    chapterBookmarks.addListener(_rebuild);
+    downloadEngine.addListener(_downloadsChanged);
     _load();
   }
 
@@ -199,6 +235,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     myList.removeListener(_rebuild);
     historyStore.removeListener(_rebuild);
     lastEpisode.removeListener(_rebuild);
+    chapterBookmarks.removeListener(_rebuild);
+    downloadEngine.removeListener(_downloadsChanged);
+    _selectToastTimer?.cancel();
+    _bulkDownloader.dispose();
     _commentDraft.dispose();
     super.dispose();
   }
@@ -207,11 +247,30 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     if (mounted) setState(() {});
   }
 
+  Object? _dlSignature;
+
+  /// Download state transitions (queued → downloading → done) update
+  /// chapter rows/bar counts; progress ticks do not rebuild the page
+  /// (the queue sheet listens to the engine itself for percentages).
+  void _downloadsChanged() {
+    if (!mounted || !_manga) return;
+    final signature = (
+      downloadEngine.completed.length,
+      downloadEngine.active.length,
+      downloadEngine.queued.length,
+    );
+    if (signature == _dlSignature) return;
+    _dlSignature = signature;
+    setState(() {});
+  }
+
   RichDetail _titleDetail(String title) => RichDetail(
     title: title,
     cover: widget.args?.cover,
     synonyms: widget.args?.altTitles ?? const [],
     titleVariants: [title, ...?widget.args?.altTitles],
+    country: widget.args?.country,
+    kind: widget.args?.kind,
   );
 
   /// Whether anything on this device is already keyed by [id]:
@@ -235,7 +294,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// movie never upgrades into its series (or the reverse when the
   /// title says movie/season), and a known country mismatch (a JP
   /// manga vs the KR manhwa of the same name) is not a twin.
-  int? _exactAniListId(List<Media> found, String title) {
+  int? _exactAniListId(
+    List<Media> found,
+    String title, {
+    bool crossMedium = false,
+  }) {
     final candidates = [title, ...?widget.args?.altTitles];
     final titleMovie = RegExp(
       r'\(movie\)\s*$',
@@ -243,11 +306,22 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     ).hasMatch(title.trim());
     final titleSeason = canonicalTitle(title).$2;
     for (final m in found) {
-      if (!isAniListWorkId(m.id) || m.manga != _manga) continue;
+      if (!isAniListWorkId(m.id)) continue;
+      // Same-medium twin by default. Cross-medium (the adaptation)
+      // is a separate, metadata-only fallback: some works have no
+      // same-medium AniList entry at all — TBATE's comic is an
+      // English-language original AniList excludes by policy, only
+      // its anime exists — so the medium filter alone left its
+      // statistics/characters/similar permanently empty on device.
+      if (crossMedium ? m.manga == _manga : m.manga != _manga) continue;
       final movie = m.format == 'MOVIE';
       if (titleMovie != movie && (titleMovie || titleSeason > 1)) continue;
+      if (crossMedium && movie && !titleMovie) continue;
       final country = widget.args?.country;
-      if (country != null && m.country != null && country != m.country) {
+      if (!crossMedium &&
+          country != null &&
+          m.country != null &&
+          country != m.country) {
         continue;
       }
       final names = [m.name, ...m.altTitles];
@@ -259,12 +333,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   /// Background AniList resolve for a title-based page that is
-  /// already open and usable. Upgrades to the real id + rich detail
-  /// (similar/related/trailer/stats) only when an exact twin exists
-  /// AND no library/rating/seen/comment data was created under the
-  /// negative key meanwhile; otherwise the synthetic page stands.
-  /// Any failure keeps the title-based page — never an error panel
-  /// over a work the user is already reading.
+  /// already open and usable. An exact twin's rich detail
+  /// (similar/related/trailer/stats/characters/classification)
+  /// always lands: the page upgrades to the real id only when no
+  /// library/rating/seen/comment data was created under the
+  /// negative key meanwhile; with local data (TBATE saved + rated
+  /// 10 on device) the twin's metadata merges into the synthetic
+  /// page instead, so statistics/characters are real while the
+  /// library key never moves. Any failure keeps the title-based
+  /// page — never an error panel over a work already being read.
   Future<void> _resolveAniListUpgrade(
     int negativeId,
     String title,
@@ -280,21 +357,108 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ...?widget.args?.altTitles,
       ].firstWhere((t) => RegExp(r'[A-Za-z]').hasMatch(t), orElse: () => title);
       final found = await _source.search(query);
-      if (!current() || !untouched()) return;
-      final realId = _exactAniListId(found, title);
+      if (!current()) return;
+      var realId = _exactAniListId(found, title);
+      // No same-medium entry: fall back to the exact-title
+      // adaptation in the other medium for metadata only. It
+      // never upgrades this page's id or medium.
+      final crossMedium = realId == null;
+      realId ??= _exactAniListId(found, title, crossMedium: true);
       if (realId == null) return;
-      final detail = await _source.richDetail(realId);
-      // Re-check after the await: the user may have saved/rated/
-      // commented under the synthetic key while detail loaded.
-      if (!current() || !untouched()) return;
-      setState(() {
-        _mediaId = realId;
-        _detail = detail;
-        _loading = false;
-        _failed = false;
-        _notFound = false;
-      });
-      _backfillEntry(detail);
+      final twin = await _source.richDetail(realId);
+      if (!current()) return;
+      // Cross-medium adaptation: keep only work-level metadata
+      // (statistics, characters, similar/related, genres, tags).
+      // Its format/episodes/season/studios/staff/trailer describe
+      // the adaptation, not this work, and must not land here.
+      final twinMeta = crossMedium
+          ? RichDetail(
+              title: twin.title,
+              altTitle: twin.altTitle,
+              synonyms: twin.synonyms,
+              englishTitle: twin.englishTitle,
+              titleVariants: twin.titleVariants,
+              synopsis: twin.synopsis,
+              genres: twin.genres,
+              kind: widget.args?.kind,
+              averageScore: twin.averageScore,
+              meanScore: twin.meanScore,
+              popularity: twin.popularity,
+              favourites: twin.favourites,
+              isAdult: twin.isAdult,
+              characters: twin.characters,
+              similar: twin.similar,
+              tags: twin.tags,
+              related: twin.related,
+              scoreDistribution: twin.scoreDistribution,
+              statusDistribution: twin.statusDistribution,
+            )
+          : twin;
+      // The caller/backend kind (long-strip manhwa) outranks the
+      // twin's format/country classification (TBATE: MANGA/US).
+      final detail = twinMeta.kind == null && widget.args?.kind != null
+          ? RichDetail(
+              id: twinMeta.id,
+              title: twinMeta.title,
+              altTitle: twinMeta.altTitle,
+              synonyms: twinMeta.synonyms,
+              englishTitle: twinMeta.englishTitle,
+              titleVariants: twinMeta.titleVariants,
+              synopsis: twinMeta.synopsis,
+              genres: twinMeta.genres,
+              episodes: twinMeta.episodes,
+              nextAiringEpisode: twinMeta.nextAiringEpisode,
+              chapters: twinMeta.chapters,
+              volumes: twinMeta.volumes,
+              duration: twinMeta.duration,
+              format: twinMeta.format,
+              country: twinMeta.country,
+              kind: widget.args!.kind,
+              status: twinMeta.status,
+              source: twinMeta.source,
+              season: twinMeta.season,
+              seasonYear: twinMeta.seasonYear,
+              startDate: twinMeta.startDate,
+              endDate: twinMeta.endDate,
+              averageScore: twinMeta.averageScore,
+              meanScore: twinMeta.meanScore,
+              popularity: twinMeta.popularity,
+              favourites: twinMeta.favourites,
+              isAdult: twinMeta.isAdult,
+              cover: twinMeta.cover,
+              banner: twinMeta.banner,
+              studios: twinMeta.studios,
+              characters: twinMeta.characters,
+              staff: twinMeta.staff,
+              similar: twinMeta.similar,
+              tags: twinMeta.tags,
+              related: twinMeta.related,
+              trailerId: twinMeta.trailerId,
+              trailerSite: twinMeta.trailerSite,
+              trailerThumbnail: twinMeta.trailerThumbnail,
+              scoreDistribution: twinMeta.scoreDistribution,
+              statusDistribution: twinMeta.statusDistribution,
+            )
+          : twinMeta;
+      if (!crossMedium && untouched()) {
+        setState(() {
+          _mediaId = realId;
+          _detail = detail;
+          _loading = false;
+          _failed = false;
+          _notFound = false;
+        });
+      } else {
+        // Local data under the synthetic key: keep the key (and the
+        // opened title/cover), merge the twin's real metadata in.
+        setState(() {
+          _detail = (_detail ?? _titleDetail(title)).withMetadataFrom(detail);
+          _loading = false;
+          _failed = false;
+          _notFound = false;
+        });
+      }
+      _backfillEntry(_detail!);
       // Units already resolved by title stay; an unavailable/error
       // list retries with AniList's full title variants.
       if (_unitsState != _Units.ready) unawaited(_loadUnits(detail));
@@ -317,11 +481,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     if (mounted) setState(() {});
     unawaited(_loadUnits(detail));
     unawaited(_loadSynopsisAr(detail));
-    // A library tap (entry under this id) and any work with local
-    // data never upgrades; a fresh search result may.
-    if (!_hasLocalDataFor(id)) {
-      unawaited(_resolveAniListUpgrade(id, title, gen));
-    }
+    // Always resolve the exact twin's metadata in the background:
+    // a fresh work upgrades to the real id, a saved/rated work
+    // keeps its synthetic key and merges stats/characters in.
+    unawaited(_resolveAniListUpgrade(id, title, gen));
   }
 
   Future<void> _load() async {
@@ -459,18 +622,18 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// Fill in genres/total/cover on the library entry now that the real
   /// facts are known (older entries were created without them).
   void _backfillEntry(RichDetail d) {
-    final entry = myList.of(d.id);
+    final entry = myList.of(_mediaId ?? d.id);
     if (entry == null) return;
     final total = _manga ? d.chapters : d.episodes;
     if ((entry.genres.isEmpty && d.genres.isNotEmpty) ||
         (entry.totalUnits == null && total != null) ||
-        (!entry.manhwa && d.country == 'KR') ||
+        (!entry.manhwa && d.isManhwa) ||
         (entry.cover.isEmpty && (d.cover ?? '').isNotEmpty)) {
       myList.set(
         ListEntry(
           id: entry.id,
           manga: entry.manga,
-          manhwa: entry.manhwa || d.country == 'KR',
+          manhwa: entry.manhwa || d.isManhwa,
           title: entry.title,
           cover: entry.cover.isEmpty ? (d.cover ?? '') : entry.cover,
           status: entry.status,
@@ -790,7 +953,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             Positioned.fill(
@@ -911,13 +1074,18 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                           sliver: SliverToBoxAdapter(child: _charsPanel()),
                         ),
                     ],
-                    const SliverToBoxAdapter(child: SizedBox(height: 108)),
+                    SliverToBoxAdapter(
+                      child: SizedBox(height: _selectionActive ? 300 : 108),
+                    ),
                   ],
                 ),
               ),
             ),
             if (_sheet != _Sheet.none) _sheetView(),
             if (_confirm != null) _confirmView(),
+            if (_selectionActive && _tab == 1) _selectionBar(),
+            if (_selectToast != null) _selectToastView(),
+            if (_selectSheet.isNotEmpty) _selectSheetView(),
           ],
         ),
       ),
@@ -1176,7 +1344,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final facts = <Widget>[
       if (year != null) fact('$year', latin: true),
       if (d.season != null) fact(_seasonAr(d.season!)),
-      if (d.format != null) fact(_formatAr(d.format!)),
+      if (d.format != null)
+        fact(
+          d.isManhwa && d.format == 'MANGA' ? 'مانهوا' : _formatAr(d.format!),
+        ),
       if (_manga && d.chapters != null) fact('${d.chapters} فصل'),
       if (!_manga && d.episodes != null) fact('${d.episodes} حلقة'),
       if (d.isAdult) fact('+18', latin: true, accent: true),
@@ -1220,10 +1391,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final avg = d.averageScore;
     return Padding(
       padding: const EdgeInsets.only(top: 13),
-      child: AnivioSurface(
-        spec: AnivioMaterial.panel,
-        radius: BorderRadius.circular(22),
-        padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: _hairline),
+            bottom: BorderSide(color: _hairline),
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
         child: Row(
           children: [
             const AnivioIcon(
@@ -1350,9 +1525,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   ? null
                   : () => setState(() => _sheet = _Sheet.status),
               behavior: HitTestBehavior.opaque,
-              child: AnivioSurface(
-                spec: AnivioMaterial.panel,
-                radius: BorderRadius.circular(17),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(17),
+                  border: Border.all(color: _hairline, width: 1.5),
+                ),
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 54),
                   child: Row(
@@ -1490,43 +1667,26 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           ),
         ],
         _h('معلومات العمل'),
-        LayoutBuilder(
-          builder: (context, box) {
-            const gap = 10.0;
-            final half = (box.maxWidth - gap) / 2;
-            final facts = <Widget>[
-              if (d.source != null) _fact('المصدر', _sourceAr(d.source!), half),
-              if (!_manga && d.duration != null)
-                _fact('مدة الحلقة', '${d.duration} دقيقة', half),
-              if (_manga && d.volumes != null)
-                _fact('المجلدات', '${d.volumes}', half),
-              if (d.studios.isNotEmpty)
-                _fact('الاستوديو', d.studios.join('، '), half, latin: true),
-              if (d.status != null) _fact('الحالة', _statusAr(d.status!), half),
-              if (d.popularity != null)
-                _fact('في قوائم المستخدمين', thousands(d.popularity!), half),
-              if (d.favourites != null)
-                _fact('المفضلة عند', thousands(d.favourites!), half),
-              if (d.englishTitle != null && d.englishTitle != d.title)
-                _fact(
-                  'العنوان الإنجليزي',
-                  d.englishTitle!,
-                  box.maxWidth,
-                  latin: true,
-                ),
-              if (d.startDate != null)
-                _fact(
-                  _manga ? 'فترة النشر' : 'فترة العرض',
-                  d.endDate == null
-                      ? 'من ${_date(d.startDate!)}'
-                      : 'من ${_date(d.startDate!)} إلى ${_date(d.endDate!)}',
-                  box.maxWidth,
-                ),
-            ];
-            if (facts.isEmpty) return const SizedBox.shrink();
-            return Wrap(spacing: gap, runSpacing: gap, children: facts);
-          },
-        ),
+        if (d.source != null) _fact('المصدر', _sourceAr(d.source!)),
+        if (!_manga && d.duration != null)
+          _fact('مدة الحلقة', '${d.duration} دقيقة'),
+        if (_manga && d.volumes != null) _fact('المجلدات', '${d.volumes}'),
+        if (d.studios.isNotEmpty)
+          _fact('الاستوديو', d.studios.join('، '), latin: true),
+        if (d.status != null) _fact('الحالة', _statusAr(d.status!)),
+        if (d.popularity != null)
+          _fact('في قوائم المستخدمين', thousands(d.popularity!)),
+        if (d.favourites != null)
+          _fact('المفضلة عند', thousands(d.favourites!)),
+        if (d.englishTitle != null && d.englishTitle != d.title)
+          _fact('العنوان الإنجليزي', d.englishTitle!, latin: true),
+        if (d.startDate != null)
+          _fact(
+            _manga ? 'فترة النشر' : 'فترة العرض',
+            d.endDate == null
+                ? 'من ${_date(d.startDate!)}'
+                : 'من ${_date(d.startDate!)} إلى ${_date(d.endDate!)}',
+          ),
         _classification(d),
         if ((d.trailerId?.isNotEmpty ?? false)) _trailer(d),
         if (d.related.isNotEmpty) _related(d),
@@ -1618,15 +1778,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         _sectionHead('تصنيف المحتوى', ''),
         Container(
           decoration: BoxDecoration(
-            color: anivioTone(0xFF101013),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: anivioTone(0xFF1D1D22)),
+            border: Border(top: BorderSide(color: _hairline)),
           ),
-          clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
-              for (var i = 0; i < rows.length; i++)
-                _classRow(rows[i], last: i == rows.length - 1),
+              for (var i = 0; i < rows.length; i++) _classRow(rows[i]),
             ],
           ),
         ),
@@ -1666,7 +1822,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _classRow((String, int) row, {required bool last}) {
+  Widget _classRow((String, int) row) {
     final (label, rank) = row;
     // No tag is absence of evidence, not evidence of absence:
     // unknown in grey, never a green "none".
@@ -1682,23 +1838,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         : const Color(0xFFF87171);
     return Container(
       decoration: BoxDecoration(
-        border: last
-            ? null
-            : Border(bottom: BorderSide(color: anivioTone(0xFF1A1A1F))),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 15),
       child: Row(
         children: [
           Container(
             width: 9,
             height: 9,
-            decoration: BoxDecoration(
-              color: colour,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(color: colour.withValues(alpha: 0.7), blurRadius: 8),
-              ],
-            ),
+            decoration: BoxDecoration(color: colour, shape: BoxShape.circle),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -2108,23 +2256,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  /// .d-hero-top .icon-btn: 42 circle. Measured in the reference's default
-  /// (glass off) state: rgba(10,10,14,.82), a rgba(255,255,255,.34) border and
-  /// the 0 10 24 shadow.
+  /// Hero top icons: bare, 42 tap box (no-cards preview).
   Widget _heroIcon(String name, {bool filled = false}) {
-    return AnivioSurface(
-      spec: AnivioMaterial.heroButton,
-      radius: const BorderRadius.all(Radius.circular(21)),
-      child: SizedBox(
-        width: 42,
-        height: 42,
-        child: Center(
-          child: AnivioIcon(
-            name,
-            size: 20,
-            color: anivioTone(0xFFFFFFFF),
-            filled: filled,
-          ),
+    // Bare icon over the banner (no-cards preview); the banner
+    // shade keeps it legible.
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: Center(
+        child: AnivioIcon(
+          name,
+          size: 22,
+          color: anivioTone(0xFFFFFFFF),
+          filled: filled,
         ),
       ),
     );
@@ -2137,11 +2281,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Padding(
       padding: const EdgeInsets.only(top: 17),
       child: Container(
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         decoration: BoxDecoration(
-          color: anivioTone(0x57000000),
-          borderRadius: BorderRadius.circular(17),
-          border: Border.all(color: anivioTone(0x21FFFFFF), width: 1),
+          border: Border(
+            top: BorderSide(color: _hairline),
+            bottom: BorderSide(color: _hairline),
+          ),
         ),
         child: Row(
           children: [
@@ -2156,7 +2301,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                     ),
                     decoration: BoxDecoration(
                       color: i == _tab ? AnivioColour.accent : null,
-                      borderRadius: BorderRadius.circular(13),
+                      borderRadius: BorderRadius.circular(999),
                     ),
                     child: Center(
                       child: Padding(
@@ -2207,90 +2352,82 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// The details tab: synopsis with its own expander, genres, the fact grid and
   /// the similar works.
 
-  /// .d-info: the panel material at radius 17, padding 13/15; the label 12 w800
-  /// faint, the value 14.5 w900.
-  Widget _fact(String label, String value, double width, {bool latin = false}) {
-    return SizedBox(
-      width: width,
-      child: AnivioSurface(
-        spec: AnivioMaterial.panel,
-        radius: BorderRadius.circular(17),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s12,
-                fontWeight: FontWeight.w800,
-                color: AnivioColour.faint,
-              ),
+  /// Info row on the background: faint label, value at the end,
+  /// hairline underneath (no-cards preview).
+  Widget _fact(String label, String value, {bool latin = false}) {
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: _hairline)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 15),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s13_5,
+              fontWeight: FontWeight.w700,
+              color: AnivioColour.faint,
             ),
-            const SizedBox(height: 4),
-            Text(
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Text(
               value,
               textDirection: latin ? TextDirection.ltr : null,
-              textAlign: latin ? TextAlign.right : TextAlign.start,
+              textAlign: TextAlign.end,
               style: TextStyle(
                 fontFamily: latin
                     ? AnivioType.latinFace
                     : AnivioType.arabicFace,
                 fontSize: latin ? AnivioType.s13_5 : AnivioType.s14_5,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w800,
                 height: 1.55,
                 color: AnivioColour.ink,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   /// .d-sim: a poster at 2/3 radius 13 with a 0 10 22 shadow, the English title
-  /// .d-seg: the two segmented controls, radius 15, padding 4, on
-  /// rgba(0,0,0,.34); the active segment is the accent at radius 11.
+  /// Segmented controls as bare chips: active segment is the
+  /// accent pill, the rest plain text (no-cards preview).
   Widget _seg(List<String> labels, int selected, void Function(int) onPick) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: anivioTone(0x57000000),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: anivioTone(0x1FFFFFFF), width: 1),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: AnivioPressable(
-                onTap: () => onPick(i),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 40),
-                  margin: EdgeInsets.only(left: i == labels.length - 1 ? 0 : 4),
-                  decoration: BoxDecoration(
-                    color: i == selected ? AnivioColour.accent : null,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Center(
-                    child: Text(
-                      labels[i],
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s13_5,
-                        fontWeight: FontWeight.w800,
-                        color: i == selected
-                            ? anivioTone(0xFFFFFFFF)
-                            : AnivioColour.muted,
-                      ),
+    return Row(
+      children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: AnivioPressable(
+              onTap: () => onPick(i),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 40),
+                margin: EdgeInsets.only(left: i == labels.length - 1 ? 0 : 4),
+                decoration: BoxDecoration(
+                  color: i == selected ? AnivioColour.accent : null,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Center(
+                  child: Text(
+                    labels[i],
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13_5,
+                      fontWeight: FontWeight.w800,
+                      color: i == selected
+                          ? anivioTone(0xFFFFFFFF)
+                          : AnivioColour.muted,
                     ),
                   ),
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
@@ -2323,6 +2460,59 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 _epFilter,
                 (i) => setState(() => _epFilter = i),
               ),
+              if (_unitsState == _Units.ready &&
+                  (_manga ? _chapters.isNotEmpty : _episodes.isNotEmpty) &&
+                  !_selectionActive) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _manga
+                            ? 'اضغط مطوّلاً على أي فصل لتحديد فصول كثيرة مرة وحدة'
+                            : 'اضغط مطوّلاً على أي حلقة لتحديد حلقات كثيرة مرة وحدة',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: AnivioType.s12_5,
+                          fontWeight: FontWeight.w700,
+                          color: AnivioColour.faint,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    AnivioPressable(
+                      key: const ValueKey('chapterSelectEnter'),
+                      semanticLabel: _manga ? 'تحديد فصول' : 'تحديد حلقات',
+                      onTap: () => setState(
+                        () => _manga
+                            ? _chapterSelection.startEmpty()
+                            : _episodeSelection.startEmpty(),
+                      ),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        decoration: BoxDecoration(
+                          color: anivioTone(0x24E11D48),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: anivioTone(0x66E11D48)),
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            'تحديد',
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s13,
+                              fontWeight: FontWeight.w900,
+                              color: anivioTone(0xFFFB7185),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 10),
             ],
           ),
@@ -2367,20 +2557,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     // re-ran _readChapterNumbers() — a full history-events scan —
     // so a 1200-chapter work scanned history 1200 times per build.
     if (_manga) {
-      var rows = [..._chapters];
-      if (_newestFirst) rows = rows.reversed.toList();
       final read = _readChapterNumbers();
-      bool seenOf(Chapter c) {
-        final n = num.tryParse(c.number);
-        return n != null && read.contains(n);
-      }
-
-      rows = rows.where((c) {
-        if (_epFilter == 0) return true;
-        final seen = seenOf(c);
-        return _epFilter == 1 ? seen : !seen;
-      }).toList();
+      // A refresh may have replaced the list; picks for chapters
+      // that left it must not inflate the bar's count.
+      _chapterSelection.prune(_chapters);
+      final rows = _visibleChapters(read);
+      // Load chapter bookmarks once; rows/bar read the cached set.
+      unawaited(chapterBookmarks.load(_chapterWorkKey));
       if (rows.isEmpty) return _noUnitsMatchSliver();
+      final dlStates = chapterDownloadStates(
+        downloadEngine,
+        _title,
+        mediaId: _mediaId,
+      );
       return SliverPadding(
         padding: const EdgeInsets.symmetric(horizontal: 18),
         sliver: SliverList.builder(
@@ -2390,6 +2579,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           itemBuilder: (context, i) => _chapterRow(
             rows[i],
             seen: read.contains(num.tryParse(rows[i].number) ?? 0),
+            dlState:
+                dlStates[num.tryParse(rows[i].number)] ??
+                ChapterDownloadState.none,
           ),
         ),
       );
@@ -2409,12 +2601,24 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       final seen = seenOf(n);
       return _epFilter == 1 ? seen : !seen;
     }).toList();
+    _episodeSelection.prune(_episodes);
+    unawaited(chapterBookmarks.load(_episodeWorkKey));
     if (rows.isEmpty) return _noUnitsMatchSliver();
+    final dlStates = episodeDownloadStates(
+      downloadEngine,
+      _title,
+      mediaId: _mediaId,
+    );
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 18),
       sliver: SliverList.builder(
         itemCount: rows.length,
-        itemBuilder: (context, i) => _epRow(rows[i], d, seen: seenOf(rows[i])),
+        itemBuilder: (context, i) => _epRow(
+          rows[i],
+          d,
+          seen: seenOf(rows[i]),
+          dlState: dlStates[rows[i]] ?? ChapterDownloadState.none,
+        ),
       ),
     );
   }
@@ -2423,6 +2627,51 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     padding: const EdgeInsets.symmetric(horizontal: 18),
     sliver: SliverToBoxAdapter(child: _noUnitsMatch()),
   );
+
+  /// Chapters exactly as listed now (sort + read filter applied) —
+  /// the set the selection shortcuts act on, so «الكل» never picks
+  /// a chapter the filter is hiding.
+  List<Chapter> _visibleChapters([Set<num>? read]) {
+    var rows = [..._chapters];
+    if (_newestFirst) rows = rows.reversed.toList();
+    if (_epFilter == 0) return rows;
+    final readSet = read ?? _readChapterNumbers();
+    return rows.where((c) {
+      final n = num.tryParse(c.number);
+      final seen = n != null && readSet.contains(n);
+      return _epFilter == 1 ? seen : !seen;
+    }).toList();
+  }
+
+  /// Episodes exactly as listed now (sort + watched filter).
+  List<int> _visibleEpisodes() {
+    var numbers = [..._episodes];
+    if (_newestFirst) numbers.sort((a, b) => b.compareTo(a));
+    if (_epFilter == 0) return numbers;
+    final watched = _watchedEpisodeNumbers();
+    return numbers
+        .where(
+          (n) => _epFilter == 1 ? watched.contains(n) : !watched.contains(n),
+        )
+        .toList();
+  }
+
+  /// Exact watched set (watched minus explicit unmarks) — the eye's rule.
+  Set<int> _watchedEpisodeNumbers() {
+    final id = _mediaId;
+    if (id == null) return const {};
+    return historyStore
+        .watchedOf(id)
+        .where((n) => !historyStore.isUnwatched(id, n))
+        .toSet();
+  }
+
+  String get _chapterWorkKey =>
+      chapterBookmarkWorkKey(mediaId: _mediaId, title: _title);
+
+  /// Episode bookmarks live under their own key so an anime and a
+  /// manga sharing an id/title never share flags.
+  String get _episodeWorkKey => 'episodes:$_chapterWorkKey';
 
   Set<num> _readChapterNumbers() {
     final id = _mediaId;
@@ -2443,8 +2692,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     ),
   );
 
-  /// .d-ep: the panel material at radius 18, padding 12/13, with the
-  /// number tile, the title block and the two round buttons.
+  /// Episode/chapter row on the background: bare number, title
+  /// block and bare icons, hairline underneath (no-cards preview).
   Widget _unitRow({
     required String tile,
     required String title,
@@ -2454,38 +2703,48 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     required VoidCallback? onTap,
     required VoidCallback? onComment,
     VoidCallback? onToggleSeen,
+    VoidCallback? onLongPress,
+    bool? selectionSelected,
   }) {
-    return AnivioPressable(
-      onTap: onTap,
+    final selecting = selectionSelected != null;
+    return GestureDetector(
+      onLongPress: onLongPress,
       behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: AnivioSurface(
-          spec: AnivioMaterial.panel,
-          radius: BorderRadius.circular(18),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+      child: AnivioPressable(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        semanticLabel: selecting
+            ? (selectionSelected == true
+                  ? 'إلغاء تحديد $title'
+                  : 'تحديد $title')
+            : null,
+        selected: selectionSelected,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selectionSelected == true
+                    ? AnivioColour.accent
+                    : _hairline,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
           child: Row(
             children: [
-              Container(
-                constraints: const BoxConstraints(minWidth: 42),
-                height: 42,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                decoration: BoxDecoration(
-                  color: anivioTone(0x38E11D48),
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(color: anivioTone(0x66FB7185), width: 1),
-                ),
-                child: Center(
-                  widthFactor: 1,
-                  child: Text(
-                    tile,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                      fontFamily: AnivioType.latinFace,
-                      fontSize: AnivioType.s16,
-                      fontWeight: FontWeight.w800,
-                      color: anivioWhiteInDark,
-                    ),
+              SizedBox(
+                width: 34,
+                child: Text(
+                  tile,
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioType.latinFace,
+                    fontSize: AnivioType.s17,
+                    fontWeight: FontWeight.w900,
+                    color: seen || selectionSelected == true
+                        ? AnivioColour.accent
+                        : AnivioColour.faint,
                   ),
                 ),
               ),
@@ -2549,28 +2808,32 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 ),
               ),
               const SizedBox(width: 12),
-              AnivioPressable(
-                onTap: onComment,
-                semanticLabel: 'تعليقات $title',
-                expandHitTarget: true,
-                child: Opacity(
-                  opacity: onComment == null ? 0.35 : 1,
-                  child: _roundIcon('message-circle', false),
+              if (selecting)
+                ChapterSelectCheck(selected: selectionSelected == true)
+              else ...[
+                AnivioPressable(
+                  onTap: onComment,
+                  semanticLabel: 'تعليقات $title',
+                  expandHitTarget: true,
+                  child: Opacity(
+                    opacity: onComment == null ? 0.35 : 1,
+                    child: _roundIcon('message-circle', false),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              AnivioPressable(
-                onTap: onToggleSeen,
-                semanticLabel: seen
-                    ? 'إلغاء تعليم $title كمُشاهَد'
-                    : 'تعليم $title كمُشاهَد',
-                toggled: seen,
-                expandHitTarget: true,
-                child: Opacity(
-                  opacity: onToggleSeen == null ? 0.35 : 1,
-                  child: _roundIcon(seen ? 'eye' : 'eye-off', seen),
+                const SizedBox(width: 8),
+                AnivioPressable(
+                  onTap: onToggleSeen,
+                  semanticLabel: seen
+                      ? 'إلغاء تعليم $title كمُشاهَد'
+                      : 'تعليم $title كمُشاهَد',
+                  toggled: seen,
+                  expandHitTarget: true,
+                  child: Opacity(
+                    opacity: onToggleSeen == null ? 0.35 : 1,
+                    child: _roundIcon(seen ? 'eye' : 'eye-off', seen),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -2578,7 +2841,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _epRow(int n, RichDetail d, {required bool seen}) {
+  Widget _epRow(
+    int n,
+    RichDetail d, {
+    required bool seen,
+    ChapterDownloadState dlState = ChapterDownloadState.none,
+  }) {
+    final selecting = _episodeSelection.active;
+    final bookmarked = chapterBookmarks.isBookmarked(_episodeWorkKey, n);
     final last = d.episodes != null && n == d.episodes;
     return _unitRow(
       tile: '$n',
@@ -2588,9 +2858,28 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         if (d.duration != null) '${d.duration} دقيقة',
         if (_episodesArabic == true) 'ترجمة عربية',
         if (_episodesArabic == false) 'ترجمة بواسطة الإضافات',
-      ].join(' · '),
+        if (seen) 'مشاهد',
+        if (bookmarked) 'علامة مرجعية',
+        switch (dlState) {
+          ChapterDownloadState.completed => 'منزّلة',
+          ChapterDownloadState.active => 'تنزّل…',
+          ChapterDownloadState.queued => 'في طابور التنزيل',
+          ChapterDownloadState.failed => 'فشل التنزيل',
+          ChapterDownloadState.none => null,
+        },
+      ].whereType<String>().join(' · '),
       seen: seen,
-      onTap: widget.onOpenPlayer == null
+      selectionSelected: selecting ? _episodeSelection.contains(n) : null,
+      onLongPress: () => setState(() {
+        if (selecting) {
+          _episodeSelection.toggle(n);
+        } else {
+          _episodeSelection.start(n);
+        }
+      }),
+      onTap: selecting
+          ? () => setState(() => _episodeSelection.toggle(n))
+          : widget.onOpenPlayer == null
           ? null
           : () {
               // Variants travel inside PlayerArgs only; global state
@@ -2635,17 +2924,44 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _chapterRow(Chapter c, {required bool seen}) {
+  Widget _chapterRow(
+    Chapter c, {
+    required bool seen,
+    required ChapterDownloadState dlState,
+  }) {
     final n = num.tryParse(c.number) ?? 0;
+    final selecting = _chapterSelection.active;
+    final bookmarked = chapterBookmarks.isBookmarked(_chapterWorkKey, n);
     return _unitRow(
       tile: c.number,
       isFresh: _freshUnit == c.number,
       title: c.title.trim().isEmpty
           ? 'الفصل ${c.number}'
           : 'الفصل ${c.number} · ${c.title.trim()}',
-      line: 'ترجمة عربية',
+      line: [
+        'ترجمة عربية',
+        if (seen) 'مقروء',
+        if (bookmarked) 'علامة مرجعية',
+        switch (dlState) {
+          ChapterDownloadState.completed => 'منزّل',
+          ChapterDownloadState.active => 'ينزّل…',
+          ChapterDownloadState.queued => 'في طابور التنزيل',
+          ChapterDownloadState.failed => 'فشل التنزيل',
+          ChapterDownloadState.none => null,
+        },
+      ].whereType<String>().join(' · '),
       seen: seen,
-      onTap: widget.onOpenReader == null
+      selectionSelected: selecting ? _chapterSelection.contains(c) : null,
+      onLongPress: () => setState(() {
+        if (selecting) {
+          _chapterSelection.toggle(c);
+        } else {
+          _chapterSelection.start(c);
+        }
+      }),
+      onTap: selecting
+          ? () => setState(() => _chapterSelection.toggle(c))
+          : widget.onOpenReader == null
           ? null
           : () => widget.onOpenReader!(
               ReaderArgs(
@@ -2680,6 +2996,449 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
+  // ------------------------------------------------ chapter multi-select
+
+  List<Chapter> get _selectedChapters =>
+      _chapterSelection.selectedIn(_chapters);
+
+  List<num> get _selectedNumbers => [
+    for (final c in _selectedChapters) ?num.tryParse(c.number),
+  ];
+
+  int get _selectedDownloadedCount => _selectedNumbers
+      .where(
+        (n) =>
+            chapterDownloadState(
+              downloadEngine,
+              _title,
+              n,
+              mediaId: _mediaId,
+            ) ==
+            ChapterDownloadState.completed,
+      )
+      .length;
+
+  bool get _selectedAllBookmarked {
+    final numbers = _selectedNumbers;
+    return numbers.isNotEmpty &&
+        numbers.every((n) => chapterBookmarks.isBookmarked(_chapterWorkKey, n));
+  }
+
+  List<int> get _selectedEpisodes => _episodeSelection.selectedIn(_episodes);
+
+  int get _selectedEpisodeDownloadedCount => _selectedEpisodes
+      .where(
+        (n) =>
+            episodeDownloadState(
+              downloadEngine,
+              _title,
+              n,
+              mediaId: _mediaId,
+            ) ==
+            ChapterDownloadState.completed,
+      )
+      .length;
+
+  bool get _selectedEpisodesAllBookmarked {
+    final numbers = _selectedEpisodes;
+    return numbers.isNotEmpty &&
+        numbers.every((n) => chapterBookmarks.isBookmarked(_episodeWorkKey, n));
+  }
+
+  void _showSelectToast(String message, {Future<void> Function()? undo}) {
+    _selectToastTimer?.cancel();
+    setState(() => _selectToast = (message: message, undo: undo));
+    _selectToastTimer = Timer(Duration(seconds: undo == null ? 4 : 6), () {
+      if (mounted) setState(() => _selectToast = null);
+    });
+  }
+
+  Widget _selectionBar() {
+    return Positioned(
+      left: 14,
+      right: 14,
+      // Plain bar above the capsule (14 inset + 70 capsule + 10
+      // gap); Mia lifts above the bar.
+      bottom: MediaQuery.paddingOf(context).bottom + 94,
+      child: AnivioMiaLift(
+        lift: 192,
+        child: _manga
+            ? ChapterSelectionBar(
+                count: _chapterSelection.count,
+                downloadedCount: _selectedDownloadedCount,
+                allBookmarked: _selectedAllBookmarked,
+                onClose: () => setState(() => _chapterSelection.exit()),
+                onSelectAll: () => setState(
+                  () => _chapterSelection.selectAll(_visibleChapters()),
+                ),
+                onRange: () => setState(() => _selectSheet = 'range'),
+                onInvert: () => setState(
+                  () => _chapterSelection.invert(_visibleChapters()),
+                ),
+                onUnreadOnly: () => setState(
+                  () => _chapterSelection.selectUnread(
+                    _visibleChapters(),
+                    _readChapterNumbers(),
+                  ),
+                ),
+                onMarkRead: () => _bulkMarkRead(true),
+                onMarkUnread: () => _bulkMarkRead(false),
+                onDownload: _bulkDownload,
+                onBookmark: _bulkBookmark,
+                onDeleteDownloads: () =>
+                    setState(() => _selectSheet = 'deleteDownloads'),
+              )
+            : ChapterSelectionBar(
+                count: _episodeSelection.count,
+                downloadedCount: _selectedEpisodeDownloadedCount,
+                allBookmarked: _selectedEpisodesAllBookmarked,
+                unseenChipLabel: 'غير المشاهد',
+                seenActionLabel: 'مشاهد',
+                unseenActionLabel: 'غير مشاهد',
+                onClose: () => setState(() => _episodeSelection.exit()),
+                onSelectAll: () => setState(
+                  () => _episodeSelection.selectAll(_visibleEpisodes()),
+                ),
+                onRange: () => setState(() => _selectSheet = 'range'),
+                onInvert: () => setState(
+                  () => _episodeSelection.invert(_visibleEpisodes()),
+                ),
+                onUnreadOnly: () => setState(
+                  () => _episodeSelection.selectUnwatched(
+                    _visibleEpisodes(),
+                    _watchedEpisodeNumbers(),
+                  ),
+                ),
+                onMarkRead: () => _bulkMarkWatched(true),
+                onMarkUnread: () => _bulkMarkWatched(false),
+                onDownload: _bulkDownloadEpisodes,
+                onBookmark: _bulkBookmarkEpisodes,
+                onDeleteDownloads: () =>
+                    setState(() => _selectSheet = 'deleteDownloads'),
+              ),
+      ),
+    );
+  }
+
+  Widget _selectToastView() {
+    final toast = _selectToast!;
+    return Positioned(
+      left: 18,
+      right: 18,
+      bottom:
+          MediaQuery.paddingOf(context).bottom + (_selectionActive ? 288 : 24),
+      child: Center(
+        child: toast.undo == null
+            ? Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: anivioTone(0xF20C0C10),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: anivioTone(0x24FFFFFF)),
+                ),
+                child: Text(
+                  toast.message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s13_5,
+                    fontWeight: FontWeight.w800,
+                    color: anivioTone(0xFFF5F5F7),
+                  ),
+                ),
+              )
+            : ChapterUndoToast(
+                message: toast.message,
+                onUndo: () {
+                  final undo = toast.undo!;
+                  _selectToastTimer?.cancel();
+                  setState(() => _selectToast = null);
+                  unawaited(undo());
+                },
+              ),
+      ),
+    );
+  }
+
+  Widget _selectSheetView() {
+    return Positioned.fill(
+      child: switch (_selectSheet) {
+        'range' => ChapterRangeSheet(
+          unitNoun: _manga ? 'فصل' : 'حلقة',
+          unitPlural: _manga ? 'الفصول' : 'الحلقات',
+          onRange: (from, to) {
+            // Range names units by number across the whole list;
+            // on a hit the filter resets so every pick is visible.
+            final matched = _manga
+                ? _chapterSelection.selectRange(_chapters, from, to)
+                : _episodeSelection.selectRange(_episodes, from, to);
+            if (matched > 0) setState(() => _epFilter = 0);
+            return matched;
+          },
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+        'queue' => BulkDownloadQueueSheet(
+          engine: downloadEngine,
+          title: _title,
+          mediaId: _mediaId,
+          downloader: _manga ? _bulkDownloader : _bulkEpisodeDownloader,
+          kind: _manga ? DownloadKind.chapter : DownloadKind.episode,
+          unitNoun: _manga ? 'فصل' : 'حلقة',
+          preparingLabel: _manga ? 'جارٍ تجهيز الفصول…' : 'جارٍ تجهيز الحلقات…',
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+        _ => ChapterDeleteDownloadsSheet(
+          count: _manga
+              ? _selectedDownloadedCount
+              : _selectedEpisodeDownloadedCount,
+          unitNoun: _manga ? 'فصل' : 'حلقة',
+          seenNoun: _manga ? 'مقروءاً' : 'مشاهداً',
+          onConfirmed: _manga
+              ? _bulkDeleteDownloads
+              : _bulkDeleteEpisodeDownloads,
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+      },
+    );
+  }
+
+  Future<void> _bulkMarkRead(bool seen) async {
+    final id = _mediaId;
+    final numbers = _selectedNumbers;
+    if (id == null || numbers.isEmpty) {
+      _showSelectToast('تعليم الفصول يحتاج عملاً معروفاً');
+      return;
+    }
+    _markNegativeKeyTouched();
+    final undo = await historyStore.setReadBulk(
+      id,
+      numbers,
+      seen,
+      title: _title,
+      genres: _detail?.genres ?? const [],
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      seen
+          ? 'تعليم ${numbers.length} فصل كمقروء'
+          : 'إلغاء تعليم ${numbers.length} فصل كمقروء',
+      undo: () => historyStore.undoReadBulk(undo),
+    );
+  }
+
+  Future<void> _bulkBookmark() async {
+    final numbers = _selectedNumbers;
+    if (numbers.isEmpty) return;
+    final bookmarked = !_selectedAllBookmarked;
+    final before = await chapterBookmarks.setBulk(
+      _chapterWorkKey,
+      numbers,
+      bookmarked,
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      bookmarked
+          ? 'أُضيفت علامة إلى ${numbers.length} فصل'
+          : 'أُزيلت العلامة من ${numbers.length} فصل',
+      undo: () => chapterBookmarks.restore(_chapterWorkKey, numbers, before),
+    );
+  }
+
+  Future<void> _bulkDownload() async {
+    final chapters = _selectedChapters;
+    if (chapters.isEmpty || _bulkDownloader.preparing) {
+      if (_bulkDownloader.preparing) {
+        setState(() => _selectSheet = 'queue');
+      }
+      return;
+    }
+    setState(() => _selectSheet = 'queue');
+    final result = await _bulkDownloader.start(
+      engine: downloadEngine,
+      title: _title,
+      poster: _detail?.cover ?? widget.args?.cover ?? '',
+      mediaId: _mediaId,
+      chapters: chapters,
+      fetchPages: (c) =>
+          mangaRepo.pages(c.id, title: _title, chapterNumber: c.number),
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      [
+        if (result.queued > 0) 'في طابور التنزيل: ${result.queued} فصل',
+        if (result.already > 0) 'منزّلة أو بالطابور أصلاً: ${result.already}',
+        if (result.failed > 0) 'تعذّر تجهيز: ${result.failed}',
+        if (result.remaining > 0) 'ما تجهّز: ${result.remaining}',
+      ].join(' · '),
+    );
+  }
+
+  void _bulkDeleteDownloads() {
+    var deleted = 0;
+    for (final n in _selectedNumbers) {
+      final item = chapterDownloadItem(
+        downloadEngine,
+        _title,
+        n,
+        mediaId: _mediaId,
+      );
+      if (item != null && downloadEngine.completed.contains(item)) {
+        downloadEngine.deleteCompleted(item.id);
+        deleted++;
+      }
+    }
+    setState(() => _selectSheet = '');
+    _showSelectToast('انحذفت تنزيلات $deleted فصل من جهازك');
+  }
+
+  Future<void> _bulkMarkWatched(bool seen) async {
+    final id = _mediaId;
+    final numbers = _selectedEpisodes;
+    if (id == null || numbers.isEmpty) {
+      _showSelectToast('تعليم الحلقات يحتاج عملاً معروفاً');
+      return;
+    }
+    _markNegativeKeyTouched();
+    final undo = await historyStore.setWatchedBulk(
+      id,
+      numbers,
+      seen,
+      title: _title,
+      genres: _detail?.genres ?? const [],
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      seen
+          ? 'تعليم ${numbers.length} حلقة كمشاهدة'
+          : 'إلغاء تعليم ${numbers.length} حلقة كمشاهدة',
+      undo: () => historyStore.undoWatchedBulk(undo),
+    );
+  }
+
+  Future<void> _bulkBookmarkEpisodes() async {
+    final numbers = _selectedEpisodes;
+    if (numbers.isEmpty) return;
+    final bookmarked = !_selectedEpisodesAllBookmarked;
+    final before = await chapterBookmarks.setBulk(
+      _episodeWorkKey,
+      numbers,
+      bookmarked,
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      bookmarked
+          ? 'أُضيفت علامة إلى ${numbers.length} حلقة'
+          : 'أُزيلت العلامة من ${numbers.length} حلقة',
+      undo: () => chapterBookmarks.restore(_episodeWorkKey, numbers, before),
+    );
+  }
+
+  /// Bulk episode download: resolve each episode through the same
+  /// Arabic-first source the player uses, pick the download variant
+  /// exactly like the player's download button, and preserve Arabic
+  /// subtitles (hardsub, or the variant's soft Arabic track saved
+  /// beside the file). No Arabic-preserving copy = counted failed,
+  /// never a raw file. Addon-only episodes resolve in the player;
+  /// here they fail honestly instead of downloading raw video.
+  Future<void> _bulkDownloadEpisodes() async {
+    final episodes = _selectedEpisodes;
+    if (episodes.isEmpty || _bulkEpisodeDownloader.preparing) {
+      if (_bulkEpisodeDownloader.preparing) {
+        setState(() => _selectSheet = 'queue');
+      }
+      return;
+    }
+    setState(() => _selectSheet = 'queue');
+    final source = ArabicFirstStreamSource(
+      title: _title,
+      altTitle: _detail?.titleVariants.firstOrNull,
+      altTitles: _detail?.titleVariants ?? const [],
+      presetHits: _listing?.hits ?? const [],
+      presetEpisodes: (_listing != null && _listing!.complete)
+          ? _listing!.numbers
+          : const [],
+      backend: backendClient,
+    );
+    List<Episode>? resolved;
+    Future<EpisodeDownloadRequest?> resolve(int number) async {
+      resolved ??= await source
+          .episodes(_title)
+          .timeout(const Duration(seconds: 95));
+      Episode? episode;
+      for (final e in resolved!) {
+        if (e.number == number) episode = e;
+      }
+      if (episode == null) return null;
+      final variants = await source
+          .streams(episode)
+          .timeout(const Duration(seconds: 95));
+      final pick = playerDownloadVariant(
+        variants,
+        wantQuality: downloadEngine.settings.quality,
+      );
+      if (pick == null) return null;
+      String? subtitleSrt;
+      if (!pick.hardsub) {
+        for (final t in pick.subtitles) {
+          if (t.lang != 'ar') continue;
+          try {
+            final srt = await t.loadSrt().timeout(const Duration(seconds: 30));
+            if (containsArabic(srt)) subtitleSrt = srt;
+          } catch (_) {}
+          if (subtitleSrt != null) break;
+        }
+        if (subtitleSrt == null) return null;
+      }
+      return (
+        url: pick.url,
+        headers: pick.headers,
+        quality: pick.qualityKey == 'auto' ? null : pick.qualityKey,
+        hardsub: pick.hardsub,
+        subtitleSrt: subtitleSrt,
+        masterUrl: pick.masterUrl,
+      );
+    }
+
+    final result = await _bulkEpisodeDownloader.start(
+      engine: downloadEngine,
+      title: _title,
+      poster: _detail?.cover ?? widget.args?.cover ?? '',
+      mediaId: _mediaId,
+      episodes: episodes,
+      resolve: resolve,
+    );
+    if (!mounted) return;
+    _showSelectToast(
+      [
+        if (result.queued > 0) 'في طابور التنزيل: ${result.queued} حلقة',
+        if (result.already > 0) 'منزّلة أو بالطابور أصلاً: ${result.already}',
+        if (result.failed > 0) 'تعذّر تجهيز: ${result.failed}',
+        if (result.remaining > 0) 'ما تجهّز: ${result.remaining}',
+      ].join(' · '),
+    );
+  }
+
+  void _bulkDeleteEpisodeDownloads() {
+    var deleted = 0;
+    for (final n in _selectedEpisodes) {
+      final item = episodeDownloadItem(
+        downloadEngine,
+        _title,
+        n,
+        mediaId: _mediaId,
+      );
+      if (item != null && downloadEngine.completed.contains(item)) {
+        downloadEngine.deleteCompleted(item.id);
+        deleted++;
+      }
+    }
+    setState(() => _selectSheet = '');
+    _showSelectToast('انحذفت تنزيلات $deleted حلقة من جهازك');
+  }
+
   /// The statistics tab: AniList's vote bars and user-list donut.
   Widget _statsPanel() {
     final d = _detail!;
@@ -2700,10 +3459,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           if (d.voteCount == 0)
             const StatePanel(icon: 'chart-pie', title: 'لا أصوات بعد')
           else
-            AnivioSurface(
-              spec: AnivioMaterial.panel,
-              radius: BorderRadius.circular(22),
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 15),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
               child: Column(
                 children: [
                   SizedBox(
@@ -2752,10 +3509,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           if (total == 0)
             const StatePanel(icon: 'users', title: 'لا بيانات قوائم بعد')
           else
-            AnivioSurface(
-              spec: AnivioMaterial.panel,
-              radius: BorderRadius.circular(22),
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 15),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
               child: Column(
                 children: [
                   SizedBox(
@@ -2807,18 +3562,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   const SizedBox(height: 16),
                   for (final s in slices)
                     Container(
-                      margin: const EdgeInsets.only(bottom: 4),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 9,
+                        horizontal: 2,
+                        vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: anivioTone(0x0BFFFFFF),
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(
-                          color: anivioTone(0x14FFFFFF),
-                          width: 1,
-                        ),
+                        border: Border(bottom: BorderSide(color: _hairline)),
                       ),
                       child: Row(
                         children: [
@@ -3043,10 +3792,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             for (final p in shown)
               SizedBox(
                 width: w,
-                child: AnivioSurface(
-                  spec: AnivioMaterial.panel,
-                  radius: BorderRadius.circular(18),
-                  padding: const EdgeInsets.fromLTRB(7, 15, 7, 13),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(7, 6, 7, 4),
                   child: Column(
                     children: [
                       Container(
@@ -3137,49 +3884,38 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     _ => role,
   };
 
-  /// .d-ep-btn: 40 circle; seen swaps it to the accent fill.
+  /// Episode/chapter row icon: bare; seen reads accent.
   Widget _roundIcon(String name, bool on) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: on ? AnivioColour.accent : anivioTone(0x0FFFFFFF),
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: on ? anivioTone(0x6BFFFFFF) : anivioTone(0x21FFFFFF),
-          width: 1,
-        ),
-      ),
+    // Bare icon, no circle (no-cards preview); seen reads accent.
+    return SizedBox(
+      width: 38,
+      height: 38,
       child: Center(
         child: AnivioIcon(
           name,
-          size: 18,
-          color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
+          size: 20,
+          color: on ? AnivioColour.accent2 : AnivioColour.muted,
         ),
       ),
     );
   }
 
-  /// .d-show-all: full width, min-height 46, radius 15, accent2 on the panel.
+  /// Show-all: bare accent2 text, full width (no-cards preview).
   Widget _showAll(bool expanded, void Function(bool) onToggle) {
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: AnivioPressable(
         onTap: () => onToggle(!expanded),
-        child: AnivioSurface(
-          spec: AnivioMaterial.panel,
-          radius: BorderRadius.circular(15),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 46),
-            alignment: Alignment.center,
-            child: Text(
-              expanded ? 'عرض أقل' : 'عرض الكل',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s13_5,
-                fontWeight: FontWeight.w900,
-                color: AnivioColour.accent2,
-              ),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          alignment: Alignment.center,
+          child: Text(
+            expanded ? 'عرض أقل' : 'عرض الكل',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s13_5,
+              fontWeight: FontWeight.w900,
+              color: AnivioColour.accent2,
             ),
           ),
         ),
@@ -3869,12 +4605,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final mine = c.userId == _comments.me && c.userId.isNotEmpty;
     final name = c.username.trim().isEmpty ? 'مستخدم' : c.username;
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
       decoration: BoxDecoration(
-        color: rdSurface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: rdSurfaceBorder),
+        border: Border(bottom: BorderSide(color: _hairline)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

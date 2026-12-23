@@ -1042,9 +1042,15 @@ void initializeLibrarySync() {
   };
 }
 
+/// Set when a passwordless (Google) account must re-authenticate
+/// before delete_account_now accepts it (migration 0014: session
+/// younger than ten minutes). The OAuth return in main completes
+/// the deletion the user already confirmed with «حذف» + Hold.
+const pendingDeleteKey = 'pending_delete_after_reauth_v1';
+
 Future<void> deleteAccountAndLocalData(
   AuthGateway gateway,
-  String password,
+  String? password,
 ) async {
   final uid = AccountScope.userId;
   final engine = downloadEngine;

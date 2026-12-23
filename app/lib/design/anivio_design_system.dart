@@ -84,8 +84,8 @@ abstract final class AnivioSwitchMetrics {
   static const trackHeight = 31.0;
   static const knob = 27.0;
   static const slide = 20.0;
-  static const duration = Duration(milliseconds: 300);
-  static const curve = Cubic(0.3, 1.28, 0.5, 1);
+  static const duration = Duration(milliseconds: 450);
+  static const curve = Cubic(0.22, 1, 0.36, 1);
 }
 
 /// Font tokens (design_tokens.json -> font).
@@ -354,13 +354,11 @@ ThemeData _anivioTheme({
         ),
       ),
     ),
-    cardTheme: CardThemeData(
-      color: tokens.surface,
+    // No-cards: Material cards render flat on the background.
+    cardTheme: const CardThemeData(
+      color: Color(0x00000000),
       elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AnivioRadius.card),
-        side: BorderSide(color: tokens.border),
-      ),
+      shape: RoundedRectangleBorder(),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: tokens.surface,
@@ -383,12 +381,11 @@ class AnivioCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).anivio;
+    // No-cards: content on the background with a hairline below.
     return Container(
       padding: padding ?? const EdgeInsets.all(AnivioSpacing.lg),
       decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(t.cardRadius),
-        border: Border.all(color: t.border),
+        border: Border(bottom: BorderSide(color: t.border)),
       ),
       child: child,
     );

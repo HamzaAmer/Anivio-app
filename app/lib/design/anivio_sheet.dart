@@ -16,6 +16,43 @@ import 'package:material_ui/material_ui.dart' show Material, MaterialType;
 /// sheet is the topmost thing on screen and every option is reachable.
 final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
 
+/// Extra bottom lift for floating Mia while a compact bar sits above
+/// the capsule (chapter multi-select, approved preview): Mia rises
+/// above that bar instead of covering it. 0 = her usual spot.
+final ValueNotifier<double> anivioMiaLift = ValueNotifier<double>(0);
+
+/// While mounted, lifts floating Mia by [lift] logical px.
+class AnivioMiaLift extends StatefulWidget {
+  const AnivioMiaLift({super.key, required this.lift, required this.child});
+  final double lift;
+  final Widget child;
+  @override
+  State<AnivioMiaLift> createState() => _AnivioMiaLiftState();
+}
+
+class _AnivioMiaLiftState extends State<AnivioMiaLift> {
+  bool _disposed = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) anivioMiaLift.value = widget.lift;
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (anivioMiaLift.value == widget.lift) anivioMiaLift.value = 0;
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Dismiss callbacks of the sheets currently open, innermost last.
 ///
 /// Sheets are built inside their screens, not as routes, so the
@@ -573,6 +610,62 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Whole-app keyboard reveal (device defect 2026-12-23: keyboard
+/// covered the forgot-password email field; same class everywhere).
+/// No Scaffold/resize anywhere in the app, so on every keyboard
+/// inset increase this scrolls the focused field's nearest
+/// scrollable just enough to bring the field — plus room for the
+/// action button under it — above the keyboard. Fields already
+/// visible (search header, Mia composer, lifted sheets) do not
+/// move, so nothing jumps and nothing double-lifts.
+class AnivioKeyboardReveal extends StatefulWidget {
+  const AnivioKeyboardReveal({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AnivioKeyboardReveal> createState() => _AnivioKeyboardRevealState();
+}
+
+class _AnivioKeyboardRevealState extends State<AnivioKeyboardReveal> {
+  double _lastInset = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (inset > _lastInset) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(inset));
+    }
+    _lastInset = inset;
+    return widget.child;
+  }
+
+  void _reveal(double inset) {
+    if (!mounted) return;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return;
+    final scrollable = Scrollable.maybeOf(focusContext);
+    if (scrollable == null) return;
+    final position = scrollable.position;
+    if (position.axis != Axis.vertical || !position.hasContentDimensions) {
+      return;
+    }
+    final field = focusContext.findRenderObject() as RenderBox?;
+    if (field == null || !field.hasSize) return;
+    final fieldRect = field.localToGlobal(Offset.zero) & field.size;
+    final visibleBottom = MediaQuery.of(context).size.height - inset;
+    // Field + the button under it (forgot-password send, login…).
+    const margin = 96.0;
+    if (fieldRect.bottom + margin <= visibleBottom) return;
+    final target = (position.pixels + fieldRect.bottom + margin - visibleBottom)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (target == position.pixels) return;
+    position.animateTo(
+      target,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
     );
   }
 }

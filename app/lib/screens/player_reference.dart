@@ -38,10 +38,13 @@
 // shows «مشاهدة» / «تنزيل». Download runs in place (progress, pause,
 // cancel) through the real download engine, then «تم التنزيل» /
 // «مشاهدة الآن» plays the local file. Portrait playing is simple only
-// (rotate, seek bar, pause, ±10); landscape is the full pinned chrome
-// above. Rotation keeps the same backend/state, so position and pause
-// survive it. Error/unavailable keep the full chrome in both
-// orientations — it is the way out, never a bare black box.
+// (rotate button only, plus seek bar and time; resume prompt and
+// comments are page content below the video); landscape is the full
+// pinned chrome above, and every other button appears only there
+// (Hamza, restated 2026-12-22). Rotation keeps the same
+// backend/state, so position and pause survive it. Error/unavailable
+// keep their message and retry in portrait with the rotate button —
+// never a bare black box.
 //
 // Watch-with-friends: the rooms tables do not exist yet (no 0007
 // migration), so the button opens an honest unavailable sheet — never
@@ -84,7 +87,6 @@ import '../data/title_match.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_design_system.dart';
 import '../design/anivio_icons.dart';
-import '../design/anivio_material.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
@@ -1945,11 +1947,15 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     // Pre-play (choice/downloading/downloaded) has its own surface;
     // playing chrome shows per orientation below.
     final prePlay = !_started && !err && !_unavailable;
-    final showChrome = !prePlay && (_chrome || err || _unavailable);
-    // Title block is landscape/error only, but the controls a
-    // viewer needs — back, lock, together, episodes, CC, gear —
-    // are reachable in portrait too, not locked behind rotation.
-    final fullChrome = landscape || err || _unavailable;
+    // Portrait chrome is the main transport + rotate + seek bar +
+    // time, and it never fades. Landscape chrome fades on its timer;
+    // error/unavailable always show it there.
+    final showChrome =
+        !prePlay && (!landscape || _chrome || err || _unavailable);
+    // Full chrome (top row, title, Episodes/CC/gear) is landscape
+    // only. Portrait keeps the main transport (play/pause, ±10)
+    // plus rotate — Hamza's correction, 2026-12-22.
+    final fullChrome = landscape;
     // Landscape fills the screen: keep chrome off the notch and the
     // home indicator. Portrait's 16:9 box already sits below the
     // notch with the body card under it, so insets would double up.
@@ -2007,30 +2013,38 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                       child: ColoredBox(
                         color: const Color(0x8C000000),
                         child: Center(
+                          // Portrait's 16:9 box is short: compact
+                          // loading, clear of the seek bar and the
+                          // rotate row at its bottom.
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const SakuraLoading(size: 76, petalCount: 22),
-                              const SizedBox(height: 16),
+                              SakuraLoading(
+                                size: landscape ? 76 : 44,
+                                petalCount: 22,
+                              ),
+                              SizedBox(height: landscape ? 16 : 8),
                               Text(
                                 _switching ? 'نبدّل الجودة…' : 'جارٍ التحميل…',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: AnivioType.arabicFace,
-                                  fontSize: 19,
+                                  fontSize: landscape ? 19 : 15,
                                   fontWeight: FontWeight.w900,
-                                  color: Color(0xFFFFFFFF),
+                                  color: const Color(0xFFFFFFFF),
                                 ),
                               ),
-                              const SizedBox(height: 7),
-                              Text(
-                                'يتم تجهيز الحلقة ${_ep?.number ?? _startEpisode}',
-                                style: const TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  color: AnivioColors.muted,
+                              if (landscape) ...[
+                                const SizedBox(height: 7),
+                                Text(
+                                  'يتم تجهيز الحلقة ${_ep?.number ?? _startEpisode}',
+                                  style: const TextStyle(
+                                    fontFamily: AnivioType.arabicFace,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: AnivioColors.muted,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
@@ -2046,7 +2060,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   ),
                 if (!prePlay)
                   AnimatedOpacity(
-                    opacity: showChrome && !_locked ? 1 : 0,
+                    // The darkening gradient belongs to the full
+                    // landscape chrome; portrait video stays clean
+                    // behind its rotate row.
+                    opacity: landscape && showChrome && !_locked ? 1 : 0,
                     duration: const Duration(milliseconds: 350),
                     child: const IgnorePointer(
                       child: DecoratedBox(
@@ -2074,74 +2091,80 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Positioned(
-                          top: (landscape ? 12 : 8) + safe.top,
-                          left: (landscape ? 18 : 12) + safe.left,
-                          right: (landscape ? 18 : 12) + safe.right,
-                          child: Directionality(
-                            textDirection: TextDirection.rtl,
-                            child: Row(
-                              children: [
-                                _topButton(
-                                  'chevron-right',
-                                  onTap: widget.onBack,
-                                ),
-                                _topButton(
-                                  'lock',
-                                  key: const ValueKey('lockPlayer'),
-                                  onTap: () => setState(() {
-                                    _locked = true;
-                                    _sheet = null;
-                                    _showToast('قُفل المشغّل');
-                                  }),
-                                ),
-                                const Spacer(),
-                                GestureDetector(
-                                  key: const ValueKey('watchTogether'),
-                                  onTap: () =>
-                                      setState(() => _sheet = _Sheet.together),
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Container(
-                                    constraints: const BoxConstraints(
-                                      minHeight: 40,
+                        // Top row (back, lock, watch-with-friends)
+                        // is landscape only.
+                        if (fullChrome)
+                          Positioned(
+                            top: (landscape ? 12 : 8) + safe.top,
+                            left: (landscape ? 18 : 12) + safe.left,
+                            right: (landscape ? 18 : 12) + safe.right,
+                            child: Directionality(
+                              textDirection: TextDirection.rtl,
+                              child: Row(
+                                children: [
+                                  _topButton(
+                                    'chevron-right',
+                                    onTap: widget.onBack,
+                                  ),
+                                  _topButton(
+                                    'lock',
+                                    key: const ValueKey('lockPlayer'),
+                                    onTap: () => setState(() {
+                                      _locked = true;
+                                      _sheet = null;
+                                      _showToast('قُفل المشغّل');
+                                    }),
+                                  ),
+                                  const Spacer(),
+                                  GestureDetector(
+                                    key: const ValueKey('watchTogether'),
+                                    onTap: () => setState(
+                                      () => _sheet = _Sheet.together,
                                     ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0x8C101013),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: const Color(0x29FFFFFF),
+                                    behavior: HitTestBehavior.opaque,
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 40,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0x8C101013),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        border: Border.all(
+                                          color: const Color(0x29FFFFFF),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          AnivioIcon(
+                                            'users',
+                                            size: 17,
+                                            color: AnivioColour.accent2,
+                                          ),
+                                          const SizedBox(width: 7),
+                                          const Text(
+                                            'شاهد مع أصدقائك',
+                                            style: TextStyle(
+                                              fontFamily: AnivioType.arabicFace,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w900,
+                                              color: Color(0xFFFFFFFF),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        AnivioIcon(
-                                          'users',
-                                          size: 17,
-                                          color: AnivioColour.accent2,
-                                        ),
-                                        const SizedBox(width: 7),
-                                        const Text(
-                                          'شاهد مع أصدقائك',
-                                          style: TextStyle(
-                                            fontFamily: AnivioType.arabicFace,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w900,
-                                            color: Color(0xFFFFFFFF),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
                         if (!err && !_unavailable) ...[
                           Positioned.fill(
                             child: Padding(
@@ -2235,9 +2258,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                               ),
                             ),
                         ],
-                        // Bottom area: landscape/error get scrub + the pill
-                        // (time, Episodes, gear); portrait playing is simple
-                        // only — scrub and rotate on one row.
+                        // Bottom area: landscape gets scrub + the
+                        // controls row; portrait is scrub, rotate
+                        // and time only.
                         Positioned(
                           left: 19 + safe.left,
                           right: 19 + safe.right,
@@ -2253,7 +2276,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                 // chrome up or not — the opening does not wait for a
                 // tap). With auto-skip on it never shows: the skip
                 // already happened. No known interval, no pill.
-                if (_inIntro && !Prefs.skipIntro && !err && !_locked)
+                if (landscape &&
+                    _inIntro &&
+                    !Prefs.skipIntro &&
+                    !err &&
+                    !_locked)
                   Positioned(
                     left: 18 + safe.left,
                     bottom: 106 + safe.bottom,
@@ -2298,133 +2325,19 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                       ),
                     ),
                   ),
-                if (_started &&
-                    _resumeBannerSecs != null &&
-                    !_resumeBannerDismissed &&
-                    !err &&
-                    !_locked)
+                if (landscape && _resumePromptVisible && !err)
                   Positioned(
                     left: 16 + safe.left,
                     right: 16 + safe.right,
-                    bottom: (landscape ? 98 : 92) + safe.bottom,
-                    child: Container(
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        landscape ? 15 : 11,
-                        16,
-                        landscape ? 15 : 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xEB141418),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0x1AFFFFFF)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              AnivioIcon(
-                                'history',
-                                size: 18,
-                                color: AnivioColour.accent2,
-                              ),
-                              const SizedBox(width: 8),
-                              const Text(
-                                'أكمل من حيث توقفت',
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFFFFFFFF),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'توقفت عند ${_fmt(Duration(seconds: _resumeBannerSecs!))} من الحلقة ${_ep?.number ?? _startEpisode}',
-                            style: const TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: 13,
-                              height: 1.7,
-                              color: AnivioColors.muted,
-                            ),
-                          ),
-                          const SizedBox(height: 13),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () => setState(
-                                    () => _resumeBannerDismissed = true,
-                                  ),
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Container(
-                                    height: 48,
-                                    decoration: BoxDecoration(
-                                      color: AnivioColors.accent,
-                                      borderRadius: BorderRadius.circular(15),
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        'إكمال من ${_fmt(Duration(seconds: _resumeBannerSecs!))}',
-                                        style: const TextStyle(
-                                          fontFamily: AnivioType.arabicFace,
-                                          fontSize: 14.5,
-                                          fontWeight: FontWeight.w900,
-                                          color: Color(0xFFFFFFFF),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 9),
-                              GestureDetector(
-                                onTap: () {
-                                  _b.seekTo(Duration.zero);
-                                  _partyBroadcastSoon();
-                                  setState(() => _resumeBannerDismissed = true);
-                                },
-                                behavior: HitTestBehavior.opaque,
-                                child: Container(
-                                  height: 48,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 18,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AnivioColors.surfaceRaised,
-                                    borderRadius: BorderRadius.circular(15),
-                                    border: Border.all(
-                                      color: const Color(0x1FFFFFFF),
-                                    ),
-                                  ),
-                                  child: const Center(
-                                    child: Text(
-                                      'من البداية',
-                                      style: TextStyle(
-                                        fontFamily: AnivioType.arabicFace,
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: AnivioColors.ink,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                    bottom: 98 + safe.bottom,
+                    child: _resumeCard(landscape: true),
                   ),
                 ValueListenableBuilder<String?>(
                   valueListenable: _gestureHint,
                   builder: (_, label, _) => PlayerGestureHint(label: label),
                 ),
-                if (_upNextFor == _i &&
+                if (landscape &&
+                    _upNextFor == _i &&
                     !_upNextDismissed &&
                     _i < _eps.length - 1 &&
                     !err)
@@ -2436,6 +2349,122 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           ),
         );
       },
+    );
+  }
+
+  bool get _resumePromptVisible =>
+      _started &&
+      _resumeBannerSecs != null &&
+      !_resumeBannerDismissed &&
+      !_locked;
+
+  /// «أكمل من حيث توقفت» card. Landscape overlays it above the
+  /// controls; portrait renders it as page content below the video
+  /// (see [_body]) so it never covers the rotate row or the loading
+  /// state inside the short 16:9 box.
+  Widget _resumeCard({required bool landscape}) {
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        2,
+        landscape ? 15 : 11,
+        2,
+        landscape ? 15 : 11,
+      ),
+      decoration: const BoxDecoration(
+        border: Border(
+          top: BorderSide(color: Color(0x24FFFFFF)),
+          bottom: BorderSide(color: Color(0x24FFFFFF)),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              AnivioIcon('history', size: 18, color: AnivioColour.accent2),
+              const SizedBox(width: 8),
+              const Text(
+                'أكمل من حيث توقفت',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFFFFFFFF),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'توقفت عند ${_fmt(Duration(seconds: _resumeBannerSecs!))} من الحلقة ${_ep?.number ?? _startEpisode}',
+            style: const TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 13,
+              height: 1.7,
+              color: AnivioColors.muted,
+            ),
+          ),
+          const SizedBox(height: 13),
+          Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _resumeBannerDismissed = true),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: AnivioColors.accent,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Center(
+                      child: Text(
+                        'إكمال من ${_fmt(Duration(seconds: _resumeBannerSecs!))}',
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              GestureDetector(
+                onTap: () {
+                  _b.seekTo(Duration.zero);
+                  _partyBroadcastSoon();
+                  setState(() => _resumeBannerDismissed = true);
+                },
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  decoration: BoxDecoration(
+                    color: AnivioColors.surfaceRaised,
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(color: const Color(0x1FFFFFFF)),
+                  ),
+                  child: const Center(
+                    child: Text(
+                      'من البداية',
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColors.ink,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -2480,29 +2509,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Widget _bottomArea({required bool fullChrome, required bool err}) {
     final scrub = !err && !_unavailable && _started;
     if (!fullChrome) {
-      // Portrait: seek bar full width, then rotate + episodes + CC
-      // + gear in the same glass style, time at the far end. These
-      // used to exist only in landscape.
-      final cur = _current;
-      final hasSoftSubs = cur != null && !cur.hardsub;
-      Widget iconBtn(Key key, Widget child, VoidCallback onTap) {
-        return GestureDetector(
-          key: key,
-          onTap: onTap,
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            height: 42,
-            constraints: const BoxConstraints(minWidth: 38),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: const Color(0x80101013),
-              borderRadius: BorderRadius.circular(11),
-              border: Border.all(color: const Color(0x38FFFFFF)),
-            ),
-            child: Center(child: child),
-          ),
-        );
-      }
+      // Portrait: seek bar full width, then rotate and the time.
+      // Main transport sits centre-screen; Episodes/CC/gear appear
+      // only after rotating to landscape.
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2546,67 +2555,6 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                iconBtn(
-                  const ValueKey('episodesButton'),
-                  AnivioIcon(
-                    'list-video',
-                    size: 19,
-                    color: AnivioColour.accent2,
-                  ),
-                  () {
-                    _episodesScroll.dispose();
-                    _episodesScroll = ScrollController(
-                      initialScrollOffset: _i <= 1 ? 0 : (_i - 1) * 86.0,
-                    );
-                    setState(() => _sheet = _Sheet.episodes);
-                  },
-                ),
-                if (hasSoftSubs) ...[
-                  const SizedBox(width: 6),
-                  iconBtn(
-                    const ValueKey('subtitleToggle'),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: _subsOn
-                              ? const Color(0xFFFFFFFF)
-                              : const Color(0xFF9B97A1),
-                          width: 1.8,
-                        ),
-                      ),
-                      child: Text(
-                        'CC',
-                        style: TextStyle(
-                          fontFamily: AnivioType.latinFace,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          height: 1.25,
-                          color: _subsOn
-                              ? const Color(0xFFFFFFFF)
-                              : const Color(0xFF9B97A1),
-                        ),
-                      ),
-                    ),
-                    () => setState(() => _sheet = _Sheet.captions),
-                  ),
-                ],
-                const SizedBox(width: 6),
-                iconBtn(
-                  const ValueKey('gearButton'),
-                  const AnivioIcon(
-                    'settings',
-                    size: 20,
-                    color: Color(0xFFFFFFFF),
-                  ),
-                  () => setState(() => _sheet = _Sheet.gear),
-                ),
-                const SizedBox(width: 6),
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerRight,
@@ -2661,11 +2609,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             key: const ValueKey('episodesButton'),
             onTap: () {
               _episodesScroll.dispose();
-              // Row extent is ~86 at default text scale (52 content
-              // + 24 padding + 10 margin); park one row above current
+              // Row extent is ~74 at default text scale (50 thumb
+              // + 24 padding); park one row above current
               // so it opens in view with context, not flush to the top.
               _episodesScroll = ScrollController(
-                initialScrollOffset: _i <= 1 ? 0 : (_i - 1) * 86.0,
+                initialScrollOffset: _i <= 1 ? 0 : (_i - 1) * 74.0,
               );
               setState(() => _sheet = _Sheet.episodes);
             },
@@ -2917,11 +2865,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if (item != null) {
       final percent = (item.progress * 100).round();
       boxBottom = Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: const Color(0xD6101013),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0x24FFFFFF)),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0x38FFFFFF))),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -3013,25 +2959,18 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       );
     } else if (_downloaded) {
       boxBottom = Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: const Color(0xD6101013),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0x24FFFFFF)),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0x38FFFFFF))),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Center(
-              child: Container(
+              child: SizedBox(
                 width: 44,
                 height: 44,
-                decoration: BoxDecoration(
-                  color: const Color(0x2634D399),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0x7334D399)),
-                ),
                 child: const Center(
                   child: AnivioIcon('check', size: 22, color: AnivioColors.ok),
                 ),
@@ -3395,14 +3334,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Center(
-                child: Container(
+                child: SizedBox(
                   width: 72,
                   height: 72,
-                  decoration: BoxDecoration(
-                    color: const Color(0x24E11D48),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0x73E11D48)),
-                  ),
                   child: Center(
                     child: AnivioIcon(
                       'wifi-off',
@@ -3533,11 +3467,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       right: 16,
       bottom: 92 + bottomInset,
       child: Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: const Color(0xF0141418),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: const Color(0x1AFFFFFF)),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 18),
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: Color(0x24FFFFFF)),
+            bottom: BorderSide(color: Color(0x24FFFFFF)),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3764,86 +3699,97 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Widget _body() {
     final ep = _ep;
     final cur = _current;
+    // Portrait page content under the video. The player page is
+    // always dark, so this panel is a solid dark surface with light
+    // text in both themes — never the glass panel, which washed out
+    // to grey over the black page in the light theme.
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
-      child: AnivioSurface(
-        spec: AnivioMaterial.panel,
-        radius: BorderRadius.circular(AnivioRadius.card),
-        padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              ep == null ? 'الحلقة $_startEpisode' : 'الحلقة ${ep.number}',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s21,
-                fontWeight: FontWeight.w900,
-                color: AnivioColour.ink,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              [
-                if (cur?.hardsub == true)
-                  'ترجمة عربية مدمجة'
-                else if (cur != null)
-                  'ترجمة بواسطة الإضافات',
-                if (_b.duration > Duration.zero)
-                  '${_b.duration.inMinutes} دقيقة',
-                if (_isLocal) 'منزّلة على جهازك',
-              ].join(' · '),
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s13_5,
-                color: AnivioColour.muted,
-              ),
-            ),
-            if (_finished && _mediaId != null && _mediaId! > 0) ...[
-              const SizedBox(height: 16),
-              ContinueMangaCard(
-                anime: Media(
-                  _title,
-                  widget.args?.cover ?? '',
-                  id: _mediaId,
-                  episodes: _eps.length,
-                ),
-                onOpenReader: widget.onOpenReader,
-                onOpenDetails: widget.onOpenDetails,
-                onDismiss: () => setState(() => _finished = false),
-              ),
-            ],
-            Padding(
-              padding: const EdgeInsets.only(top: 24, bottom: 14),
-              child: Row(
-                children: [
-                  Text(
-                    'التعليقات',
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: AnivioType.s19,
-                      fontWeight: FontWeight.w900,
-                      color: AnivioColour.ink,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (_commentList != null)
-                    Text(
-                      '${_commentList!.length}',
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: AnivioColour.muted,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            ..._commentsBody(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_resumePromptVisible && !_failed && !_unavailable) ...[
+            _resumeCard(landscape: false),
+            const SizedBox(height: 14),
           ],
-        ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(2, 18, 2, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  ep == null ? 'الحلقة $_startEpisode' : 'الحلقة ${ep.number}',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s21,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFFFFFFFF),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  [
+                    if (cur?.hardsub == true)
+                      'ترجمة عربية مدمجة'
+                    else if (cur != null)
+                      'ترجمة بواسطة الإضافات',
+                    if (_b.duration > Duration.zero)
+                      '${_b.duration.inMinutes} دقيقة',
+                    if (_isLocal) 'منزّلة على جهازك',
+                  ].join(' · '),
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s13_5,
+                    color: Color(0xFFA7A3AB),
+                  ),
+                ),
+                if (_finished && _mediaId != null && _mediaId! > 0) ...[
+                  const SizedBox(height: 16),
+                  ContinueMangaCard(
+                    anime: Media(
+                      _title,
+                      widget.args?.cover ?? '',
+                      id: _mediaId,
+                      episodes: _eps.length,
+                    ),
+                    onOpenReader: widget.onOpenReader,
+                    onOpenDetails: widget.onOpenDetails,
+                    onDismiss: () => setState(() => _finished = false),
+                  ),
+                ],
+                Padding(
+                  padding: const EdgeInsets.only(top: 24, bottom: 14),
+                  child: Row(
+                    children: [
+                      Text(
+                        'التعليقات',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: AnivioType.s19,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_commentList != null)
+                        Text(
+                          '${_commentList!.length}',
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            fontFamily: AnivioType.latinFace,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFA7A3AB),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                ..._commentsBody(),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -3858,7 +3804,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 13.5,
-              color: AnivioColour.muted,
+              color: Color(0xFFA7A3AB),
             ),
           ),
         ),
@@ -3876,7 +3822,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   style: TextStyle(
                     fontFamily: AnivioType.arabicFace,
                     fontSize: 13.5,
-                    color: AnivioColour.muted,
+                    color: Color(0xFFA7A3AB),
                   ),
                 ),
               ),
@@ -3896,7 +3842,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 13.5,
-              color: AnivioColour.muted,
+              color: Color(0xFFA7A3AB),
             ),
           ),
         ),
@@ -3911,7 +3857,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 13.5,
-              color: AnivioColour.muted,
+              color: Color(0xFFA7A3AB),
             ),
           ),
         ),
@@ -3950,14 +3896,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                       style: TextStyle(
                         fontFamily: AnivioType.arabicFace,
                         fontSize: 14,
-                        color: AnivioColour.ink,
+                        color: Color(0xFFFFFFFF),
                       ),
                       decoration: InputDecoration.collapsed(
                         hintText: 'أضف تعليق…',
                         hintStyle: TextStyle(
                           fontFamily: AnivioType.arabicFace,
                           fontSize: 14,
-                          color: AnivioColour.faint,
+                          color: Color(0xFF8E8A94),
                         ),
                       ),
                     ),
@@ -3999,7 +3945,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             style: TextStyle(
               fontFamily: AnivioType.arabicFace,
               fontSize: 13.5,
-              color: AnivioColour.muted,
+              color: Color(0xFFA7A3AB),
             ),
           ),
         ),
@@ -4055,7 +4001,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                           fontFamily: AnivioType.arabicFace,
                           fontSize: AnivioType.s13_5,
                           fontWeight: FontWeight.w900,
-                          color: AnivioColour.ink,
+                          color: Color(0xFFFFFFFF),
                         ),
                       ),
                     ),
@@ -4066,7 +4012,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                         fontFamily: AnivioType.arabicFace,
                         fontSize: AnivioType.s12,
                         fontWeight: FontWeight.w500,
-                        color: AnivioColour.faint,
+                        color: Color(0xFF8E8A94),
                       ),
                     ),
                   ],
@@ -4102,7 +4048,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   child: AnivioIcon(
                     'trash-2',
                     size: 17,
-                    color: AnivioColour.faint,
+                    color: Color(0xFF8E8A94),
                   ),
                 ),
               ),
@@ -4227,16 +4173,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                             _armChromeTimer();
                           },
                           behavior: HitTestBehavior.opaque,
-                          child: Container(
+                          child: SizedBox(
                             width: 36,
                             height: 36,
-                            decoration: BoxDecoration(
-                              color: AnivioColors.surfaceRaised,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: const Color(0x1FFFFFFF),
-                              ),
-                            ),
                             child: Center(
                               child: AnivioIcon(
                                 'x',
@@ -4298,10 +4237,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 54),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-        decoration: BoxDecoration(
-          color: on ? const Color(0x24E11D48) : null,
-          borderRadius: BorderRadius.circular(15),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
         ),
         child: Row(
           children: [
@@ -4321,7 +4259,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
                       color: on
-                          ? const Color(0xFFFFFFFF)
+                          ? AnivioColour.accent2
                           : const Color(0xFFDDD9DE),
                     ),
                   ),
@@ -4485,7 +4423,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       onTap: () => onChanged(!value),
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 13),
         decoration: BoxDecoration(
           border: last
               ? null
@@ -4532,10 +4470,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
 
   Widget _menuBox(List<Widget> rows) {
     return Container(
-      decoration: BoxDecoration(
-        color: AnivioColors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0x1FFFFFFF)),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: Color(0x1AFFFFFF))),
       ),
       child: Column(children: rows),
     );
@@ -4702,10 +4638,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         const SizedBox(height: 10),
         Container(
           padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: AnivioColors.surfaceRaised,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0x1FFFFFFF)),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
           ),
           child: Row(
             children: [
@@ -4784,16 +4718,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         onTap: () => _go(k),
         behavior: HitTestBehavior.opaque,
         child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: k == _i ? const Color(0x2EE11D48) : AnivioColors.surface,
-            borderRadius: BorderRadius.circular(17),
-            border: Border.all(
-              color: k == _i
-                  ? const Color(0x99E11D48)
-                  : const Color(0x1FFFFFFF),
-            ),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
           ),
           child: Row(
             children: [

@@ -299,7 +299,9 @@ void main() {
             )
             .first,
       );
-      expect(material.color, AnivioLight.background);
+      // Whole-app ambient lives in the shell; screens are transparent
+      // over it in both themes.
+      expect(material.color, const Color(0x00000000));
       expect(AnivioColour.ink, AnivioLight.ink);
     });
   });

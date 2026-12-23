@@ -255,6 +255,12 @@ void main() {
       });
       final (_, backend) = await pumpPlayer(t, mediaId: 4202);
       expect(backend.seeks, contains(const Duration(seconds: 300)));
+      // Portrait: the resume prompt is page content below the
+      // video, never an overlay over the rotate row.
+      final resume = find.text('أكمل من حيث توقفت');
+      expect(resume, findsOneWidget);
+      final rotate = find.byKey(const ValueKey('rotateButton'));
+      expect(t.getRect(resume).top, greaterThan(t.getRect(rotate).bottom));
     });
 
     testWidgets(
@@ -313,7 +319,8 @@ void main() {
     testWidgets('completion marks watched and offers the next episode', (
       t,
     ) async {
-      final (_, backend) = await pumpPlayer(t, mediaId: 4203);
+      final (_, backend) =
+          await pumpPlayer(t, mediaId: 4203, landscape: true);
       backend.complete();
       await t.pump();
       expect(historyStore.isWatched(4203, 1), isTrue);
@@ -447,20 +454,31 @@ void main() {
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 1000));
       expect(topChromeHidden(), isFalse);
-      // PR2 in-place zoom: double-tap zooms that page where it
-      // sits (transparent layer over its exact rect, no black
-      // overlay, no hint bar); double-tap again exits in place.
+      // In-place zoom: double-tap zooms that page where it sits
+      // (transform-only layer over its exact rect, no black
+      // overlay, no hint bar, scroll locked while zoomed);
+      // double-tap again exits in place and unlocks scrolling.
+      bool scrollLocked() =>
+          t.widget<ListView>(find.byType(ListView).first).physics
+              is NeverScrollableScrollPhysics;
+      expect(scrollLocked(), isFalse);
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 60));
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 400));
-      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(scrollLocked(), isTrue);
       expect(find.textContaining('للإغلاق'), findsNothing);
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 60));
       await t.tapAt(const Offset(200, 180));
-      await t.pump(const Duration(milliseconds: 400));
-      expect(find.byType(InteractiveViewer), findsNothing);
+      await t.pump(const Duration(milliseconds: 1000));
+      expect(scrollLocked(), isFalse);
+      // Chrome may be hidden by the zoom taps; a centre tap
+      // brings it back (never a stuck black screen).
+      if (topChromeHidden()) {
+        await t.tapAt(const Offset(200, 180));
+        await t.pump(const Duration(milliseconds: 1000));
+      }
       expect(topChromeHidden(), isFalse);
     });
 

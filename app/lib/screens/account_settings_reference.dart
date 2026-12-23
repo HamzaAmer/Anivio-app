@@ -32,7 +32,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart'
     show InputBorder, InputDecoration, Material, TextField, TextInputType;
 
-import '../data/app_state.dart' show authGateway, refreshAfterSignOut, userTick;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../data/app_state.dart'
+    show authGateway, pendingDeleteKey, refreshAfterSignOut, userTick;
 import '../data/import/import_job.dart';
 import '../data/import/import_models.dart';
 import '../data/import/import_service.dart';
@@ -55,9 +59,6 @@ Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _warn => anivioTone(0xFFFBBF24);
 Color get _sheetFill => anivioTone(0xFF15151A);
 Color get _grabFill => anivioTone(0xFF3C3C45);
-Color get _closeBg => anivioTone(0x297F7F8C); // rgba(127,127,140,.16)
-Color get _dangerMenu => anivioTone(0x0FE11D48); // rgba(225,29,72,.06)
-Color get _dangerLine => anivioTone(0x61E11D48); // rgba(225,29,72,.38)
 Color get _rowSub => anivioTone(0xBFFB7185); // rgba(251,113,133,.75)
 Color get _okSoft => anivioTone(0x2134D399); // rgba(52,211,153,.13)
 Color get _okLine => anivioTone(0x5934D399); // rgba(52,211,153,.35)
@@ -71,12 +72,10 @@ Color get _scrim => anivioTone(0x99000000); // rgba(0,0,0,.6)
 const Color _white = Color(0xFFFFFFFF);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-const Color _accentSoft = AnivioColour.accent_soft;
 Color get _ink => AnivioColour.ink;
 Color get _muted => AnivioColour.muted;
 Color get _faint => AnivioColour.faint;
 Color get _line => AnivioColour.line;
-Color get _panel => AnivioColour.panel;
 Color get _panel2 => AnivioColour.panel2;
 Color get _ok => AnivioColour.ok;
 
@@ -473,7 +472,7 @@ class _ReferenceAccountSettingsScreenState
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // The page's own two radial gradients, as on the screens before
@@ -588,12 +587,7 @@ class _ReferenceAccountSettingsScreenState
   Widget _head() {
     return Container(
       margin: const EdgeInsets.only(top: 4, bottom: 11),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line2),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
           GestureDetector(
@@ -603,11 +597,6 @@ class _ReferenceAccountSettingsScreenState
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line),
-              ),
               child: _RefIcon(_Ic.chevronRight, size: 20, color: _ink),
             ),
           ),
@@ -648,12 +637,7 @@ class _ReferenceAccountSettingsScreenState
   Widget _profileCard() {
     final pending = _pendingEmail != null;
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 13, 18, 12),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line2),
-      ),
+      padding: const EdgeInsets.fromLTRB(0, 13, 0, 12),
       child: Column(
         children: [
           // The ring is a solid pass, not a shadow: a 2px accent border with a
@@ -773,19 +757,12 @@ class _ReferenceAccountSettingsScreenState
     );
   }
 
-  /// .menu: a card of rows. [danger] swaps the fill, the border and the ink.
+  /// .menu: rows directly on the background, hairline between them.
+  /// [danger] is carried by the row's own ink, not a tinted box.
   Widget _menuGroup(List<Widget> rows, {bool danger = false}) {
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: danger ? _dangerMenu : _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: danger ? _dangerLine : _line2),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: rows,
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
     );
   }
 
@@ -805,7 +782,7 @@ class _ReferenceAccountSettingsScreenState
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 50),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
           border: last ? null : Border(bottom: BorderSide(color: _rowRule)),
         ),
@@ -981,11 +958,6 @@ class _ReferenceAccountSettingsScreenState
               width: 40,
               height: 40,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _closeBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _line),
-              ),
               child: _RefIcon(_Ic.x, size: 20, color: _ink),
             ),
           ),
@@ -1116,11 +1088,12 @@ class _ReferenceAccountSettingsScreenState
             'بنرسل رابط تأكيد لبريدك الجديد، ويبقى بريدك الحالي فعّالاً حتى تؤكده.',
           ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+            padding: const EdgeInsets.symmetric(vertical: 13),
             decoration: BoxDecoration(
-              color: _panel,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: _line),
+              border: Border(
+                top: BorderSide(color: _line),
+                bottom: BorderSide(color: _line),
+              ),
             ),
             child: Row(
               children: [
@@ -1671,15 +1644,28 @@ class _ReferenceAccountSettingsScreenState
           _end = 'deleted';
         });
       },
-      onError: (kind, _) {
-        // Includes the missing delete_account RPC: the account was NOT
-        // deleted, and the sheet stays up saying so.
+      onError: (kind, _) async {
+        // Old Google session: the server wants a fresh sign-in
+        // (ten-minute window), not a retry. Re-authenticate in the
+        // external browser; main completes the confirmed deletion
+        // on the OAuth return.
+        if (kind == AuthErrorKind.reauthenticationRequired &&
+            _passwordlessOnly) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(pendingDeleteKey, true);
+          _showToast(authErrorMessageAr(kind));
+          await launchUrl(
+            await _auth.oauthUrl('google'),
+            mode: LaunchMode.externalApplication,
+          );
+          return;
+        }
+        // The account was NOT deleted, and the sheet stays up
+        // saying so, with the real cause named.
         _showToast(
-          kind == AuthErrorKind.offline ||
-                  kind == AuthErrorKind.notConfigured ||
-                  kind == AuthErrorKind.notSignedIn
-              ? authErrorMessageAr(kind)
-              : 'ما تمّش الحذف — حسابك ما انحذفش، حاول مرة ثانية',
+          kind == AuthErrorKind.unknown
+              ? 'ما تمّش الحذف — حسابك ما انحذفش، حاول مرة ثانية'
+              : authErrorMessageAr(kind),
         );
       },
     );
@@ -1731,11 +1717,8 @@ class _ReferenceAccountSettingsScreenState
     final open = _syncOpen.contains(app.id);
     return Container(
       margin: const EdgeInsets.only(bottom: 13),
-      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1751,7 +1734,7 @@ class _ReferenceAccountSettingsScreenState
             }),
             child: Container(
               constraints: const BoxConstraints(minHeight: 76),
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(vertical: 16),
               child: Row(
                 children: [
                   // Official app icon (user 2026-12-15), same 48 tile.
@@ -1860,7 +1843,7 @@ class _ReferenceAccountSettingsScreenState
           ),
           if (open)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 17),
+              padding: const EdgeInsets.fromLTRB(0, 0, 0, 17),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -2144,11 +2127,6 @@ class _ReferenceAccountSettingsScreenState
               width: 72,
               height: 72,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _accentSoft,
-                shape: BoxShape.circle,
-                border: Border.all(color: anivioTone(0x66E11D48)),
-              ),
               child: _RefIcon(_Ic.triangleAlert, size: 32, color: _accent2),
             ),
             const SizedBox(height: 16),
@@ -2390,11 +2368,6 @@ class _ReferenceAccountSettingsScreenState
             width: 72,
             height: 72,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _accentSoft,
-              shape: BoxShape.circle,
-              border: Border.all(color: anivioTone(0x66E11D48)),
-            ),
             child: _RefIcon(icon, size: 32, color: _accent2),
           ),
           const SizedBox(height: 16),

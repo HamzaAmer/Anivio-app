@@ -45,21 +45,17 @@ import '../design/anivio_design_system.dart';
 import '../design/hold_confirm.dart';
 
 // From the reference CSS.
-Color get _panel => anivioTone(0xFF141418);
 Color get _panel2 => anivioTone(0xFF17171C);
 Color get _line => anivioTone(0xFF26262E);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
 Color get _accentSoft => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
-Color get _dangerLine => anivioTone(0x73E11D48); // rgba(225,29,72,.45)
 Color get _track => anivioTone(0xFF2A2A31);
 Color get _segOther => anivioTone(0xFF3C3C45);
 Color get _pillFill => anivioTone(0xFF1D1D23);
 Color get _pillLine => anivioTone(0xFF2E2E37);
 Color get _menuDivider => anivioTone(0xFF1E1E24);
 Color get _sheetFill => anivioTone(0xFF15151A);
-Color get _optOnFill => anivioTone(0xFF2A1219);
-Color get _optOnLine => anivioTone(0x80E11D48); // rgba(225,29,72,.5)
 Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _okSoft => anivioTone(0x2434D399); // rgba(52,211,153,.14)
 Color get _okLine => anivioTone(0x8C34D399); // rgba(52,211,153,.55)
@@ -314,7 +310,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             Positioned.fill(
@@ -494,11 +490,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   /// .app-head: the back button and the two lines of the title.
   Widget _header() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
@@ -510,14 +504,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                 _showToast('الرجوع إلى «المزيد»');
               }
             },
-            child: Container(
+            child: SizedBox(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(
-                color: _panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line),
-              ),
               child: Center(
                 child: AnivioIcon(
                   'chevron-right',
@@ -636,11 +625,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
     final free = storage.freeGB;
     String pct(double mb) => total == 0 ? '0%' : '${(mb / total) * 100}%';
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -854,12 +841,11 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
         offset: leaving ? const Offset(0, -0.04) : Offset.zero,
         duration: const Duration(milliseconds: 450),
         child: Container(
-          margin: const EdgeInsets.only(bottom: 11),
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
           decoration: BoxDecoration(
-            color: _panel,
-            borderRadius: BorderRadius.circular(AnivioShape.r_row),
-            border: Border.all(color: item.finishing ? _okLine : _line),
+            border: Border(
+              bottom: BorderSide(color: item.finishing ? _okLine : _line),
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -897,14 +883,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                   ),
                   const SizedBox(width: 8),
                   if (item.finishing)
-                    Container(
+                    SizedBox(
                       width: 40,
                       height: 40,
-                      decoration: BoxDecoration(
-                        color: _accentSoft,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: _dangerLine),
-                      ),
                       child: Center(
                         child: AnivioIcon('check', size: 18, color: _accent2),
                       ),
@@ -1025,22 +1006,15 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   /// .dl-card for a queued download: its place, the work, "تقديم" and cancel.
   Widget _queueCard(DownloadItem item, int position) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 11),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(
         children: [
-          Container(
+          SizedBox(
             width: 26,
             height: 26,
-            decoration: BoxDecoration(
-              color: _accentSoft,
-              shape: BoxShape.circle,
-            ),
             child: Center(
               child: Directionality(
                 textDirection: TextDirection.ltr,
@@ -1144,11 +1118,8 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
     final open = _open[group.title] != false;
     final total = group.totalMB;
     return Container(
-      margin: const EdgeInsets.only(bottom: 11),
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _line),
+        border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1157,7 +1128,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() => _open[group.title] = !open),
             child: Padding(
-              padding: const EdgeInsets.all(11),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 11),
               child: Row(
                 children: [
                   _poster(group.poster),
@@ -1239,7 +1210,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   Widget _episodeRow(DownloadItem item) {
     final isEpisode = item.kind == DownloadKind.episode;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: _menuDivider)),
       ),
@@ -1343,21 +1314,15 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   Widget _emptyState() {
     return Container(
       margin: const EdgeInsets.only(top: 24),
-      padding: const EdgeInsets.fromLTRB(22, 36, 22, 36),
+      padding: const EdgeInsets.fromLTRB(2, 36, 2, 36),
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(top: BorderSide(color: _line)),
       ),
       child: Column(
         children: [
-          Container(
+          SizedBox(
             width: 72,
             height: 72,
-            decoration: BoxDecoration(
-              color: _accentSoft,
-              shape: BoxShape.circle,
-            ),
             child: Center(
               child: AnivioIcon('download', size: 30, color: _accent2),
             ),
@@ -1403,9 +1368,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   Widget _settingsMenu() {
     return Container(
       decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
+        border: Border(top: BorderSide(color: _line)),
       ),
       child: Column(
         children: [
@@ -1485,7 +1448,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
       onTap: onTap,
       child: Container(
         constraints: const BoxConstraints(minHeight: 58),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
         decoration: BoxDecoration(
           border: last ? null : Border(bottom: BorderSide(color: _menuDivider)),
         ),
@@ -1572,14 +1535,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   }) {
     return AnivioPressable(
       onTap: onTap,
-      child: Container(
+      child: SizedBox(
         width: 40,
         height: 40,
-        decoration: BoxDecoration(
-          color: accent ? _accentSoft : _panel2,
-          shape: BoxShape.circle,
-          border: Border.all(color: accent ? _dangerLine : _line),
-        ),
         child: Center(
           child: AnivioIcon(
             icon,
@@ -1716,18 +1674,9 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
             },
             child: Container(
               constraints: const BoxConstraints(minHeight: 54),
-              margin: const EdgeInsets.only(bottom: 9),
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
               decoration: BoxDecoration(
-                color: _settings.quality == option.quality
-                    ? _optOnFill
-                    : _panel,
-                borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                border: Border.all(
-                  color: _settings.quality == option.quality
-                      ? _optOnLine
-                      : anivioTone(0x00000000),
-                ),
+                border: Border(bottom: BorderSide(color: _line)),
               ),
               child: Row(
                 children: [
@@ -1740,7 +1689,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                         fontSize: AnivioType.s15,
                         fontWeight: FontWeight.w800,
                         color: _settings.quality == option.quality
-                            ? anivioWhiteInDark
+                            ? _accent2
                             : anivioTone(0xFFDDD9DE),
                       ),
                     ),

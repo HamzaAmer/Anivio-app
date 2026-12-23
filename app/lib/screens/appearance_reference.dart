@@ -32,8 +32,6 @@ import '../glass/app_glass.dart'
     show LiquidGlassSetting, liquidGlassN, liquidGlassStyleN;
 import '../design/anivio_tokens.dart';
 
-Color get _surface => anivioTone(0xFF141418);
-Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _rowRule => anivioTone(0xFF1E1E24);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 Color get _segTrackFill => anivioTone(0x57000000);
@@ -88,7 +86,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
           child: Column(
@@ -103,25 +101,15 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
   /// .app-head: the back button and the title.
   Widget _header() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           AnivioPressable(
             onTap: widget.onBack,
             behavior: HitTestBehavior.opaque,
-            child: Container(
+            child: SizedBox(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(
-                color: _surface,
-                shape: BoxShape.circle,
-                border: Border.all(color: _surfaceBorder),
-              ),
               child: Center(
                 child: AnivioIcon(
                   'chevron-right',
@@ -149,15 +137,10 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
     );
   }
 
-  /// .menu: the flat card the three settings sit in.
+  /// .menu: the three settings directly on the background.
   Widget _card({required List<Widget> children}) {
     return Container(
       margin: const EdgeInsets.only(top: 16),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _surfaceBorder),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -177,7 +160,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
   }) {
     final row = Container(
       constraints: BoxConstraints(minHeight: minHeight),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: BoxDecoration(
         border: rule ? Border(bottom: BorderSide(color: _rowRule)) : null,
       ),
@@ -221,7 +204,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
   /// The track both segmented controls sit in.
   Widget _segTrack({required List<Widget> children, required double gap}) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 13, 16, 4),
+      margin: const EdgeInsets.fromLTRB(0, 13, 0, 4),
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: _segTrackFill,
@@ -431,7 +414,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
           value: _navColours[_nav].$2,
         ),
         Container(
-          margin: const EdgeInsets.fromLTRB(16, 13, 16, 4),
+          margin: const EdgeInsets.fromLTRB(0, 13, 0, 4),
           child: Row(
             children: [
               for (var i = 0; i < _navColours.length; i++) ...[

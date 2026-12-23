@@ -30,7 +30,9 @@
 // the decoded image and cached per URL) with reserved aspect ratios
 // — no layout jumps; in-page resume (page + offset fraction);
 // in-place zoom (paged: InteractiveViewer in the page; vertical: a
-// transparent zoom layer exactly over the page's on-screen rect, the
+// transparent transform-only layer exactly over the page's on-screen
+// rect, driven finger-by-finger from the pinch itself — no jump to a
+// preset scale, no rebuild or re-decode during the gesture, the
 // scroll position never moves); content-aware border crop replacing
 // the fixed 4.5% scale; per-mode page gap and tap zones; per-title
 // auto mode (manhwa strip vertical, manga paged RTL) and per-title
@@ -47,11 +49,14 @@ import 'package:flutter/services.dart'
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material;
+import 'package:material_ui/material_ui.dart'
+    show AlwaysStoppedAnimation, LinearProgressIndicator, Material;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/account_scope.dart';
 import '../data/app_state.dart';
+import '../data/chapter_bookmarks.dart';
+import '../data/chapter_selection.dart';
 import '../data/downloads/download_engine.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
@@ -63,7 +68,10 @@ import '../data/typed_models.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
+import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
+import '../glass/app_glass.dart' show liquidGlassN;
+import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
 /// Page indices to prefetch around [current] (0-based) out of [count]
@@ -180,7 +188,8 @@ class ReferenceReaderScreen extends StatefulWidget {
   State<ReferenceReaderScreen> createState() => _ReferenceReaderScreenState();
 }
 
-class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
+class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
+    with SingleTickerProviderStateMixin {
   List<Chapter> _chapters = const [];
   int _chapterIndex = -1;
   List<ChapterPage>? _pages;
@@ -202,7 +211,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// values are the defaults for new titles; a title pins its own
   /// (ReaderTitleSettings) once the user changes something while
   /// reading it, and auto mode pins the mode it decided.
-  bool _scrollHide = true;
   String _rotation = 'auto'; // auto | portrait | landscape
   String _tapZonesVertical = 'default'; // default | reverse | off
   String _tapZonesPaged = 'default';
@@ -224,8 +232,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// mode), saved for in-page resume.
   double _offsetFraction = 0;
 
-  /// Floating dropdown under the top chrome: '' | 'chapters' | 'menu'.
+  /// Floating dropdown under the top chrome: '' | 'chapters'.
+  /// (Chapter actions live in the ⋯ bottom sheet, not a dropdown.)
   String _dropdown = '';
+  String? _pressedChapter;
   final ReaderChromeScrollTracker _chromeTracker = ReaderChromeScrollTracker();
 
   /// The user actually dragged this chapter (gates the seamless
@@ -237,26 +247,62 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   bool _hint = false;
   bool _auto = false;
 
-  /// Vertical in-place zoom: a transparent layer exactly over the
-  /// page's on-screen rect (scroll never moves, neighbours stay
-  /// visible around it, closing returns to the identical place).
+  /// Auto-scroll enabled in settings (persisted). The floating pill
+  /// exists only while this is on; the pill itself pauses/resumes
+  /// the running scroll (approved reader-menu preview).
+  bool _autoEnabled = false;
+
+  /// Vertical in-place zoom: a transparent transform-only layer
+  /// exactly over the page's on-screen rect (scroll never
+  /// moves, neighbours stay visible around it, closing returns to
+  /// the identical place). The pinch itself drives the matrix from
+  /// the fingers' real distance/focal point — the old code jumped
+  /// straight to 2x on the second finger, mounted a second fading
+  /// copy of the page and rebuilt the whole reader, which is the
+  /// jank Hamza filmed. Now the gesture only writes
+  /// [_zoomTransform] (a GPU layer transform over a RepaintBoundary);
+  /// nothing rebuilds, re-decodes or re-lays-out while fingers move.
   /// Paged zoom is a real InteractiveViewer inside the page itself.
-  bool _zoomed = false;
+  final ValueNotifier<bool> _zoomedN = ValueNotifier<bool>(false);
+  bool get _zoomed => _zoomedN.value;
+
+  /// True while the close glide runs: the pointer-up that
+  /// recognised the double-tap must not replace it with pan
+  /// inertia, or the zoom never unmounts.
+  bool _zoomClosing = false;
   int _zoomPage = 0;
   Rect? _zoomRect;
+  ScrollHoldController? _zoomHold;
 
-  /// Live pointers on the page stage: two fingers = pinch = zoom
-  /// this page in place. Tracking via Listener never competes with
-  /// scroll or page-turn gestures.
+  /// Live pointers on the page stage / zoom layer: two fingers =
+  /// pinch = zoom this page in place, one finger pans while zoomed.
+  /// Tracking via Listener never competes with scroll or page-turn
+  /// gestures; the scroll position is held for the whole zoom.
   final Set<int> _stagePointers = <int>{};
   final Map<int, Offset> _pointerPositions = {};
   Offset? _doubleTapAt;
   final TransformationController _zoomTransform = TransformationController();
 
+  // Pinch/pan session anchors (vertical zoom).
+  double _pinchStartDist = 1;
+  double _pinchStartScale = 1;
+  Offset _pinchAnchor = Offset.zero; // content point under the focal
+  Offset? _panStartPos;
+  Offset _panStartTranslation = Offset.zero;
+  final List<(Duration, Offset)> _focalSamples = [];
+
+  /// Shared zoom animation (double-tap, snap-back, pan inertia) for
+  /// both modes: tweens a TransformationController, nothing else.
+  late final AnimationController _zoomAnim;
+  TransformationController? _animTarget;
+  Matrix4Tween? _animTween;
+  VoidCallback? _animDone;
+
   /// Per-page zoom controllers (paged mode), reset when the page is
   /// left so returning to it starts unzoomed in place.
   final Map<int, TransformationController> _pagedZoom = {};
-  bool _pagedZoomed = false;
+  final ValueNotifier<bool> _pagedZoomedN = ValueNotifier<bool>(false);
+  bool get _pagedZoomed => _pagedZoomedN.value;
   bool _doubleTapZoom = true;
   String _sheet = '';
   String _bg = 'black';
@@ -276,6 +322,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   String? _toast;
   Timer? _toastTimer;
+
+  /// Chapter multi-select (PR3) in the chapter dropdown: same
+  /// selection/bar/actions as the details chapter list.
+  final ChapterSelection _chapterSelection = ChapterSelection();
+  final BulkChapterDownloader _bulkDownloader = BulkChapterDownloader();
+  String _selectSheet = ''; // '' | 'range' | 'queue' | 'deleteDownloads'
+  ({String message, Future<void> Function() undo})? _undoToast;
+  Timer? _undoToastTimer;
   Timer? _autoTimer;
   final ScrollController _scroll = ScrollController();
   ScrollController _chaptersScroll = ScrollController();
@@ -296,8 +350,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   @override
   void initState() {
     super.initState();
+    _zoomAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    )..addListener(_onZoomAnimTick);
     _scroll.addListener(_onScroll);
     _downloads.addListener(_rebuild);
+    chapterBookmarks.addListener(_selectRebuild);
+    historyStore.addListener(_selectRebuild);
     _init();
   }
 
@@ -311,6 +371,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       ]),
     );
     _toastTimer?.cancel();
+    _undoToastTimer?.cancel();
+    _bulkDownloader.dispose();
     _autoTimer?.cancel();
     _dimsSaveTimer?.cancel();
     _positionSaveTimer?.cancel();
@@ -318,11 +380,17 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     _scroll.dispose();
     _chaptersScroll.dispose();
     _paged.dispose();
+    _zoomAnim.dispose();
+    _zoomHold?.cancel();
+    _zoomedN.dispose();
+    _pagedZoomedN.dispose();
     _zoomTransform.dispose();
     for (final c in _pagedZoom.values) {
       c.dispose();
     }
     _downloads.removeListener(_rebuild);
+    chapterBookmarks.removeListener(_selectRebuild);
+    historyStore.removeListener(_selectRebuild);
     super.dispose();
   }
 
@@ -547,7 +615,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       _bg = p.getString('reader_bg') ?? 'black';
       _doubleTapZoom = p.getBool('reader_double_tap_zoom') ?? true;
       _hint = p.getBool('reader_hint_seen') != true;
-      _scrollHide = p.getBool('reader_scroll_hide') ?? true;
+      _autoEnabled = p.getBool('reader_auto_enabled') ?? false;
       _rotation = p.getString('reader_rotation') ?? 'auto';
       // Per-mode tap zones; the old single setting seeds both.
       final legacyZones = p.getString('reader_tap_zones') ?? 'default';
@@ -645,6 +713,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       _page = 1;
       _sheet = '';
       _dropdown = '';
+      _selectSheet = '';
+      _chapterSelection.exit();
       _userScrolled = false;
       _transitioning = false;
       _lastPagedPage = 0;
@@ -723,10 +793,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         _loading = false;
         _page = startPage;
         _offsetFraction = startOffset;
-        _zoomed = false;
-        _zoomRect = null;
-        _pagedZoomed = false;
       });
+      _resetZoom();
       for (final c in _pagedZoom.values) {
         c.value = Matrix4.identity();
       }
@@ -1072,9 +1140,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                 _topBar(),
                 if (_pageCount > 0) _bottomBar(),
                 if (!_chrome && _pagePill && _pageCount > 0) _pagePillView(),
-                if (_chrome && _pageCount > 0) _autoPill(),
+                if (_chrome && _autoEnabled && _pageCount > 0) _autoPill(),
                 if (_hint && _pageCount > 0) _hintOverlay(),
-                if (_zoomed && _pageCount > 0) _zoomOverlay(),
+                ValueListenableBuilder<bool>(
+                  valueListenable: _zoomedN,
+                  builder: (_, zoomed, _) => zoomed && _pageCount > 0
+                      ? _zoomOverlay()
+                      : const SizedBox.shrink(),
+                ),
                 if (_dropdown.isNotEmpty) _dropdownBackdrop(),
                 if (_dropdown.isNotEmpty) _dropdownView(),
               ],
@@ -1083,6 +1156,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           if (_sheet.isNotEmpty) _backdrop(),
           if (_sheet.isNotEmpty) _sheetView(),
           if (_toast != null) _toastView(_toast!),
+          if (_undoToast != null) _undoToastView(),
+          if (_selectSheet.isNotEmpty) _selectSheetView(),
         ],
       ),
     );
@@ -1289,7 +1364,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   /// page's true size is known (backend or learned cache), so the
   /// image landing never moves the layout. FilterQuality.high
   /// everywhere; decode width from the quality setting.
-  Widget _pageImage(int index, {required double aspect}) {
+  Widget _pageImage(int index, {required double aspect, bool fade = true}) {
     final page = _pages![index];
     final retry = _pageRetry[index] ?? 0;
     final width = _decodeWidth(aspect: _knownAspect(page));
@@ -1316,7 +1391,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         alignment: Alignment.topCenter,
         memCacheWidth: width,
         filterQuality: FilterQuality.high,
-        fadeInDuration: const Duration(milliseconds: 150),
+        fadeInDuration: fade
+            ? const Duration(milliseconds: 150)
+            : Duration.zero,
         placeholder: (_, _) => const Center(child: SakuraLoading(size: 56)),
         errorWidget: (_, _, _) => _pageError(index),
       );
@@ -1415,26 +1492,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   Widget _verticalView() {
     final aspects = _reservedAspects();
     return Listener(
-      onPointerDown: (e) {
-        _stagePointers.add(e.pointer);
-        _pointerPositions[e.pointer] = e.position;
-        if (_stagePointers.length >= 2 && !_zoomed) {
-          final points = _pointerPositions.values.toList();
-          final focal = points.length >= 2
-              ? (points[0] + points[1]) / 2
-              : e.position;
-          _openZoomAt(focal);
-        }
-      },
-      onPointerMove: (e) => _pointerPositions[e.pointer] = e.position,
-      onPointerUp: (e) {
-        _stagePointers.remove(e.pointer);
-        _pointerPositions.remove(e.pointer);
-      },
-      onPointerCancel: (e) {
-        _stagePointers.remove(e.pointer);
-        _pointerPositions.remove(e.pointer);
-      },
+      onPointerDown: _zoomPointerDown,
+      onPointerMove: _zoomPointerMove,
+      onPointerUp: _zoomPointerUp,
+      onPointerCancel: _zoomPointerUp,
       child: GestureDetector(
         // Opaque: a tap anywhere on the stage is heard, even on a
         // still-loading placeholder or the gaps between pages —
@@ -1469,38 +1530,41 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         // Items: header spacer, pages (+gap), transition, spacer.
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: _sidePaddingPx),
-          child: ListView.builder(
-            controller: _scroll,
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-            scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
-            itemCount: _pageCount + 3,
-            itemBuilder: (context, i) {
-              if (i == 0) return const SizedBox(height: 58);
-              if (i <= _pageCount) {
-                final index = i - 1;
-                // Double-tap zooms THIS page in place, around the
-                // tapped point — not whichever page is current.
-                return Column(
-                  children: [
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onDoubleTapDown: (d) => _doubleTapAt = d.globalPosition,
-                      onDoubleTap: _doubleTapZoom
-                          ? () => _openZoom(index, focal: _doubleTapAt)
-                          : null,
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: _pageImage(index, aspect: aspects[index]),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _zoomedN,
+            builder: (_, zoomed, child) => ListView.builder(
+              controller: _scroll,
+              physics: zoomed ? const NeverScrollableScrollPhysics() : null,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
+              itemCount: _pageCount + 3,
+              itemBuilder: (context, i) {
+                if (i == 0) return const SizedBox(height: 58);
+                if (i <= _pageCount) {
+                  final index = i - 1;
+                  // Double-tap zooms THIS page in place, around the
+                  // tapped point — not whichever page is current.
+                  return Column(
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTapDown: (d) => _doubleTapAt = d.globalPosition,
+                        onDoubleTap: _doubleTapZoom
+                            ? () => _openZoom(index, focal: _doubleTapAt)
+                            : null,
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: _pageImage(index, aspect: aspects[index]),
+                        ),
                       ),
-                    ),
-                    if (_gapVertical > 0 && index < _pageCount - 1)
-                      SizedBox(height: _gapVertical),
-                  ],
-                );
-              }
-              if (i == _pageCount + 1) return _transitionPage();
-              return const SizedBox(height: 24);
-            },
+                      if (_gapVertical > 0 && index < _pageCount - 1)
+                        SizedBox(height: _gapVertical),
+                    ],
+                  );
+                }
+                if (i == _pageCount + 1) return _transitionPage();
+                return const SizedBox(height: 24);
+              },
+            ),
           ),
         ),
       ),
@@ -1531,120 +1595,151 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     final aspects = _reservedAspects();
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: _sidePaddingPx),
-      child: PageView.builder(
-        controller: _paged,
-        reverse: !_rtl,
-        // While a page is zoomed in place, panning owns the drag;
-        // page turns resume the moment it is back at scale 1.
-        physics: _pagedZoomed ? const NeverScrollableScrollPhysics() : null,
-        // One extra page: the black chapter-transition page.
-        itemCount: _pageCount + 1,
-        onPageChanged: (i) {
-          final previous = _lastPagedPage;
-          _lastPagedPage = i;
-          // Leaving a page resets its in-place zoom.
-          if (previous != i) {
-            _pagedZoom[previous]?.value = Matrix4.identity();
-            if (_pagedZoomed) setState(() => _pagedZoomed = false);
-          }
-          if (i < _pageCount) _setPage(i + 1);
-          // Paged analogue of scroll-hide: turning forward hides all
-          // chrome, turning back shows it. Programmatic jumps (slider
-          // seek, resume, bookmark, mode switch) never hide it.
-          if (_programmaticPageJump) {
-            _programmaticPageJump = false;
-          } else if (_scrollHide && _sheet.isEmpty && _dropdown.isEmpty) {
-            if (i > previous) _applyScrollChrome(false);
-            if (i < previous) _applyScrollChrome(true);
-          }
-        },
-        itemBuilder: (context, i) {
-          if (i >= _pageCount) return _transitionPage(paged: true);
-          final controller = _zoomControllerFor(i);
-          return LayoutBuilder(
-            builder: (context, box) {
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
-                onDoubleTap: _doubleTapZoom
-                    ? () => _togglePagedZoom(i, box.biggest)
-                    : null,
-                onTapUp: (d) {
-                  final action = readerTapAction(
-                    x: d.localPosition.dx,
-                    width: box.maxWidth,
-                    rtl: _rtl,
-                    zones: _tapZonesPaged,
-                  );
-                  // Zoomed in place: side taps never turn the page
-                  // out from under the pan; centre still toggles.
-                  if (_pagedZoomed && action != ReaderTapAction.chrome) {
-                    return;
-                  }
-                  switch (action) {
-                    case ReaderTapAction.chrome:
-                      _toggleChromeByTap();
-                    case ReaderTapAction.forward:
-                      _turn(true);
-                    case ReaderTapAction.back:
-                      _turn(false);
-                    case ReaderTapAction.none:
-                      break;
-                  }
-                },
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: _gapPaged / 2),
-                  // True in-place zoom: pinch/pan inside the page,
-                  // context and place preserved, no overlay.
-                  child: InteractiveViewer(
-                    transformationController: controller,
-                    minScale: 1,
-                    maxScale: 4,
-                    panEnabled: _pagedZoomed,
-                    onInteractionUpdate: (_) => _syncPagedZoomed(i),
-                    onInteractionEnd: (_) {
-                      if (controller.value.getMaxScaleOnAxis() <= 1.05) {
-                        controller.value = Matrix4.identity();
-                      }
-                      _syncPagedZoomed(i);
-                    },
-                    child: Center(child: _pageImage(i, aspect: aspects[i])),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _pagedZoomedN,
+        builder: (_, pagedZoomed, _) => PageView.builder(
+          controller: _paged,
+          reverse: !_rtl,
+          // While a page is zoomed in place, panning owns the drag;
+          // page turns resume the moment it is back at scale 1.
+          physics: pagedZoomed ? const NeverScrollableScrollPhysics() : null,
+          // One extra page: the black chapter-transition page.
+          itemCount: _pageCount + 1,
+          onPageChanged: (i) {
+            final previous = _lastPagedPage;
+            _lastPagedPage = i;
+            // Leaving a page resets its in-place zoom.
+            if (previous != i) {
+              _pagedZoom[previous]?.value = Matrix4.identity();
+              _pagedZoomedN.value = false;
+            }
+            if (i < _pageCount) _setPage(i + 1);
+            // Paged analogue of scroll-hide: turning forward hides all
+            // chrome, turning back shows it. Programmatic jumps (slider
+            // seek, resume, bookmark, mode switch) never hide it.
+            if (_programmaticPageJump) {
+              _programmaticPageJump = false;
+            } else if (_sheet.isEmpty && _dropdown.isEmpty) {
+              if (i > previous) _applyScrollChrome(false);
+              if (i < previous) _applyScrollChrome(true);
+            }
+          },
+          itemBuilder: (context, i) {
+            if (i >= _pageCount) return _transitionPage(paged: true);
+            final controller = _zoomControllerFor(i);
+            return LayoutBuilder(
+              builder: (context, box) {
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
+                  onDoubleTap: _doubleTapZoom
+                      ? () => _togglePagedZoom(i, box.biggest)
+                      : null,
+                  onTapUp: (d) {
+                    final action = readerTapAction(
+                      x: d.localPosition.dx,
+                      width: box.maxWidth,
+                      rtl: _rtl,
+                      zones: _tapZonesPaged,
+                    );
+                    // Zoomed in place: side taps never turn the page
+                    // out from under the pan; centre still toggles.
+                    if (_pagedZoomed && action != ReaderTapAction.chrome) {
+                      return;
+                    }
+                    switch (action) {
+                      case ReaderTapAction.chrome:
+                        _toggleChromeByTap();
+                      case ReaderTapAction.forward:
+                        _turn(true);
+                      case ReaderTapAction.back:
+                        _turn(false);
+                      case ReaderTapAction.none:
+                        break;
+                    }
+                  },
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: _gapPaged / 2),
+                    // True in-place zoom: pinch/pan inside the page,
+                    // context and place preserved, no overlay. The
+                    // page rasterises once into its own layer; the
+                    // pinch then only moves that texture on the GPU.
+                    // panEnabled flips through the notifier (viewer
+                    // shell only, child cached) — the old setState
+                    // rebuilt the whole reader mid-pinch.
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _pagedZoomedN,
+                      child: RepaintBoundary(
+                        child: Center(child: _pageImage(i, aspect: aspects[i])),
+                      ),
+                      builder: (_, pagedZoomed, child) => InteractiveViewer(
+                        transformationController: controller,
+                        minScale: 1,
+                        maxScale: 4,
+                        panEnabled: pagedZoomed,
+                        onInteractionStart: (_) => _zoomAnim.stop(),
+                        onInteractionUpdate: (_) => _syncPagedZoomed(i),
+                        onInteractionEnd: (_) {
+                          if (controller.value.getMaxScaleOnAxis() <= 1.05) {
+                            _animateZoom(
+                              controller,
+                              Matrix4.identity(),
+                              onDone: () => _syncPagedZoomed(i),
+                            );
+                          } else {
+                            _syncPagedZoomed(i);
+                          }
+                        },
+                        child: child!,
+                      ),
+                    ),
                   ),
-                ),
-              );
-            },
-          );
-        },
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
 
   void _syncPagedZoomed(int index) {
-    final zoomed = _zoomControllerFor(index).value.getMaxScaleOnAxis() > 1.05;
-    if (zoomed != _pagedZoomed && mounted) {
-      setState(() => _pagedZoomed = zoomed);
-    }
+    // Notifier only: crossing the threshold rebuilds the PageView /
+    // viewer shells, never the reader, and never per pinch frame.
+    _pagedZoomedN.value =
+        _zoomControllerFor(index).value.getMaxScaleOnAxis() > 1.05;
   }
 
-  /// Double-tap in paged mode: zoom to 2.5x around the tapped
-  /// point, or back to exactly scale 1 in place.
+  /// Double-tap in paged mode: glide to 2.5x around the tapped
+  /// point, or back to exactly scale 1 in place — animated, the
+  /// old instant matrix swap read as a jump cut.
   void _togglePagedZoom(int index, Size viewport) {
     final controller = _zoomControllerFor(index);
     if (controller.value.getMaxScaleOnAxis() > 1.05) {
-      controller.value = Matrix4.identity();
+      _animateZoom(
+        controller,
+        Matrix4.identity(),
+        onDone: () => _syncPagedZoomed(index),
+      );
     } else {
       final focal = _doubleTapAt ?? viewport.center(Offset.zero);
       const scale = 2.5;
-      controller.value = Matrix4.identity()
-        ..translateByDouble(
-          -focal.dx * (scale - 1),
-          -focal.dy * (scale - 1),
-          0,
-          1,
-        )
-        ..scaleByDouble(scale, scale, scale, 1);
+      final tx = (-focal.dx * (scale - 1)).clamp(
+        viewport.width - viewport.width * scale,
+        0.0,
+      );
+      final ty = (-focal.dy * (scale - 1)).clamp(
+        viewport.height - viewport.height * scale,
+        0.0,
+      );
+      _pagedZoomedN.value = true;
+      _animateZoom(
+        controller,
+        Matrix4.identity()
+          ..translateByDouble(tx, ty, 0, 1)
+          ..scaleByDouble(scale, scale, scale, 1),
+      );
     }
-    _syncPagedZoomed(index);
   }
 
   void _jumpPaged(int pageIndex) {
@@ -1688,14 +1783,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
+          SizedBox(
             width: 54,
             height: 54,
-            decoration: BoxDecoration(
-              color: const Color(0x24E11D48),
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0x59E11D48)),
-            ),
             child: const Center(
               child: AnivioIcon('check', size: 26, color: _C.crimson2),
             ),
@@ -1880,7 +1970,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     if (!_vertical || n.metrics.axis != Axis.vertical) return false;
     if (n is ScrollUpdateNotification && n.dragDetails != null) {
       _userScrolled = true;
-      if (_scrollHide && !_chromeExempt) {
+      if (!_chromeExempt) {
         final show = _chromeTracker.add(n.scrollDelta ?? 0);
         if (show != null) _applyScrollChrome(show);
       }
@@ -1902,11 +1992,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   void _openDropdown(String name) {
     if (name == 'chapters') {
       // Park the list at the current chapter (newest first, so its
-      // row sits at length-1-index; ~64px per row), with context.
+      // row sits at length-1-index; 46px rows, current row 120px
+      // below the list top — approved preview openChapPop).
       _chaptersScroll.dispose();
       final row = _chapters.length - 1 - _chapterIndex;
       _chaptersScroll = ScrollController(
-        initialScrollOffset: row <= 1 ? 0 : (row - 1) * 64.0,
+        initialScrollOffset: math.max(0.0, row * 46.0 + 8 - 120),
       );
     }
     _chromeTracker.reset();
@@ -1920,117 +2011,163 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     return Positioned.fill(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _dropdown = ''),
+        onTap: () => setState(() {
+          _dropdown = '';
+          _chapterSelection.exit();
+        }),
         child: const ColoredBox(color: Color(0x00000000)),
       ),
     );
   }
 
+  /// Floating chapter list — approved reader-v2 preview #chapPop
+  /// exactly: centred panel under the title pill (width
+  /// min(330, 88%), max-height 60dvh, radius 24, white .16
+  /// border, 0 24 60 shadow, pop-in fade + rise), simple rows
+  /// with a dot and a check on the current chapter, and the
+  /// footer button «كل الفصول والتحديد المتعدد» which enters
+  /// multi-select in place (long-press a row does the same). No
+  /// header, no close X — tapping outside or the pill closes it,
+  /// exactly like the preview's scrim.
+  ///
+  /// Transparency follows Liquid Glass (Hamza 2026-12-23): glass
+  /// on = the reference glass, rgba(26,26,32,.68) over blur 22
+  /// saturate 1.4; glass off = fully opaque, nothing behind the
+  /// list shows through and no backdrop blur runs.
   Widget _dropdownView() {
     final media = MediaQuery.of(context);
-    final top = media.padding.top + 72;
-    if (_dropdown == 'menu') {
-      // … menu: share only. No source name, no source URL, no
-      // open-in-web — sources stay hidden and nothing leaves the app.
-      return PositionedDirectional(
-        top: top,
-        end: 14,
-        width: 236,
-        child: _glass(
-          radius: 22,
-          padding: const EdgeInsets.all(6),
-          child: GestureDetector(
-            key: const ValueKey('readerShare'),
-            onTap: _shareChapter,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 52),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: const Row(
-                children: [
-                  AnivioIcon('share-2', size: 20, color: _C.crimson2),
-                  SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'مشاركة',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: _C.txt,
-                          ),
-                        ),
-                        Text(
-                          'نسخ عنوان الفصل',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: _C.muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+    final selecting = _chapterSelection.active;
+    final width = math.min(330.0, media.size.width * 0.88);
+    return Positioned(
+      top: media.padding.top + 64,
+      left: (media.size.width - width) / 2,
+      width: width,
+      child: TweenAnimationBuilder<double>(
+        key: const ValueKey('readerChapterPop'),
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+        builder: (context, t, child) => Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, -8 * (1 - t)),
+            child: child,
           ),
         ),
-      );
-    }
-    return Positioned(
-      top: top,
-      left: 14,
-      right: 14,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: media.size.height * 0.58),
-        child: _glass(
-          radius: 26,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 8, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            const TextSpan(text: 'الفصول'),
-                            TextSpan(
-                              text: '  ${_chapters.length}',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                color: _C.muted,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: media.size.height * (selecting ? 0.8 : 0.6),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x8C000000),
+                  offset: Offset(0, 24),
+                  blurRadius: 60,
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: liquidGlassN,
+                builder: (context, glassOn, _) {
+                  final panel = Container(
+                    key: const ValueKey('readerChapterPopPanel'),
+                    decoration: BoxDecoration(
+                      color: glassOn
+                          ? const Color(0xAD1A1A20)
+                          : const Color(0xFF1A1A20),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: const Color(0x29FFFFFF)),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Flexible(child: _chaptersBody()),
+                        if (selecting)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                            child: _chapterSelectionBar(),
+                          )
+                        else
+                          Container(
+                            decoration: const BoxDecoration(
+                              border: Border(
+                                top: BorderSide(color: Color(0x1FFFFFFF)),
                               ),
                             ),
-                          ],
-                        ),
-                        style: const TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: _C.txt,
-                        ),
-                      ),
+                            padding: const EdgeInsets.all(8),
+                            child: Semantics(
+                              button: true,
+                              label: 'كل الفصول والتحديد المتعدد',
+                              child: GestureDetector(
+                                key: const ValueKey('chapterSelectEnter'),
+                                onTap: _chapters.isEmpty
+                                    ? null
+                                    : () => setState(
+                                        () => _chapterSelection.startEmpty(),
+                                      ),
+                                behavior: HitTestBehavior.opaque,
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 46,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x14FFFFFF),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Center(
+                                    child: Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          const TextSpan(
+                                            text: 'كل الفصول والتحديد المتعدد',
+                                          ),
+                                          TextSpan(
+                                            text: '  ${_chapters.length}',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: _C.muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      style: const TextStyle(
+                                        fontFamily: AnivioType.arabicFace,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFFFFFFF),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    _iconButton(
-                      'x',
-                      onTap: () => setState(() => _dropdown = ''),
+                  );
+                  if (!glassOn) return panel;
+                  return BackdropFilter(
+                    filter: ImageFilter.compose(
+                      outer: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                      inner: const ColorFilter.matrix(<double>[
+                        1.307, -0.246, -0.061, 0, 0, //
+                        -0.123, 1.437, -0.061, 0, 0, //
+                        -0.123, -0.246, 1.669, 0, 0, //
+                        0, 0, 0, 1, 0,
+                      ]),
                     ),
-                  ],
-                ),
+                    child: panel,
+                  );
+                },
               ),
-              Flexible(child: _chaptersBody()),
-            ],
+            ),
           ),
         ),
       ),
@@ -2038,7 +2175,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   }
 
   Future<void> _shareChapter() async {
-    setState(() => _dropdown = '');
+    setState(() => _sheet = '');
     final chapterTitle = _chapter?.title.trim() ?? '';
     final text =
         '$_title — الفصل $_chapterNumber${chapterTitle.isNotEmpty ? ' — $chapterTitle' : ''}';
@@ -2136,8 +2273,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
               child: _iconButton(
                 'ellipsis',
                 key: const ValueKey('readerMoreMenu'),
-                on: _dropdown == 'menu',
-                onTap: () => _openDropdown('menu'),
+                on: _sheet == 'actions',
+                onTap: () => _openSheet('actions'),
+                onSwipeDown: () => _openSheet('actions'),
               ),
             ),
           ],
@@ -2179,10 +2317,32 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     bool on = false,
     bool dimmed = false,
     int badge = 0,
+    VoidCallback? onSwipeDown,
+    VoidCallback? onSwipeUp,
   }) {
+    var dragDy = 0.0;
     return GestureDetector(
       key: key,
       onTap: onTap,
+      // Swipe-open from the button's own side (approved preview):
+      // drag/fling down on ⋯ opens chapter actions, up on the gear
+      // opens reading settings. Tap still opens the same sheet.
+      onVerticalDragStart: (onSwipeDown == null && onSwipeUp == null)
+          ? null
+          : (_) => dragDy = 0,
+      onVerticalDragUpdate: (onSwipeDown == null && onSwipeUp == null)
+          ? null
+          : (d) => dragDy += d.delta.dy,
+      onVerticalDragEnd: (onSwipeDown == null && onSwipeUp == null)
+          ? null
+          : (d) {
+              final v = d.primaryVelocity ?? 0;
+              if ((dragDy > 24 || v > 300) && onSwipeDown != null) {
+                onSwipeDown();
+              } else if ((dragDy < -24 || v < -300) && onSwipeUp != null) {
+                onSwipeUp();
+              }
+            },
       behavior: HitTestBehavior.opaque,
       child: SizedBox(
         width: 46,
@@ -2267,6 +2427,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                 'settings',
                 key: const ValueKey('readerSettingsGear'),
                 onTap: () => _openSheet('settings'),
+                onSwipeUp: () => _openSheet('settings'),
               ),
               _iconButton(
                 'bookmark',
@@ -2304,11 +2465,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       key: const ValueKey('readerSliderPill'),
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: const Color(0x14FFFFFF),
-        borderRadius: BorderRadius.circular(23),
-        border: Border.all(color: _C.glassLine),
-      ),
       child: Row(
         children: [
           Expanded(child: _slider()),
@@ -2459,6 +2615,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       start: 16,
       bottom: MediaQuery.of(context).padding.bottom + 86,
       child: GestureDetector(
+        key: const ValueKey('readerAutoPill'),
         onTap: _toggleAuto,
         behavior: HitTestBehavior.opaque,
         child: Container(
@@ -2519,11 +2676,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   // ------------------------------------------------------------ behaviour
 
   void _toggleMode() {
+    _resetZoom();
     setState(() {
       _vertical = !_vertical;
-      _zoomed = false;
-      _zoomRect = null;
-      _pagedZoomed = false;
     });
     _prefs?.setBool('reader_vertical', _vertical);
     // The user's explicit choice pins this title's mode over auto.
@@ -2550,14 +2705,29 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     _restartAuto();
   }
 
+  /// Settings switch for auto-scroll: enabling shows the pill
+  /// (paused — tap it to run); disabling stops scrolling and the
+  /// pill disappears completely (approved preview — no pill while
+  /// off, and enabling must not hide the chrome it just revealed).
+  void _setAutoEnabled(bool v) {
+    setState(() {
+      _autoEnabled = v;
+      _auto = false;
+    });
+    _prefs?.setBool('reader_auto_enabled', v);
+    _restartAuto();
+  }
+
   void _restartAuto() {
     _autoTimer?.cancel();
     _autoTimer = null;
     if (!_auto) return;
     if (_vertical) {
       _autoTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
-        if (!_scroll.hasClients) return;
-        if (_scrollHide && _chrome && _sheet.isEmpty) {
+        // Zoomed in place: auto-scroll must not move the page out
+        // from under the reader's fingers.
+        if (!_scroll.hasClients || _zoomed) return;
+        if (_chrome && _sheet.isEmpty) {
           _applyScrollChrome(false);
         }
         final max = _scroll.position.maxScrollExtent;
@@ -2571,6 +2741,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       // Page mode: one page per reading beat, stopping at the end
       // (the old 40ms tick flipped the chapter in a second).
       _autoTimer = Timer.periodic(readerAutoPageInterval, (_) {
+        if (_pagedZoomed) return;
         if (_page >= _pageCount) {
           _stopAuto();
           return;
@@ -2697,14 +2868,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
+            SizedBox(
               width: 52,
               height: 52,
-              decoration: BoxDecoration(
-                color: const Color(0x24FFFFFF),
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0x4DFFFFFF)),
-              ),
               child: Center(
                 child: AnivioIcon(
                   icon,
@@ -2744,67 +2910,311 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  /// Pinch in vertical mode: zoom the page under the fingers, in
-  /// place, around their midpoint.
-  void _openZoomAt(Offset focal) {
-    if (_pageCount == 0 || !_scroll.hasClients) return;
-    final layout = _layout();
-    final at = layout.positionAt(_scroll.offset + focal.dy);
-    _openZoom(at.page, focal: focal);
+  // ------------------------------------------------------------ zoom
+  //
+  // Smoothness contract (Tachimanga-feel): the fingers drive the
+  // matrix directly, frame by frame, from their real distance and
+  // focal point. During a pinch/pan the only write is
+  // _zoomTransform.value — a GPU layer transform over the page's
+  // RepaintBoundary. No setState, no layout, no image re-decode or
+  // resize, no chrome rebuild. The old code jumped to a preset 2x
+  // on the second finger, mounted a second fading copy of the page
+  // inside an InteractiveViewer the in-flight gesture could not
+  // reach, and rebuilt the whole reader — that was the jank.
+
+  void _onZoomAnimTick() {
+    final target = _animTarget;
+    final tween = _animTween;
+    if (target == null || tween == null) return;
+    target.value = tween.transform(
+      Curves.easeOutCubic.transform(_zoomAnim.value),
+    );
+    if (_zoomAnim.isCompleted) {
+      final done = _animDone;
+      _animTarget = null;
+      _animTween = null;
+      _animDone = null;
+      done?.call();
+    }
   }
 
-  /// Vertical in-place zoom: a transparent layer exactly over the
-  /// page's current on-screen rect, opened at 2x around the focal
-  /// point. The scroll position never moves and the neighbouring
-  /// pages stay visible around it, so closing (double-tap, pinch
-  /// back to 1, ✕, back) returns to the identical place — unlike
-  /// the old black overlay that lost the reading context.
-  void _openZoom(int index, {Offset? focal}) {
-    if (_pageCount == 0 || !_scroll.hasClients) return;
-    final page = index.clamp(0, _pageCount - 1);
+  /// Glide [controller] to [target] (double-tap, snap-back, inertia).
+  void _animateZoom(
+    TransformationController controller,
+    Matrix4 target, {
+    VoidCallback? onDone,
+    Duration duration = const Duration(milliseconds: 260),
+  }) {
+    _zoomAnim.stop();
+    _animTarget = controller;
+    _animTween = Matrix4Tween(begin: controller.value, end: target);
+    _animDone = onDone;
+    _zoomAnim.duration = duration;
+    unawaited(_zoomAnim.forward(from: 0));
+  }
+
+  static Matrix4 _zoomMatrix(double scale, Offset translation) =>
+      Matrix4.identity()
+        ..translateByDouble(translation.dx, translation.dy, 0, 1)
+        ..scaleByDouble(scale, scale, scale, 1);
+
+  double get _zoomScale => _zoomTransform.value.getMaxScaleOnAxis();
+
+  Offset get _zoomTranslation => Offset(
+    _zoomTransform.value.storage[12],
+    _zoomTransform.value.storage[13],
+  );
+
+  /// Keep the scaled page covering its own rect (full pan range on
+  /// a tall manhwa strip, hard bounds like Tachimanga).
+  Offset _clampZoomTranslation(double scale, Offset t) {
+    final rect = _zoomRect;
+    if (rect == null) return t;
+    // Bounds flip sign below scale 1 (rubber-band), so order them.
+    final minX = math.min(0.0, rect.width - rect.width * scale);
+    final maxX = math.max(0.0, rect.width - rect.width * scale);
+    final minY = math.min(0.0, rect.height - rect.height * scale);
+    final maxY = math.max(0.0, rect.height - rect.height * scale);
+    return Offset(t.dx.clamp(minX, maxX), t.dy.clamp(minY, maxY));
+  }
+
+  void _resetZoom() {
+    _zoomAnim.stop();
+    _animTarget = null;
+    _animTween = null;
+    _animDone = null;
+    _zoomHold?.cancel();
+    _zoomHold = null;
+    _stagePointers.clear();
+    _pointerPositions.clear();
+    _panStartPos = null;
+    _focalSamples.clear();
+    _zoomTransform.value = Matrix4.identity();
+    _zoomRect = null;
+    _zoomClosing = false;
+    _zoomedN.value = false;
+    _pagedZoomedN.value = false;
+  }
+
+  /// Mount the zoom layer over [page] at identity — pixel-identical
+  /// to the page beneath, so mounting is invisible — and freeze the
+  /// scroll position for the whole zoom (place is retained exactly).
+  bool _mountZoom(int page) {
+    if (_pageCount == 0 || !_scroll.hasClients) return false;
     final layout = _layout();
-    final rect = Rect.fromLTWH(
+    _zoomPage = page.clamp(0, _pageCount - 1);
+    _zoomRect = Rect.fromLTWH(
       _sidePaddingPx,
-      layout.offsetOf(page) - _scroll.offset,
+      layout.offsetOf(_zoomPage) - _scroll.offset,
       layout.contentWidth,
-      layout.pageHeight(page),
+      layout.pageHeight(_zoomPage),
     );
+    _zoomTransform.value = Matrix4.identity();
+    _zoomHold?.cancel();
+    _zoomHold = _scroll.position.hold(() {});
+    _zoomClosing = false;
+    _zoomedN.value = true;
+    return true;
+  }
+
+  void _unmountZoom() {
+    _zoomHold?.cancel();
+    _zoomHold = null;
+    _zoomTransform.value = Matrix4.identity();
+    _zoomRect = null;
+    _zoomClosing = false;
+    _zoomedN.value = false;
+  }
+
+  /// Close in place: glide back to scale 1, then unmount. The scroll
+  /// offset never moved, so the reader lands on the identical spot.
+  void _closeZoom() {
+    if (!_zoomed || _zoomClosing) return;
+    _zoomClosing = true;
+    _animateZoom(_zoomTransform, Matrix4.identity(), onDone: _unmountZoom);
+  }
+
+  /// Double-tap in vertical mode: glide to 2.5x around the tap.
+  void _openZoom(int index, {Offset? focal}) {
+    if (_zoomed) {
+      _closeZoom();
+      return;
+    }
+    if (!_mountZoom(index)) return;
+    final rect = _zoomRect!;
     final size = MediaQuery.of(context).size;
     final point = focal ?? Offset(size.width / 2, size.height / 2);
-    // Focal point in the page rect's own coordinates.
     final local = Offset(
       (point.dx - rect.left).clamp(0.0, rect.width),
       (point.dy - rect.top).clamp(0.0, rect.height),
     );
-    const scale = 2.0;
-    _zoomTransform.value = Matrix4.identity()
-      ..translateByDouble(
-        -local.dx * (scale - 1),
-        -local.dy * (scale - 1),
-        0,
-        1,
-      )
-      ..scaleByDouble(scale, scale, scale, 1);
-    setState(() {
-      _zoomPage = page;
-      _zoomRect = rect;
-      _zoomed = true;
-      _chrome = true;
-    });
+    const scale = 2.5;
+    _animateZoom(
+      _zoomTransform,
+      _zoomMatrix(
+        scale,
+        _clampZoomTranslation(
+          scale,
+          Offset(-local.dx * (scale - 1), -local.dy * (scale - 1)),
+        ),
+      ),
+    );
   }
 
-  void _closeZoom() {
-    _zoomTransform.value = Matrix4.identity();
-    setState(() {
-      _zoomed = false;
-      _zoomRect = null;
-    });
+  Offset get _focalPoint {
+    final points = _pointerPositions.values.toList();
+    if (points.isEmpty) return Offset.zero;
+    var sum = Offset.zero;
+    for (final point in points) {
+      sum += point;
+    }
+    return sum / points.length.toDouble();
+  }
+
+  double get _pointerDistance {
+    final points = _pointerPositions.values.toList();
+    if (points.length < 2) return 1;
+    return math.max(1.0, (points[0] - points[1]).distance);
+  }
+
+  void _beginPinch() {
+    _zoomAnim.stop();
+    _pinchStartDist = _pointerDistance;
+    _pinchStartScale = _zoomScale;
+    final rect = _zoomRect!;
+    final focalLocal = _focalPoint - rect.topLeft;
+    // Content point under the fingers: it stays under them for the
+    // whole pinch (focal-point in-place zoom, no drift).
+    _pinchAnchor = (focalLocal - _zoomTranslation) / _pinchStartScale;
+    _panStartPos = null;
+    _focalSamples.clear();
+  }
+
+  void _zoomPointerDown(PointerDownEvent e) {
+    _stagePointers.add(e.pointer);
+    _pointerPositions[e.pointer] = e.position;
+    if (_stagePointers.length >= 2) {
+      if (!_zoomed) {
+        // Second finger: mount at identity under the fingers and
+        // let THIS pinch drive the scale from 1 — no preset jump,
+        // no gesture hand-off to a viewer that missed the touch.
+        if (_pageCount == 0 || !_scroll.hasClients) return;
+        final focal = _focalPoint;
+        final at = _layout().positionAt(_scroll.offset + focal.dy);
+        if (!_mountZoom(at.page)) return;
+      }
+      _beginPinch();
+    } else if (_zoomed && !_zoomClosing) {
+      _zoomAnim.stop();
+      _panStartPos = e.position;
+      _panStartTranslation = _zoomTranslation;
+      _focalSamples
+        ..clear()
+        ..add((e.timeStamp, e.position));
+    }
+  }
+
+  void _zoomPointerMove(PointerMoveEvent e) {
+    if (!_pointerPositions.containsKey(e.pointer)) return;
+    _pointerPositions[e.pointer] = e.position;
+    if (!_zoomed || _zoomRect == null) return;
+    if (_stagePointers.length >= 2) {
+      final raw = _pinchStartScale * _pointerDistance / _pinchStartDist;
+      // Rubber-band past the limits instead of a hard stop.
+      final scale = raw < 1
+          ? 1 - (1 - raw) * 0.35
+          : raw > 4
+          ? 4 + (raw - 4) * 0.25
+          : raw;
+      final focalLocal = _focalPoint - _zoomRect!.topLeft;
+      final translation = _clampZoomTranslation(
+        scale,
+        focalLocal - _pinchAnchor * scale,
+      );
+      _zoomTransform.value = _zoomMatrix(scale, translation);
+      _focalSamples.add((e.timeStamp, _focalPoint));
+    } else if (_panStartPos != null) {
+      final scale = _zoomScale;
+      final translation = _clampZoomTranslation(
+        scale,
+        _panStartTranslation + (e.position - _panStartPos!),
+      );
+      _zoomTransform.value = _zoomMatrix(scale, translation);
+      _focalSamples.add((e.timeStamp, e.position));
+    }
+    if (_focalSamples.length > 12) _focalSamples.removeAt(0);
+  }
+
+  void _zoomPointerUp(PointerEvent e) {
+    final wasPinching = _stagePointers.length >= 2;
+    _stagePointers.remove(e.pointer);
+    _pointerPositions.remove(e.pointer);
+    if (!_zoomed) return;
+    if (_stagePointers.length == 1) {
+      // Pinch -> one finger: hand over to pan without a jump.
+      _panStartPos = _pointerPositions.values.first;
+      _panStartTranslation = _zoomTranslation;
+      _focalSamples.clear();
+      return;
+    }
+    if (_stagePointers.isNotEmpty) return;
+    _panStartPos = null;
+    if (_zoomClosing) return;
+    final scale = _zoomScale;
+    if (scale <= 1.05) {
+      _closeZoom();
+      return;
+    }
+    if (scale > 4) {
+      // Settle the rubber-band overshoot back to the limit.
+      final rect = _zoomRect!;
+      final centre = Offset(rect.width / 2, rect.height / 2);
+      final anchor = (centre - _zoomTranslation) / scale;
+      _animateZoom(
+        _zoomTransform,
+        _zoomMatrix(4, _clampZoomTranslation(4, centre - anchor * 4)),
+      );
+      return;
+    }
+    // Pan/pinch inertia: glide with the fingers' release velocity,
+    // clamped to the page bounds.
+    final velocity = _focalVelocity();
+    if (velocity.distance > 60) {
+      final target = _clampZoomTranslation(
+        scale,
+        _zoomTranslation + velocity * 0.22,
+      );
+      if ((target - _zoomTranslation).distance > 1) {
+        _animateZoom(
+          _zoomTransform,
+          _zoomMatrix(scale, target),
+          duration: const Duration(milliseconds: 420),
+        );
+      }
+    }
+    if (wasPinching) _focalSamples.clear();
+  }
+
+  Offset _focalVelocity() {
+    if (_focalSamples.length < 2) return Offset.zero;
+    final last = _focalSamples.last;
+    var first = _focalSamples.first;
+    for (final sample in _focalSamples) {
+      if (last.$1 - sample.$1 <= const Duration(milliseconds: 120)) {
+        first = sample;
+        break;
+      }
+    }
+    final dt = (last.$1 - first.$1).inMicroseconds / 1e6;
+    if (dt <= 0) return Offset.zero;
+    return (last.$2 - first.$2) / dt;
   }
 
   Widget _zoomOverlay() {
     final rect = _zoomRect;
     if (rect == null) return const SizedBox.shrink();
     final aspects = _reservedAspects();
+    final page = _zoomPage.clamp(0, _pageCount - 1);
     return Positioned.fill(
       child: PopScope(
         canPop: false,
@@ -2824,22 +3234,34 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
             ),
             Positioned.fromRect(
               rect: rect,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTap: _closeZoom,
-                child: InteractiveViewer(
-                  transformationController: _zoomTransform,
-                  minScale: 1,
-                  maxScale: 4,
-                  clipBehavior: Clip.none,
-                  onInteractionEnd: (_) {
-                    if (_zoomTransform.value.getMaxScaleOnAxis() <= 1.05) {
-                      _closeZoom();
-                    }
-                  },
-                  child: _pageImage(
-                    _zoomPage.clamp(0, _pageCount - 1),
-                    aspect: aspects[_zoomPage.clamp(0, _pageCount - 1)],
+              child: Listener(
+                onPointerDown: _zoomPointerDown,
+                onPointerMove: _zoomPointerMove,
+                onPointerUp: _zoomPointerUp,
+                onPointerCancel: _zoomPointerUp,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTap: _doubleTapZoom ? _closeZoom : null,
+                  // Transform-only: the page rasterises once into
+                  // its boundary layer (same decoded bitmap as the
+                  // page beneath — same provider and decode width,
+                  // no fade, no re-decode) and pinch/pan only move
+                  // that texture. The child is cached across matrix
+                  // writes, so it never rebuilds mid-gesture.
+                  child: ValueListenableBuilder<Matrix4>(
+                    valueListenable: _zoomTransform,
+                    child: RepaintBoundary(
+                      child: _pageImage(
+                        page,
+                        aspect: aspects[page],
+                        fade: false,
+                      ),
+                    ),
+                    builder: (_, matrix, child) => Transform(
+                      transform: matrix,
+                      filterQuality: FilterQuality.medium,
+                      child: child,
+                    ),
                   ),
                 ),
               ),
@@ -2896,6 +3318,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   Widget _sheetView() {
     final title = switch (_sheet) {
       'bookmarks' => 'العلامات المرجعية',
+      'actions' => 'إجراءات الفصل',
       _ => 'إعدادات القارئ',
     };
     final sub = switch (_sheet) {
@@ -2983,9 +3406,24 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
                     Flexible(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
-                        child: _sheet == 'bookmarks'
-                            ? _bookmarksBody()
-                            : _settingsBody(),
+                        child: TweenAnimationBuilder<double>(
+                          key: ValueKey(_sheet),
+                          tween: Tween(begin: 0, end: 1),
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, t, child) => Opacity(
+                            opacity: t,
+                            child: Transform.translate(
+                              offset: Offset(0, (1 - t) * 14),
+                              child: child,
+                            ),
+                          ),
+                          child: switch (_sheet) {
+                            'bookmarks' => _bookmarksBody(),
+                            'actions' => _actionsBody(),
+                            _ => _settingsBody(),
+                          },
+                        ),
                       ),
                     ),
                   ],
@@ -3017,10 +3455,22 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
 
   Widget _chaptersBody() {
     // Newest first in the sheet, like the details chapter list.
+    unawaited(chapterBookmarks.load(_chapterWorkKey));
     final readNumbers = _readEventNumbers();
+    final dlStates = chapterDownloadStates(
+      _downloads,
+      _title,
+      mediaId: _mediaId,
+    );
     Widget rowAt(int i) {
       final index = _chapters.length - 1 - i;
-      return _chapterRow(_chapters[index], index, readNumbers);
+      final chapter = _chapters[index];
+      return _chapterRow(
+        chapter,
+        index,
+        readNumbers,
+        dlStates[num.tryParse(chapter.number)] ?? ChapterDownloadState.none,
+      );
     }
 
     // Long lists build lazily (ListView.builder) instead of every
@@ -3031,14 +3481,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     if (_chapters.length > 20) {
       return ListView.builder(
         controller: _chaptersScroll,
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+        padding: const EdgeInsets.all(8),
         itemCount: _chapters.length,
         itemBuilder: (context, i) => rowAt(i),
       );
     }
     return SingleChildScrollView(
       controller: _chaptersScroll,
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+      padding: const EdgeInsets.all(8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [for (var i = 0; i < _chapters.length; i++) rowAt(i)],
@@ -3046,7 +3496,20 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
     );
   }
 
-  Widget _chapterRow(Chapter c, int index, Set<num> readNumbers) {
+  /// One floating-list row — preview .popChap exactly: 46px,
+  /// padding 11/12, radius 14, 7px dot, 14/600 label
+  /// «الفصل N - العنوان», current row crimson .20 with accent dot
+  /// and a 19px check at the end, pressed row white .10. Read
+  /// chapters keep their state as a dimmed label/dot (preview
+  /// sheet .isRead colour); downloaded/bookmarked keep a small
+  /// muted glyph so no state is lost. In multi-select the dot
+  /// slot becomes the selection check.
+  Widget _chapterRow(
+    Chapter c,
+    int index,
+    Set<num> readNumbers,
+    ChapterDownloadState dlState,
+  ) {
     final current = index == _chapterIndex;
     final n = num.tryParse(c.number);
     // Read means actually read (dated event / marked this session),
@@ -3055,106 +3518,520 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         !current &&
         n != null &&
         (readNumbers.contains(n) || _markedRead.contains(c.id));
+    final selecting = _chapterSelection.active;
+    final selected = selecting && _chapterSelection.contains(c);
+    final bookmarked =
+        n != null && chapterBookmarks.isBookmarked(_chapterWorkKey, n);
+    final title = c.title.trim();
+    // Preview label form; a bare «Chapter N» title would only
+    // repeat the number, so it is not appended.
+    final label =
+        title.isEmpty ||
+            title.toLowerCase() == 'chapter ${c.number}'.toLowerCase()
+        ? 'الفصل ${c.number}'
+        : 'الفصل ${c.number} - $title';
+    final pressed = _pressedChapter == c.id;
     return GestureDetector(
       key: ValueKey('chapter${c.number}'),
-      onTap: () {
-        setState(() => _dropdown = '');
-        unawaited(_openChapter(index));
+      onLongPress: () => setState(() {
+        if (selecting) {
+          _chapterSelection.toggle(c);
+        } else {
+          _chapterSelection.start(c);
+        }
+      }),
+      onTapDown: (_) => setState(() => _pressedChapter = c.id),
+      onTapUp: (_) => setState(() => _pressedChapter = null),
+      onTapCancel: () => setState(() => _pressedChapter = null),
+      onTap: selecting
+          ? () => setState(() => _chapterSelection.toggle(c))
+          : () {
+              setState(() => _dropdown = '');
+              unawaited(_openChapter(index));
+            },
+      behavior: HitTestBehavior.opaque,
+      child: Semantics(
+        button: true,
+        selected: selecting ? selected : null,
+        label: selecting
+            ? (selected
+                  ? 'إلغاء تحديد الفصل ${c.number}'
+                  : 'تحديد الفصل ${c.number}')
+            : 'الفصل ${c.number}${current ? '، الحالي' : ''}'
+                  '${read ? '، مقروء' : ''}',
+        child: Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: pressed
+                ? const Color(0x1AFFFFFF)
+                : current
+                ? const Color(0x33E11D48)
+                : selected
+                ? const Color(0x24E11D48)
+                : null,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              if (selecting)
+                ChapterSelectCheck(selected: selected)
+              else
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: current
+                        ? const Color(0xFFFB7185)
+                        : read
+                        ? const Color(0x40FFFFFF)
+                        : const Color(0x73FFFFFF),
+                  ),
+                ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: read
+                        ? const Color(0xFF9D98A3)
+                        : const Color(0xFFF5F3F4),
+                  ),
+                ),
+              ),
+              if (bookmarked) ...[
+                const SizedBox(width: 8),
+                const AnivioIcon(
+                  'bookmark',
+                  size: 14,
+                  color: Color(0xFFFDA4AF),
+                ),
+              ],
+              if (dlState != ChapterDownloadState.none) ...[
+                const SizedBox(width: 8),
+                AnivioIcon(
+                  'download',
+                  size: 14,
+                  color: switch (dlState) {
+                    ChapterDownloadState.completed => const Color(0xFF6EE7B7),
+                    ChapterDownloadState.failed => const Color(0xFFFDA4AF),
+                    _ => const Color(0xFFFCD34D),
+                  },
+                ),
+              ],
+              if (!selecting && current) ...[
+                const SizedBox(width: 11),
+                const AnivioIcon(
+                  'check',
+                  size: 19,
+                  color: Color(0xFFFB7185),
+                  strokeWidth: 3,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------ chapter multi-select
+
+  void _selectRebuild() {
+    if (mounted && _dropdown == 'chapters') setState(() {});
+  }
+
+  String get _chapterWorkKey =>
+      chapterBookmarkWorkKey(mediaId: _mediaId, title: _title);
+
+  List<Chapter> get _selectedChapters =>
+      _chapterSelection.selectedIn(_chapters);
+
+  List<num> get _selectedNumbers => [
+    for (final c in _selectedChapters) ?num.tryParse(c.number),
+  ];
+
+  int get _selectedDownloadedCount => _selectedNumbers
+      .where(
+        (n) =>
+            chapterDownloadState(_downloads, _title, n, mediaId: _mediaId) ==
+            ChapterDownloadState.completed,
+      )
+      .length;
+
+  bool get _selectedAllBookmarked {
+    final numbers = _selectedNumbers;
+    return numbers.isNotEmpty &&
+        numbers.every((n) => chapterBookmarks.isBookmarked(_chapterWorkKey, n));
+  }
+
+  Widget _chapterSelectionBar() {
+    return ChapterSelectionBar(
+      onGlass: true,
+      count: _chapterSelection.count,
+      downloadedCount: _selectedDownloadedCount,
+      allBookmarked: _selectedAllBookmarked,
+      onClose: () => setState(() => _chapterSelection.exit()),
+      onSelectAll: () => setState(() => _chapterSelection.selectAll(_chapters)),
+      onRange: () => setState(() => _selectSheet = 'range'),
+      onInvert: () => setState(() => _chapterSelection.invert(_chapters)),
+      onUnreadOnly: () => setState(
+        () => _chapterSelection.selectUnread(
+          _chapters,
+          _mediaId == null ? const {} : historyStore.readOf(_mediaId!),
+        ),
+      ),
+      onMarkRead: () => _bulkMarkRead(true),
+      onMarkUnread: () => _bulkMarkRead(false),
+      onDownload: _bulkDownload,
+      onBookmark: _bulkBookmark,
+      onDeleteDownloads: () => setState(() => _selectSheet = 'deleteDownloads'),
+    );
+  }
+
+  Widget _selectSheetView() {
+    return Positioned.fill(
+      child: switch (_selectSheet) {
+        'range' => ChapterRangeSheet(
+          onRange: (from, to) =>
+              _chapterSelection.selectRange(_chapters, from, to),
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+        'queue' => BulkDownloadQueueSheet(
+          engine: _downloads,
+          title: _title,
+          mediaId: _mediaId,
+          downloader: _bulkDownloader,
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
+        _ => ChapterDeleteDownloadsSheet(
+          count: _selectedDownloadedCount,
+          onConfirmed: _bulkDeleteDownloads,
+          onClose: () => setState(() => _selectSheet = ''),
+        ),
       },
+    );
+  }
+
+  void _showUndoToast(String message, Future<void> Function() undo) {
+    _undoToastTimer?.cancel();
+    setState(() => _undoToast = (message: message, undo: undo));
+    _undoToastTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _undoToast = null);
+    });
+  }
+
+  Widget _undoToastView() {
+    final toast = _undoToast!;
+    final media = MediaQuery.of(context);
+    return Positioned(
+      left: 18,
+      right: 18,
+      bottom: media.padding.bottom + 92,
+      child: Center(
+        child: ChapterUndoToast(
+          message: toast.message,
+          onUndo: () {
+            _undoToastTimer?.cancel();
+            setState(() => _undoToast = null);
+            unawaited(toast.undo());
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _bulkMarkRead(bool seen) async {
+    final id = _mediaId;
+    final numbers = _selectedNumbers;
+    if (id == null || numbers.isEmpty) {
+      _showToast('تعليم الفصول يحتاج عملاً معروفاً');
+      return;
+    }
+    final undo = await historyStore.setReadBulk(
+      id,
+      numbers,
+      seen,
+      title: _title,
+    );
+    if (!mounted) return;
+    _showUndoToast(
+      seen
+          ? 'تعليم ${numbers.length} فصل كمقروء'
+          : 'إلغاء تعليم ${numbers.length} فصل كمقروء',
+      () => historyStore.undoReadBulk(undo),
+    );
+  }
+
+  Future<void> _bulkBookmark() async {
+    final numbers = _selectedNumbers;
+    if (numbers.isEmpty) return;
+    final bookmarked = !_selectedAllBookmarked;
+    final before = await chapterBookmarks.setBulk(
+      _chapterWorkKey,
+      numbers,
+      bookmarked,
+    );
+    if (!mounted) return;
+    _showUndoToast(
+      bookmarked
+          ? 'أُضيفت علامة إلى ${numbers.length} فصل'
+          : 'أُزيلت العلامة من ${numbers.length} فصل',
+      () => chapterBookmarks.restore(_chapterWorkKey, numbers, before),
+    );
+  }
+
+  Future<void> _bulkDownload() async {
+    final chapters = _selectedChapters;
+    if (chapters.isEmpty || _bulkDownloader.preparing) {
+      if (_bulkDownloader.preparing) {
+        setState(() => _selectSheet = 'queue');
+      }
+      return;
+    }
+    setState(() => _selectSheet = 'queue');
+    final result = await _bulkDownloader.start(
+      engine: _downloads,
+      title: _title,
+      poster: widget.args?.cover ?? '',
+      mediaId: _mediaId,
+      chapters: chapters,
+      fetchPages: (c) =>
+          widget.pagesLoader?.call(c) ??
+          mangaRepo.pages(c.id, title: _title, chapterNumber: c.number),
+    );
+    if (!mounted) return;
+    _showToast(
+      [
+        if (result.queued > 0) 'في طابور التنزيل: ${result.queued} فصل',
+        if (result.already > 0) 'منزّلة أو بالطابور أصلاً: ${result.already}',
+        if (result.failed > 0) 'تعذّر تجهيز: ${result.failed}',
+        if (result.remaining > 0) 'ما تجهّز: ${result.remaining}',
+      ].join(' · '),
+    );
+  }
+
+  void _bulkDeleteDownloads() {
+    var deleted = 0;
+    for (final n in _selectedNumbers) {
+      final item = chapterDownloadItem(
+        _downloads,
+        _title,
+        n,
+        mediaId: _mediaId,
+      );
+      if (item != null && _downloads.completed.contains(item)) {
+        _downloads.deleteCompleted(item.id);
+        deleted++;
+      }
+    }
+    setState(() => _selectSheet = '');
+    _showToast('انحذفت تنزيلات $deleted فصل من جهازك');
+  }
+
+  DownloadItem? _chapterDownloadIn(List<DownloadItem> items) {
+    for (final item in items) {
+      if (downloadMatches(
+        item,
+        DownloadKind.chapter,
+        _title,
+        _chapterNumber,
+        mediaId: _mediaId,
+      )) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  void _markCurrentRead() {
+    final key = _chapter?.id ?? '$_chapterNumber';
+    _markedRead.add(key);
+    try {
+      recordProgress(
+        Media(_title, widget.args?.cover ?? '', id: _mediaId, manga: true),
+        manga: true,
+        position: '$_chapterNumber',
+        chapterId: _chapter?.id,
+        completed: true,
+      );
+    } catch (_) {}
+    _showToast('تعليم الفصل $_chapterNumber كمقروء');
+    setState(() {});
+  }
+
+  /// ⋯ sheet — actions ON this chapter (approved preview). Reading
+  /// settings live in the gear sheet only; nothing here changes how
+  /// the reader behaves.
+  Widget _actionsBody() {
+    final completed = _downloads.completedFor(
+      DownloadKind.chapter,
+      _title,
+      _chapterNumber,
+      mediaId: _mediaId,
+    );
+    final active = _chapterDownloadIn(_downloads.active);
+    final queued = _chapterDownloadIn(_downloads.queued);
+    final read =
+        _markedRead.contains(_chapter?.id ?? '$_chapterNumber') ||
+        _readEventNumbers().contains(_chapterNumber);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _downloadActionRow(
+          completed: completed,
+          active: active,
+          queued: queued,
+        ),
+        if (completed != null) ...[
+          const SizedBox(height: 10),
+          HoldConfirmButton(
+            key: const ValueKey('readerDeleteDownload'),
+            label: 'حذف تنزيل الفصل',
+            onConfirmed: () {
+              _downloads.deleteCompleted(completed.id);
+              _showToast('انحذف تنزيل الفصل $_chapterNumber');
+              setState(() {});
+            },
+          ),
+        ],
+        _actionRow(
+          'share-2',
+          'مشاركة',
+          'نسخ عنوان الفصل',
+          key: const ValueKey('readerShare'),
+          onTap: _shareChapter,
+        ),
+        _actionRow(
+          read ? 'check' : 'eye',
+          read ? 'الفصل مقروء' : 'تعليم كمقروء',
+          'الفصل $_chapterNumber',
+          key: const ValueKey('readerMarkRead'),
+          onTap: _markCurrentRead,
+        ),
+        _actionRow(
+          'bookmark',
+          'العلامات المرجعية',
+          _bookmarks.isEmpty
+              ? 'لا علامات بعد'
+              : '${_bookmarks.length} علامة في هذا الفصل',
+          key: const ValueKey('readerBookmarksRow'),
+          onTap: () => _openSheet('bookmarks'),
+        ),
+      ],
+    );
+  }
+
+  /// First action in ⋯, crimson (approved preview): download this
+  /// chapter, with live progress while it runs and the downloaded
+  /// state once it is on the device.
+  Widget _downloadActionRow({
+    required DownloadItem? completed,
+    required DownloadItem? active,
+    required DownloadItem? queued,
+  }) {
+    final running = active ?? queued;
+    final pct = running == null
+        ? null
+        : (running.progress * 100).floor().clamp(0, 100);
+    final title = completed != null
+        ? 'منزّل — جاهز دون اتصال'
+        : active != null
+        ? 'جارٍ تنزيل الفصل… $pct%'
+        : queued != null
+        ? 'في طابور التنزيل'
+        : 'تنزيل الفصل';
+    final sub = completed != null
+        ? 'الفصل $_chapterNumber على جهازك'
+        : running != null && running.pagesTotal > 0
+        ? '${running.pagesDone} من ${running.pagesTotal} صفحة'
+        : 'الفصل $_chapterNumber';
+    return GestureDetector(
+      key: const ValueKey('readerDownloadRow'),
+      onTap: completed != null
+          ? () => _showToast('الفصل منزّل على جهازك')
+          : running != null
+          ? () {
+              if (active != null) {
+                _downloads.cancel(active.id);
+              } else {
+                _downloads.removeFromQueue(queued!.id);
+              }
+              _showToast('توقف تنزيل الفصل $_chapterNumber');
+              setState(() {});
+            }
+          : _downloadChapter,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 62),
-        margin: const EdgeInsets.only(bottom: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-        decoration: BoxDecoration(
-          color: current ? const Color(0x1CE11D48) : null,
-          borderRadius: BorderRadius.circular(17),
-          border: current ? Border.all(color: const Color(0x66E11D48)) : null,
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: _C.glassLine)),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: current ? _C.crimson : const Color(0x12FFFFFF),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: current ? _C.crimson : _C.glassLine),
-              ),
-              child: Center(
-                child: Text(
-                  c.number,
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w900,
-                    color: _C.txt,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    c.title.trim().isEmpty
-                        ? 'الفصل ${c.number}'
-                        : c.title.trim(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w800,
-                      color: _C.txt,
+            Row(
+              children: [
+                SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: AnivioIcon(
+                      completed != null ? 'check' : 'download',
+                      size: 20,
+                      color: _C.crimson2,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    current && _pageCount > 0
-                        ? 'صفحة $_page من $_pageCount'
-                        : 'ترجمة عربية',
-                    style: const TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: _C.muted,
-                    ),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: _C.txt,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        sub,
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: _C.muted,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                if (running != null)
+                  const AnivioIcon('x', size: 18, color: _C.muted),
+              ],
             ),
-            const SizedBox(width: 8),
-            if (current)
-              Container(
-                width: 28,
-                height: 28,
-                decoration: const BoxDecoration(
-                  color: _C.crimson,
-                  shape: BoxShape.circle,
-                ),
-                child: const Center(
-                  child: AnivioIcon(
-                    'check',
-                    size: 16,
-                    color: Color(0xFFFFFFFF),
-                    strokeWidth: 3,
-                  ),
-                ),
-              )
-            else if (read)
-              const Text(
-                'مقروء',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: _C.faint,
+            if (running != null) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(
+                  value: running.progress.clamp(0.0, 1.0),
+                  minHeight: 5,
+                  backgroundColor: const Color(0x29FFFFFF),
+                  valueColor: const AlwaysStoppedAnimation<Color>(_C.crimson),
                 ),
               ),
+            ],
           ],
         ),
       ),
@@ -3162,14 +4039,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   }
 
   Widget _settingsBody() {
-    final downloaded =
-        _downloads.completedFor(
-          DownloadKind.chapter,
-          _title,
-          _chapterNumber,
-          mediaId: _mediaId,
-        ) !=
-        null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3342,15 +4211,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
           }),
         ),
         _group(
-          'eye-off',
-          'إخفاء الأدوات عند التمرير',
-          _toggleRow('النزول يخفي كل شيء والصعود يظهره', _scrollHide, (v) {
-            setState(() => _scrollHide = v);
-            _prefs?.setBool('reader_scroll_hide', v);
-            _chromeTracker.reset();
-          }),
-        ),
-        _group(
           'sliders-horizontal',
           'التكبير',
           _toggleRow('النقر المزدوج للتكبير', _doubleTapZoom, (v) {
@@ -3361,45 +4221,22 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
         _group(
           'play',
           'التمرير التلقائي',
-          _toggleRow('تشغيل التمرير التلقائي', _auto, (v) {
-            if (v != _auto) _toggleAuto();
+          _toggleRow('تشغيل التمرير التلقائي', _autoEnabled, (v) {
+            if (v != _autoEnabled) _setAutoEnabled(v);
           }),
         ),
-        _group(
-          'bookmark',
-          'الفصل',
-          Column(
-            children: [
-              _actionRow(
-                downloaded ? 'check' : 'download',
-                downloaded ? 'الفصل منزّل' : 'تنزيل الفصل',
-                downloaded ? 'جاهز للقراءة دون اتصال' : 'الفصل $_chapterNumber',
-                key: const ValueKey('readerDownloadRow'),
-                onTap: _downloadChapter,
-              ),
-              const SizedBox(height: 9),
-              if (!_titleSettings.isEmpty) ...[
-                _actionRow(
-                  'eraser',
-                  'إعدادات هذا العمل',
-                  'إرجاعها للإعدادات العامة',
-                  key: const ValueKey('readerResetTitleSettings'),
-                  onTap: _resetTitleSettings,
-                ),
-                const SizedBox(height: 9),
-              ],
-              _actionRow(
-                'bookmark',
-                'العلامات المرجعية',
-                _bookmarks.isEmpty
-                    ? 'لا علامات بعد'
-                    : '${_bookmarks.length} علامة في هذا الفصل',
-                key: const ValueKey('readerBookmarksRow'),
-                onTap: () => _openSheet('bookmarks'),
-              ),
-            ],
+        if (!_titleSettings.isEmpty)
+          _group(
+            'eraser',
+            'هذا العمل',
+            _actionRow(
+              'eraser',
+              'إعدادات هذا العمل',
+              'إرجاعها للإعدادات العامة',
+              key: const ValueKey('readerResetTitleSettings'),
+              onTap: _resetTitleSettings,
+            ),
           ),
-        ),
       ],
     );
   }
@@ -3416,21 +4253,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: const Color(0x0AFFFFFF),
-          borderRadius: BorderRadius.circular(17),
-          border: Border.all(color: _C.glassLine),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: _C.glassLine)),
         ),
         child: Row(
           children: [
-            Container(
+            SizedBox(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(
-                color: const Color(0x24E11D48),
-                borderRadius: BorderRadius.circular(13),
-              ),
               child: Center(
                 child: AnivioIcon(icon, size: 20, color: _C.crimson2),
               ),
@@ -3640,10 +4471,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
   ) {
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0x0FFFFFFF),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _C.glassLine),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: _C.glassLine)),
       ),
       child: Row(
         children: [
@@ -3817,14 +4646,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
             SizedBox(
               width: 62,
               height: 62,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color(0x0FFFFFFF),
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: AnivioIcon('bookmark', size: 26, color: _C.faint),
-                ),
+              child: Center(
+                child: AnivioIcon('bookmark', size: 26, color: _C.faint),
               ),
             ),
             SizedBox(height: 14),
@@ -3874,22 +4697,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen> {
             },
             behavior: HitTestBehavior.opaque,
             child: Container(
-              margin: const EdgeInsets.only(bottom: 9),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0x0AFFFFFF),
-                borderRadius: BorderRadius.circular(17),
-                border: Border.all(color: _C.glassLine),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: _C.glassLine)),
               ),
               child: Row(
                 children: [
-                  Container(
+                  SizedBox(
                     width: 44,
                     height: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0x24E11D48),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
                     child: const Center(
                       child: AnivioIcon(
                         'bookmark',

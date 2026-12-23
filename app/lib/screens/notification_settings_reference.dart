@@ -33,12 +33,12 @@ import 'package:app_settings/app_settings.dart';
 
 import '../data/notification_preferences.dart';
 import '../data/streak_reminder.dart';
+import '../data/my_list.dart' show myList;
+import '../data/episode_reminder.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 
 // From the reference CSS.
-Color get _line => AnivioColour.line; // #232329
-Color get _line2 => anivioTone(0xFF26262E); // #26262e
 Color get _rowRule => anivioTone(0xFF1E1E24); // the row's own hairline
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
@@ -129,16 +129,14 @@ class _ReferenceNotificationSettingsScreenState
     });
   }
 
-  void _savePreferences() {
-    unawaited(
-      NotificationPreferences(
+  Future<void> _savePreferences() {
+    return NotificationPreferences(
         enabled: _master,
         episodes: _types[0].on,
         community: _types[1].on,
         system: _types[2].on,
         streakReminder: _streakReminder,
-      ).save(),
-    );
+      ).save();
   }
 
   void _toggleMaster() {
@@ -147,7 +145,14 @@ class _ReferenceNotificationSettingsScreenState
     // The streak reminder follows this switch too; off cancels it.
     if (_master) {
       unawaited(StreakReminder.instance.refresh());
+      unawaited(
+        EpisodeReminder.instance.refresh(
+          entries: myList.entries,
+          askPermission: _types[0].on,
+        ),
+      );
     } else {
+      unawaited(EpisodeReminder.instance.refresh(entries: myList.entries));
       unawaited(StreakReminder.instance.cancel());
     }
   }
@@ -177,6 +182,16 @@ class _ReferenceNotificationSettingsScreenState
     final t = _types[i];
     setState(() => _types[i] = _Type(t.icon, t.label, !t.on));
     _savePreferences();
+    // «حلقات جديدة» is also the phone alert: turning it on asks
+    // the OS permission in context and schedules upcoming library
+    // episodes; turning it off cancels them (refresh reads prefs).
+    if (i == 0) {
+      unawaited(_savePreferences().then((_) =>
+        EpisodeReminder.instance.refresh(
+          entries: myList.entries,
+          askPermission: _types[0].on && _master,
+        )));
+    }
   }
 
   @override
@@ -184,7 +199,7 @@ class _ReferenceNotificationSettingsScreenState
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // The reference's three radial gradients, as on the screens before
@@ -255,7 +270,7 @@ class _ReferenceNotificationSettingsScreenState
             ),
         ]),
         Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          padding: const EdgeInsets.fromLTRB(0, 8, 0, 0),
           child: Text(
             'تنبيه على هاتفك الساعة 8 مساءً قبل ما تضيع سلسلة أيامك المتتالية. يشتغل بس بعد ما تفعّله وتوافق على إذن النظام.',
             style: TextStyle(
@@ -304,11 +319,6 @@ class _ReferenceNotificationSettingsScreenState
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line2),
-              ),
               child: _RefIcon(_Ic.back, size: 20, color: _ink),
             ),
           ),
@@ -330,16 +340,10 @@ class _ReferenceNotificationSettingsScreenState
     );
   }
 
-  /// .menu: the panel the rows sit in.
+  /// .menu: rows directly on the background.
   Widget _menu(List<Widget> children, {double top = 12}) {
     return Container(
       margin: EdgeInsets.only(top: top),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: AnivioColour.panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -366,7 +370,7 @@ class _ReferenceNotificationSettingsScreenState
   }) {
     final content = Container(
       constraints: const BoxConstraints(minHeight: 52),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         border: last ? null : Border(bottom: BorderSide(color: _rowRule)),
       ),

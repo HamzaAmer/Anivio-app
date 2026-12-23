@@ -43,18 +43,12 @@ import '../design/sakura_loading.dart';
 
 // From the reference CSS.
 Color get _panel => anivioTone(0xFF141418); // .card, .field, .icon-btn
-Color get _panel2 => anivioTone(0xFF17171C); // .row-item .ric, navBar
 Color get _line => anivioTone(0xFF26262E); // navBorder and every control border
 Color get _rowRule => anivioTone(0xFF1E1E24); // .row-item's divider
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _accentSoft => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
-Color get _accentLine => anivioTone(0x73E11D48); // rgba(225,29,72,.45)
-Color get _noteLine => anivioTone(0x66E11D48); // rgba(225,29,72,.4)
 Color get _noteInk => anivioTone(0xFFF3D9DF);
 Color get _ok => anivioTone(0xFF34D399);
-Color get _okSoft => anivioTone(0x1F34D399); // rgba(52,211,153,.12)
-Color get _okLine => anivioTone(0x6634D399); // rgba(52,211,153,.4)
 Color get _okFieldLine => anivioTone(0x8C34D399); // rgba(52,211,153,.55)
 Color get _dangerOff => anivioTone(0xFF3A1420);
 Color get _dangerOffInk => anivioTone(0xFF8A5A68);
@@ -269,7 +263,7 @@ class _ReferenceDeleteAccountScreenState
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // .phone's own three radial gradients. He asked for the
@@ -457,7 +451,7 @@ class _ReferenceDeleteAccountScreenState
     );
   }
 
-  /// .icon-btn: 42 circle, #141418 fill, #26262e border, a 20px glyph.
+  /// .icon-btn: a bare 20px glyph in a 42px tap area.
   Widget _roundButton(String icon, {required VoidCallback onTap}) {
     return GestureDetector(
       onTap: onTap,
@@ -466,24 +460,19 @@ class _ReferenceDeleteAccountScreenState
         width: 42,
         height: 42,
         alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: _panel,
-          shape: BoxShape.circle,
-          border: Border.all(color: _line),
-        ),
         child: _RefIcon(icon, size: 20, color: anivioWhiteInDark),
       ),
     );
   }
 
-  /// .hero-ic: the 76 circle over the title. Three fills, as the reference.
+  /// .hero-ic: the bare glyph over the title, coloured by kind.
   /// Its 14px top margin collapses into the header's 16px bottom margin in the
   /// reference, so after a header the gap is 16 and the margin here is 0.
   Widget _hero(String icon, {required _HeroKind kind, double marginTop = 14}) {
-    final (bg, line, ink) = switch (kind) {
-      _HeroKind.danger => (_accentSoft, _accentLine, _accent2),
-      _HeroKind.calm => (_okSoft, _okLine, _ok),
-      _HeroKind.grey => (_panel, _line, _muted),
+    final ink = switch (kind) {
+      _HeroKind.danger => _accent2,
+      _HeroKind.calm => _ok,
+      _HeroKind.grey => _muted,
     };
     return Padding(
       padding: EdgeInsets.only(top: marginTop, bottom: 16),
@@ -492,11 +481,6 @@ class _ReferenceDeleteAccountScreenState
           width: 76,
           height: 76,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: bg,
-            shape: BoxShape.circle,
-            border: Border.all(color: line),
-          ),
           child: _RefIcon(icon, size: 34, color: ink),
         ),
       ),
@@ -544,7 +528,7 @@ class _ReferenceDeleteAccountScreenState
     );
   }
 
-  /// .card: #141418, #26262e border, radius 22, padding 6 16.
+  /// .card: a headed group directly on the background, padding 6 0.
   Widget _card(
     String header,
     Color headerInk,
@@ -552,12 +536,7 @@ class _ReferenceDeleteAccountScreenState
   ) {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -583,7 +562,7 @@ class _ReferenceDeleteAccountScreenState
     );
   }
 
-  /// .row-item: a 40 tile, a bold line and its muted explanation.
+  /// .row-item: a bare icon, a bold line and its muted explanation.
   Widget _row((String, String, String) row, {required bool last}) {
     final (icon, title, sub) = row;
     return Container(
@@ -595,14 +574,9 @@ class _ReferenceDeleteAccountScreenState
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
-            width: 40,
+            width: 19,
             height: 40,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _panel2,
-              borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: _line),
-            ),
             child: _RefIcon(_iconPath(icon), size: 19, color: _muted),
           ),
           const SizedBox(width: 13),
@@ -639,17 +613,12 @@ class _ReferenceDeleteAccountScreenState
     );
   }
 
-  /// .note: the crimson panel with its clock. The spans arrive styled, because
+  /// .note: the crimson line with its clock. The spans arrive styled, because
   /// only the reference's own <b> runs are white and heavy.
   Widget _note(List<InlineSpan> spans) {
     return Container(
       margin: const EdgeInsets.only(bottom: 20),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-      decoration: BoxDecoration(
-        color: _accentSoft,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _noteLine),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 15),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

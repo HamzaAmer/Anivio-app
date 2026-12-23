@@ -37,8 +37,6 @@ import '../data/subtitle_addons/subtitle_addons.dart' show SubtitleAddonEngine;
 import 'subtitle_addons_section.dart';
 
 // From the reference CSS.
-Color get _panel => anivioTone(0xFF141418); // .app-head, .menu, .icon-btn
-Color get _line => anivioTone(0xFF26262E); // #26262e
 Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
@@ -158,7 +156,7 @@ class _ReferencePlaybackQualityScreenState
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // The reference's three radial gradients, as on the two screens
@@ -315,12 +313,7 @@ class _ReferencePlaybackQualityScreenState
   Widget _appHead({required String title, required VoidCallback onBack}) {
     return Container(
       margin: const EdgeInsets.only(top: 8, bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
           GestureDetector(
@@ -330,11 +323,6 @@ class _ReferencePlaybackQualityScreenState
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _panel,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line),
-              ),
               child: _RefIcon(_Ic.back, size: 21, color: anivioWhiteInDark),
             ),
           ),
@@ -356,16 +344,10 @@ class _ReferencePlaybackQualityScreenState
     );
   }
 
-  /// .menu: the rounded panel the rows sit in.
+  /// .menu: rows directly on the background.
   Widget _menu({double top = 16, required List<Widget> children}) {
     return Container(
       margin: EdgeInsets.only(top: top),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_card),
-        border: Border.all(color: _line),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -382,7 +364,7 @@ class _ReferencePlaybackQualityScreenState
   }) {
     return Container(
       constraints: const BoxConstraints(minHeight: 58),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+      padding: const EdgeInsets.fromLTRB(0, 16, 0, 6),
       child: Row(
         children: [
           _RefIcon(icon, size: 20, color: _accent2),
@@ -447,7 +429,7 @@ class _ReferencePlaybackQualityScreenState
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 58),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 16),
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: _rowRule)),
         ),
@@ -562,7 +544,7 @@ class _ReferencePlaybackQualityScreenState
       child: IgnorePointer(
         ignoring: off,
         child: Container(
-          margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          margin: const EdgeInsets.fromLTRB(0, 8, 0, 4),
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
             color: _segTrack,
@@ -621,7 +603,7 @@ class _ReferencePlaybackQualityScreenState
     return Padding(
       // The segment's 4px bottom margin and this 9px top margin collapse to 9
       // in the reference, so the gap here is 9 in total, not 13.
-      padding: const EdgeInsets.fromLTRB(16, 5, 16, 16),
+      padding: const EdgeInsets.fromLTRB(0, 5, 0, 16),
       child: Text(
         text,
         style: TextStyle(
@@ -638,11 +620,10 @@ class _ReferencePlaybackQualityScreenState
   /// caption line at the size the segment picks.
   Widget _subPreview() {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      margin: const EdgeInsets.fromLTRB(0, 10, 0, 16),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-        border: Border.all(color: _line),
       ),
       child: AspectRatio(
         aspectRatio: 16 / 8.4,

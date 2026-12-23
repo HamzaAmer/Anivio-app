@@ -8,7 +8,8 @@ import '../l10n/strings.dart';
 import '../theme/app_theme.dart';
 import 'nav_args.dart';
 
-/// "Continue the story in the manga" card, shown when an anime is finished:
+/// "Continue the story in the manga" section (unboxed, no-cards),
+/// shown when an anime is finished:
 /// on the detail page for completed titles, and in the player when the last
 /// episode ends. It never invents a chapter: a chapter is shown only from a
 /// verified source (Mangainfo), as a clearly-labelled estimate the user
@@ -147,11 +148,9 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final ink = dark ? const Color(0xFFFFFFFF) : AppColors.lightInk;
     final sub = ink.withValues(alpha: .65);
-    final card = dark ? const Color(0xFF111114) : const Color(0xFFFFFFFF);
     if (_loading) {
       return _shell(
         ink: ink,
-        card: card,
         child: SakuraLoading.inline(size: 26, label: s.t('contLoading')),
       );
     }
@@ -164,7 +163,6 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
 
     return _shell(
       ink: ink,
-      card: card,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -370,12 +368,9 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
         ],
       );
     }
+    // No-cards: chapter rows on the background, hairline separators.
     return Container(
       constraints: const BoxConstraints(maxHeight: 220),
-      decoration: BoxDecoration(
-        color: const Color(0x14808080),
-        borderRadius: BorderRadius.circular(14),
-      ),
       child: ListView.builder(
         shrinkWrap: true,
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -389,10 +384,17 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
             key: Key('contCh${c.number}'),
             onTap: () => setState(() => _picked = c.number),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: selected
-                  ? const Color(0x26E11D48)
-                  : const Color(0x00000000),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+              decoration: BoxDecoration(
+                color: selected
+                    ? const Color(0x26E11D48)
+                    : const Color(0x00000000),
+                border: i == ch.length - 1
+                    ? null
+                    : Border(
+                        bottom: BorderSide(color: ink.withValues(alpha: .12)),
+                      ),
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -425,19 +427,14 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
     );
   }
 
-  Widget _shell({
-    required Color ink,
-    required Color card,
-    required Widget child,
-  }) {
+  /// No-cards shell: a plain section on the background between
+  /// hairlines — no fill, no border box, no radius.
+  Widget _shell({required Color ink, required Widget child}) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(vertical: 18),
       decoration: BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppColors.crimson.withValues(alpha: .45),
-          width: 1,
+        border: Border.symmetric(
+          horizontal: BorderSide(color: ink.withValues(alpha: .12)),
         ),
       ),
       child: Stack(

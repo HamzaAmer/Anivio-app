@@ -1,12 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
 
-import 'anivio_palette.dart' show anivioLightMode;
 
-/// The one page transition: a 300ms slide with the iOS edge swipe-back
-/// gesture (CupertinoPageRoute), used for every pushed screen so navigation
-/// never feels instant and back is always a swipe away. Simple motion only:
-/// no pulse, no enlargement.
+/// The one page transition: approved whole-app animation overlay
+/// entrance (.6s fade + gentle rise) over the iOS edge swipe-back
+/// gesture (CupertinoPageRoute), used for every pushed screen.
+/// Simple motion only: no pulse, no enlargement.
 class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
   AnivioPageRoute({
     required super.builder,
@@ -15,10 +14,10 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
   });
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 300);
+  Duration get transitionDuration => const Duration(milliseconds: 600);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 450);
 
   /// Opaque page background + clip: the incoming page never lets the
   /// previous page's header ghost through the top strip mid-slide
@@ -31,26 +30,31 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    // App appearance, not the phone's: a light-mode phone running
-    // Anivio dark flashed a cream strip on every push (IPA #41).
-    final dark = !anivioLightMode;
+    // No opaque box: the shell's living ambient stays visible
+    // behind pushed screens (approved whole-app animation). The
+    // Cupertino slide + edge swipe remain; a fade rides on top.
     return ClipRect(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(
-            color: dark ? const Color(0xFF050505) : const Color(0xFFF6F3EE),
-          ),
-          super.buildTransitions(context, animation, secondaryAnimation, child),
-        ],
+      child: FadeTransition(
+        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        child: super.buildTransitions(
+          context,
+          animation,
+          secondaryAnimation,
+          child,
+        ),
       ),
     );
   }
 }
 
-/// Tab-switch entrance: a subtle 300ms fade with an 8px rise, replayed when
-/// [tab] changes. The child keeps its identity (and scroll state); only its
-/// opacity and offset animate.
+/// Approved animation easing cubic-bezier(.22,1,.36,1), shared by
+/// every entrance/transition in the whole-app animation preview.
+const anivioEase = Cubic(0.22, 1, 0.36, 1);
+
+/// Tab-switch entrance (approved preview .screen.active): 550ms
+/// crossfade + 14px gentle rise, replayed when [tab] changes. The
+/// child keeps its identity (and scroll state); only opacity and
+/// offset animate — compositor work, no layout per frame.
 class AnivioTabTransition extends StatelessWidget {
   const AnivioTabTransition({
     super.key,
@@ -66,12 +70,12 @@ class AnivioTabTransition extends StatelessWidget {
     return TweenAnimationBuilder<double>(
       key: ValueKey<int>(tab),
       tween: Tween<double>(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOutCubic,
+      duration: const Duration(milliseconds: 550),
+      curve: anivioEase,
       builder: (context, t, child) => Opacity(
-        opacity: 0.35 + 0.65 * t,
+        opacity: t,
         child: Transform.translate(
-          offset: Offset(0, 8 * (1 - t)),
+          offset: Offset(0, 14 * (1 - t)),
           child: child,
         ),
       ),
@@ -135,8 +139,9 @@ class _AnivioPressableState extends State<AnivioPressable> {
     // lands, instead of waiting out the tap deadline.
     Widget child = AnimatedScale(
       scale: _down ? widget.scale : 1,
-      duration: Duration(milliseconds: _down ? 90 : 180),
-      curve: _down ? Curves.easeOut : Curves.easeOutCubic,
+      // Approved preview press: .25s ease both ways.
+      duration: const Duration(milliseconds: 250),
+      curve: anivioEase,
       child: widget.child,
     );
     if (widget.expandHitTarget) {
@@ -175,10 +180,10 @@ class AnivioReveal extends StatefulWidget {
   const AnivioReveal({
     super.key,
     required this.builder,
-    this.duration = const Duration(milliseconds: 420),
+    this.duration = const Duration(milliseconds: 800),
     this.delay = Duration.zero,
-    this.curve = Curves.easeOutCubic,
-    this.from = const Offset(0, 12),
+    this.curve = anivioEase,
+    this.from = const Offset(0, 16),
     this.fade = true,
   });
 
@@ -249,6 +254,55 @@ class _AnivioRevealState extends State<AnivioReveal>
           );
         },
       ),
+    );
+  }
+}
+
+/// Mia's gentle float (approved preview miaBob): -5px over 5.5s,
+/// ease-in-out alternate. Transform only; pauses offscreen and
+/// under reduced motion.
+class AnivioBob extends StatefulWidget {
+  const AnivioBob({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AnivioBob> createState() => _AnivioBobState();
+}
+
+class _AnivioBobState extends State<AnivioBob>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 5500),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final run =
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (run && !_c.isAnimating) {
+      _c.repeat(reverse: true);
+    } else if (!run) {
+      _c.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, child) => Transform.translate(
+        offset: Offset(0, -5 * Curves.easeInOut.transform(_c.value)),
+        child: child,
+      ),
+      child: widget.child,
     );
   }
 }

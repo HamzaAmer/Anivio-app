@@ -150,12 +150,12 @@ void main() {
     await _seedHome();
   });
 
-  test('page route transition is a simple 300ms slide', () {
+  test('page route transition is approved 600ms overlay fade', () {
     final route = AnivioPageRoute<void>(builder: (_) => const SizedBox());
-    expect(route.transitionDuration, const Duration(milliseconds: 300));
+    expect(route.transitionDuration, const Duration(milliseconds: 600));
     expect(
       route.reverseTransitionDuration,
-      const Duration(milliseconds: 300),
+      const Duration(milliseconds: 450),
     );
   });
 

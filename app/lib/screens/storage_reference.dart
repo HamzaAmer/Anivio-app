@@ -38,7 +38,6 @@ import '../design/anivio_design_system.dart';
 import '../design/hold_confirm.dart';
 
 // From the reference CSS.
-Color get _line => AnivioColour.line; // #232329
 Color get _line2 => anivioTone(0xFF26262E); // #26262e
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
@@ -258,7 +257,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // The reference's three radial gradients, as on the screens before
@@ -312,11 +311,6 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line2),
-              ),
               child: _RefIcon(
                 _Ic.chevronRight,
                 size: 21,
@@ -373,28 +367,18 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
           'مساحة Anivio على هذا الجهاز',
           widget.onBack ?? () {},
         ),
-        // .card: the usage card.
+        // Usage, directly on the background.
         Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: AnivioColour.panel,
-            borderRadius: BorderRadius.circular(AnivioShape.r_card),
-            border: Border.all(color: _line),
-          ),
+          padding: const EdgeInsets.symmetric(vertical: 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
                   Container(
-                    width: 52,
+                    width: 26,
                     height: 52,
                     alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: _accentSoft,
-                      borderRadius: BorderRadius.circular(AnivioRadius.button),
-                      border: Border.all(color: _accentLine),
-                    ),
                     child: _RefIcon(_Ic.hardDrive, size: 26, color: _accent2),
                   ),
                   const SizedBox(width: 14),
@@ -487,15 +471,9 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
             ],
           ),
         ),
-        // .menu: the four rows.
+        // .menu: the four rows, directly on the background.
         Container(
           margin: const EdgeInsets.only(top: 16),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: AnivioColour.panel,
-            borderRadius: BorderRadius.circular(AnivioShape.r_card),
-            border: Border.all(color: _line),
-          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -628,7 +606,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
   }) {
     final content = Container(
       constraints: const BoxConstraints(minHeight: 58),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: BoxDecoration(
         border: last ? null : Border(bottom: BorderSide(color: _rowRule)),
       ),
@@ -758,22 +736,18 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
               ),
             ),
           ),
-        for (var i = 0; i < _downloads.length; i++) ...[
-          if (i > 0) const SizedBox(height: 10),
-          _downloadItem(_downloads[i]),
-        ],
+        for (var i = 0; i < _downloads.length; i++)
+          _downloadItem(_downloads[i], last: i == _downloads.length - 1),
         if (_downloads.isEmpty) _emptyState(),
       ],
     );
   }
 
-  Widget _downloadItem(StorageDownload d) {
+  Widget _downloadItem(StorageDownload d, {required bool last}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
-        color: AnivioColour.panel,
-        borderRadius: BorderRadius.circular(AnivioShape.r_row),
-        border: Border.all(color: _line),
+        border: last ? null : Border(bottom: BorderSide(color: _rowRule)),
       ),
       child: Row(
         children: [
@@ -866,11 +840,6 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
               width: 40,
               height: 40,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AnivioColour.panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line2),
-              ),
               child: _RefIcon(_Ic.trash, size: 18, color: _muted),
             ),
           ),
@@ -917,11 +886,6 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
             width: 64,
             height: 64,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AnivioColour.panel2,
-              shape: BoxShape.circle,
-              border: Border.all(color: _line2),
-            ),
             child: _RefIcon(_Ic.download, size: 28, color: _faint),
           ),
           const SizedBox(height: 16),
@@ -993,11 +957,6 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
                 width: 56,
                 height: 56,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: _accentSoft,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: _accentLine),
-                ),
                 child: _RefIcon(
                   isCache ? _Ic.database : _Ic.alert,
                   size: 26,

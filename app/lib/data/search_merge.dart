@@ -111,7 +111,41 @@ Media? backendMangaMedia(dynamic hit) {
     id: backendMangaSyntheticId(title, altTitles: altTitles),
     manga: true,
     altTitles: altTitles,
+    country: _backendCountry(hit),
+    kind: _backendKind(hit),
   );
+}
+
+/// Comic kind the backend stated for a hit, normalized. Sources
+/// state it as kind/type/format, a country, an original language, or
+/// tags ('Long Strip' / 'Web Comic' = the manhwa/webtoon form TBATE
+/// is, though its country is not KR). Unknown stays null — the UI
+/// then falls back to the old manga default, never a guess.
+String? _backendKind(Map hit) {
+  String norm(Object? v) => '${v ?? ''}'.trim().toLowerCase();
+  final stated = [hit['kind'], hit['type'], hit['format']].map(norm);
+  for (final v in stated) {
+    if (v.contains('manhwa') || v.contains('webtoon') || v.contains('long')) {
+      return 'manhwa';
+    }
+    if (v.contains('manhua')) return 'manhua';
+    if (v == 'manga') return 'manga';
+  }
+  final country = norm(hit['country'] ?? hit['country_of_origin']);
+  final lang = norm(hit['original_language'] ?? hit['language']);
+  if (country == 'kr' || lang == 'ko') return 'manhwa';
+  if (country == 'cn' || country == 'tw' || lang == 'zh') return 'manhua';
+  final tags = [for (final t in (hit['tags'] as List? ?? const [])) norm(t)];
+  if (tags.any((t) => t.contains('long strip') || t.contains('web comic'))) {
+    return 'manhwa';
+  }
+  if (country == 'jp' || lang == 'ja') return 'manga';
+  return null;
+}
+
+String? _backendCountry(Map hit) {
+  final c = '${hit['country'] ?? hit['country_of_origin'] ?? ''}'.trim();
+  return c.isEmpty ? null : c.toUpperCase();
 }
 
 bool _hasArabic(String s) => RegExp(r'[\u0600-\u06ff]').hasMatch(s);
@@ -209,7 +243,16 @@ List<Media> mergeSearchResults(
     };
     final promoted = [
       for (final m in backend)
-        _keysOf(m).map((k) => twinByKey[k]).whereType<Media>().firstOrNull ?? m,
+        () {
+          final twin = _keysOf(m)
+              .map((k) => twinByKey[k])
+              .whereType<Media>()
+              .firstOrNull;
+          // The backend's stated kind survives the twin swap: AniList
+          // calls TBATE format MANGA / country US, the Arabic
+          // catalogs (and Hamza) call the long-strip work manhwa.
+          return twin == null ? m : twin.withKind(m.kind ?? twin.kind);
+        }(),
     ];
     return [...fresh(promoted), ...fresh(anilist)];
   }

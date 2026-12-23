@@ -146,6 +146,31 @@ const _androidClient = _InnerTubeClient(
 /// cache entry itself is dropped after 15 minutes and on error.
 final _youtubePayloadCache = <String, (DateTime, Future<Object?>)>{};
 
+/// YouTube's bot check («Sign in to confirm you're not a bot»,
+/// LOGIN_REQUIRED) rejects bare InnerTube player requests from many
+/// networks — verified live 2026-12-22 on three videos: bare
+/// requests were refused, the same request carrying the
+/// visitorData token from the refusal's own responseContext
+/// returned OK with plain adaptive URLs. That refusal is why
+/// trailers never started even though earlier probes from a lucky
+/// network passed. Cache the token and send it from the start;
+/// on a fresh refusal, take the new token and retry once.
+String? _visitorData;
+
+bool _isBotBlocked(Object? payload) {
+  if (payload is! Map) return false;
+  final status = payload['playabilityStatus'];
+  return status is Map && status['status'] == 'LOGIN_REQUIRED';
+}
+
+String? _visitorDataOf(Object? payload) {
+  if (payload is! Map) return null;
+  final context = payload['responseContext'];
+  if (context is! Map) return null;
+  final token = context['visitorData'];
+  return token is String && token.isNotEmpty ? token : null;
+}
+
 Future<Object?> _youtubePayload(
   String id,
   _InnerTubeClient identity, {
@@ -153,23 +178,42 @@ Future<Object?> _youtubePayload(
 }) {
   Future<Object?> fetch() async {
     final post = client?.post ?? http.post;
-    final response = await post(
-      Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': identity.userAgent,
-      },
-      body: jsonEncode({
-        'context': {'client': identity.context},
-        'videoId': id,
-        'contentCheckOk': true,
-        'racyCheckOk': true,
-      }),
-    ).timeout(const Duration(seconds: 8));
-    if (response.statusCode != 200) {
-      throw StateError('trailer player ${response.statusCode}');
+    Future<Object?> attempt(String? visitorData) async {
+      final context = <String, Object?>{
+        ...identity.context,
+        'visitorData': ?visitorData,
+      };
+      final response = await post(
+        Uri.parse(
+          'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+        ),
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': identity.userAgent,
+        },
+        body: jsonEncode({
+          'context': {'client': context},
+          'videoId': id,
+          'contentCheckOk': true,
+          'racyCheckOk': true,
+        }),
+      ).timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) {
+        throw StateError('trailer player ${response.statusCode}');
+      }
+      return jsonDecode(response.body);
     }
-    return jsonDecode(response.body);
+
+    var payload = await attempt(_visitorData);
+    if (_isBotBlocked(payload)) {
+      final fresh = _visitorDataOf(payload);
+      if (fresh != null && fresh != _visitorData) {
+        _visitorData = fresh;
+        payload = await attempt(fresh);
+      }
+    }
+    _visitorData ??= _visitorDataOf(payload);
+    return payload;
   }
 
   if (client != null) return fetch();

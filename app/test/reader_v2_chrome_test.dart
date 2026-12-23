@@ -1,8 +1,10 @@
 // Reader v2 chrome (PR1): floating glass chapter pill + dropdown,
-// share-only … menu, floating bottom bar, scroll-hide with jitter
+// … chapter-actions sheet (download first) + gear reading settings,
+// floating bottom bar, scroll-hide with jitter
 // threshold, centre-tap override + page pill, settings rows persisted,
 // black chapter-transition page. No source name/URL anywhere.
 import 'package:anivio/data/models.dart';
+import 'package:anivio/glass/app_glass.dart' show liquidGlassN;
 import 'package:anivio/data/typed_models.dart';
 import 'package:anivio/screens/nav_args.dart';
 import 'package:anivio/screens/reader_reference.dart';
@@ -113,7 +115,59 @@ void main() {
       expect(find.textContaining('الفصول'), findsNothing);
     });
 
-    testWidgets('… menu is share only, no source or web entry', (t) async {
+    testWidgets('chapter pop transparency follows Liquid Glass on/off', (
+      t,
+    ) async {
+      addTearDown(() => liquidGlassN.value = false);
+      Color panelColor() {
+        final c = t.widget<Container>(
+          find.byKey(const ValueKey('readerChapterPopPanel')),
+        );
+        return (c.decoration! as BoxDecoration).color!;
+      }
+
+      int popBlur() => find
+          .descendant(
+            of: find.byKey(const ValueKey('readerChapterPop')),
+            matching: find.byType(BackdropFilter),
+          )
+          .evaluate()
+          .length;
+
+      // Glass off (the default): fully opaque, no backdrop blur —
+      // nothing behind the list shows through.
+      liquidGlassN.value = false;
+      await pumpReader(t, mediaId: 9105);
+      await t.tap(find.byKey(const ValueKey('readerChapterPill')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('readerChapterPop')), findsOneWidget);
+      expect(panelColor(), const Color(0xFF1A1A20));
+      expect(panelColor().a, 1.0);
+      expect(popBlur(), 0);
+      // Reference rows: dot + «الفصل N - العنوان», footer entry.
+      expect(find.text('الفصل 2 - البداية'), findsOneWidget);
+      expect(find.textContaining('كل الفصول والتحديد المتعدد'), findsOneWidget);
+      expect(find.text('ترجمة عربية'), findsNothing);
+
+      // Glass on: the reference glass — rgba(26,26,32,.68) + blur.
+      liquidGlassN.value = true;
+      await t.pump();
+      expect(panelColor(), const Color(0xAD1A1A20));
+      expect(popBlur(), 1);
+
+      // Footer enters multi-select in place; bar keeps its count.
+      await t.tap(find.byKey(const ValueKey('chapterSelectEnter')));
+      await t.pump();
+      expect(find.byKey(const ValueKey('chapterSelectBar')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('chapter3')));
+      await t.pump();
+      expect(find.text('تم تحديد 1'), findsOneWidget);
+    });
+
+    testWidgets('… sheet: download first, share, no source/web entry', (
+      t,
+    ) async {
       String? copied;
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -132,8 +186,13 @@ void main() {
       );
       await pumpReader(t, mediaId: 9103);
       await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
-      await t.pump();
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.text('إجراءات الفصل'), findsWidgets);
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
+      expect(find.text('تنزيل الفصل'), findsOneWidget);
       expect(find.byKey(const ValueKey('readerShare')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerMarkRead')), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerAllChapters')), findsNothing);
       expect(find.text('مشاركة'), findsOneWidget);
       expect(find.textContaining('http'), findsNothing);
       expect(find.textContaining('المتصفح'), findsNothing);
@@ -210,7 +269,7 @@ void main() {
       await t.pump();
       expect(find.text('0%'), findsNothing);
 
-      // Border crop + scroll-hide toggles persist.
+      // Border crop toggle persists; scroll-hide has no toggle.
       await t.scrollUntilVisible(
         find.text('قص حدود الصورة'),
         200,
@@ -219,28 +278,100 @@ void main() {
       await t.pump();
       await t.tap(find.text('يزيل الإطارات حول الصفحة تلقائيًا'));
       await t.pump();
-      await t.scrollUntilVisible(
-        find.text('إخفاء الأدوات عند التمرير'),
-        200,
-        scrollable: find.byType(Scrollable).last,
-      );
-      await t.pump();
-      await t.tap(find.text('النزول يخفي كل شيء والصعود يظهره'));
-      await t.pump();
-
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('reader_rotation'), 'landscape');
       expect(prefs.getString('reader_tap_zones_vertical'), 'reverse');
       expect(prefs.getDouble('reader_side_padding'), greaterThan(0));
       expect(prefs.getBool('reader_border_crop'), isTrue);
-      expect(prefs.getBool('reader_scroll_hide'), isFalse);
     });
 
-    testWidgets('scroll-hide off: scrolling keeps chrome', (t) async {
+    testWidgets('scroll-hide always on, even with legacy pref off', (t) async {
       await pumpReader(t, mediaId: 9107, prefs: {'reader_scroll_hide': false});
       await t.drag(find.byType(ListView), const Offset(0, -320));
       await t.pump(const Duration(milliseconds: 400));
-      expect(chromeHidden(t), isFalse);
+      expect(chromeHidden(t), isTrue);
+    });
+
+    testWidgets('settings and actions sheets are fully separate', (t) async {
+      await pumpReader(t, mediaId: 9110);
+      await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.text('إعدادات القارئ'), findsOneWidget);
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
+      expect(find.text('تنزيل الفصل'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('readerSheetSwitch-actions')),
+        findsNothing,
+      );
+      await t.tapAt(const Offset(200, 60));
+      await t.pump(const Duration(milliseconds: 350));
+      await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('readerSheetSwitch-settings')),
+        findsNothing,
+      );
+      expect(find.text('وضع القراءة'), findsNothing);
+    });
+
+    testWidgets('swipe down on ⋯ and up on gear open their sheets', (t) async {
+      await pumpReader(t, mediaId: 9111);
+      await t.drag(
+        find.byKey(const ValueKey('readerMoreMenu')),
+        const Offset(0, 90),
+      );
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
+      // Drag the sheet down past the dismiss distance: it closes.
+      final gesture = await t.startGesture(
+        t.getCenter(find.byKey(const ValueKey('readerDownloadRow'))),
+      );
+      await gesture.moveBy(const Offset(0, 60));
+      await t.pump();
+      await gesture.moveBy(const Offset(0, 200));
+      await t.pump();
+      await gesture.up();
+      for (var i = 0; i < 30; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
+      await t.drag(
+        find.byKey(const ValueKey('readerSettingsGear')),
+        const Offset(0, -90),
+      );
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.text('وضع القراءة'), findsOneWidget);
+    });
+
+    testWidgets('auto-scroll pill hidden unless enabled in settings', (
+      t,
+    ) async {
+      await pumpReader(t, mediaId: 9112);
+      expect(find.byKey(const ValueKey('readerAutoPill')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
+      await t.pump(const Duration(milliseconds: 350));
+      await t.scrollUntilVisible(
+        find.text('تشغيل التمرير التلقائي'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await t.pump();
+      await t.drag(find.byType(Scrollable).last, const Offset(0, -260));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.text('تشغيل التمرير التلقائي'));
+      await t.pump(const Duration(milliseconds: 300));
+      // Close the sheet: the pill is now there.
+      await t.tapAt(const Offset(200, 70));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const ValueKey('readerAutoPill')), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('reader_auto_enabled'), isTrue);
+    });
+
+    testWidgets('auto-scroll pill shows when enabled pref is on', (t) async {
+      await pumpReader(t, mediaId: 9113, prefs: {'reader_auto_enabled': true});
+      expect(find.byKey(const ValueKey('readerAutoPill')), findsOneWidget);
     });
 
     testWidgets('black transition page names the next chapter', (t) async {

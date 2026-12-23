@@ -247,22 +247,24 @@ void main() {
   });
 
   testWidgets(
-    'portrait controls reachable; landscape full; rotation keeps state',
+    'portrait transport+rotate; landscape full; rotation keeps state',
     (t) async {
       final (backend, _) = await pump(t);
       await t.tap(find.byKey(const ValueKey('watchButton')));
       await t.pump();
       backend.setPosition(const Duration(minutes: 5));
       await t.pump();
-      // Portrait: rotate + seek + pause/±10, and episodes/gear/lock/
-      // together reachable without rotating (Batch2 medium fix).
+      // Portrait: main transport (play/pause, ±10) + rotate, seek
+      // bar and time. No episodes, CC, gear, lock or friends.
       expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
       expect(find.byKey(const ValueKey('scrubBar')), findsOneWidget);
       expect(find.byKey(const ValueKey('playPause')), findsOneWidget);
-      expect(find.byKey(const ValueKey('gearButton')), findsOneWidget);
-      expect(find.byKey(const ValueKey('episodesButton')), findsOneWidget);
-      expect(find.byKey(const ValueKey('watchTogether')), findsOneWidget);
-      expect(find.byKey(const ValueKey('lockPlayer')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gearButton')), findsNothing);
+      expect(find.byKey(const ValueKey('episodesButton')), findsNothing);
+      expect(find.byKey(const ValueKey('subtitleToggle')), findsNothing);
+      expect(find.byKey(const ValueKey('watchTogether')), findsNothing);
+      expect(find.byKey(const ValueKey('lockPlayer')), findsNothing);
+      expect(find.byKey(const ValueKey('skipIntro')), findsNothing);
 
       // Rotate to landscape (same State/backend): full pinned chrome,
       // position preserved, nothing re-opened.
@@ -271,15 +273,19 @@ void main() {
       expect(find.byKey(const ValueKey('gearButton')), findsOneWidget);
       expect(find.byKey(const ValueKey('episodesButton')), findsOneWidget);
       expect(find.byKey(const ValueKey('watchTogether')), findsOneWidget);
+      expect(find.byKey(const ValueKey('lockPlayer')), findsOneWidget);
+      expect(find.byKey(const ValueKey('playPause')), findsOneWidget);
       expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
       expect(backend.opened, hasLength(1));
       expect(backend.position, const Duration(minutes: 5));
       expect(backend.playing, isTrue);
 
-      // Back to portrait: controls still there, same position/state.
+      // Back to portrait: transport+rotate again, same state.
       t.view.physicalSize = const Size(402, 874);
       await t.pump();
-      expect(find.byKey(const ValueKey('gearButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('rotateButton')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gearButton')), findsNothing);
+      expect(find.byKey(const ValueKey('episodesButton')), findsNothing);
       expect(backend.position, const Duration(minutes: 5));
       expect(backend.opened, hasLength(1));
     },
