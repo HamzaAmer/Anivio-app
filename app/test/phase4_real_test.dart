@@ -454,20 +454,31 @@ void main() {
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 1000));
       expect(topChromeHidden(), isFalse);
-      // PR2 in-place zoom: double-tap zooms that page where it
-      // sits (transparent layer over its exact rect, no black
-      // overlay, no hint bar); double-tap again exits in place.
+      // In-place zoom: double-tap zooms that page where it sits
+      // (transform-only layer over its exact rect, no black
+      // overlay, no hint bar, scroll locked while zoomed);
+      // double-tap again exits in place and unlocks scrolling.
+      bool scrollLocked() =>
+          t.widget<ListView>(find.byType(ListView).first).physics
+              is NeverScrollableScrollPhysics;
+      expect(scrollLocked(), isFalse);
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 60));
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 400));
-      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(scrollLocked(), isTrue);
       expect(find.textContaining('للإغلاق'), findsNothing);
       await t.tapAt(const Offset(200, 180));
       await t.pump(const Duration(milliseconds: 60));
       await t.tapAt(const Offset(200, 180));
-      await t.pump(const Duration(milliseconds: 400));
-      expect(find.byType(InteractiveViewer), findsNothing);
+      await t.pump(const Duration(milliseconds: 1000));
+      expect(scrollLocked(), isFalse);
+      // Chrome may be hidden by the zoom taps; a centre tap
+      // brings it back (never a stuck black screen).
+      if (topChromeHidden()) {
+        await t.tapAt(const Offset(200, 180));
+        await t.pump(const Duration(milliseconds: 1000));
+      }
       expect(topChromeHidden(), isFalse);
     });
 

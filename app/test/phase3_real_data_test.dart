@@ -1286,7 +1286,25 @@ void main() {
     expect(find.text('Hamza Test'), findsOneWidget);
     expect(_says('عضو منذ'), findsWidgets);
     expect(find.text('يوم متتالي'), findsOneWidget);
-    expect(_says('≈0.8'), findsWidgets);
+    // Hours estimate from the exact watched sets accumulated in
+    // this file so far (earlier tests record episodes too), at
+    // 24 minutes per episode — computed, not a fixed number.
+    final watchedIds = <int>{
+      ...lastEpisode.value.keys,
+      for (final e in myList.entries)
+        if (!e.manga) e.id,
+      for (final e in historyStore.events)
+        if (!e.manga) e.mediaId,
+    };
+    final episodesWatched = watchedIds.fold(
+      0,
+      (sum, id) => sum + historyStore.seenEpisodeCount(id),
+    );
+    final hours = episodesWatched * 24 / 60;
+    final hoursLabel = hours == hours.roundToDouble()
+        ? '${hours.round()}'
+        : hours.toStringAsFixed(1);
+    expect(_says('≈$hoursLabel'), findsWidgets);
     expect(find.text('ساعة مشاهدة (تقدير)'), findsOneWidget);
     expect(find.text('فصل قرأته'), findsWidgets);
     expect(find.text('أعمال مكتملة'), findsOneWidget);

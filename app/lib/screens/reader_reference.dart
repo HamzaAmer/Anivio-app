@@ -263,6 +263,11 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   /// Paged zoom is a real InteractiveViewer inside the page itself.
   final ValueNotifier<bool> _zoomedN = ValueNotifier<bool>(false);
   bool get _zoomed => _zoomedN.value;
+
+  /// True while the close glide runs: the pointer-up that
+  /// recognised the double-tap must not replace it with pan
+  /// inertia, or the zoom never unmounts.
+  bool _zoomClosing = false;
   int _zoomPage = 0;
   Rect? _zoomRect;
   ScrollHoldController? _zoomHold;
@@ -2946,6 +2951,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     _focalSamples.clear();
     _zoomTransform.value = Matrix4.identity();
     _zoomRect = null;
+    _zoomClosing = false;
     _zoomedN.value = false;
     _pagedZoomedN.value = false;
   }
@@ -2966,6 +2972,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     _zoomTransform.value = Matrix4.identity();
     _zoomHold?.cancel();
     _zoomHold = _scroll.position.hold(() {});
+    _zoomClosing = false;
     _zoomedN.value = true;
     return true;
   }
@@ -2975,13 +2982,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     _zoomHold = null;
     _zoomTransform.value = Matrix4.identity();
     _zoomRect = null;
+    _zoomClosing = false;
     _zoomedN.value = false;
   }
 
   /// Close in place: glide back to scale 1, then unmount. The scroll
   /// offset never moved, so the reader lands on the identical spot.
   void _closeZoom() {
-    if (!_zoomed) return;
+    if (!_zoomed || _zoomClosing) return;
+    _zoomClosing = true;
     _animateZoom(_zoomTransform, Matrix4.identity(), onDone: _unmountZoom);
   }
 
@@ -3055,7 +3064,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         if (!_mountZoom(at.page)) return;
       }
       _beginPinch();
-    } else if (_zoomed) {
+    } else if (_zoomed && !_zoomClosing) {
       _zoomAnim.stop();
       _panStartPos = e.position;
       _panStartTranslation = _zoomTranslation;
@@ -3110,6 +3119,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     }
     if (_stagePointers.isNotEmpty) return;
     _panStartPos = null;
+    if (_zoomClosing) return;
     final scale = _zoomScale;
     if (scale <= 1.05) {
       _closeZoom();

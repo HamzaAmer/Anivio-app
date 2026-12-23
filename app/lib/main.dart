@@ -216,13 +216,17 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
   /// Google sign-in returns here as anivio://login-callback?code=...
   @override
   Future<bool> didPushRouteInformation(RouteInformation info) async {
-    if (info.uri.scheme != 'anivio') return false;
+    // Only the exact auth-callback shape is ours; unknown anivio://
+    // links are not claimed and never surface an auth error.
+    if (info.uri.scheme != 'anivio' || info.uri.host != 'login-callback') {
+      return false;
+    }
     await _handleAuthLink(info.uri);
     return true;
   }
 
   Future<void> _handleAuthLink(Uri uri) async {
-    if (uri.scheme != 'anivio') return;
+    if (uri.scheme != 'anivio' || uri.host != 'login-callback') return;
     final key = uri.toString();
     if (_handledAuthLink == key) return;
     _handledAuthLink = key;
