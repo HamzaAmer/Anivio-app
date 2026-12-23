@@ -101,6 +101,14 @@ abstract interface class ArabicSource {
     bool manga = false,
     String english = '',
   });
+
+  /// Fire-and-forget: ask the backend to resolve [episode] for
+  /// [hits] now, while the user is still on the details screen, so
+  /// the tap that opens the player lands on a warm cache instead of
+  /// paying cold resolution behind the watch button (13s on a cold
+  /// random title, device 2026-12-23). Errors are silent — the
+  /// real tap retries and fails honestly if there is no Arabic.
+  void warmEpisode(List<TitleHit> hits, int episode);
 }
 
 class BackendArabicSource implements ArabicSource {
@@ -112,6 +120,24 @@ class BackendArabicSource implements ArabicSource {
 
   @override
   bool get lastChaptersComplete => _lastChaptersComplete;
+
+  @override
+  void warmEpisode(List<TitleHit> hits, int episode) {
+    // First Arabic hit only: the backend coalesces/caches per
+    // source+episode and itself warms first+latest on listing;
+    // this covers the resume episode in between. Racing every hit
+    // here would recreate the parallel herd that slowed cold
+    // resolution down in the first place.
+    for (final h in hits) {
+      if (!h.arabic) continue;
+      unawaited(
+        _backend
+            .animeEpisode(h.provider, h.id, episode, animeTitle: h.title)
+            .then((_) {}, onError: (_) {}),
+      );
+      return;
+    }
+  }
 
   /// In-app synopsis cache: reopening a work shows its Arabic story
   /// instantly instead of re-racing the backend.

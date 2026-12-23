@@ -110,8 +110,12 @@ void main() {
         seen['segment-referer'] = request.headers.value(
           HttpHeaders.refererHeader,
         );
-        seen['segment-cookie'] = request.headers.value(HttpHeaders.cookieHeader);
-        seen['segment-auth'] = request.headers.value(HttpHeaders.authorizationHeader);
+        seen['segment-cookie'] = request.headers.value(
+          HttpHeaders.cookieHeader,
+        );
+        seen['segment-auth'] = request.headers.value(
+          HttpHeaders.authorizationHeader,
+        );
         seen['segment-ua'] = request.headers.value(HttpHeaders.userAgentHeader);
         if (seen['segment-referer'] != 'https://player.example/') {
           request.response.statusCode = HttpStatus.forbidden;
@@ -129,7 +133,9 @@ void main() {
       );
       playlistServer.listen((request) async {
         playlistHits++;
-        seen['playlist-cookie'] = request.headers.value(HttpHeaders.cookieHeader);
+        seen['playlist-cookie'] = request.headers.value(
+          HttpHeaders.cookieHeader,
+        );
         seen['playlist-referer'] = request.headers.value(
           HttpHeaders.refererHeader,
         );
@@ -216,4 +222,116 @@ void main() {
       }
     },
   );
+
+  group('bounded-range file proxy (trailer googlevideo URLs)', () {
+    test('rewrites missing/open/oversized/suffix ranges to bounded', () {
+      const total = 7460128;
+      // mpv's first request: open-ended — googlevideo 403s this.
+      expect(HlsHeaderProxy.boundedRangeFor('bytes=0-', total), (
+        0,
+        HlsHeaderProxy.rangedChunkBytes - 1,
+      ));
+      expect(HlsHeaderProxy.boundedRangeFor(null, total), (
+        0,
+        HlsHeaderProxy.rangedChunkBytes - 1,
+      ));
+      // End past EOF is also a 403: clamp to the real last byte.
+      expect(
+        HlsHeaderProxy.boundedRangeFor('bytes=0-99999999', total).$2,
+        lessThan(total),
+      );
+      expect(HlsHeaderProxy.boundedRangeFor('bytes=${total - 100}-', total), (
+        total - 100,
+        total - 1,
+      ));
+      // A small explicit range (moov probe) passes through.
+      expect(HlsHeaderProxy.boundedRangeFor('bytes=1000-1999', total), (
+        1000,
+        1999,
+      ));
+      // Suffix range resolves against the known total.
+      expect(HlsHeaderProxy.boundedRangeFor('bytes=-65536', total), (
+        total - 65536,
+        total - 1,
+      ));
+      // Unknown total still bounds the chunk.
+      expect(HlsHeaderProxy.boundedRangeFor('bytes=5000000-', null), (
+        5000000,
+        5000000 + HlsHeaderProxy.rangedChunkBytes - 1,
+      ));
+    });
+
+    test('open-ended mpv request becomes bounded upstream, 206 back', () async {
+      const total = 1000000;
+      final fileBytes = List<int>.generate(total, (i) => i % 251);
+      final seenRanges = <String?>[];
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      upstream.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        seenRanges.add(range);
+        final match = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range ?? '');
+        if (match == null) {
+          // googlevideo behaviour: unbounded = 403.
+          request.response.statusCode = HttpStatus.forbidden;
+          await request.response.close();
+          return;
+        }
+        final start = int.parse(match.group(1)!);
+        final end = int.parse(match.group(2)!);
+        request.response.statusCode = HttpStatus.partialContent;
+        request.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-$end/$total',
+        );
+        request.response.headers.contentType = ContentType('video', 'mp4');
+        request.response.add(fileBytes.sublist(start, end + 1));
+        await request.response.close();
+      });
+      final proxy = await HlsHeaderProxy.start(const {
+        'User-Agent': 'AnivioTest/1.0',
+      });
+      final client = HttpClient();
+      try {
+        final url = proxy.registerFile(
+          'http://127.0.0.1:${upstream.port}/videoplayback?clen=$total',
+          contentLength: total,
+        );
+        // Exactly what mpv/ffmpeg sends first.
+        final request = await client.getUrl(Uri.parse(url));
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+        final response = await request.close();
+        expect(response.statusCode, HttpStatus.partialContent);
+        expect(
+          response.headers.value(HttpHeaders.contentRangeHeader),
+          'bytes 0-${HlsHeaderProxy.rangedChunkBytes - 1}/$total',
+        );
+        final bytes = await response.fold<List<int>>(
+          <int>[],
+          (all, chunk) => all..addAll(chunk),
+        );
+        expect(bytes.length, HlsHeaderProxy.rangedChunkBytes);
+        expect(bytes.first, fileBytes.first);
+        // Upstream only ever saw the bounded form.
+        expect(seenRanges, ['bytes=0-${HlsHeaderProxy.rangedChunkBytes - 1}']);
+
+        // Tail seek (moov) clamps inside the file.
+        final tailRequest = await client.getUrl(Uri.parse(url));
+        tailRequest.headers.set(
+          HttpHeaders.rangeHeader,
+          'bytes=${total - 100}-',
+        );
+        final tail = await tailRequest.close();
+        expect(tail.statusCode, HttpStatus.partialContent);
+        expect(
+          tail.headers.value(HttpHeaders.contentRangeHeader),
+          'bytes ${total - 100}-${total - 1}/$total',
+        );
+        await tail.drain<void>();
+      } finally {
+        client.close(force: true);
+        await proxy.close();
+        await upstream.close(force: true);
+      }
+    });
+  });
 }

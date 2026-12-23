@@ -333,10 +333,12 @@ class ArabicFirstStreamSource implements StreamSource {
   /// Arabic-first order for one episode's variants. Static so tests can
   /// call it directly. The player plays the first variant by default, so
   /// this order is what decides the language the user actually hears.
-  /// Container first (the iOS rule, unchanged): an MKV never becomes the
-  /// default when a playable container exists. Then Arabic first, then
-  /// the same quality/HLS order the inner source uses. Full ties keep
-  /// the inner source's order.
+  /// IP-bound last (its token is bound to the backend's address and
+  /// will usually refuse the phone): every playable variant ahead of
+  /// it, whatever the tier. Then container (the iOS rule, unchanged):
+  /// an MKV never becomes the default when a playable container
+  /// exists. Then Arabic first, then the same quality/HLS order the
+  /// inner source uses. Full ties keep the inner source's order.
   static List<PlayableStream> sortArabicFirst(List<PlayableStream> streams) {
     final out = [...streams];
     const qualityOrder = ['1080p', '720p', '480p', 'default'];
@@ -352,6 +354,8 @@ class ArabicFirstStreamSource implements StreamSource {
     }
 
     out.sort((a, b) {
+      final bound = (a.ipBound ? 1 : 0).compareTo(b.ipBound ? 1 : 0);
+      if (bound != 0) return bound;
       final container = (a.isMkv ? 1 : 0).compareTo(b.isMkv ? 1 : 0);
       if (container != 0) return container;
       final arabic = arabicRank(a).compareTo(arabicRank(b));

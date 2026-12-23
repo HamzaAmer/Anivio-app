@@ -26,6 +26,10 @@ class PlayableStream {
     this.provider = '',
     this.masterUrl,
     this.externalAudioUrl,
+    this.ipBound = false,
+    this.boundedRange = false,
+    this.contentLength,
+    this.externalAudioContentLength,
   });
   final String url; // HLS (.m3u8) or MP4
   final AudioKind audio;
@@ -67,6 +71,30 @@ class PlayableStream {
   /// it as an external audio track; null for ordinary streams whose
   /// audio is already inside [url].
   final String? externalAudioUrl;
+
+  /// The backend resolved this URL from its own address and the CDN
+  /// token is bound to that address (`ip_bound` in the episode
+  /// answer): from the phone it will usually refuse. Such a variant
+  /// is a last resort only — every playable (non-IP-bound) variant
+  /// sorts and defaults ahead of it, whatever its tier, and it is
+  /// tried only after those fail. Internal only, never shown.
+  final bool ipBound;
+
+  /// The file CDN refuses the open-ended `Range: bytes=0-` request
+  /// mpv/ffmpeg sends first (verified live 2026-12-23 on
+  /// googlevideo trailer URLs: open-ended or missing Range = 403,
+  /// bounded `bytes=start-end` inside the file = 206). Such streams
+  /// must open through the loopback ranged proxy, which rewrites
+  /// every request into bounded chunks; opening [url] directly in
+  /// mpv can never start. Trailer streams only.
+  final bool boundedRange;
+
+  /// Exact byte length of [url] / [externalAudioUrl] when the
+  /// resolver knows it (InnerTube `contentLength`, Invidious
+  /// `clen`). The ranged proxy clamps chunk ends to it — an end
+  /// past EOF is also a 403 on googlevideo.
+  final int? contentLength;
+  final int? externalAudioContentLength;
 
   /// True for a single adaptive HLS playlist: one URL, no fixed resolution.
   /// Such a stream is labelled "auto (adaptive)" and never split into

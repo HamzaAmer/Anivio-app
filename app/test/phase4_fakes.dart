@@ -41,6 +41,7 @@ PlayableStream fakeVariant(
   Map<String, String> headers = const {},
   List<SubtitleTrack> subtitles = const [],
   String provider = 'fake',
+  bool ipBound = false,
 }) => PlayableStream(
   url: url ?? 'https://cdn.example/$quality.mp4',
   audio: AudioKind.sub,
@@ -50,6 +51,7 @@ PlayableStream fakeVariant(
   headers: headers,
   subtitles: subtitles,
   provider: provider,
+  ipBound: ipBound,
 );
 
 /// Player engine double: records opens/seeks/subtitles, lets tests

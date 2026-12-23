@@ -20,11 +20,11 @@ import 'supabase/supabase_client.dart';
 /// is no package_info dependency to read it at runtime.
 const String anivioAppVersion = String.fromEnvironment(
   'ANIVIO_APP_VERSION',
-  defaultValue: '0.1.4',
+  defaultValue: '0.1.7',
 );
 const String anivioBuildNumber = String.fromEnvironment(
   'ANIVIO_BUILD_NUMBER',
-  defaultValue: '16',
+  defaultValue: '19',
 );
 
 /// What the report is about; [code] is what the database stores.

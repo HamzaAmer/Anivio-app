@@ -109,8 +109,13 @@ PlayableStream playerDefaultVariant(
 }) {
   int tier(PlayableStream v) =>
       int.tryParse(v.quality.replaceAll('p', '')) ?? 9999;
-  final playable = variants.where((v) => !v.isMkv).toList();
-  final pool = playable.isEmpty ? variants : playable;
+  // IP-bound copies (token bound to the backend's address, usually
+  // refused from the phone) never default while a playable variant
+  // exists — not even for the preferred tier or data-saver cap.
+  final unbound = variants.where((v) => !v.ipBound).toList();
+  final candidates = unbound.isEmpty ? variants : unbound;
+  final playable = candidates.where((v) => !v.isMkv).toList();
+  final pool = playable.isEmpty ? candidates : playable;
   if (!dataSaver) {
     // The user's default-quality setting wins when that real tier is
     // actually served; otherwise the fast-start order below applies.
@@ -161,6 +166,12 @@ PlayableStream? playerDownloadVariant(
   if (arabic.isNotEmpty && arabic.length < variants.length) {
     return playerDownloadVariant(arabic, wantQuality: wantQuality);
   }
+  // An IP-bound URL refuses the phone that would download it: a
+  // playable copy at any tier beats it, exactly as in playback.
+  final unbound = variants.where((v) => !v.ipBound).toList();
+  if (unbound.isNotEmpty && unbound.length < variants.length) {
+    return playerDownloadVariant(unbound, wantQuality: wantQuality);
+  }
   int tier(PlayableStream v) =>
       int.tryParse(v.quality.replaceAll('p', '')) ?? 9999;
   final wantTier = int.tryParse(wantQuality.replaceAll('p', '')) ?? 720;
@@ -192,6 +203,14 @@ PlayableStream? playerDownloadVariant(
 /// honest error with retry) instead of swallowing this.
 class _SubtitleLoadException implements Exception {
   const _SubtitleLoadException();
+}
+
+/// «إلغاء» tapped while the watch button was still preparing/opening
+/// (approved watch-loading preview). Cooperative: the open in flight
+/// is paused when it returns and nothing plays, no fallback variant
+/// is tried, and no error shows — the gate simply comes back.
+class _WatchCancelledException implements Exception {
+  const _WatchCancelledException();
 }
 
 enum _Sheet { gear, quality, speed, episodes, together, captions, tracking }
@@ -298,7 +317,8 @@ class ReferencePlayerScreen extends StatefulWidget {
   State<ReferencePlayerScreen> createState() => _ReferencePlayerScreenState();
 }
 
-class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
+class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
+    with TickerProviderStateMixin {
   late final PlayerBackend _b = widget.backend ?? _makeBackend();
 
   static PlayerBackend _makeBackend() {
@@ -337,6 +357,150 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   /// download engine, never faked locally.
   bool _started = false;
   bool _starting = false;
+
+  /// «مشاهدة» tapped while the episode is still resolving: the
+  /// button is live from the first frame (never a disabled
+  /// «نجهّز الحلقة…» hostage to cold resolution — 13s on device
+  /// 2026-12-23), and playback starts by itself the moment an
+  /// Arabic variant lands. Resolution failure still shows the
+  /// honest unavailable/error state.
+  bool _watchQueued = false;
+
+  /// Approved watch-loading preview (2026-12-23): from the tap until
+  /// playback actually opens, the watch button itself carries the
+  /// wait — canonical rotating sakura, the real stage (preparing the
+  /// episode / finding the Arabic version / starting playback),
+  /// honest elapsed seconds, reassurance at 5s and 8s, and «إلغاء»
+  /// the whole time. [_watchStartedAt] is the tap; the timer only
+  /// republishes whole seconds.
+  DateTime? _watchStartedAt;
+  int _watchElapsedSecs = 0;
+  int _watchTicks = 0;
+  Timer? _watchTimer;
+  bool _watchCancelRequested = false;
+
+  /// The under-button line after a cancel («تم الإلغاء — …»), kept
+  /// until the next watch tap. Null while loading (the live hint
+  /// shows instead) and in the plain gate.
+  String? _watchHint;
+
+  /// One fresh re-resolution per open attempt: when every variant
+  /// fails to play, the source is asked once more (all matched hits
+  /// race again, so a playable copy from another hit can land)
+  /// before the honest «انقطع الاتصال». Reset per episode load and
+  /// per manual retry.
+  bool _freshResolveTried = false;
+  bool _reResolving = false;
+
+  /// Preview sheen (1.8s sweep) and active-stage blink (1.1s); both
+  /// run only while the watch wait is on screen.
+  late final AnimationController _watchSheen = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+  late final AnimationController _watchBlink = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  static const _watchStages = [
+    'نجهز الحلقة',
+    'نلقى النسخة العربية',
+    'نبدأ التشغيل',
+  ];
+
+  /// The watch wait is on screen: queued behind resolution, or
+  /// opening the resolved variant (gate stays up until it plays).
+  bool get _watchLoading =>
+      (_watchQueued || _starting) && !_watchCancelRequested;
+
+  /// The honest error shows only when nothing is still trying: a
+  /// copy failing while the next variant / the fresh re-resolution
+  /// is in flight must not flash «انقطع الاتصال» (or hide the watch
+  /// button's stage) before the fallback settles.
+  bool get _errorVisible =>
+      _failed ||
+      (_b.error != null && !_autoFallbackBusy && !_starting && !_reResolving);
+
+  /// The real stage, never a timed fake: no episode list yet →
+  /// preparing; episode known, Arabic variants still resolving →
+  /// finding the Arabic version; a variant (or the downloaded file)
+  /// in hand and opening → starting playback.
+  int get _watchStage =>
+      (_variants.isNotEmpty || _dlDone != null) ? 2 : (_eps.isEmpty ? 0 : 1);
+
+  static String _arabicSeconds(int n) => switch (n) {
+    0 => 'أقل من ثانية',
+    1 => 'ثانية واحدة',
+    2 => 'ثانيتين',
+    _ => '$n ثواني',
+  };
+
+  /// Live hint under the stages, exactly the preview's lines.
+  String get _watchLiveHint => _watchElapsedSecs >= 8
+      ? 'قريب تجهز، خليك معانا.'
+      : _watchElapsedSecs >= 5
+      ? 'ما زلنا نجهزوا فيها — النسخة العربية تستاهل الانتظار.'
+      : 'مرّت ${_arabicSeconds(_watchElapsedSecs)} من التجهيز.';
+
+  void _beginWatchWait() {
+    _watchHint = null;
+    _watchCancelRequested = false;
+    if (_watchStartedAt != null) return;
+    _watchStartedAt = DateTime.now();
+    _watchElapsedSecs = 0;
+    _watchTicks = 0;
+    _watchTimer?.cancel();
+    _watchTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      final startedAt = _watchStartedAt;
+      if (!mounted || startedAt == null) return;
+      _watchTicks++;
+      // Honest seconds: wall clock from the tap, with the tick
+      // count as a floor (a suspended timer in the background
+      // catches up from the wall clock on its next tick).
+      final wall = DateTime.now().difference(startedAt).inSeconds;
+      final ticked = _watchTicks * 200 ~/ 1000;
+      final secs = wall > ticked ? wall : ticked;
+      if (secs != _watchElapsedSecs) {
+        setState(() => _watchElapsedSecs = secs);
+      }
+    });
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      _watchSheen.repeat();
+      _watchBlink.repeat(reverse: true);
+    }
+  }
+
+  void _endWatchWait() {
+    _watchTimer?.cancel();
+    _watchTimer = null;
+    _watchStartedAt = null;
+    _watchElapsedSecs = 0;
+    _watchSheen.stop();
+    _watchBlink.stop();
+  }
+
+  /// «إلغاء» during the watch wait. Queued: the tap is un-queued and
+  /// resolution finishing later does not auto-play. Opening: the
+  /// gate comes back at once and the in-flight open is paused when
+  /// it returns ([_WatchCancelledException]); nothing plays.
+  void _cancelWatch() {
+    if (!_watchLoading) return;
+    _endWatchWait();
+    setState(() {
+      _watchQueued = false;
+      if (_starting) _watchCancelRequested = true;
+      // The downloaded panel fills the cover: its cancel line goes
+      // to the toast instead of overlapping «تم التنزيل».
+      _watchHint = _downloaded
+          ? null
+          : 'تم الإلغاء — الحلقة ما بدتش. اضغط شاهد لما تبي تبدأ.';
+    });
+    if (_downloaded) {
+      _showToast('تم الإلغاء — الحلقة ما بدتش. اضغط شاهد لما تبي تبدأ.');
+    }
+  }
+
   bool _failed = false;
   bool _unavailable = false;
   bool _switching = false;
@@ -492,6 +656,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   @override
   void dispose() {
     _saveResume();
+    _watchTimer?.cancel();
+    _watchSheen.dispose();
+    _watchBlink.dispose();
     _toastTimer?.cancel();
     _chromeTimer?.cancel();
     _upNextTimer?.cancel();
@@ -595,11 +762,21 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
             .timeout(const Duration(seconds: 95));
         if (_eps.isEmpty) throw const NoArabicSourceException();
         _i = _indexOfEpisode(_startEpisode);
+        // Episode known: a queued watch tap moves honestly from
+        // «نجهز الحلقة» to «نلقى النسخة العربية» right away.
+        if (mounted) setState(() {});
         await persisted;
         await _loadEpisode(play: false);
       }
       _loadComments();
+      if (_watchQueued && _variants.isNotEmpty) {
+        unawaited(_watch());
+      }
     } on NoArabicSourceException {
+      // A queued watch tap ends with the honest state, not a timer
+      // running behind the unavailable view.
+      _watchQueued = false;
+      _endWatchWait();
       if (mounted) {
         setState(() {
           _unavailable = true;
@@ -607,6 +784,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
         });
       }
     } catch (_) {
+      _watchQueued = false;
+      _endWatchWait();
       if (mounted) {
         setState(() {
           _failed = true;
@@ -689,6 +868,16 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if (_quality != null) {
       final tier = _variants.where((v) => v.qualityKey == _quality).toList();
       if (tier.isNotEmpty) {
+        // Same tier: a playable copy beats an IP-bound one, then the
+        // serving provider's copy.
+        for (final v in tier) {
+          if (!v.ipBound && _provider != null && v.provider == _provider) {
+            return v;
+          }
+        }
+        for (final v in tier) {
+          if (!v.ipBound) return v;
+        }
         for (final v in tier) {
           if (_provider != null && v.provider == _provider) return v;
         }
@@ -726,6 +915,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     _addonTrack = null;
     _addonTrackEpisode = null;
     _triedUrls.clear();
+    _freshResolveTried = false;
     _errorHandledFor = null;
     _openingUrl = null;
     _introHandled = false;
@@ -739,9 +929,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if (_isLocal) {
       _variants = [_localStream()];
     } else {
-      _variants = await _source
-          .streams(_eps[_i])
-          .timeout(const Duration(seconds: 95));
+      _variants = _demoteIpBound(
+        await _source.streams(_eps[_i]).timeout(const Duration(seconds: 95)),
+      );
       if (_variants.isEmpty) throw const NoArabicSourceException();
     }
     final start = playerDefaultVariant(
@@ -755,6 +945,48 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     _started = true;
     _recordOpen();
     await _playWithSubtitleFallback(start);
+  }
+
+  /// Playable variants first, IP-bound copies last, order otherwise
+  /// preserved (the source already sorts this way; this keeps the
+  /// rule true whatever order a source hands over).
+  static List<PlayableStream> _demoteIpBound(List<PlayableStream> variants) => [
+    for (final v in variants)
+      if (!v.ipBound) v,
+    for (final v in variants)
+      if (v.ipBound) v,
+  ];
+
+  /// Every variant in hand failed to play: ask the source once more,
+  /// fresh, before the honest error. The real source races every
+  /// matched hit again, so a playable copy from another hit (or a
+  /// newly cached answer) gets its chance; only URLs not already
+  /// tried are returned, IP-bound still last. A downloaded episode
+  /// never re-resolves online, and a failed/empty fresh answer
+  /// simply leaves the honest «انقطع الاتصال» to show.
+  Future<List<PlayableStream>> _reResolveFresh() async {
+    final ep = _ep;
+    if (_freshResolveTried || _isLocal || ep == null) return const [];
+    _freshResolveTried = true;
+    if (mounted) setState(() => _reResolving = true);
+    try {
+      final fresh = _demoteIpBound(
+        await _source.streams(ep).timeout(const Duration(seconds: 95)),
+      );
+      final news = [
+        for (final v in fresh)
+          if (!_triedUrls.contains(v.url)) v,
+      ];
+      if (news.isEmpty) return const [];
+      // The fresh answer is the episode's variant list now (quality
+      // sheet, download pick, fallback order all read it).
+      _variants = fresh;
+      return news;
+    } catch (_) {
+      return const [];
+    } finally {
+      if (mounted) setState(() => _reResolving = false);
+    }
   }
 
   void _recordOpen() {
@@ -788,10 +1020,20 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       final addon = await _addonArabicTrack();
       if (addon == null) throw const _SubtitleLoadException();
     }
+    // «إلغاء» while preparing: never open at all.
+    if (_watchCancelRequested) throw const _WatchCancelledException();
     _triedUrls.add(s.url);
     _openingUrl = s.url;
     _errorHandledFor = null;
     await _b.open(s);
+    // «إلغاء» while opening: pause the copy that just opened and
+    // play nothing — the gate is already back on screen.
+    if (_watchCancelRequested) {
+      try {
+        await _b.pause();
+      } catch (_) {}
+      throw const _WatchCancelledException();
+    }
     if (_b.error != null) throw StateError('stream open failed');
     await _applySub(s);
     _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
@@ -925,29 +1167,43 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   }
 
   /// Play [start], failing over silently to the next Arabic variant
-  /// when a softsub track cannot be loaded. Only when no variant can
-  /// show Arabic subtitles does this throw, and the screen shows its
-  /// honest error with retry rather than raw video.
+  /// when a copy cannot open or its softsub track cannot be loaded
+  /// (IP-bound copies last). When every variant in hand has failed,
+  /// one fresh re-resolution ([_reResolveFresh]: every matched hit
+  /// races again) is tried before this throws and the screen shows
+  /// its honest «انقطع الاتصال» with retry — never raw video, never
+  /// an English fallback. A watch cancel stops everything at once.
   Future<void> _playWithSubtitleFallback(PlayableStream start) async {
-    final order = [
+    var order = [
       start,
-      for (final v in _variants)
-        if (v.url != start.url) v,
+      ..._demoteIpBound([
+        for (final v in _variants)
+          if (v.url != start.url) v,
+      ]),
     ];
     Object? lastError;
-    for (final v in order) {
-      _quality = v.qualityKey;
-      _provider = v.provider.isEmpty ? null : v.provider;
-      try {
-        await _play(v);
-        return;
-      } catch (e) {
-        lastError = e;
+    while (true) {
+      for (final v in order) {
+        _quality = v.qualityKey;
+        _provider = v.provider.isEmpty ? null : v.provider;
         try {
-          await _b.pause();
-        } catch (_) {}
-        continue;
+          await _play(v);
+          return;
+        } on _WatchCancelledException {
+          rethrow;
+        } catch (e) {
+          lastError = e;
+          try {
+            await _b.pause();
+          } catch (_) {}
+          continue;
+        }
       }
+      if (_watchCancelRequested) throw const _WatchCancelledException();
+      final fresh = await _reResolveFresh();
+      if (fresh.isEmpty) break;
+      if (_watchCancelRequested) throw const _WatchCancelledException();
+      order = fresh;
     }
     throw lastError ?? const _SubtitleLoadException();
   }
@@ -971,8 +1227,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
       _saveResume();
     }
     // Engine failure on a fresh variant: silently try the next one.
+    // While a watch tap is opening, _playWithSubtitleFallback owns
+    // that failover — racing it from here would open two copies.
     if (_b.error != null &&
         !_switching &&
+        !_starting &&
         !_loading &&
         !_autoFallbackBusy &&
         _variants.isNotEmpty &&
@@ -1174,6 +1433,9 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     if (i < 0 || i >= _eps.length || i == _i) return;
     _saveResume();
     _pendingResume = null;
+    _watchQueued = false;
+    _watchHint = null;
+    _endWatchWait();
     setState(() {
       _i = i;
       _finished = false;
@@ -1199,12 +1461,17 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   Future<void> _switchQuality(String qualityKey) async {
     if (_switching) return;
     PlayableStream? target;
+    // A playable copy of the tier beats an IP-bound one, and a
+    // playable container beats an MKV (the iOS rule).
     for (final v in _variants) {
-      if (v.qualityKey == qualityKey && !v.isMkv) {
+      if (v.qualityKey == qualityKey && !v.ipBound && !v.isMkv) {
         target = v;
         break;
       }
     }
+    target ??= _variants
+        .where((v) => v.qualityKey == qualityKey && !v.ipBound)
+        .firstOrNull;
     target ??= _variants.where((v) => v.qualityKey == qualityKey).firstOrNull;
     if (target == null || target == _current) {
       setState(() => _quality = qualityKey);
@@ -1281,13 +1548,18 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     try {
       while (true) {
         PlayableStream? next;
-        for (final v in _variants) {
+        for (final v in _demoteIpBound(_variants)) {
           if (!_triedUrls.contains(v.url)) {
             next = v;
             break;
           }
         }
         if (next == null) {
+          // Every copy in hand failed: one fresh re-resolution
+          // (other matched hits race again) before the honest
+          // «انقطع الاتصال».
+          final fresh = await _reResolveFresh();
+          if (fresh.isNotEmpty) continue;
           if (mounted) setState(() => _failed = true);
           return false;
         }
@@ -1332,6 +1604,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   }
 
   Future<void> _retry() async {
+    // A manual retry is a new open attempt: it earns its own single
+    // fresh re-resolution if every copy fails again.
+    _freshResolveTried = false;
+    _watchQueued = false;
+    _watchHint = null;
+    _endWatchWait();
     setState(() {
       _failed = false;
       _unavailable = false;
@@ -1492,28 +1770,65 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   /// otherwise the resolved Arabic variant opens (headers forwarded by
   /// the backend, tiers only, no provider names).
   Future<void> _watch() async {
-    if (_starting || _variants.isEmpty) return;
+    if (!mounted || _starting) return;
+    if (_variants.isEmpty && _dlDone?.filePath == null) {
+      // Still resolving: queue the tap, start on arrival. The
+      // button carries the approved watch-loading state meanwhile
+      // (sakura, real stage, honest seconds, cancel).
+      if (_loading && !_watchQueued) {
+        _beginWatchWait();
+        setState(() => _watchQueued = true);
+      }
+      return;
+    }
+    // Arrival (auto-play, no second tap) or a ready tap: the gate
+    // stays up at «نبدأ التشغيل» until the variant actually opens,
+    // so cancel and the elapsed counter cover the open too. The
+    // elapsed clock keeps running from the original tap.
+    _watchQueued = false;
+    _beginWatchWait();
     _starting = true;
     setState(() {
-      _started = true;
       _chrome = true;
       _failed = false;
     });
-    _recordOpen();
     try {
       final done = _dlDone;
       if (!_isLocal && done?.filePath != null) {
         await _play(_localStream(done));
       } else {
-        // Same Arabic-evidence failover as episode load: a softsub
-        // track that cannot load falls to the next Arabic variant,
-        // never raw video.
+        // Same Arabic-evidence failover as episode load: a copy
+        // that cannot open, or a softsub track that cannot load,
+        // falls to the next Arabic variant (IP-bound last, then one
+        // fresh re-resolution), never raw video.
         await _playWithSubtitleFallback(_current!);
+      }
+      if (_watchCancelRequested) throw const _WatchCancelledException();
+      _recordOpen();
+      if (mounted) {
+        setState(() => _started = true);
+        _armChromeTimer();
+      }
+    } on _WatchCancelledException {
+      try {
+        await _b.pause();
+      } catch (_) {}
+      if (mounted) {
+        setState(() {
+          _started = false;
+          _failed = false;
+          _watchHint = _downloaded
+              ? null
+              : 'تم الإلغاء — الحلقة ما بدتش. اضغط شاهد لما تبي تبدأ.';
+        });
       }
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     } finally {
       _starting = false;
+      _watchCancelRequested = false;
+      _endWatchWait();
+      if (mounted) setState(() {});
     }
   }
 
@@ -1894,10 +2209,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                     // message overflowing or hiding under the pill.
                     child: ClipRect(
                       child: AspectRatio(
-                        aspectRatio:
-                            (_unavailable ||
-                                _failed ||
-                                (_b.error != null && !_autoFallbackBusy))
+                        aspectRatio: (_unavailable || _errorVisible)
                             ? 4 / 3
                             : 16 / 9,
                         child: video,
@@ -1940,7 +2252,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
   // --------------------------------------------------------------- surface
 
   Widget _surface({required bool landscape}) {
-    final err = _failed || (_b.error != null && !_autoFallbackBusy);
+    final err = _errorVisible;
     // Chrome hides on its timer playing or paused; error/unavailable
     // always show it (top row + Episodes/gear pill + retry are the
     // way out — never a bare black box with a comments card).
@@ -2004,7 +2316,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                   _b.videoSurface(
                     fit: _fitCover ? BoxFit.cover : BoxFit.contain,
                   ),
-                if ((_loading || _b.buffering || _switching) &&
+                if ((_loading || _b.buffering || _switching || _reResolving) &&
                     !err &&
                     !_unavailable &&
                     _started)
@@ -2713,6 +3025,353 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
     );
   }
 
+  /// The watch button in its approved loading state
+  /// (anivio-watch-loading-preview, approved 2026-12-23): dark
+  /// crimson-rimmed button, stage fill, sheen sweep, the canonical
+  /// sakura ([SakuraLoading.inline], the app's own flower) rotating
+  /// in its circle, stage label + «يرجى الانتظار», and the honest
+  /// elapsed-seconds pill. No fake percentage anywhere: the fill
+  /// moves with the real stage only.
+  Widget _watchLoadingButton() {
+    final stage = _watchStage;
+    return Semantics(
+      label:
+          '${_watchStages[stage]}، مرّت ${_arabicSeconds(_watchElapsedSecs)} من التجهيز',
+      child: Container(
+        key: const ValueKey('watchButton'),
+        height: 66,
+        decoration: BoxDecoration(
+          color: const Color(0xFF170A0F),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0x80E11D48)),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x2EE11D48),
+              blurRadius: 30,
+              offset: Offset(0, 10),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(19),
+          child: LayoutBuilder(
+            builder: (context, box) => Stack(
+              children: [
+                // Stage fill, from the start side (right in RTL).
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: 0,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 700),
+                    curve: const Cubic(0.22, 1, 0.36, 1),
+                    width: box.maxWidth * (stage + 1) / 3,
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topRight,
+                        end: Alignment.bottomLeft,
+                        colors: [Color(0x8CF43F5E), Color(0x61E11D48)],
+                      ),
+                    ),
+                  ),
+                ),
+                // Sheen sweep across the button while it waits.
+                AnimatedBuilder(
+                  animation: _watchSheen,
+                  builder: (context, _) => Positioned(
+                    top: 0,
+                    bottom: 0,
+                    left: box.maxWidth * (1.05 - 1.7 * _watchSheen.value),
+                    width: box.maxWidth * 0.55,
+                    child: const IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Color(0x00FFFFFF),
+                              Color(0x29FFFFFF),
+                              Color(0x00FFFFFF),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: const BoxDecoration(
+                          color: Color(0x29E11D48),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Center(
+                          child: SakuraLoading.inline(size: 28),
+                        ),
+                      ),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${_watchStages[stage]}…',
+                              key: const ValueKey('watchStageLabel'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: AnivioFonts.arabic,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                height: 1.45,
+                                color: Color(0xFFFFFFFF),
+                              ),
+                            ),
+                            const Text(
+                              'يرجى الانتظار',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: AnivioFonts.arabic,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.5,
+                                color: Color(0xD1FFFFFF),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        key: const ValueKey('watchElapsed'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x59000000),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: const Color(0x4DF9A8C0)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              '$_watchElapsedSecs',
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontFamily: AnivioFonts.latin,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFFFD7E2),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Text(
+                              'ث',
+                              style: TextStyle(
+                                fontFamily: AnivioFonts.arabic,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFFFD7E2),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Stages track + hint/cancel row with the loading watch button,
+  /// exactly the preview's: three dots joined by lines (done =
+  /// crimson check, active = blinking sakura core), labels under
+  /// them, then the live hint (reassurance at 5s/8s) and «إلغاء».
+  /// In the gate it overlays the cover directly above the button —
+  /// below the cover it would sit outside the portrait 16:9 box,
+  /// invisible until a scroll inside that box.
+  Widget _watchStagesView({bool compact = false}) {
+    final stage = _watchStage;
+    Widget dot(int i) {
+      final done = i < stage;
+      final active = i == stage;
+      return Container(
+        width: compact ? 22 : 26,
+        height: compact ? 22 : 26,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: done
+              ? AnivioColors.accent
+              : active
+              ? const Color(0x29E11D48)
+              : AnivioColors.surface,
+          border: Border.all(
+            color: done || active
+                ? AnivioColors.accent
+                : const Color(0x2EFFFFFF),
+            width: 1.5,
+          ),
+        ),
+        child: Center(
+          child: done
+              ? const AnivioIcon('check', size: 12, color: Color(0xFFFFFFFF))
+              : active
+              ? AnimatedBuilder(
+                  animation: _watchBlink,
+                  builder: (context, _) => Opacity(
+                    opacity: 0.35 + 0.65 * _watchBlink.value,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFF9A8C0),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                )
+              : Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    color: Color(0x38FFFFFF),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+        ),
+      );
+    }
+
+    Widget line(int i) => Expanded(
+      child: Container(
+        height: 2,
+        decoration: BoxDecoration(
+          color: const Color(0x1FFFFFFF),
+          borderRadius: BorderRadius.circular(2),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) => Align(
+            alignment: Alignment.centerRight,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 600),
+              curve: const Cubic(0.22, 1, 0.36, 1),
+              width: stage > i ? box.maxWidth : 0,
+              height: 2,
+              decoration: BoxDecoration(
+                color: AnivioColors.accent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Column(
+      key: const ValueKey('watchStages'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(children: [dot(0), line(0), dot(1), line(1), dot(2)]),
+        ),
+        SizedBox(height: compact ? 4 : 6),
+        Row(
+          children: [
+            for (var i = 0; i < 3; i++)
+              Expanded(
+                child: Text(
+                  _watchStages[i],
+                  textAlign: i == 0
+                      ? TextAlign.start
+                      : i == 2
+                      ? TextAlign.end
+                      : TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioFonts.arabic,
+                    fontSize: compact ? 12 : 12.5,
+                    height: compact ? 1.4 : 1.6,
+                    fontWeight: i == stage ? FontWeight.w700 : FontWeight.w500,
+                    color: i == stage
+                        ? const Color(0xFFFFD7E2)
+                        : i < stage
+                        ? AnivioColors.muted
+                        : const Color(0xFF6F666C),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        SizedBox(height: compact ? 4 : 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _watchLiveHint,
+                key: const ValueKey('watchHint'),
+                style: TextStyle(
+                  fontFamily: AnivioFonts.arabic,
+                  fontSize: 13,
+                  height: 1.75,
+                  color: _watchElapsedSecs >= 5
+                      ? const Color(0xFFF9A8C0)
+                      : const Color(0xFF6F666C),
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            GestureDetector(
+              key: const ValueKey('watchCancel'),
+              onTap: _cancelWatch,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                constraints: BoxConstraints(minHeight: compact ? 40 : 42),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: const Color(0x14FFFFFF)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnivioIcon('x', size: 13, color: AnivioColors.muted),
+                    SizedBox(width: 7),
+                    Text(
+                      'إلغاء',
+                      style: TextStyle(
+                        fontFamily: AnivioFonts.arabic,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AnivioColors.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   /// Pre-play gate (approved preview): 16:9 box with Watch/Download
   /// inside its bottom, info + chips below; download panel in place;
   /// done panel with «تم التنزيل»/«مشاهدة الآن». Real values only.
@@ -2957,7 +3616,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
           ],
         ),
       );
-    } else if (_downloaded) {
+    } else if (_downloaded && !_watchLoading) {
       boxBottom = Container(
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 16),
         decoration: const BoxDecoration(
@@ -2993,27 +3652,29 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
               children: [
                 gateBtn(
                   key: const ValueKey('watchButton'),
-                  label: preparing ? 'نجهّز الحلقة…' : 'مشاهدة الآن',
+                  label: 'مشاهدة الآن',
                   icon: 'play',
                   primary: true,
-                  loading: preparing,
-                  onTap: preparing ? null : _watch,
+                  onTap: _watch,
                 ),
               ],
             ),
           ],
         ),
       );
+    } else if (_watchLoading) {
+      // The approved loading button takes the whole row; stages,
+      // hint and cancel overlay the cover above it.
+      boxBottom = _watchLoadingButton();
     } else {
       boxBottom = Row(
         children: [
           gateBtn(
             key: const ValueKey('watchButton'),
-            label: preparing ? 'نجهّز الحلقة…' : 'مشاهدة',
+            label: 'مشاهدة',
             icon: 'play',
             primary: true,
-            loading: preparing,
-            onTap: preparing ? null : _watch,
+            onTap: _watch,
           ),
           const SizedBox(width: 10),
           gateBtn(
@@ -3094,26 +3755,70 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen> {
                                 )
                               else
                                 const ColoredBox(color: Color(0xFF160A24)),
-                              const DecoratedBox(
+                              DecoratedBox(
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
                                     begin: Alignment.topCenter,
                                     end: Alignment.bottomCenter,
-                                    colors: [
-                                      Color(0x2E000000),
-                                      Color(0x14000000),
-                                      Color(0xB8000000),
-                                    ],
-                                    stops: [0, 0.45, 1],
+                                    // Darker while the watch stages
+                                    // overlay the cover, so their
+                                    // preview colours stay readable
+                                    // on any poster.
+                                    colors: _watchLoading
+                                        ? const [
+                                            Color(0x73000000),
+                                            Color(0x66000000),
+                                            Color(0xCC000000),
+                                          ]
+                                        : const [
+                                            Color(0x2E000000),
+                                            Color(0x14000000),
+                                            Color(0xB8000000),
+                                          ],
+                                    stops: const [0, 0.45, 1],
                                   ),
                                 ),
                               ),
-                              if (preparing)
+                              // While a watch tap is queued/opening,
+                              // the button itself carries the wait
+                              // (preview) — no second sakura centre.
+                              if (preparing && !_watchLoading)
                                 const Center(
                                   child: SakuraLoading(
                                     size: 72,
                                     petalCount: 22,
                                     label: 'نجهّز الحلقة…',
+                                  ),
+                                ),
+                              // Stages/hint/cancel directly above
+                              // the loading button, inside the
+                              // cover: below it they would fall
+                              // outside the portrait 16:9 box.
+                              if (_watchLoading)
+                                Positioned(
+                                  left: 16,
+                                  right: 16,
+                                  bottom: 92,
+                                  child: LayoutBuilder(
+                                    builder: (context, box) => _watchStagesView(
+                                      compact: box.maxWidth < 310,
+                                    ),
+                                  ),
+                                )
+                              else if (_watchHint != null && item == null)
+                                Positioned(
+                                  left: 16,
+                                  right: 16,
+                                  bottom: 82,
+                                  child: Text(
+                                    _watchHint!,
+                                    key: const ValueKey('watchHint'),
+                                    style: const TextStyle(
+                                      fontFamily: AnivioFonts.arabic,
+                                      fontSize: 13,
+                                      height: 1.75,
+                                      color: Color(0xFFB8B0B6),
+                                    ),
                                   ),
                                 ),
                               Positioned(

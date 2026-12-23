@@ -317,13 +317,42 @@ class MediaKitBackend extends PlayerBackend {
           _knownDuration = _hlsProxy!.vodDuration;
         }
       }
+      // Bounded-range file stream (trailer): googlevideo refuses
+      // mpv's open-ended first request (`Range: bytes=0-` = 403,
+      // bounded range = 206, verified live 2026-12-23 — the root
+      // cause of trailers never starting). Both the video file
+      // and its external audio open through the loopback ranged
+      // proxy, which rewrites every request into bounded chunks
+      // with the stream's headers; mpv never talks to the CDN
+      // directly, so no user-agent pinning is needed either.
+      String? externalAudioUrl = s.externalAudioUrl;
+      if (s.boundedRange && !s.isM3u8) {
+        final proxyHeaders = {...?headers};
+        if (!proxyHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+          proxyHeaders['User-Agent'] = _browserUa;
+        }
+        _hlsProxy = await HlsHeaderProxy.start(proxyHeaders);
+        playUrl = _hlsProxy!.registerFile(
+          s.url,
+          contentLength: s.contentLength,
+        );
+        if (externalAudioUrl != null && externalAudioUrl.isNotEmpty) {
+          externalAudioUrl = _hlsProxy!.registerFile(
+            externalAudioUrl,
+            contentLength: s.externalAudioContentLength,
+            extension: 'm4a',
+          );
+        }
+        playHeaders = null;
+      }
       // Split adaptive stream (trailer): the external audio track
       // is fetched by mpv itself without Media.httpHeaders, and the
       // CDN answers 403 to some default user agents (verified live:
       // Lavf UA 403, client UA 206). Pin mpv's user-agent to the
       // stream's own so video and audio requests match the client
-      // the URLs were issued for.
-      final externalAudioUa = s.externalAudioUrl == null
+      // the URLs were issued for. (Skipped when the ranged proxy
+      // above already carries both files.)
+      final externalAudioUa = s.boundedRange || s.externalAudioUrl == null
           ? null
           : headers?.entries
                 .where((e) => e.key.toLowerCase() == 'user-agent')
@@ -344,7 +373,7 @@ class MediaKitBackend extends PlayerBackend {
       // audio, so attach the separate audio file as an external
       // track before the caller presses play. mpv syncs it to the
       // video timeline; both files share the same origin/duration.
-      final externalAudio = s.externalAudioUrl;
+      final externalAudio = externalAudioUrl;
       if (externalAudio != null && externalAudio.isNotEmpty) {
         // Bounded like the open itself: a hung external-audio
         // fetch must resolve to the error state so the caller can

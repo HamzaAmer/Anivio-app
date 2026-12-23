@@ -9,6 +9,7 @@ import 'package:anivio/data/models.dart';
 import 'package:anivio/data/repositories/comments_repository.dart';
 import 'package:anivio/data/repositories/community_repository.dart';
 import 'package:anivio/data/sources/anilist_source.dart';
+import 'package:anivio/data/title_match.dart';
 
 Media fakeMedia(
   int id,
@@ -173,6 +174,13 @@ class FakeBrowseSource implements BrowseSource {
 }
 
 class FakeArabicSource implements ArabicSource {
+  final List<int> warmedEpisodes = [];
+
+  @override
+  void warmEpisode(List<TitleHit> hits, int episode) {
+    warmedEpisodes.add(episode);
+  }
+
   List<int>? episodesResult = const [1, 2, 3];
   bool episodesArabic = true;
   List<Chapter> chaptersResult = const [];
