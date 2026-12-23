@@ -1,7 +1,6 @@
 // Approved profile animation (anivio-profile-animation-preview,
 // Hamza «نعتمد» 2026-12-23): slow ambient + staggered entrance +
 // count-ups + diagram redraw on type switch, reduced-motion settled.
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
