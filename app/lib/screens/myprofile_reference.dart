@@ -12,7 +12,7 @@
 // chart carries a crimson drop-shadow on its stroke; that is a halo, so it is
 // gone.
 //
-// The charts draw the user's real dated history and library genres; with
+// The charts draw the user's real dated history and library; with
 // no recorded activity they render honest zeroes, never sample numbers.
 //
 // Scope: the myprofile section only. The AI button and the bottom navigation
@@ -31,23 +31,14 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
-import '../design/anivio_design_system.dart';
 import 'real_data_widgets.dart';
-
-/// Flat colours for the genre donut, in rank order.
-List<Color> get _segmentColours => [
-  AnivioColors.accent,
-  AnivioColors.accentSoft,
-  anivioTone(0xFFF59E0B),
-  anivioTone(0xFF38BDF8),
-  anivioTone(0xFFA78BFA),
-];
 
 class ReferenceMyProfileScreen extends StatefulWidget {
   const ReferenceMyProfileScreen({
     super.key,
     this.onBack,
     this.onOpenAvatar,
+    this.onEditProfile,
     this.auth,
   });
 
@@ -60,6 +51,9 @@ class ReferenceMyProfileScreen extends StatefulWidget {
   /// The avatar card (camera badge, «اضغط الصورة لتغييرها») opens the
   /// avatar picker.
   final VoidCallback? onOpenAvatar;
+
+  /// Header pencil: real profile editing (name/username) in account settings.
+  final VoidCallback? onEditProfile;
 
   @override
   State<ReferenceMyProfileScreen> createState() =>
@@ -180,16 +174,10 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     // counter; one pass over history events for the watched ids.
     final entries = myList.entries;
     var completed = 0;
-    var inProgress = 0;
-    final genreCounts = <String, int>{};
     final ids = <int>{...lastEpisode.value.keys};
     for (final e in entries) {
       if (e.status == 'completed') completed++;
-      if (e.status == 'watching' || e.status == 'reading') inProgress++;
       if (!e.manga) ids.add(e.id);
-      for (final g in e.genres) {
-        genreCounts[genreAr(g)] = (genreCounts[genreAr(g)] ?? 0) + 1;
-      }
     }
     for (final e in historyStore.events) {
       if (!e.manga) ids.add(e.mediaId);
@@ -258,39 +246,6 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
         ),
     ];
 
-    // "Since tracking began" note for the dated graphs, when tracking
-    // started inside the shown window — the months before it are
-    // unknown, not zero viewing. Null once tracking covers 6 months.
-    String? trackingNote;
-    final since = historyStore.trackingSince;
-    if (since != null) {
-      final windowStart = DateTime(now.year, now.month - 5);
-      if (since.isAfter(windowStart)) {
-        trackingNote =
-            'منذ بدء التتبع في أنيفيو (${since.day}/${since.month}/${since.year}) — ما قبلها غير مسجّل، مو صفر مشاهدة.';
-      }
-    }
-
-    // Genre distribution across the library, top five by tag count,
-    // each as a percent of all genre tags. Empty until entries carry
-    // genres. Percent of ALL genre tags in the library, not
-    // renormalized over the top five (that presented five genres as
-    // the whole library).
-    final segments = <(String, int, Color)>[];
-    if (genreCounts.isNotEmpty) {
-      final ranked = genreCounts.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
-      final top = ranked.take(5).toList();
-      final total = genreCounts.values.fold(0, (a, b) => a + b);
-      for (var i = 0; i < top.length; i++) {
-        segments.add((
-          top[i].key,
-          (top[i].value * 100 / total).round(),
-          _segmentColours[i],
-        ));
-      }
-    }
-
     // Per-medium split (anime / manga / manhwa) from the real
     // library medium + dated events; unknown-medium manga events
     // count as manga, never guessed as manhwa.
@@ -318,6 +273,13 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             (now.year * 12 + now.month) - (e.at.year * 12 + e.at.month);
         if (mAgo >= 0 && mAgo < 6) monthCounts[5 - mAgo]++;
       }
+      if (medium != 'anime') {
+        for (final e in mine) {
+          for (final n in historyStore.readOf(e.id)) {
+            units.add('${e.id}:$n');
+          }
+        }
+      }
       types[medium] = _TypeStats(
         works: mine.length,
         completed: mine.where((e) => e.status == 'completed').length,
@@ -339,16 +301,6 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       ],
       week: week,
       months: months,
-      monthValues: [for (final m in months) m.$2],
-      trackingNote: trackingNote,
-      segments: segments,
-      nums: [
-        ('${myList.count}', 'في المكتبة', 'library'),
-        // Watching + reading both count here; the label says so.
-        ('$inProgress', 'قيد المتابعة', 'clapperboard'),
-        ('$completed', 'مكتمل', 'badge-check'),
-        ('$episodesWatched', 'حلقات شوهدت', 'play'),
-      ],
       hoursEstimate: hoursEstimate,
     );
   }
@@ -443,7 +395,11 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               ],
             ),
           ),
-          iconBtn('pencil', widget.onOpenAvatar, 'تعديل الملف'),
+          iconBtn(
+            'pencil',
+            widget.onEditProfile ?? widget.onOpenAvatar,
+            'تعديل الملف',
+          ),
         ],
       ),
     );
@@ -453,11 +409,13 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   /// sakura badge, camera 36, name 29, meta+streak, total, legend.
   Widget _hero(_ProfileStats stats) {
     final total = stats.types.values.fold(0, (a, t) => a + t.works);
-    int pct(String m) =>
-        total == 0 ? 0 : (stats.types[m]!.works * 100 / total).round();
-    final ring = <(String, int, Color)>[
+    final ring = <(String, double, Color)>[
       for (final m in const ['anime', 'manga', 'manhwa'])
-        (_typeLabel(m), pct(m), _typeColour(m)),
+        (
+          _typeLabel(m),
+          total == 0 ? 0.0 : stats.types[m]!.works * 100 / total,
+          _typeColour(m),
+        ),
     ];
     final streak = historyStore.streakDays();
     return Column(
@@ -556,18 +514,17 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                 style: _t(13.5, FontWeight.w500, _muted),
               ),
             ),
-            if (_auth.signedIn && _memberSinceYear != null) ...[
+            if (_auth.signedIn && _memberSinceYear != null)
               Text(
                 '$_memberSinceYear',
                 style: _n(13.5, FontWeight.w500, _muted),
               ),
-              Text(' · ', style: _t(13.5, FontWeight.w500, _muted)),
-              AnivioIcon('flame', size: 15, color: const Color(0xFFF97316)),
-              const SizedBox(width: 6),
-              Text('$streak', style: _n(13.5, FontWeight.w900, _ink)),
-              const SizedBox(width: 6),
-              Text('يوم متتالي', style: _t(13.5, FontWeight.w500, _muted)),
-            ],
+            Text(' · ', style: _t(13.5, FontWeight.w500, _muted)),
+            AnivioIcon('flame', size: 15, color: const Color(0xFFF97316)),
+            const SizedBox(width: 6),
+            Text('$streak', style: _n(13.5, FontWeight.w900, _ink)),
+            const SizedBox(width: 6),
+            Text('يوم متتالي', style: _t(13.5, FontWeight.w500, _muted)),
           ],
         ),
         AnivioPressable(
@@ -631,7 +588,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                         style: _n(23, FontWeight.w900, _ink, h: 1.2),
                       ),
                       Text(
-                        '${ring[i].$2}%',
+                        '${ring[i].$2.round()}%',
                         style: _n(11.5, FontWeight.w700, _faint),
                       ),
                     ],
@@ -1094,7 +1051,7 @@ class _OrbitPainter extends CustomPainter {
     required this.track,
   });
   final double progress;
-  final List<(String, int, Color)> segments;
+  final List<(String, double, Color)> segments;
   final Color track;
   @override
   void paint(Canvas canvas, Size size) {
@@ -1297,10 +1254,6 @@ class _ProfileStats {
     required this.stats,
     required this.week,
     required this.months,
-    required this.monthValues,
-    required this.trackingNote,
-    required this.segments,
-    required this.nums,
     required this.hoursEstimate,
     required this.types,
   });
@@ -1309,12 +1262,6 @@ class _ProfileStats {
   final List<(String, int, int, bool)> week;
   final List<(String, double)> months;
 
-  /// Stable list identity so the line painter's shouldRepaint can
-  /// skip repaints on scroll rebuilds.
-  final List<double> monthValues;
-  final String? trackingNote;
-  final List<(String, int, Color)> segments;
-  final List<(String, String, String)> nums;
   final double hoursEstimate;
   final Map<String, _TypeStats> types;
 }

@@ -668,7 +668,11 @@ class HistoryStore extends ChangeNotifier {
   }
 
   /// Distinct chapters read (dated record only).
+  /// Distinct chapters read: the persisted read set (survives the
+  /// dated-event cap) union dated events.
   int get chaptersRead => {
+    for (final entry in _read.entries)
+      for (final n in entry.value) '${entry.key}:$n',
     for (final e in _events)
       if (e.manga) '${e.mediaId}:${e.number}',
   }.length;

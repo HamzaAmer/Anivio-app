@@ -1285,6 +1285,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 1700));
     expect(find.text('Hamza Test'), findsOneWidget);
     expect(_says('عضو منذ'), findsWidgets);
+    expect(find.text('يوم متتالي'), findsOneWidget);
     expect(_says('≈0.8'), findsWidgets);
     expect(find.text('ساعة مشاهدة (تقدير)'), findsOneWidget);
     expect(find.text('فصل قرأته'), findsWidgets);

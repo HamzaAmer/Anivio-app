@@ -276,6 +276,7 @@ Map<String, WidgetBuilder> newRoutes(
     'myprofile': (_) => ReferenceMyProfileScreen(
       onBack: () => back(null),
       onOpenAvatar: () => push('avatar'),
+      onEditProfile: () => push('accountsettings'),
       auth: auth,
     ),
     'notifications': (_) => ReferenceNotificationsScreen(
