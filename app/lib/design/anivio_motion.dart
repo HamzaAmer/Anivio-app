@@ -1,6 +1,9 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
 
+import 'anivio_ambient.dart';
+import 'anivio_palette.dart' show anivioLightMode;
+
 
 /// The one page transition: approved whole-app animation overlay
 /// entrance (.6s fade + gentle rise) over the iOS edge swipe-back
@@ -19,10 +22,13 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
   @override
   Duration get reverseTransitionDuration => const Duration(milliseconds: 450);
 
-  /// Opaque page background + clip: the incoming page never lets the
-  /// previous page's header ghost through the top strip mid-slide
-  /// (device bug 2026-12-15, home header overlapping Discover), and
-  /// nothing paints outside the page bounds. Both directions.
+  /// Every page paints its own opaque background + living ambient,
+  /// and only the content fades. Fading the whole transparent page
+  /// (2026-12-23 device bug) double-exposed both screens for ~1s:
+  /// duplicated titles/buttons, unreadable. Now the incoming page
+  /// covers the outgoing one from the first frame, its content
+  /// fades in over its own ambient, and the Cupertino slide + edge
+  /// swipe stay. Both directions (pop reveals by sliding away).
   @override
   Widget buildTransitions(
     BuildContext context,
@@ -30,17 +36,28 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    // No opaque box: the shell's living ambient stays visible
-    // behind pushed screens (approved whole-app animation). The
-    // Cupertino slide + edge swipe remain; a fade rides on top.
     return ClipRect(
-      child: FadeTransition(
-        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-        child: super.buildTransitions(
-          context,
-          animation,
-          secondaryAnimation,
-          child,
+      child: super.buildTransitions(
+        context,
+        animation,
+        secondaryAnimation,
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(
+              color: anivioLightMode
+                  ? const Color(0xFFF6F3EE)
+                  : const Color(0xFF050505),
+            ),
+            const AnivioAmbient(),
+            FadeTransition(
+              opacity: CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOut,
+              ),
+              child: child,
+            ),
+          ],
         ),
       ),
     );
