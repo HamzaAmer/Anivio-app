@@ -290,7 +290,11 @@ void main() {
     expect(find.text('فصل قرأته'), findsWidgets);
     expect(find.text('أعمال مكتملة'), findsOneWidget);
     expect(find.text('نشاط آخر 7 أيام'), findsOneWidget);
-    expect(find.text('كل نوع بروحه'), findsOneWidget);
+    expect(find.text('كل نوع بروحه'), findsNothing);
+    expect(find.text('إحصائياتك، كل نوع بروحه'), findsNothing);
+    await t.tap(find.text('مانهوا').first);
+    await t.pump(const Duration(milliseconds: 600));
+    expect(find.text('إحصائيات المانهوا'), findsOneWidget);
     expect(_says('حمزة'), findsNothing);
   });
 
@@ -384,9 +388,7 @@ void main() {
         // «الأعلى تقييمًا» is also the hero badge; the row is last.
         t
             .getTopLeft(
-              h == 'الأعلى تقييمًا'
-                  ? find.text(h).last
-                  : find.text(h).first,
+              h == 'الأعلى تقييمًا' ? find.text(h).last : find.text(h).first,
             )
             .dy,
     ];
@@ -761,10 +763,7 @@ void main() {
       height: 2600,
     );
     await _tapText(t, 'الإحصائيات');
-    expect(
-      find.text('لا أصوات بعد'),
-      findsNWidgets(2),
-    );
+    expect(find.text('لا أصوات بعد'), findsNWidgets(2));
     await _tapText(t, 'الشخصيات والطاقم');
     expect(find.text('لا بيانات شخصيات بعد'), findsOneWidget);
     await _tap(t, _icon('message-circle').first);
@@ -1295,7 +1294,9 @@ void main() {
     expect(find.text('أنمي'), findsWidgets);
     expect(find.text('إحصائيات الأنمي'), findsOneWidget);
     expect(find.text('3'), findsWidgets);
-    await t.ensureVisible(find.text('مانهوا').at(1)); await t.tap(find.text('مانهوا').at(1)); await t.pump(const Duration(milliseconds: 350));
+    await t.ensureVisible(find.text('مانهوا').at(1));
+    await t.tap(find.text('مانهوا').at(1));
+    await t.pump(const Duration(milliseconds: 350));
     expect(find.text('إحصائيات المانهوا'), findsOneWidget);
     // Exact watched sets checked above: 101 ep1 (eye) + 601 eps 1-2.
   });

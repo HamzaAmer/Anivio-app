@@ -73,6 +73,22 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   String? _name;
   int? _memberSinceYear;
   String _type = 'anime';
+  final GlobalKey _detailKey = GlobalKey();
+
+  void _openType(String m) {
+    setState(() => _type = m);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _detailKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 450),
+          curve: Curves.easeOutCubic,
+          alignment: 0.05,
+        );
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -423,10 +439,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                   style: _t(23, FontWeight.w900, _ink, h: 1.2),
                 ),
                 const SizedBox(height: 1),
-                Text(
-                  'إحصائياتك، كل نوع بروحه',
-                  style: _t(12.5, FontWeight.w500, _muted),
-                ),
+                Text('إحصائياتك', style: _t(12.5, FontWeight.w500, _muted)),
               ],
             ),
           ),
@@ -588,36 +601,41 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             for (var i = 0; i < 3; i++) ...[
               if (i > 0) Container(width: 1, height: 58, color: _line),
               Expanded(
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(
-                            color: ring[i].$3,
-                            borderRadius: BorderRadius.circular(3.5),
+                child: AnivioPressable(
+                  onTap: () => _openType(const ['anime', 'manga', 'manhwa'][i]),
+                  behavior: HitTestBehavior.opaque,
+                  semanticLabel: ring[i].$1,
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: ring[i].$3,
+                              borderRadius: BorderRadius.circular(3.5),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          ring[i].$1,
-                          style: _t(13.5, FontWeight.w700, _muted),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '${stats.types.values.elementAt(i).works}',
-                      style: _n(23, FontWeight.w900, _ink, h: 1.2),
-                    ),
-                    Text(
-                      '${ring[i].$2}%',
-                      style: _n(11.5, FontWeight.w700, _faint),
-                    ),
-                  ],
+                          const SizedBox(width: 7),
+                          Text(
+                            ring[i].$1,
+                            style: _t(13.5, FontWeight.w700, _muted),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '${stats.types.values.elementAt(i).works}',
+                        style: _n(23, FontWeight.w900, _ink, h: 1.2),
+                      ),
+                      Text(
+                        '${ring[i].$2}%',
+                        style: _n(11.5, FontWeight.w700, _faint),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -742,6 +760,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     final weekTotal = t.week.fold(0, (a, b) => a + b);
     final avg = t.works == 0 ? '0' : (t.units / t.works).toStringAsFixed(1);
     return Padding(
+      key: _detailKey,
       padding: const EdgeInsets.only(top: 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -980,7 +999,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     );
   }
 
-  /// Preview separated summary: كل نوع بروحه + sparkline rows.
+  /// Separated summary rows; tapping a type opens its diagram panel.
   Widget _separated(_ProfileStats stats) {
     final total = stats.types.values.fold(0, (a, x) => a + x.works);
     return Padding(
@@ -988,8 +1007,6 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('كل نوع بروحه', style: _t(19, FontWeight.w900, _ink)),
-          const SizedBox(height: 3),
           Text(
             'اضغط أي نوع يفتح دياغراماته فوق',
             style: _t(12.5, FontWeight.w500, _muted),
@@ -1006,14 +1023,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     final t = stats.types[m]!;
     final share = total == 0 ? 0 : (t.works * 100 / total).round();
     return AnivioPressable(
-      onTap: () {
-        setState(() => _type = m);
-        _scroll.animateTo(
-          520,
-          duration: const Duration(milliseconds: 450),
-          curve: Curves.easeOutCubic,
-        );
-      },
+      onTap: () => _openType(m),
       behavior: HitTestBehavior.opaque,
       semanticLabel: _typeLabel(m),
       child: Container(
