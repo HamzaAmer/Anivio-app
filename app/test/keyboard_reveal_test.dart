@@ -1,6 +1,5 @@
 // Keyboard covering the focused field (forgot-password video
 // 2026-12-23): the shell reveal scrolls it above the keyboard.
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
