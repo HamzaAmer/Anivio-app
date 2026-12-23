@@ -642,7 +642,7 @@ class _ReferenceNotificationsScreenState
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             Positioned.fill(
@@ -1270,7 +1270,7 @@ class _ReferenceNotificationsScreenState
               decoration: BoxDecoration(
                 color: _accent,
                 shape: BoxShape.circle,
-                border: Border.all(color: AnivioColour.bg, width: 2),
+                border: Border.all(color: const Color(0x00000000), width: 2),
               ),
               child: Center(
                 child: AnivioIcon(

@@ -455,9 +455,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   const [])
               .toSet();
       _episodeDismissedKeys =
-          (sp.getStringList(
-                    AccountScope.key('notifications_dismissed_v1'),
-                  ) ??
+          (sp.getStringList(AccountScope.key('notifications_dismissed_v1')) ??
                   const [])
               .toSet();
       final prefs = await NotificationPreferences.load();
@@ -837,7 +835,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SafeArea(
           bottom: false,
           child: SakuraRefresh(
@@ -881,7 +879,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                               );
                             }
                             return AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 600),
+                              duration: const Duration(milliseconds: 1100),
                               switchInCurve: Curves.easeOut,
                               switchOutCurve: Curves.easeIn,
                               child: KeyedSubtree(
@@ -1699,7 +1697,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                 decoration: BoxDecoration(
                   color: AnivioColour.accent,
                   shape: BoxShape.circle,
-                  border: Border.all(color: AnivioColour.bg, width: 2),
+                  border: Border.all(color: const Color(0x00000000), width: 2),
                 ),
               ),
             ),
@@ -2146,7 +2144,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                                 child: AnivioReveal(
                                   fade: false,
                                   from: Offset.zero,
-                                  duration: const Duration(milliseconds: 900),
+                                  duration: const Duration(milliseconds: 1100),
                                   builder: (context, t) => Align(
                                     alignment: AlignmentDirectional.centerStart,
                                     child: FractionallySizedBox(

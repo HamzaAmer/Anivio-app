@@ -1190,7 +1190,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // No background glows: user rejected red gradient under messages (2026-12-16).
@@ -1288,7 +1288,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             decoration: BoxDecoration(
               color: _guest ? const Color(0xFF33230A) : const Color(0xFF0D2B1E),
               shape: BoxShape.circle,
-              border: Border.all(color: AnivioColour.bg, width: 1.5),
+              border: Border.all(color: const Color(0x00000000), width: 1.5),
             ),
             child: Center(
               child: AnivioIcon(

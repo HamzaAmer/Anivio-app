@@ -158,7 +158,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SakuraRefresh(
           onRefresh: () async {
             await _loadReadPositions(force: true);

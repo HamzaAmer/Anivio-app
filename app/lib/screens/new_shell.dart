@@ -56,6 +56,7 @@ import '../player/player_backend.dart' show PlayerBackend;
 import '../player/stream_source.dart' show StreamSource;
 import '../design/anivio_design_system.dart';
 import '../design/anivio_palette.dart';
+import '../design/anivio_ambient.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -722,7 +723,7 @@ class _NewShellState extends State<NewShell> {
     // Material fills the whole route incl. status-bar strip;
     // SafeArea inside it, else the top inset stayed window-white.
     screen = Material(
-      color: AnivioColour.bg,
+      color: const Color(0x00000000),
       child: SafeArea(bottom: false, child: screen),
     );
     return screen;
@@ -919,6 +920,9 @@ class _NewShellState extends State<NewShell> {
             child: AppGlassLayer(
               child: Stack(
                 children: [
+                  // Approved whole-app animation: living environment
+                  // behind every screen (glows breathe, petals fall).
+                  const Positioned.fill(child: AnivioAmbient()),
                   Positioned.fill(
                     child: NotificationListener<ScrollNotification>(
                       onNotification: _onScroll,
@@ -957,11 +961,13 @@ class _NewShellState extends State<NewShell> {
                         delay: const Duration(milliseconds: 680),
                         dy: 16,
                         child: _chrome(
-                          MiaAssistantIcon(
-                            key: const ValueKey('ai-fab'),
-                            state: MiaState.idle,
-                            size: AnivioSizes.miaFloating,
-                            onTap: () => _open('ai'),
+                          AnivioBob(
+                            child: MiaAssistantIcon(
+                              key: const ValueKey('ai-fab'),
+                              state: MiaState.idle,
+                              size: AnivioSizes.miaFloating,
+                              onTap: () => _open('ai'),
+                            ),
                           ),
                         ),
                       ),

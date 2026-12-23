@@ -84,8 +84,8 @@ abstract final class AnivioSwitchMetrics {
   static const trackHeight = 31.0;
   static const knob = 27.0;
   static const slide = 20.0;
-  static const duration = Duration(milliseconds: 300);
-  static const curve = Cubic(0.3, 1.28, 0.5, 1);
+  static const duration = Duration(milliseconds: 450);
+  static const curve = Cubic(0.22, 1, 0.36, 1);
 }
 
 /// Font tokens (design_tokens.json -> font).

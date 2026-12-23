@@ -284,7 +284,8 @@ void main() {
         ),
       ),
     );
-    await t.pump();
+    // Approved entrance animation settles first.
+    await t.pump(const Duration(milliseconds: 1600));
     await t.tap(find.text('اضغط الصورة لتغييرها'));
     await t.pump();
     expect(opened, isTrue);

@@ -887,7 +887,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     return Directionality(
       textDirection: Directionality.of(context),
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             Positioned.fill(

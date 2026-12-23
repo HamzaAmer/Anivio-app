@@ -102,7 +102,7 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
           child: Column(

@@ -199,7 +199,7 @@ class _ReferenceNotificationSettingsScreenState
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // The reference's three radial gradients, as on the screens before

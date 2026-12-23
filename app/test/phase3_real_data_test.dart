@@ -1315,7 +1315,8 @@ void main() {
     expect(find.text('3'), findsWidgets);
     await t.ensureVisible(find.text('مانهوا').at(1));
     await t.tap(find.text('مانهوا').at(1));
-    await t.pump(const Duration(milliseconds: 350));
+    // Approved animation: 380ms calm crossfade before the swap.
+    await t.pump(const Duration(milliseconds: 500));
     expect(find.text('إحصائيات المانهوا'), findsOneWidget);
     // Exact watched sets checked above: 101 ep1 (eye) + 601 eps 1-2.
   });

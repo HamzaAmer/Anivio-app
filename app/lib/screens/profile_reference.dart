@@ -382,7 +382,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             SingleChildScrollView(

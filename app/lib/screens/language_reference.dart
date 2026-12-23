@@ -180,7 +180,7 @@ class _ReferenceLanguageScreenState extends State<ReferenceLanguageScreen> {
     return Directionality(
       textDirection: t.dir,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: Stack(
           children: [
             // The reference's three radial gradients, as on the screens before

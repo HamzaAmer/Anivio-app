@@ -302,7 +302,7 @@ class _ReferenceCategoryScreenState extends State<ReferenceCategoryScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: AnivioColour.bg,
+        color: const Color(0x00000000),
         child: SafeArea(
           bottom: false,
           child: SakuraRefresh(
