@@ -70,6 +70,7 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
+import '../glass/app_glass.dart' show liquidGlassN;
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
@@ -234,6 +235,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   /// Floating dropdown under the top chrome: '' | 'chapters'.
   /// (Chapter actions live in the ⋯ bottom sheet, not a dropdown.)
   String _dropdown = '';
+  String? _pressedChapter;
   final ReaderChromeScrollTracker _chromeTracker = ReaderChromeScrollTracker();
 
   /// The user actually dragged this chapter (gates the seamless
@@ -1990,11 +1992,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   void _openDropdown(String name) {
     if (name == 'chapters') {
       // Park the list at the current chapter (newest first, so its
-      // row sits at length-1-index; ~64px per row), with context.
+      // row sits at length-1-index; 46px rows, current row 120px
+      // below the list top — approved preview openChapPop).
       _chaptersScroll.dispose();
       final row = _chapters.length - 1 - _chapterIndex;
       _chaptersScroll = ScrollController(
-        initialScrollOffset: row <= 1 ? 0 : (row - 1) * 64.0,
+        initialScrollOffset: math.max(0.0, row * 46.0 + 8 - 120),
       );
     }
     _chromeTracker.reset();
@@ -2017,108 +2020,154 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     );
   }
 
+  /// Floating chapter list — approved reader-v2 preview #chapPop
+  /// exactly: centred panel under the title pill (width
+  /// min(330, 88%), max-height 60dvh, radius 24, white .16
+  /// border, 0 24 60 shadow, pop-in fade + rise), simple rows
+  /// with a dot and a check on the current chapter, and the
+  /// footer button «كل الفصول والتحديد المتعدد» which enters
+  /// multi-select in place (long-press a row does the same). No
+  /// header, no close X — tapping outside or the pill closes it,
+  /// exactly like the preview's scrim.
+  ///
+  /// Transparency follows Liquid Glass (Hamza 2026-12-23): glass
+  /// on = the reference glass, rgba(26,26,32,.68) over blur 22
+  /// saturate 1.4; glass off = fully opaque, nothing behind the
+  /// list shows through and no backdrop blur runs.
   Widget _dropdownView() {
     final media = MediaQuery.of(context);
-    final top = media.padding.top + 72;
+    final selecting = _chapterSelection.active;
+    final width = math.min(330.0, media.size.width * 0.88);
     return Positioned(
-      top: top,
-      left: 0,
-      right: 0,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight:
-              media.size.height * (_chapterSelection.active ? 0.8 : 0.58),
-        ),
-        child: Container(
-          decoration: const BoxDecoration(
-            color: _C.stage,
-            border: Border(
-              top: BorderSide(color: _C.glassLine),
-              bottom: BorderSide(color: _C.glassLine),
-            ),
+      top: media.padding.top + 64,
+      left: (media.size.width - width) / 2,
+      width: width,
+      child: TweenAnimationBuilder<double>(
+        key: const ValueKey('readerChapterPop'),
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+        builder: (context, t, child) => Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, -8 * (1 - t)),
+            child: child,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            const TextSpan(text: 'الفصول'),
-                            TextSpan(
-                              text: '  ${_chapters.length}',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                color: _C.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                        style: const TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: _C.txt,
-                        ),
-                      ),
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: media.size.height * (selecting ? 0.8 : 0.6),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x8C000000),
+                  offset: Offset(0, 24),
+                  blurRadius: 60,
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: liquidGlassN,
+                builder: (context, glassOn, _) {
+                  final panel = Container(
+                    key: const ValueKey('readerChapterPopPanel'),
+                    decoration: BoxDecoration(
+                      color: glassOn
+                          ? const Color(0xAD1A1A20)
+                          : const Color(0xFF1A1A20),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: const Color(0x29FFFFFF)),
                     ),
-                    if (!_chapterSelection.active && _chapters.isNotEmpty)
-                      Semantics(
-                        button: true,
-                        label: 'تحديد فصول',
-                        child: GestureDetector(
-                          key: const ValueKey('chapterSelectEnter'),
-                          onTap: () =>
-                              setState(() => _chapterSelection.startEmpty()),
-                          behavior: HitTestBehavior.opaque,
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 38),
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            decoration: BoxDecoration(
-                              color: const Color(0x24E11D48),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: const Color(0x66E11D48),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Flexible(child: _chaptersBody()),
+                        if (selecting)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                            child: _chapterSelectionBar(),
+                          )
+                        else
+                          Container(
+                            decoration: const BoxDecoration(
+                              border: Border(
+                                top: BorderSide(color: Color(0x1FFFFFFF)),
                               ),
                             ),
-                            child: const Center(
-                              widthFactor: 1,
-                              child: Text(
-                                'تحديد',
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w900,
-                                  color: _C.crimson2,
+                            padding: const EdgeInsets.all(8),
+                            child: Semantics(
+                              button: true,
+                              label: 'كل الفصول والتحديد المتعدد',
+                              child: GestureDetector(
+                                key: const ValueKey('chapterSelectEnter'),
+                                onTap: _chapters.isEmpty
+                                    ? null
+                                    : () => setState(
+                                        () => _chapterSelection.startEmpty(),
+                                      ),
+                                behavior: HitTestBehavior.opaque,
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 46,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x14FFFFFF),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Center(
+                                    child: Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          const TextSpan(
+                                            text: 'كل الفصول والتحديد المتعدد',
+                                          ),
+                                          TextSpan(
+                                            text: '  ${_chapters.length}',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: _C.muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      style: const TextStyle(
+                                        fontFamily: AnivioType.arabicFace,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFFFFFFF),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                    _iconButton(
-                      'x',
-                      onTap: () => setState(() {
-                        _dropdown = '';
-                        _chapterSelection.exit();
-                      }),
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                  if (!glassOn) return panel;
+                  return BackdropFilter(
+                    filter: ImageFilter.compose(
+                      outer: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                      inner: const ColorFilter.matrix(<double>[
+                        1.307, -0.246, -0.061, 0, 0, //
+                        -0.123, 1.437, -0.061, 0, 0, //
+                        -0.123, -0.246, 1.669, 0, 0, //
+                        0, 0, 0, 1, 0,
+                      ]),
+                    ),
+                    child: panel,
+                  );
+                },
               ),
-              Flexible(child: _chaptersBody()),
-              if (_chapterSelection.active)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
-                  child: _chapterSelectionBar(),
-                ),
-            ],
+            ),
           ),
         ),
       ),
@@ -3432,14 +3481,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     if (_chapters.length > 20) {
       return ListView.builder(
         controller: _chaptersScroll,
-        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+        padding: const EdgeInsets.all(8),
         itemCount: _chapters.length,
         itemBuilder: (context, i) => rowAt(i),
       );
     }
     return SingleChildScrollView(
       controller: _chaptersScroll,
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+      padding: const EdgeInsets.all(8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [for (var i = 0; i < _chapters.length; i++) rowAt(i)],
@@ -3447,6 +3496,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     );
   }
 
+  /// One floating-list row — preview .popChap exactly: 46px,
+  /// padding 11/12, radius 14, 7px dot, 14/600 label
+  /// «الفصل N - العنوان», current row crimson .20 with accent dot
+  /// and a 19px check at the end, pressed row white .10. Read
+  /// chapters keep their state as a dimmed label/dot (preview
+  /// sheet .isRead colour); downloaded/bookmarked keep a small
+  /// muted glyph so no state is lost. In multi-select the dot
+  /// slot becomes the selection check.
   Widget _chapterRow(
     Chapter c,
     int index,
@@ -3465,6 +3522,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     final selected = selecting && _chapterSelection.contains(c);
     final bookmarked =
         n != null && chapterBookmarks.isBookmarked(_chapterWorkKey, n);
+    final title = c.title.trim();
+    // Preview label form; a bare «Chapter N» title would only
+    // repeat the number, so it is not appended.
+    final label =
+        title.isEmpty ||
+            title.toLowerCase() == 'chapter ${c.number}'.toLowerCase()
+        ? 'الفصل ${c.number}'
+        : 'الفصل ${c.number} - $title';
+    final pressed = _pressedChapter == c.id;
     return GestureDetector(
       key: ValueKey('chapter${c.number}'),
       onLongPress: () => setState(() {
@@ -3474,6 +3540,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           _chapterSelection.start(c);
         }
       }),
+      onTapDown: (_) => setState(() => _pressedChapter = c.id),
+      onTapUp: (_) => setState(() => _pressedChapter = null),
+      onTapCancel: () => setState(() => _pressedChapter = null),
       onTap: selecting
           ? () => setState(() => _chapterSelection.toggle(c))
           : () {
@@ -3488,107 +3557,83 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ? (selected
                   ? 'إلغاء تحديد الفصل ${c.number}'
                   : 'تحديد الفصل ${c.number}')
-            : 'الفصل ${c.number}',
+            : 'الفصل ${c.number}${current ? '، الحالي' : ''}'
+                  '${read ? '، مقروء' : ''}',
         child: Container(
-          constraints: const BoxConstraints(minHeight: 62),
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 13),
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: _C.glassLine)),
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: pressed
+                ? const Color(0x1AFFFFFF)
+                : current
+                ? const Color(0x33E11D48)
+                : selected
+                ? const Color(0x24E11D48)
+                : null,
+            borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
             children: [
-              SizedBox(
-                width: 46,
-                height: 46,
-                child: Center(
-                  child: Text(
-                    c.number,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                      fontFamily: AnivioType.latinFace,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
-                      color: current || selected ? _C.crimson2 : _C.faint,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      c.title.trim().isEmpty
-                          ? 'الفصل ${c.number}'
-                          : c.title.trim(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w800,
-                        color: _C.txt,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      [
-                        if (current && _pageCount > 0)
-                          'صفحة $_page من $_pageCount'
-                        else
-                          'ترجمة عربية',
-                        if (bookmarked) 'علامة مرجعية',
-                        switch (dlState) {
-                          ChapterDownloadState.completed => 'منزّل',
-                          ChapterDownloadState.active => 'ينزّل…',
-                          ChapterDownloadState.queued => 'في طابور التنزيل',
-                          ChapterDownloadState.failed => 'فشل التنزيل',
-                          ChapterDownloadState.none => null,
-                        },
-                      ].whereType<String>().join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: _C.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
               if (selecting)
                 ChapterSelectCheck(selected: selected)
-              else if (current)
+              else
                 Container(
-                  width: 28,
-                  height: 28,
-                  decoration: const BoxDecoration(
-                    color: _C.crimson,
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: AnivioIcon(
-                      'check',
-                      size: 16,
-                      color: Color(0xFFFFFFFF),
-                      strokeWidth: 3,
-                    ),
-                  ),
-                )
-              else if (read)
-                const Text(
-                  'مقروء',
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: _C.faint,
+                    color: current
+                        ? const Color(0xFFFB7185)
+                        : read
+                        ? const Color(0x40FFFFFF)
+                        : const Color(0x73FFFFFF),
                   ),
                 ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: read
+                        ? const Color(0xFF9D98A3)
+                        : const Color(0xFFF5F3F4),
+                  ),
+                ),
+              ),
+              if (bookmarked) ...[
+                const SizedBox(width: 8),
+                const AnivioIcon(
+                  'bookmark',
+                  size: 14,
+                  color: Color(0xFFFDA4AF),
+                ),
+              ],
+              if (dlState != ChapterDownloadState.none) ...[
+                const SizedBox(width: 8),
+                AnivioIcon(
+                  'download',
+                  size: 14,
+                  color: switch (dlState) {
+                    ChapterDownloadState.completed => const Color(0xFF6EE7B7),
+                    ChapterDownloadState.failed => const Color(0xFFFDA4AF),
+                    _ => const Color(0xFFFCD34D),
+                  },
+                ),
+              ],
+              if (!selecting && current) ...[
+                const SizedBox(width: 11),
+                const AnivioIcon(
+                  'check',
+                  size: 19,
+                  color: Color(0xFFFB7185),
+                  strokeWidth: 3,
+                ),
+              ],
             ],
           ),
         ),
@@ -3628,6 +3673,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
 
   Widget _chapterSelectionBar() {
     return ChapterSelectionBar(
+      onGlass: true,
       count: _chapterSelection.count,
       downloadedCount: _selectedDownloadedCount,
       allBookmarked: _selectedAllBookmarked,

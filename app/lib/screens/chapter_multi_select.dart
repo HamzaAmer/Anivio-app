@@ -506,6 +506,7 @@ class ChapterSelectionBar extends StatelessWidget {
     required this.onDownload,
     required this.onBookmark,
     required this.onDeleteDownloads,
+    this.onGlass = false,
     this.unseenChipLabel = 'غير المقروء',
     this.seenActionLabel = 'مقروء',
     this.unseenActionLabel = 'غير مقروء',
@@ -530,6 +531,9 @@ class ChapterSelectionBar extends StatelessWidget {
 
   /// Unit wording: chapters by default, episodes pass
   /// «غير المشاهد» / «مشاهد» / «غير مشاهد» — same approved bar.
+  /// Inside the reader's floating glass chapter panel the bar
+  /// sits on glass, so its solid background drops away.
+  final bool onGlass;
   final String unseenChipLabel;
   final String seenActionLabel;
   final String unseenActionLabel;
@@ -543,7 +547,7 @@ class ChapterSelectionBar extends StatelessWidget {
       // No-cards preview: plain bar on the background colour with
       // a top hairline only — no card fill, border or shadow.
       decoration: BoxDecoration(
-        color: AnivioColour.bg,
+        color: onGlass ? const Color(0x00000000) : AnivioColour.bg,
         border: Border(top: BorderSide(color: _C.line)),
       ),
       child: Column(

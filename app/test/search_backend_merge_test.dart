@@ -545,6 +545,81 @@ void main() {
     expect(find.textContaining('الفصل 260'), findsOneWidget);
   });
 
+  // Device regression 2026-12-23: TBATE saved + rated 10, labelled
+  // manhwa, but Statistics/Characters empty and no similar works.
+  // Root cause: the comic has NO AniList manga entry (English-
+  // language original, excluded by AniList policy) — only the
+  // anime exists, and the medium filter rejected it, so the
+  // 780a543 merge never ran. The exact-title adaptation must
+  // merge its metadata in without moving the synthetic key.
+  testWidgets(
+    'saved+rated synthetic, anime-only twin merges stats/characters',
+    (t) async {
+      final id = _backendTbate.id!;
+      await _resetLocalFor(id);
+      addTearDown(() => _resetLocalFor(id));
+      await myList.set(
+        ListEntry(
+          id: id,
+          manga: true,
+          manhwa: true,
+          title: _backendTbate.name,
+          cover: _backendTbate.cover,
+          status: 'reading',
+        ),
+      );
+      await historyStore.setRating(id, 10);
+      final browse = FakeBrowseSource()
+        // AniList reality: anime + its season 2, no manga entry.
+        ..searchHandler = ((q) async => [
+          _anime(777, 'The Beginning After the End'),
+          _anime(778, 'The Beginning After the End Season 2'),
+        ])
+        ..detailsById[777] = fakeDetail(
+          777,
+          'The Beginning After the End',
+          episodes: 12,
+          characters: const [CharacterInfo(name: 'Arthur Leywin')],
+          similar: [fakeMedia(779, 'Similar Work')],
+        );
+      await _pumpDetails(
+        t,
+        args: DetailsArgs(
+          id: id,
+          title: _backendTbate.name,
+          manga: true,
+          cover: _backendTbate.cover,
+          kind: 'manhwa',
+        ),
+        browse: browse,
+      );
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pump(const Duration(milliseconds: 300));
+      // Adaptation metadata landed: votes in the header, similar
+      // works, characters — no empty states.
+      expect(browse.calls, contains('detail:777'));
+      expect(find.text('40 صوت'), findsWidgets);
+      expect(find.text('لا أصوات بعد'), findsNothing);
+      expect(find.text('Similar Work'), findsWidgets);
+      await t.ensureVisible(find.text('الشخصيات والطاقم'));
+      await t.pump(const Duration(milliseconds: 300));
+      await t.tap(find.text('الشخصيات والطاقم'));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.text('Arthur Leywin'), findsWidgets);
+      expect(find.text('لا بيانات شخصيات بعد'), findsNothing);
+      // User data and identity never moved: synthetic key, rating
+      // 10, manhwa classification, chapters still this work's.
+      expect(myList.of(id), isNotNull);
+      expect(myList.of(777), isNull);
+      expect(historyStore.ratingOf(id), 10);
+      expect(find.text('قيّمته 10'), findsWidgets);
+      await t.tap(find.text('الفصول'));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('الفصل 260'), findsOneWidget);
+      expect(find.textContaining('12 حلقة'), findsNothing);
+    },
+  );
+
   testWidgets('backend search prefetches while typing, reused by run', (
     t,
   ) async {

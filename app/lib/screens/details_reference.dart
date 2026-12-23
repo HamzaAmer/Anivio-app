@@ -294,7 +294,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// movie never upgrades into its series (or the reverse when the
   /// title says movie/season), and a known country mismatch (a JP
   /// manga vs the KR manhwa of the same name) is not a twin.
-  int? _exactAniListId(List<Media> found, String title) {
+  int? _exactAniListId(
+    List<Media> found,
+    String title, {
+    bool crossMedium = false,
+  }) {
     final candidates = [title, ...?widget.args?.altTitles];
     final titleMovie = RegExp(
       r'\(movie\)\s*$',
@@ -302,11 +306,22 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     ).hasMatch(title.trim());
     final titleSeason = canonicalTitle(title).$2;
     for (final m in found) {
-      if (!isAniListWorkId(m.id) || m.manga != _manga) continue;
+      if (!isAniListWorkId(m.id)) continue;
+      // Same-medium twin by default. Cross-medium (the adaptation)
+      // is a separate, metadata-only fallback: some works have no
+      // same-medium AniList entry at all — TBATE's comic is an
+      // English-language original AniList excludes by policy, only
+      // its anime exists — so the medium filter alone left its
+      // statistics/characters/similar permanently empty on device.
+      if (crossMedium ? m.manga == _manga : m.manga != _manga) continue;
       final movie = m.format == 'MOVIE';
       if (titleMovie != movie && (titleMovie || titleSeason > 1)) continue;
+      if (crossMedium && movie && !titleMovie) continue;
       final country = widget.args?.country;
-      if (country != null && m.country != null && country != m.country) {
+      if (!crossMedium &&
+          country != null &&
+          m.country != null &&
+          country != m.country) {
         continue;
       }
       final names = [m.name, ...m.altTitles];
@@ -343,15 +358,21 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       ].firstWhere((t) => RegExp(r'[A-Za-z]').hasMatch(t), orElse: () => title);
       final found = await _source.search(query);
       if (!current()) return;
-      final realId = _exactAniListId(found, title);
+      var realId = _exactAniListId(found, title);
+      // No same-medium entry: fall back to the exact-title
+      // adaptation in the other medium for metadata only. It
+      // never upgrades this page's id or medium.
+      final crossMedium = realId == null;
+      realId ??= _exactAniListId(found, title, crossMedium: true);
       if (realId == null) return;
       final twin = await _source.richDetail(realId);
       if (!current()) return;
-      // The caller/backend kind (long-strip manhwa) outranks the
-      // twin's format/country classification (TBATE: MANGA/US).
-      final detail = twin.kind == null && widget.args?.kind != null
+      // Cross-medium adaptation: keep only work-level metadata
+      // (statistics, characters, similar/related, genres, tags).
+      // Its format/episodes/season/studios/staff/trailer describe
+      // the adaptation, not this work, and must not land here.
+      final twinMeta = crossMedium
           ? RichDetail(
-              id: twin.id,
               title: twin.title,
               altTitle: twin.altTitle,
               synonyms: twin.synonyms,
@@ -359,41 +380,67 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               titleVariants: twin.titleVariants,
               synopsis: twin.synopsis,
               genres: twin.genres,
-              episodes: twin.episodes,
-              nextAiringEpisode: twin.nextAiringEpisode,
-              chapters: twin.chapters,
-              volumes: twin.volumes,
-              duration: twin.duration,
-              format: twin.format,
-              country: twin.country,
-              kind: widget.args!.kind,
-              status: twin.status,
-              source: twin.source,
-              season: twin.season,
-              seasonYear: twin.seasonYear,
-              startDate: twin.startDate,
-              endDate: twin.endDate,
+              kind: widget.args?.kind,
               averageScore: twin.averageScore,
               meanScore: twin.meanScore,
               popularity: twin.popularity,
               favourites: twin.favourites,
               isAdult: twin.isAdult,
-              cover: twin.cover,
-              banner: twin.banner,
-              studios: twin.studios,
               characters: twin.characters,
-              staff: twin.staff,
               similar: twin.similar,
               tags: twin.tags,
               related: twin.related,
-              trailerId: twin.trailerId,
-              trailerSite: twin.trailerSite,
-              trailerThumbnail: twin.trailerThumbnail,
               scoreDistribution: twin.scoreDistribution,
               statusDistribution: twin.statusDistribution,
             )
           : twin;
-      if (untouched()) {
+      // The caller/backend kind (long-strip manhwa) outranks the
+      // twin's format/country classification (TBATE: MANGA/US).
+      final detail = twinMeta.kind == null && widget.args?.kind != null
+          ? RichDetail(
+              id: twinMeta.id,
+              title: twinMeta.title,
+              altTitle: twinMeta.altTitle,
+              synonyms: twinMeta.synonyms,
+              englishTitle: twinMeta.englishTitle,
+              titleVariants: twinMeta.titleVariants,
+              synopsis: twinMeta.synopsis,
+              genres: twinMeta.genres,
+              episodes: twinMeta.episodes,
+              nextAiringEpisode: twinMeta.nextAiringEpisode,
+              chapters: twinMeta.chapters,
+              volumes: twinMeta.volumes,
+              duration: twinMeta.duration,
+              format: twinMeta.format,
+              country: twinMeta.country,
+              kind: widget.args!.kind,
+              status: twinMeta.status,
+              source: twinMeta.source,
+              season: twinMeta.season,
+              seasonYear: twinMeta.seasonYear,
+              startDate: twinMeta.startDate,
+              endDate: twinMeta.endDate,
+              averageScore: twinMeta.averageScore,
+              meanScore: twinMeta.meanScore,
+              popularity: twinMeta.popularity,
+              favourites: twinMeta.favourites,
+              isAdult: twinMeta.isAdult,
+              cover: twinMeta.cover,
+              banner: twinMeta.banner,
+              studios: twinMeta.studios,
+              characters: twinMeta.characters,
+              staff: twinMeta.staff,
+              similar: twinMeta.similar,
+              tags: twinMeta.tags,
+              related: twinMeta.related,
+              trailerId: twinMeta.trailerId,
+              trailerSite: twinMeta.trailerSite,
+              trailerThumbnail: twinMeta.trailerThumbnail,
+              scoreDistribution: twinMeta.scoreDistribution,
+              statusDistribution: twinMeta.statusDistribution,
+            )
+          : twinMeta;
+      if (!crossMedium && untouched()) {
         setState(() {
           _mediaId = realId;
           _detail = detail;

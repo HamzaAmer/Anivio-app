@@ -4,6 +4,7 @@
 // threshold, centre-tap override + page pill, settings rows persisted,
 // black chapter-transition page. No source name/URL anywhere.
 import 'package:anivio/data/models.dart';
+import 'package:anivio/glass/app_glass.dart' show liquidGlassN;
 import 'package:anivio/data/typed_models.dart';
 import 'package:anivio/screens/nav_args.dart';
 import 'package:anivio/screens/reader_reference.dart';
@@ -112,6 +113,56 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
       expect(find.textContaining('الفصل 3'), findsWidgets);
       expect(find.textContaining('الفصول'), findsNothing);
+    });
+
+    testWidgets('chapter pop transparency follows Liquid Glass on/off', (
+      t,
+    ) async {
+      addTearDown(() => liquidGlassN.value = false);
+      Color panelColor() {
+        final c = t.widget<Container>(
+          find.byKey(const ValueKey('readerChapterPopPanel')),
+        );
+        return (c.decoration! as BoxDecoration).color!;
+      }
+
+      int popBlur() => find
+          .descendant(
+            of: find.byKey(const ValueKey('readerChapterPop')),
+            matching: find.byType(BackdropFilter),
+          )
+          .evaluate()
+          .length;
+
+      // Glass off (the default): fully opaque, no backdrop blur —
+      // nothing behind the list shows through.
+      liquidGlassN.value = false;
+      await pumpReader(t, mediaId: 9105);
+      await t.tap(find.byKey(const ValueKey('readerChapterPill')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('readerChapterPop')), findsOneWidget);
+      expect(panelColor(), const Color(0xFF1A1A20));
+      expect(panelColor().a, 1.0);
+      expect(popBlur(), 0);
+      // Reference rows: dot + «الفصل N - العنوان», footer entry.
+      expect(find.text('الفصل 2 - البداية'), findsOneWidget);
+      expect(find.textContaining('كل الفصول والتحديد المتعدد'), findsOneWidget);
+      expect(find.text('ترجمة عربية'), findsNothing);
+
+      // Glass on: the reference glass — rgba(26,26,32,.68) + blur.
+      liquidGlassN.value = true;
+      await t.pump();
+      expect(panelColor(), const Color(0xAD1A1A20));
+      expect(popBlur(), 1);
+
+      // Footer enters multi-select in place; bar keeps its count.
+      await t.tap(find.byKey(const ValueKey('chapterSelectEnter')));
+      await t.pump();
+      expect(find.byKey(const ValueKey('chapterSelectBar')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('chapter3')));
+      await t.pump();
+      expect(find.text('تم تحديد 1'), findsOneWidget);
     });
 
     testWidgets('… sheet: download first, share, no source/web entry', (
@@ -248,15 +299,19 @@ void main() {
       expect(find.text('إعدادات القارئ'), findsOneWidget);
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
       expect(find.text('تنزيل الفصل'), findsNothing);
-      expect(find.byKey(const ValueKey('readerSheetSwitch-actions')),
-          findsNothing);
+      expect(
+        find.byKey(const ValueKey('readerSheetSwitch-actions')),
+        findsNothing,
+      );
       await t.tapAt(const Offset(200, 60));
       await t.pump(const Duration(milliseconds: 350));
       await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
       await t.pump(const Duration(milliseconds: 350));
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
-      expect(find.byKey(const ValueKey('readerSheetSwitch-settings')),
-          findsNothing);
+      expect(
+        find.byKey(const ValueKey('readerSheetSwitch-settings')),
+        findsNothing,
+      );
       expect(find.text('وضع القراءة'), findsNothing);
     });
 
