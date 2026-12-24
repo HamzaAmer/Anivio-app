@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart' show Material, MaterialType;
 
 import '../data/api/api_client.dart' show ApiException;
 import '../data/models.dart';
+import '../data/history_store.dart' show historyStore;
 import '../data/my_list.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
@@ -240,9 +241,10 @@ class _CoverFallback extends StatelessWidget {
 /// The avatar the user chose: custom URL, preset face, or the first
 /// preset when nothing was ever chosen.
 class AvatarImage extends StatelessWidget {
-  const AvatarImage({super.key, this.index, this.url});
+  const AvatarImage({super.key, this.index, this.url, this.revision = 0});
   final int? index;
   final String? url;
+  final int revision;
 
   static String presetAsset(int i) =>
       'assets/avatar/a${i.clamp(0, 21).toString().padLeft(2, '0')}.png';
@@ -266,6 +268,7 @@ class AvatarImage extends StatelessWidget {
     if (url != null && url!.startsWith('https://')) {
       return CachedNetworkImage(
         imageUrl: url!,
+        cacheKey: '$url#avatar$revision',
         fit: BoxFit.cover,
         memCacheWidth: 192,
         fadeInDuration: const Duration(milliseconds: 150),
@@ -840,5 +843,21 @@ Future<void> showPosterStatusSheet(BuildContext context, Media media) {
         ),
       );
     },
+  );
+}
+
+/// The one current-account avatar, everywhere: More, account settings,
+/// profile, community and comments all read this single source, and a
+/// change rebuilds every visible copy immediately (no stale cache).
+class CurrentAvatar extends StatelessWidget {
+  const CurrentAvatar({super.key});
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: historyStore,
+    builder: (_, _) => AvatarImage(
+      index: historyStore.avatarIndex,
+      url: historyStore.avatarUrl,
+      revision: historyStore.avatarRevision,
+    ),
   );
 }

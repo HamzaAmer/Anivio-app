@@ -55,6 +55,7 @@ void main() {
   setUpAll(_loadFonts);
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await (await SharedPreferences.getInstance()).clear();
     await Prefs.load();
   });
 
@@ -143,6 +144,10 @@ void main() {
 
     test('no title match -> null, never another work\'s story', () async {
       final source = sourceWith((req) async {
+        // by-title endpoint exact-matches server-side: no match 404s.
+        if (req.url.path == '/anime/synopsis/by-title') {
+          return json({'detail': 'no arabic synopsis for this title'}, 404);
+        }
         if (req.url.path == '/anime/search') {
           return json([
             {

@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart'
 import '../data/app_state.dart';
 import '../data/arabic_source.dart';
 import '../data/chapter_bookmarks.dart';
+import '../data/content_classification.dart';
 import '../data/chapter_selection.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
@@ -1727,14 +1728,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   // ---- Content classification / trailer / related (approved preview) ----
 
-  int _tagRank(RichDetail d, List<String> names) {
-    var rank = 0;
-    for (final t in d.tags) {
-      if (names.contains(t.name) && t.rank > rank) rank = t.rank;
-    }
-    return rank;
-  }
-
   Widget _sectionHead(String title, String hint) {
     return Padding(
       padding: const EdgeInsets.only(top: 26, bottom: 12),
@@ -1768,21 +1761,15 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   Widget _classification(RichDetail d) {
-    final rows = <(String, int)>[
-      (
-        'مشاهد غير لائقة',
-        d.isAdult ? 100 : _tagRank(d, ['Nudity', 'Sexual Content', 'Ecchi']),
-      ),
-      ('عنف ودموية', _tagRank(d, ['Gore', 'Violence'])),
-      ('ألفاظ نابية', _tagRank(d, ['Profanity'])),
-      ('مخدرات وكحول وتدخين', _tagRank(d, ['Drugs', 'Alcohol', 'Smoking'])),
-      (
-        'مشاهد مخيفة أو صادمة',
-        _tagRank(d, ['Body Horror', 'Horror', 'Psychological']) > 0
-            ? _tagRank(d, ['Body Horror', 'Horror', 'Psychological'])
-            : (d.genres.contains('Horror') ? 70 : 0),
-      ),
-    ];
+    // Rows come from contentClassification: real AniList tag names
+    // only, capped proxies, genre evidence, and honest «غير معروف»
+    // where tag data cannot prove absence (profanity, alcohol).
+    final rows = contentClassification(
+      genres: d.genres,
+      tags: d.tags,
+      isAdult: d.isAdult,
+    );
+    final richTags = d.tags.length >= 8;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1793,7 +1780,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           ),
           child: Column(
             children: [
-              for (var i = 0; i < rows.length; i++) _classRow(rows[i]),
+              for (var i = 0; i < rows.length; i++)
+                _classRow(rows[i], richTags: richTags),
             ],
           ),
         ),
@@ -1802,6 +1790,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           spacing: 16,
           runSpacing: 6,
           children: [
+            _legend(const Color(0xFF4ADE80), 'لا يظهر'),
             _legend(const Color(0xFF8F8B96), 'غير معروف'),
             _legend(const Color(0xFFFBBF24), 'خفيف / أحياناً'),
             _legend(const Color(0xFFF87171), 'واضح / متكرر'),
@@ -1833,20 +1822,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _classRow((String, int) row) {
-    final (label, rank) = row;
-    // No tag is absence of evidence, not evidence of absence:
-    // unknown in grey, never a green "none".
-    final verdict = rank == 0
-        ? 'غير معروف'
-        : rank < 60
-        ? 'خفيف'
-        : 'واضح';
-    final colour = rank == 0
-        ? const Color(0xFF8F8B96)
-        : rank < 60
-        ? const Color(0xFFFBBF24)
-        : const Color(0xFFF87171);
+  Widget _classRow(ContentClassRow row, {bool richTags = false}) {
+    final label = row.label;
+    // No evidence among a rich community tag set reads «لا يظهر»
+    // only where tags could have flagged it; rows AniList cannot
+    // prove absent (profanity, alcohol/smoking) and sparse tag
+    // sets stay honestly «غير معروف».
+    final verdict = row.verdict(richTags: richTags);
+    final colour = switch (verdict) {
+      'لا يظهر' => const Color(0xFF4ADE80),
+      'غير معروف' => const Color(0xFF8F8B96),
+      'خفيف' => const Color(0xFFFBBF24),
+      _ => const Color(0xFFF87171),
+    };
     return Container(
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: _hairline)),
@@ -2388,7 +2376,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             child: Text(
               value,
               textDirection: latin ? TextDirection.ltr : null,
-              textAlign: TextAlign.end,
+              textAlign: latin ? TextAlign.left : TextAlign.end,
               style: TextStyle(
                 fontFamily: latin
                     ? AnivioType.latinFace

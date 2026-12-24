@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'api/api_client.dart';
 import 'api/backend_client.dart';
 import 'models.dart';
 import 'repositories/manga_repository.dart';
 import 'title_match.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Arabic-subtitled availability and unit lists, from the own backend.
 ///
@@ -460,8 +462,11 @@ class BackendArabicSource implements ArabicSource {
     // ~11s) left «جارٍ تجهيز» up for minutes (IPA #41, verified
     // live 2026-12-15). English never shows.
     final cacheKey = '${manga ? 'm' : 'a'}:${title.toLowerCase()}';
-    final cached = _synopsisCache[cacheKey];
-    if (cached != null) return cached;
+    final cached = _synopsisCache[cacheKey] ?? await _synopsisDisk(cacheKey);
+    if (cached != null) {
+      _synopsisCache[cacheKey] = cached;
+      return cached;
+    }
     final paths = <Future<String?>>[
       if (manga)
         for (final q in _candidates(title, altTitle, altTitles).take(3))
@@ -469,12 +474,53 @@ class BackendArabicSource implements ArabicSource {
             final j = await _backend.mangaSynopsis(q);
             return _arabicText(j);
           }),
+      if (!manga)
+        for (final q in _candidates(title, altTitle, altTitles).take(2))
+          _guard(() async {
+            final j = await _backend.animeSynopsisByTitle(q);
+            return _arabicText(j);
+          }),
       if (!manga) _animeSynopsis(title, altTitle, altTitles),
       if (english.trim().isNotEmpty) _translate(english),
     ];
     final text = await _firstArabic(paths);
-    if (text != null) _synopsisCache[cacheKey] = text;
+    if (text != null) {
+      _synopsisCache[cacheKey] = text;
+      unawaited(_synopsisDiskPut(cacheKey, text));
+    }
     return text;
+  }
+
+  /// Disk synopsis cache: reopening after an app restart shows the
+  /// Arabic story instantly (was memory-only, lost every restart).
+  static const _synopsisDiskKey = 'synopsis_ar_cache_v1';
+  Future<String?> _synopsisDisk(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_synopsisDiskKey);
+      if (raw == null) return null;
+      final map = jsonDecode(raw);
+      final v = map is Map ? map[key] : null;
+      return v is String && v.isNotEmpty ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _synopsisDiskPut(String key, String text) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_synopsisDiskKey);
+      final map = <String, dynamic>{
+        if (raw != null && jsonDecode(raw) is Map)
+          ...(jsonDecode(raw) as Map).cast<String, dynamic>(),
+      };
+      map[key] = text;
+      while (map.length > 300) {
+        map.remove(map.keys.first);
+      }
+      await prefs.setString(_synopsisDiskKey, jsonEncode(map));
+    } catch (_) {}
   }
 
   String? _arabicText(Map<String, dynamic> j) {

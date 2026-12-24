@@ -71,7 +71,7 @@ class AnimeSlayerClient {
   AnimeSlayerClient({
     http.Client? client,
     this.timeout = const Duration(seconds: 30),
-    this.loginTimeout = const Duration(seconds: 15),
+    this.loginTimeout = const Duration(seconds: 25),
     String? clientId,
     String? clientSecret,
   }) : _http = client ?? http.Client(),
@@ -105,8 +105,9 @@ class AnimeSlayerClient {
   final http.Client _http;
   final Duration timeout;
 
-  /// Per-host login cap: two hosts are tried, so 15s each keeps the
-  /// worst case at 30s instead of a minute of spinner.
+  /// Login cap: both hosts race in parallel (below), so 25s is the
+  /// worst case total — the old sequential 15s+15s read as a ~15s
+  /// timeout error on device even when the backup host was fine.
   final Duration loginTimeout;
 
   Map<String, String> get _headers => {
@@ -148,43 +149,54 @@ class AnimeSlayerClient {
       'password': password,
       'device_id': deviceId,
     };
+    // Race BOTH hosts in parallel: sequential main-then-backup
+    // meant a slow main host burned the whole 15s cap before the
+    // backup was even asked (device 2026-12-24: ~15s timeout
+    // error). First success wins; a precise refusal (wrong
+    // credentials) from either host is final; network/timeout/
+    // server faults only fail the login when BOTH hosts fault.
     dynamic body;
-    try {
-      body = await _postForm('oauth/login', fields, isLogin: true);
-    } on ImportException catch (e) {
-      if (e.code != 'server' &&
-          e.code != 'network' &&
-          e.code != 'timeout' &&
-          e.code != 'forbidden') {
-        rethrow;
-      }
-      // Backup domain, same contract. Its answer (success or a
-      // precise refusal) replaces the first host's fault. A network/
-      // timeout fault on BOTH hosts is reported as what it is —
-      // unreachable or too slow — never as wrong credentials.
-      try {
-        body = await _postForm(
-          'oauth/login',
-          fields,
-          isLogin: true,
-          base: fallbackBaseUrl,
-        );
-      } on ImportException catch (fallbackError) {
-        if (fallbackError.code == 'timeout' || e.code == 'timeout') {
-          throw ImportException(
-            'طوّل خادم انمي سلاير في الرد وما تمّش الدخول. تحقق من الاتصال وجرّب مرة ثانية.',
-            code: 'timeout',
+    final attempts = <Future<dynamic>>[
+      _postForm('oauth/login', fields, isLogin: true),
+      _postForm('oauth/login', fields, isLogin: true, base: fallbackBaseUrl),
+    ];
+    final done = Completer<dynamic>();
+    var faults = 0;
+    ImportException? lastFault;
+    for (final attempt in attempts) {
+      attempt.then((v) {
+        if (!done.isCompleted) done.complete(v);
+      }, onError: (Object e) {
+        if (done.isCompleted) return;
+        final err = e is ImportException
+            ? e
+            : ImportException('تعذّر الوصول لخادم انمي سلاير.', code: 'network');
+        if (err.code != 'server' &&
+            err.code != 'network' &&
+            err.code != 'timeout' &&
+            err.code != 'forbidden') {
+          done.completeError(err); // precise refusal: final
+          return;
+        }
+        lastFault = err;
+        if (++faults == attempts.length) {
+          done.completeError(
+            lastFault!.code == 'timeout'
+                ? ImportException(
+                    'طوّل خادم انمي سلاير في الرد وما تمّش الدخول. تحقق من الاتصال وجرّب مرة ثانية.',
+                    code: 'timeout',
+                  )
+                : lastFault!.code == 'network'
+                ? ImportException(
+                    'تعذّر الوصول لخادم انمي سلاير. تحقق من الاتصال أو جرّب اتصالاً آخر.',
+                    code: 'network',
+                  )
+                : lastFault!,
           );
         }
-        if (fallbackError.code == 'network') {
-          throw ImportException(
-            'تعذّر الوصول لخادم انمي سلاير. تحقق من الاتصال أو جرّب اتصالاً آخر.',
-            code: 'network',
-          );
-        }
-        rethrow;
-      }
+      });
     }
+    body = await done.future;
     final userId = _findString(body, const ['user_id', 'userid', 'userId']);
     if (userId == null || userId.isEmpty) {
       throw ImportException(
