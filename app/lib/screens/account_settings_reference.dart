@@ -50,6 +50,7 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
 import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
+import 'real_data_widgets.dart' show CurrentAvatar;
 
 // From the reference CSS.
 Color get _surface => anivioTone(0xFF141418);
@@ -666,12 +667,7 @@ class _ReferenceAccountSettingsScreenState
                     shape: BoxShape.circle,
                     border: Border.all(color: _accent, width: 2),
                   ),
-                  child: Image.asset(
-                    'assets/profile/avatar.jpg',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) =>
-                        Container(color: anivioTone(0xFF2A1218)),
-                  ),
+                  child: CurrentAvatar(),
                 ),
               ],
             ),

@@ -503,12 +503,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                         color: anivioTone(0xFF17171C),
                         border: Border.all(color: _line),
                       ),
-                      child: ClipOval(
-                        child: AvatarImage(
-                          index: historyStore.avatarIndex,
-                          url: historyStore.avatarUrl,
-                        ),
-                      ),
+                      child: ClipOval(child: CurrentAvatar()),
                     ),
                   ),
                   PositionedDirectional(

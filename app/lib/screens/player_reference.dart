@@ -91,6 +91,7 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
+import 'real_data_widgets.dart' show CurrentAvatar;
 import '../player/player_backend.dart';
 import '../player/player_chrome_widgets.dart';
 import '../player/stream_source.dart';
@@ -4678,17 +4679,19 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               shape: BoxShape.circle,
               color: AnivioColour.accent,
             ),
-            child: Center(
-              child: Text(
-                initial,
-                style: const TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s15,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFFFFFFFF),
-                ),
-              ),
-            ),
+            child: mine
+                ? const ClipOval(child: CurrentAvatar())
+                : Center(
+                    child: Text(
+                      initial,
+                      style: const TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: AnivioType.s15,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
           ),
           const SizedBox(width: 11),
           Expanded(

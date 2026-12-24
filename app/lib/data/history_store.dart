@@ -89,6 +89,9 @@ class HistoryStore extends ChangeNotifier {
   /// Custom avatar image URL; wins over [avatarIndex] when set.
   String? avatarUrl;
 
+  /// Bumped on every avatar change so image caches never serve stale.
+  int avatarRevision = 0;
+
   bool _loaded = false;
   bool get loaded => _loaded;
 
@@ -580,6 +583,7 @@ class HistoryStore extends ChangeNotifier {
   Future<void> setAvatar({int? index, String? url}) async {
     avatarIndex = index;
     // https-only: a cleartext custom avatar is never stored/loaded.
+    avatarRevision++;
     avatarUrl = (url == null || !url.trim().startsWith('https://'))
         ? null
         : url.trim();

@@ -437,12 +437,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                 shape: BoxShape.circle,
                 border: Border.all(color: AnivioColour.accent, width: 2),
               ),
-              child: ClipOval(
-                child: AvatarImage(
-                  index: historyStore.avatarIndex,
-                  url: historyStore.avatarUrl,
-                ),
-              ),
+              child: ClipOval(child: CurrentAvatar()),
             ),
             Padding(
               padding: const EdgeInsets.only(top: 14, bottom: 3),

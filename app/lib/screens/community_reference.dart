@@ -36,7 +36,6 @@ import 'package:material_ui/material_ui.dart'
 import '../data/app_state.dart'
     show communityRepo, notificationsTick, roomsRepo, tabRetapTick, userTick;
 import '../data/notification_preferences.dart';
-import '../data/history_store.dart';
 import '../data/repositories/community_repository.dart';
 import '../data/repositories/rooms_repository.dart';
 import '../design/anivio_icons.dart';
@@ -2236,13 +2235,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
               // episode, rating, avatar edit) used to rebuild the
               // whole community page — rooms, every post, all of
               // it — when only this avatar reads the store here.
-              child: ListenableBuilder(
-                listenable: historyStore,
-                builder: (_, _) => AvatarImage(
-                  index: historyStore.avatarIndex,
-                  url: historyStore.avatarUrl,
-                ),
-              ),
+              child: CurrentAvatar(),
             ),
           ),
           const SizedBox(width: 11),
@@ -2360,15 +2353,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                   border: Border.all(color: _avatarRing),
                 ),
                 child: mine
-                    ? ClipOval(
-                        child: ListenableBuilder(
-                          listenable: historyStore,
-                          builder: (_, _) => AvatarImage(
-                            index: historyStore.avatarIndex,
-                            url: historyStore.avatarUrl,
-                          ),
-                        ),
-                      )
+                    ? ClipOval(child: CurrentAvatar())
                     : Center(
                         child: Text(
                           initial,
