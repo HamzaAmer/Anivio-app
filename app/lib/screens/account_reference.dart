@@ -888,7 +888,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
                   gradient: const LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                    colors: [Color(0x59FB7185), Color(0x40E11D48)],
                   ),
                   border: Border.all(color: const Color(0x66FFFFFF)),
                   borderRadius: BorderRadius.circular(999),

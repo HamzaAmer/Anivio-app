@@ -1,5 +1,6 @@
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
 
@@ -37,11 +38,36 @@ class GlassSegmented extends StatefulWidget {
   State<GlassSegmented> createState() => _GlassSegmentedState();
 }
 
-class _GlassSegmentedState extends State<GlassSegmented> {
+class _GlassSegmentedState extends State<GlassSegmented>
+    with TickerProviderStateMixin {
   double? _dragFraction;
   bool _dragging = false;
+  late final AnimationController _pos = AnimationController.unbounded(
+    vsync: this,
+    value: widget.selected.toDouble(),
+  );
+  late final AnimationController _press = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+    value: 0,
+  );
 
-  double get _fraction => _dragFraction ?? widget.selected.toDouble();
+  double get _fraction => _dragFraction ?? _pos.value;
+
+  @override
+  void didUpdateWidget(GlassSegmented old) {
+    super.didUpdateWidget(old);
+    if (old.selected != widget.selected && !_dragging) _springTo(widget.selected);
+  }
+
+  void _springTo(int i) {
+    _pos.animateWith(SpringSimulation(
+      const SpringDescription(mass: 1, stiffness: 320, damping: 19),
+      _pos.value, i.toDouble(), _pos.velocity));
+  }
+
+  @override
+  void dispose() { _pos.dispose(); _press.dispose(); super.dispose(); }
 
   void _touch(double x, double w, bool rtl) {
     final slot = w / widget.labels.length;
@@ -53,10 +79,16 @@ class _GlassSegmentedState extends State<GlassSegmented> {
   }
 
   void _end() {
+    _press.animateTo(0, curve: Curves.easeOutBack);
+    final f = _dragFraction;
     setState(() {
       _dragging = false;
       _dragFraction = null;
     });
+    if (f != null) {
+      _pos.value = f;
+      _springTo(widget.selected);
+    }
   }
 
   @override
@@ -68,14 +100,15 @@ class _GlassSegmentedState extends State<GlassSegmented> {
         final w = c.maxWidth;
         final slot = w / widget.labels.length;
         final f = _fraction;
-        final lensLeft = rtl ? w - slot * (f + 1) + 3 : slot * f + 3;
+        double lensLeftFor(double ff) => rtl ? w - slot * (ff + 1) + 3 : slot * ff + 3;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => _touch(d.localPosition.dx, w, rtl),
+          onTapDown: (d) { _press.animateTo(1, curve: Curves.easeOutBack); _touch(d.localPosition.dx, w, rtl); },
           onTapUp: (_) => _end(),
           onTapCancel: _end,
           onHorizontalDragStart: (d) {
             _dragging = true;
+            _press.animateTo(1, curve: Curves.easeOutBack);
             _touch(d.localPosition.dx, w, rtl);
           },
           onHorizontalDragUpdate: (d) => _touch(d.localPosition.dx, w, rtl),
@@ -120,17 +153,21 @@ class _GlassSegmentedState extends State<GlassSegmented> {
                   ),
                 ),
                 // Lens: crimson glass pill, magnifies a touch while held.
-                AnimatedPositioned(
-                  duration: _dragging
-                      ? const Duration(milliseconds: 60)
-                      : const Duration(milliseconds: 320),
-                  curve: Curves.easeOutCubic,
-                  left: lensLeft,
-                  top: 3,
-                  width: slot - 6,
-                  height: widget.height - 6,
+                AnimatedBuilder(
+                  animation: Listenable.merge([_pos, _press]),
+                  builder: (context, child) {
+                    final ff = _dragFraction ?? _pos.value;
+                    final scale = 1.0 + 0.10 * _press.value;
+                    return Positioned(
+                      left: lensLeftFor(ff) - (slot - 6) * (scale - 1) / 2,
+                      top: 3 - (widget.height - 6) * (scale - 1) / 2,
+                      width: (slot - 6) * scale,
+                      height: (widget.height - 6) * scale,
+                      child: child!,
+                    );
+                  },
                   child: Transform.scale(
-                    scale: _dragging ? 1.05 : 1.0,
+                    scale: 1.0,
                     child: NativeGlassBackground(
                       radius: (widget.height - 6) / 2,
                       crimsonTint: true,
@@ -175,11 +212,13 @@ class _GlassSegmentedState extends State<GlassSegmented> {
                         child: Center(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 2),
-                            child: Text(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
                               widget.labels[i],
                               textAlign: TextAlign.center,
                               maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              softWrap: false,
                               style: TextStyle(
                                 fontFamily: AnivioType.arabicFace,
                                 fontSize: widget.fontSize ?? AnivioType.s13_5,
@@ -191,6 +230,7 @@ class _GlassSegmentedState extends State<GlassSegmented> {
                                           ? const Color(0xB3FFFFFF)
                                           : const Color(0x99000000)),
                                 decoration: TextDecoration.none,
+                              ),
                               ),
                             ),
                           ),
@@ -210,7 +250,7 @@ class _GlassSegmentedState extends State<GlassSegmented> {
 /// One glass chip for scrolling/wrapping chip rows (season genres, home
 /// and library filters): selected = crimson glass lens, resting = clear
 /// glass. Same material as [GlassSegmented].
-class GlassChip extends StatelessWidget {
+class GlassChip extends StatefulWidget {
   const GlassChip({
     super.key,
     required this.label,
@@ -223,7 +263,16 @@ class GlassChip extends StatelessWidget {
   final bool on;
   final VoidCallback onTap;
   final double height;
+  @override
+  State<GlassChip> createState() => _GlassChipState();
+}
 
+class _GlassChipState extends State<GlassChip> {
+  bool _pressed = false;
+  String get label => widget.label;
+  bool get on => widget.on;
+  VoidCallback get onTap => widget.onTap;
+  double get height => widget.height;
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -235,8 +284,15 @@ class GlassChip extends StatelessWidget {
       child: ExcludeSemantics(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
           onTap: onTap,
-          child: NativeGlassBackground(
+          child: AnimatedScale(
+            scale: _pressed ? 1.09 : 1.0,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutBack,
+            child: NativeGlassBackground(
             radius: height / 2,
             crimsonTint: on,
             interactive: true,
@@ -272,6 +328,7 @@ class GlassChip extends StatelessWidget {
               ),
             ),
             child: _label(dark),
+            ),
           ),
         ),
       ),

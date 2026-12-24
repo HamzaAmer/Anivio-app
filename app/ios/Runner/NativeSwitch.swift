@@ -1,48 +1,117 @@
 import Flutter
+import SwiftUI
 import UIKit
 
-/// Apple's own UISwitch (iOS 26 renders it in Liquid Glass), embedded as
-/// a platform view so every toggle in Anivio is the real system control,
-/// not a drawn imitation. Dart falls back to the drawn switch elsewhere.
+/// Apple's own switch. On iOS 26 a SwiftUI Toggle renders the Liquid
+/// Glass thumb that magnifies while dragging — a plain UISwitch embedded
+/// in a platform view only toggled on a hard press and showed no lens
+/// animation (Hamza's verdict). Older iOS keeps UISwitch.
+final class NativeSwitchModel: ObservableObject {
+  @Published var isOn: Bool
+  @Published var enabled: Bool
+  var label: String?
+  var onChanged: ((Bool) -> Void)?
+  init(isOn: Bool, enabled: Bool, label: String?) {
+    self.isOn = isOn
+    self.enabled = enabled
+    self.label = label
+  }
+}
+
+@available(iOS 26.0, *)
+struct NativeGlassSwitchView: View {
+  @ObservedObject var model: NativeSwitchModel
+  var body: some View {
+    Toggle("", isOn: Binding(
+      get: { model.isOn },
+      set: { v in
+        model.isOn = v
+        model.onChanged?(v)
+      }
+    ))
+    .labelsHidden()
+    .tint(Color(red: 0.882, green: 0.114, blue: 0.282))
+    .disabled(!model.enabled)
+    .accessibilityLabel(model.label ?? "")
+    .frame(width: 51, height: 44)
+  }
+}
+
 final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
   private let container: UIView
-  private let toggle: UISwitch
+  private let model: NativeSwitchModel
   private let channel: FlutterMethodChannel
+  private var toggle: UISwitch?
+  private var hosting: UIViewController?
 
   init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
     let params = args as? [String: Any] ?? [:]
+    model = NativeSwitchModel(
+      isOn: params["value"] as? Bool ?? false,
+      enabled: params["enabled"] as? Bool ?? true,
+      label: params["label"] as? String
+    )
     channel = FlutterMethodChannel(
       name: "anivio/native-switch/\(viewId)", binaryMessenger: messenger)
     container = UIView(frame: frame)
     container.backgroundColor = .clear
-    toggle = UISwitch()
-    toggle.isOn = params["value"] as? Bool ?? false
-    toggle.isEnabled = params["enabled"] as? Bool ?? true
-    toggle.onTintColor = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
-    if let label = params["label"] as? String { toggle.accessibilityLabel = label }
+    container.isOpaque = false
     super.init()
-    toggle.translatesAutoresizingMaskIntoConstraints = false
-    container.addSubview(toggle)
-    NSLayoutConstraint.activate([
-      toggle.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      toggle.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-    ])
-    toggle.addTarget(self, action: #selector(changed), for: .valueChanged)
+    model.onChanged = { [weak self] v in
+      self?.channel.invokeMethod("onChanged", arguments: v)
+    }
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
       if call.method == "setValue", let p = call.arguments as? [String: Any] {
         DispatchQueue.main.async {
-          if let v = p["value"] as? Bool, v != self.toggle.isOn {
-            self.toggle.setOn(v, animated: true)
+          if let v = p["value"] as? Bool, v != self.model.isOn {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+              self.model.isOn = v
+            }
+            self.toggle?.setOn(v, animated: true)
           }
-          if let e = p["enabled"] as? Bool { self.toggle.isEnabled = e }
+          if let e = p["enabled"] as? Bool {
+            self.model.enabled = e
+            self.toggle?.isEnabled = e
+          }
         }
       }
       result(nil)
     }
+
+    if #available(iOS 26.0, *) {
+      let host = UIHostingController(rootView: NativeGlassSwitchView(model: model))
+      host.view.backgroundColor = .clear
+      host.view.isOpaque = false
+      host.view.translatesAutoresizingMaskIntoConstraints = false
+      container.addSubview(host.view)
+      NSLayoutConstraint.activate([
+        host.view.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+        host.view.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        host.view.widthAnchor.constraint(equalToConstant: 51),
+        host.view.heightAnchor.constraint(equalToConstant: 44),
+      ])
+      hosting = host
+    } else {
+      let t = UISwitch()
+      t.isOn = model.isOn
+      t.isEnabled = model.enabled
+      t.onTintColor = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
+      if let label = model.label { t.accessibilityLabel = label }
+      t.translatesAutoresizingMaskIntoConstraints = false
+      container.addSubview(t)
+      NSLayoutConstraint.activate([
+        t.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+        t.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      ])
+      t.addTarget(self, action: #selector(changed), for: .valueChanged)
+      toggle = t
+    }
   }
 
   @objc private func changed() {
+    guard let toggle else { return }
+    model.isOn = toggle.isOn
     channel.invokeMethod("onChanged", arguments: toggle.isOn)
   }
 

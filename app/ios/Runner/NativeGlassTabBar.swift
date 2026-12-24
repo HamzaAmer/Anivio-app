@@ -50,6 +50,7 @@ struct NativeGlassTabBarView: View {
   /// Lens position in reading-order fractions (0...4) while touching;
   /// nil when idle, so the lens rests exactly on the selected tab.
   @State private var dragFraction: CGFloat? = nil
+  @State private var pressed = false
 
   private var fraction: CGFloat {
     dragFraction ?? CGFloat(model.index)
@@ -70,6 +71,7 @@ struct NativeGlassTabBarView: View {
         return min(max(raw, 0), CGFloat(nativeTabs.count - 1))
       }
 
+      GlassEffectContainer(spacing: 12) {
       ZStack {
         // The capsule: Apple's glass, dark-tinted, fully transparent
         // outside its rounded shape — no white box behind the bar.
@@ -92,7 +94,8 @@ struct NativeGlassTabBarView: View {
             in: .capsule
           )
           .frame(width: min(slot - 6, 76), height: h - 12)
-          .scaleEffect(dragFraction == nil ? 1.0 : 1.07)
+          .scaleEffect(pressed ? 1.18 : 1.0)
+          .animation(.spring(response: 0.32, dampingFraction: 0.62), value: pressed)
           .position(x: centerX(fraction), y: h / 2)
           .animation(
             dragFraction == nil
@@ -114,13 +117,16 @@ struct NativeGlassTabBarView: View {
           .foregroundStyle(
             on ? Color.white : (model.dark ? Color.white.opacity(0.78) : Color.black.opacity(0.55))
           )
-          .scaleEffect(on && dragFraction != nil ? 1.08 : 1.0)
+          .scaleEffect(on && pressed ? 1.16 : 1.0)
+          .animation(.spring(response: 0.32, dampingFraction: 0.62), value: pressed)
           .frame(width: slot, height: h)
           .position(x: centerX(CGFloat(i)), y: h / 2)
           .accessibilityElement(children: .ignore)
           .accessibilityLabel(tab.label)
           .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
         }
+      }
+      }
       }
       .frame(width: w, height: h)
       .contentShape(Rectangle())
@@ -129,6 +135,9 @@ struct NativeGlassTabBarView: View {
       .gesture(
         DragGesture(minimumDistance: 0)
           .onChanged { value in
+            if !pressed {
+              withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { pressed = true }
+            }
             let f = fractionAt(value.location.x)
             dragFraction = f
             let i = Int(f.rounded())
@@ -143,8 +152,9 @@ struct NativeGlassTabBarView: View {
               model.index = i
               model.onSelect?(i)
             }
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.74)) {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.68)) {
               dragFraction = nil
+              pressed = false
             }
           }
       )

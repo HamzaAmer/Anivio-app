@@ -21,6 +21,7 @@
 // Scope: the appearance section only. It has no bottom navigation in the
 // reference, so none is built here; the section keeps its own bottom padding.
 import 'package:flutter/widgets.dart';
+import '../glass/native_glass.dart';
 
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
@@ -205,8 +206,8 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
 
   /// The track both segmented controls sit in.
   Widget _segTrack({required List<Widget> children, required double gap}) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(0, 13, 0, 4),
+    final row = Container(
+      margin: EdgeInsets.zero,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: _segTrackFill,
@@ -220,6 +221,14 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
             Expanded(child: children[i]),
           ],
         ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 13, bottom: 4),
+      child: NativeGlassBackground(
+        radius: AnivioShape.r_btn,
+        fallback: row,
+        child: row,
       ),
     );
   }
@@ -244,7 +253,7 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
               ? const LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                  colors: [Color(0x59FB7185), Color(0x40E11D48)],
                 )
               : null,
           color: on ? null : anivioTone(0x00000000),

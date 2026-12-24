@@ -985,15 +985,24 @@ class _NewShellState extends State<NewShell> {
                         ),
                       ),
                     ),
-                    PositionedDirectional(
+                    // Bar hide/show animates real layout (bottom), never a
+                    // transform/opacity: the native glass platform view
+                    // lags Flutter transforms and returned squashed with
+                    // clipped icons (Hamza video). Layout moves it whole.
+                    AnimatedPositionedDirectional(
+                      duration: const Duration(milliseconds: 380),
+                      curve: Curves.easeOutCubic,
                       start: AnivioCapsule.inlineInset,
                       end: AnivioCapsule.inlineInset,
-                      bottom: barBottom,
+                      bottom: (_chromeVisible && !_sheetOpen)
+                          ? barBottom
+                          : -(70 + barBottom + 24),
                       child: LaunchEntranceReveal(
                         delay: const Duration(milliseconds: 500),
                         dy: 26,
-                        child: _chrome(
-                          RepaintBoundary(
+                        child: IgnorePointer(
+                          ignoring: !_chromeVisible || _sheetOpen,
+                          child: RepaintBoundary(
                             child: GlassTabBar(
                               index: lens,
                               onChanged: _onTab,

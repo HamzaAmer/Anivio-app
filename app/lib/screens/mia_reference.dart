@@ -1686,7 +1686,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                         ? const LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
                           )
                         : null,
                     border: selected == options[i].$1
