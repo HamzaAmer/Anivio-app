@@ -44,9 +44,7 @@ Color get _rowRule => anivioTone(0xFF1E1E24); // the row's own hairline
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 
-const Color _white = Color(0xFFFFFFFF);
 Color get _ink => AnivioColour.ink;
 
 /// The reference's icon markup, exactly as its own ICONS table writes it.

@@ -42,7 +42,6 @@ Color get _line => anivioTone(0x12FFFFFF); // rgba(255,255,255,.07)
 Color get _field => anivioTone(0xFF0A0A0C);
 Color get _green => anivioTone(0xFF30D158);
 Color get _red => anivioTone(0xFFFF6961);
-Color get _switchOff => anivioTone(0xFF39393F);
 const Color _white = Color(0xFFFFFFFF);
 
 /// The preview's own icon paths.

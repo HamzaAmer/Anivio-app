@@ -39,7 +39,6 @@ Color get _rowRule => anivioTone(0xFF1E1E24);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 Color get _segTrackFill => anivioTone(0x57000000);
 Color get _segLine => anivioTone(0x1FFFFFFF);
-Color get _toggleOff => anivioTone(0x57787880);
 
 /// Flat stand-ins for the reference's gradients, sampled from its own render.
 const Color _swGlass = navSwatchGlass;

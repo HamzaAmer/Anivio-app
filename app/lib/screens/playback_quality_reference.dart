@@ -43,7 +43,6 @@ Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _segTrack => anivioTone(0x57000000); // rgba(0,0,0,.34)
 Color get _segLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
 Color get _previewTop => anivioTone(0xFF17171C); // the preview's own gradient

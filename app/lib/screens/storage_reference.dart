@@ -48,7 +48,6 @@ Color get _accentLine => anivioTone(0x59E11D48); // rgba(225,29,72,.35)
 Color get _barTrack => anivioTone(0xFF1C1C22);
 Color get _barOther => anivioTone(0xFF4B4753);
 Color get _legendInk => anivioTone(0xFFDDD9DE);
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _sheetFill => anivioTone(0xF018181E); // rgba(24,24,30,.94)
 Color get _sheetLine => anivioTone(0x1AFFFFFF); // rgba(255,255,255,.1)
 Color get _grab => anivioTone(0xFF3C3C45);
