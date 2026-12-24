@@ -71,13 +71,17 @@ struct NativeGlassTabBarView: View {
         return min(max(raw, 0), CGFloat(nativeTabs.count - 1))
       }
 
-      GlassEffectContainer(spacing: 12) {
+      // NO GlassEffectContainer and content is NOT inside any glass:
+      // Hamza screenshot showed icons/labels magnified, blurred and
+      // unreadable because the container refracts sibling content and
+      // merges capsule+lens into edge blobs. Glass layers sit below;
+      // icons/labels render crisp above, never scaled.
       ZStack {
         // The capsule: Apple's glass, dark-tinted, fully transparent
         // outside its rounded shape — no white box behind the bar.
         Color.clear
           .glassEffect(
-            .clear.tint(Color.black.opacity(model.dark ? 0.18 : 0.04)).interactive(),
+            .regular.tint(Color.black.opacity(model.dark ? 0.22 : 0.04)),
             in: .capsule
           )
           .frame(width: w, height: h)
@@ -90,11 +94,11 @@ struct NativeGlassTabBarView: View {
         // finger is down and slides with it.
         Color.clear
           .glassEffect(
-            .clear.tint(anivioCrimson.opacity(0.32)).interactive(),
+            .regular.tint(anivioCrimson.opacity(0.38)),
             in: .capsule
           )
-          .frame(width: min(slot - 6, 76), height: h - 12)
-          .scaleEffect(pressed ? 1.18 : 1.0)
+          .frame(width: min(slot - 10, 68), height: h - 14)
+          .scaleEffect(pressed ? 1.06 : 1.0)
           .animation(.spring(response: 0.32, dampingFraction: 0.62), value: pressed)
           .position(x: centerX(fraction), y: h / 2)
           .animation(
@@ -117,8 +121,6 @@ struct NativeGlassTabBarView: View {
           .foregroundStyle(
             on ? Color.white : (model.dark ? Color.white.opacity(0.78) : Color.black.opacity(0.55))
           )
-          .scaleEffect(on && pressed ? 1.16 : 1.0)
-          .animation(.spring(response: 0.32, dampingFraction: 0.62), value: pressed)
           .frame(width: slot, height: h)
           .position(x: centerX(CGFloat(i)), y: h / 2)
           .accessibilityElement(children: .ignore)
@@ -126,9 +128,9 @@ struct NativeGlassTabBarView: View {
           .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
         }
       }
-      }
       .frame(width: w, height: h)
-      .contentShape(Rectangle())
+      .clipShape(Capsule())
+      .contentShape(Capsule())
       // One gesture for tap and drag: minimumDistance 0 means touch-down
       // itself selects — a plain tap navigates immediately, no hold.
       .gesture(
