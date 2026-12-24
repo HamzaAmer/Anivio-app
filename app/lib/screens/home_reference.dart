@@ -34,6 +34,7 @@ import '../data/reading_progress.dart';
 import '../data/sources/anilist_source.dart' show BrowseSource;
 import '../design/anivio_icons.dart';
 import '../glass/native_glass.dart';
+import '../glass/glass_segmented.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
@@ -1718,17 +1719,13 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
         runSpacing: 8,
         children: [
           for (var i = 0; i < _chips.length; i++)
-            AnivioPressable(
-              semanticLabel: _chips[i],
-              selected: i == _chip,
+            GlassChip(
+              label: _chips[i],
+              on: i == _chip,
               onTap: () {
                 setState(() => _chip = i);
                 _ensureFeeds();
                 if (i >= 2) {
-                  // Prefetch the first tail page on entering the chip:
-                  // a short/failed first row may leave nothing to
-                  // scroll, so waiting for near-bottom could strand
-                  // the endless list before it starts.
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (mounted && _chip == i) {
                       unawaited(_loadMoreTail(i));
@@ -1736,28 +1733,6 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   });
                 }
               },
-              child: AnivioSurface(
-                spec: i == _chip ? AnivioMaterial.chipOn : AnivioMaterial.panel,
-                radius: const BorderRadius.all(Radius.circular(999)),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: SizedBox(
-                  height: 44,
-                  child: Center(
-                    widthFactor: 1,
-                    child: Text(
-                      _chips[i],
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s13_5,
-                        fontWeight: FontWeight.w800,
-                        color: i == _chip
-                            ? anivioTone(0xFFFFFFFF)
-                            : anivioTone(0xFFD9D4DC),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             ),
         ],
       ),

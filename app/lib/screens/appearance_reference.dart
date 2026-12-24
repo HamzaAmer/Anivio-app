@@ -21,7 +21,9 @@
 // Scope: the appearance section only. It has no bottom navigation in the
 // reference, so none is built here; the section keeps its own bottom padding.
 import 'package:flutter/widgets.dart';
+
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
+
 import 'package:material_ui/material_ui.dart' show Material, ThemeMode;
 
 import '../design/anivio_icons.dart';
@@ -239,7 +241,14 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
         constraints: BoxConstraints(minHeight: minHeight),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         decoration: BoxDecoration(
-          color: on ? AnivioColour.accent : anivioTone(0x00000000),
+          gradient: on
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                )
+              : null,
+          color: on ? null : anivioTone(0x00000000),
           borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
           border: Border.all(
             color: on ? anivioTone(0x66FFFFFF) : anivioTone(0x00000000),
@@ -373,7 +382,9 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
   }
 
   /// .toggle: 51x31 track with a 27px white knob.
-  Widget _toggle(bool on) => IgnorePointer(child: AnivioAppleSwitch(value: on, onChanged: (_) {}));
+  Widget _toggle(bool on) => IgnorePointer(
+    child: AnivioAppleSwitch(value: on, onChanged: (_) {}),
+  );
 
   /// The bottom-bar colour card: the value row and the four swatches.
   Widget _navColourCard() {

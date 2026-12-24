@@ -3,10 +3,16 @@ import SwiftUI
 import UIKit
 
 /// Native Apple Liquid Glass bottom capsule (iOS 26+), embedded in Flutter
-/// as a platform view. This is Apple's own material — refraction, specular
-/// highlight and morphing come from the system, not from a drawn imitation.
-/// Dart only uses it when the Liquid Glass setting is on and the OS reports
-/// support; everywhere else the drawn capsule remains the fallback.
+/// as a platform view.
+///
+/// NOT a SwiftUI TabView: embedding TabView in a 70pt platform view made
+/// the system paint its own opaque (white) content background behind the
+/// bar and swallow plain taps — navigation only happened on hold/drag.
+/// This is a plain glass capsule with our own touch handling instead:
+/// touch-down on a tab selects it immediately, dragging slides the lens
+/// with the finger and selects as it crosses tabs. The material, lens
+/// refraction and magnification are Apple's glassEffect; the background
+/// stays fully transparent so the app shows through.
 final class NativeGlassTabBarModel: ObservableObject {
   @Published var index: Int
   @Published var rtl: Bool
@@ -25,8 +31,9 @@ private struct NativeTab {
   let label: String
 }
 
-// Apple SF Symbols only — no drawn glass icons. Order matches the app's
-// five tabs: home, season, community, library, more.
+// Apple SF Symbols only — no drawn glass icons. Reading order matches the
+// app's five tabs: home, season, community, library, more. In RTL home
+// sits at the right edge.
 private let nativeTabs = [
   NativeTab(symbol: "house.fill", label: "الرئيسية"),
   NativeTab(symbol: "calendar", label: "الموسم"),
@@ -40,31 +47,105 @@ private let anivioCrimson = Color(red: 0.882, green: 0.114, blue: 0.282) // #E11
 @available(iOS 26.0, *)
 struct NativeGlassTabBarView: View {
   @ObservedObject var model: NativeGlassTabBarModel
+  /// Lens position in reading-order fractions (0...4) while touching;
+  /// nil when idle, so the lens rests exactly on the selected tab.
+  @State private var dragFraction: CGFloat? = nil
 
-  // Apple's own TabView, not a drawn lens: the system owns the Liquid
-  // Glass capsule, selection pill, magnification and morphing (the same
-  // approach NuvioMobile uses). We only tint it crimson and report taps.
+  private var fraction: CGFloat {
+    dragFraction ?? CGFloat(model.index)
+  }
+
   var body: some View {
-    TabView(
-      selection: Binding(
-        get: { model.index },
-        set: { i in
-          model.index = i
-          model.onSelect?(i)
-        }
-      )
-    ) {
-      ForEach(Array(nativeTabs.enumerated()), id: \.offset) { i, tab in
-        Tab(value: i) {
-          Color.clear
-        } label: {
-          Label(tab.label, systemImage: tab.symbol)
+    GeometryReader { geo in
+      let w = geo.size.width
+      let h = geo.size.height
+      let slot = w / CGFloat(nativeTabs.count)
+      // Center x of reading-order fraction f.
+      func centerX(_ f: CGFloat) -> CGFloat {
+        model.rtl ? w - slot * (f + 0.5) : slot * (f + 0.5)
+      }
+      // Reading-order fraction for a touch x.
+      func fractionAt(_ x: CGFloat) -> CGFloat {
+        let raw = model.rtl ? (w - x) / slot - 0.5 : x / slot - 0.5
+        return min(max(raw, 0), CGFloat(nativeTabs.count - 1))
+      }
+
+      ZStack {
+        // The capsule: Apple's glass, dark-tinted, fully transparent
+        // outside its rounded shape — no white box behind the bar.
+        Color.clear
+          .glassEffect(
+            .regular.tint(Color.black.opacity(model.dark ? 0.35 : 0.08)).interactive(),
+            in: .capsule
+          )
+          .frame(width: w, height: h)
+
+        // The lens: crimson glass pill that magnifies slightly while the
+        // finger is down and slides with it.
+        Color.clear
+          .glassEffect(
+            .regular.tint(anivioCrimson.opacity(0.72)).interactive(),
+            in: .capsule
+          )
+          .frame(width: min(slot - 6, 76), height: h - 12)
+          .scaleEffect(dragFraction == nil ? 1.0 : 1.07)
+          .position(x: centerX(fraction), y: h / 2)
+          .animation(
+            dragFraction == nil
+              ? .spring(response: 0.38, dampingFraction: 0.74)
+              : .interactiveSpring(response: 0.18, dampingFraction: 0.86),
+            value: fraction
+          )
+
+        // Icons + labels.
+        ForEach(Array(nativeTabs.enumerated()), id: \.offset) { i, tab in
+          let on = abs(fraction - CGFloat(i)) < 0.5
+          VStack(spacing: 2) {
+            Image(systemName: tab.symbol)
+              .font(.system(size: 23, weight: .semibold))
+            Text(tab.label)
+              .font(.system(size: 10.5, weight: .bold))
+              .lineLimit(1)
+          }
+          .foregroundStyle(
+            on ? Color.white : (model.dark ? Color.white.opacity(0.62) : Color.black.opacity(0.55))
+          )
+          .scaleEffect(on && dragFraction != nil ? 1.08 : 1.0)
+          .frame(width: slot, height: h)
+          .position(x: centerX(CGFloat(i)), y: h / 2)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(tab.label)
+          .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
         }
       }
+      .frame(width: w, height: h)
+      .contentShape(Rectangle())
+      // One gesture for tap and drag: minimumDistance 0 means touch-down
+      // itself selects — a plain tap navigates immediately, no hold.
+      .gesture(
+        DragGesture(minimumDistance: 0)
+          .onChanged { value in
+            let f = fractionAt(value.location.x)
+            dragFraction = f
+            let i = Int(f.rounded())
+            if i != model.index {
+              model.index = i
+              model.onSelect?(i)
+            }
+          }
+          .onEnded { value in
+            let i = Int(fractionAt(value.location.x).rounded())
+            if i != model.index {
+              model.index = i
+              model.onSelect?(i)
+            }
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.74)) {
+              dragFraction = nil
+            }
+          }
+      )
     }
-    .tint(anivioCrimson)
-    .tabBarMinimizeBehavior(.never)
-    .environment(\.layoutDirection, model.rtl ? .rightToLeft : .leftToRight)
+    .background(Color.clear)
     .preferredColorScheme(model.dark ? .dark : .light)
   }
 }
@@ -93,6 +174,7 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
     )
     container = UIView(frame: frame)
     container.backgroundColor = .clear
+    container.isOpaque = false
     super.init()
 
     model.onSelect = { [weak self] i in
@@ -102,7 +184,7 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
       guard let self else { result(nil); return }
       switch call.method {
       case "setIndex":
-        if let i = call.arguments as? Int {
+        if let i = call.arguments as? Int, i != self.model.index {
           DispatchQueue.main.async {
             withAnimation(.spring(response: 0.38, dampingFraction: 0.74)) {
               self.model.index = i
@@ -125,6 +207,7 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
     if #available(iOS 26.0, *) {
       let host = UIHostingController(rootView: NativeGlassTabBarView(model: model))
       host.view.backgroundColor = .clear
+      host.view.isOpaque = false
       host.view.translatesAutoresizingMaskIntoConstraints = false
       container.addSubview(host.view)
       NSLayoutConstraint.activate([

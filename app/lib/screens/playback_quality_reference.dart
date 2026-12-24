@@ -25,6 +25,7 @@
 // is drawn here exactly as the two screens before it draw it: the shell hides
 // its own bar over a pushed route, so the screen carries it.
 import 'dart:ui' as ui;
+
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
 import 'package:flutter/widgets.dart';
@@ -497,7 +498,12 @@ class _ReferencePlaybackQualityScreenState
   }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, String label, VoidCallback onTap) => AnivioAppleSwitch(value: on, semanticLabel: label, onChanged: (_) => onTap());
+  Widget _toggle(bool on, String label, VoidCallback onTap) =>
+      AnivioAppleSwitch(
+        value: on,
+        semanticLabel: label,
+        onChanged: (_) => onTap(),
+      );
 
   /// .seg: the choices in their own track, which dims as a whole when the
   /// thing it controls is switched off.
@@ -544,8 +550,15 @@ class _ReferencePlaybackQualityScreenState
           constraints: const BoxConstraints(minHeight: 42),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: on ? _accent : null,
-            borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
+            gradient: on
+                ? const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                  )
+                : null,
+            border: on ? Border.all(color: const Color(0x66FFFFFF)) : null,
+            borderRadius: BorderRadius.circular(999),
           ),
           child: Text(
             label,

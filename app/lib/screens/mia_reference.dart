@@ -18,7 +18,9 @@
 // on-device first) with an undo button. Opening/search need no
 // confirmation (decision §22.12).
 import 'dart:async';
+
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
+
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart'
@@ -1680,10 +1682,17 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 38),
                   decoration: BoxDecoration(
-                    color: selected == options[i].$1
-                        ? AnivioColour.accent
+                    gradient: selected == options[i].$1
+                        ? const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                          )
                         : null,
-                    borderRadius: BorderRadius.circular(11),
+                    border: selected == options[i].$1
+                        ? Border.all(color: const Color(0x66FFFFFF))
+                        : null,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -3082,7 +3091,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   }
 
   /// Preview .apple-sw: 51x31, #39393f / #30d158, 27 knob.
-  Widget _appleSwitch(bool on, VoidCallback onTap, {Key? key}) => AnivioAppleSwitch(key: key, value: on, onChanged: (_) => onTap());
+  Widget _appleSwitch(bool on, VoidCallback onTap, {Key? key}) =>
+      AnivioAppleSwitch(key: key, value: on, onChanged: (_) => onTap());
 
   /// Preview settings sheet, wired for real: style / library use /
   /// reveal offer persist on device and take effect in the next

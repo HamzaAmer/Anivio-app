@@ -265,10 +265,17 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
-          color: selected ? AnivioColour.accent : _surface,
+          gradient: selected
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                )
+              : null,
+          color: selected ? null : _surface,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: selected ? AnivioColour.accent : _surfaceBorder,
+            color: selected ? const Color(0x66FFFFFF) : _surfaceBorder,
           ),
         ),
         child: Text(

@@ -38,6 +38,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
+import '../glass/glass_segmented.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
@@ -2279,55 +2280,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   Widget _tabsBar() {
     return Padding(
       padding: const EdgeInsets.only(top: 17),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: _hairline),
-            bottom: BorderSide(color: _hairline),
-          ),
-        ),
-        child: Row(
-          children: [
-            for (var i = 0; i < _tabs.length; i++)
-              Expanded(
-                child: AnivioPressable(
-                  onTap: () => setState(() => _tab = i),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    margin: EdgeInsets.only(
-                      left: i == _tabs.length - 1 ? 0 : 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: i == _tab ? AnivioColour.accent : null,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 6,
-                        ),
-                        child: Text(
-                          _tabs[i],
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s12_8,
-                            fontWeight: FontWeight.w800,
-                            height: 1.35,
-                            color: i == _tab
-                                ? anivioTone(0xFFFFFFFF)
-                                : AnivioColour.muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+      child: GlassSegmented(
+        labels: _tabs,
+        selected: _tab,
+        onPick: (i) => setState(() => _tab = i),
+        height: 48,
+        fontSize: AnivioType.s12_8,
       ),
     );
   }
@@ -2397,37 +2355,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// Segmented controls as bare chips: active segment is the
   /// accent pill, the rest plain text (no-cards preview).
   Widget _seg(List<String> labels, int selected, void Function(int) onPick) {
-    return Row(
-      children: [
-        for (var i = 0; i < labels.length; i++)
-          Expanded(
-            child: AnivioPressable(
-              onTap: () => onPick(i),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 40),
-                margin: EdgeInsets.only(left: i == labels.length - 1 ? 0 : 4),
-                decoration: BoxDecoration(
-                  color: i == selected ? AnivioColour.accent : null,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Center(
-                  child: Text(
-                    labels[i],
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: AnivioType.s13_5,
-                      fontWeight: FontWeight.w800,
-                      color: i == selected
-                          ? anivioTone(0xFFFFFFFF)
-                          : AnivioColour.muted,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
+    return GlassSegmented(labels: labels, selected: selected, onPick: onPick);
   }
 
   /// The episodes tab: sort and filter controls, then the rows the reference's
