@@ -34,6 +34,27 @@ import UIKit
       }
     }
 
+    // Native Apple Liquid Glass tab bar (iOS 26+). Dart asks first and
+    // keeps the drawn capsule everywhere else.
+    let glass = FlutterMethodChannel(
+      name: "anivio/native-glass",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    glass.setMethodCallHandler { call, result in
+      switch call.method {
+      case "isSupported":
+        if #available(iOS 26.0, *) { result(true) } else { result(false) }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    engineBridge.applicationRegistrar.register(
+      NativeGlassTabBarFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()
+      ),
+      withId: "anivio/native-glass-tab-bar"
+    )
+
     // The storage screen's usage card. attributesOfFileSystem on the home
     // path reports the data volume's size and free space in bytes, with no
     // permission and no iCloud accounting.

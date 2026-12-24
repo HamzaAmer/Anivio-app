@@ -1,4 +1,8 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
@@ -67,6 +71,13 @@ class _GlassTabBarState extends State<GlassTabBar>
   late final AnimationController _pos; // fraction in reading order (0..4)
   bool _dragging = false;
 
+  /// Native Apple Liquid Glass (iOS 26+) replaces the drawn capsule when
+  /// the setting is on; Android, older iOS and glass-off keep the drawn
+  /// capsule exactly as approved.
+  static const _glassChannel = MethodChannel('anivio/native-glass');
+  bool _nativeSupported = false;
+  MethodChannel? _nativeChannel;
+
   @override
   void initState() {
     super.initState();
@@ -74,11 +85,22 @@ class _GlassTabBarState extends State<GlassTabBar>
       vsync: this,
       value: widget.index.toDouble(),
     );
+    if (!kIsWeb && Platform.isIOS) {
+      _glassChannel
+          .invokeMethod<bool>('isSupported')
+          .then((v) {
+            if (mounted && v == true) setState(() => _nativeSupported = true);
+          })
+          .catchError((_) {});
+    }
   }
 
   @override
   void didUpdateWidget(GlassTabBar old) {
     super.didUpdateWidget(old);
+    if (old.index != widget.index || old.indexEpoch != widget.indexEpoch) {
+      _nativeChannel?.invokeMethod('setIndex', widget.index).catchError((_) {});
+    }
     if (old.indexEpoch != widget.indexEpoch) {
       _settle(widget.index);
       return;
@@ -120,6 +142,40 @@ class _GlassTabBarState extends State<GlassTabBar>
   @override
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
+    if (_nativeSupported) {
+      return ValueListenableBuilder<bool>(
+        valueListenable: liquidGlassN,
+        builder: (context, glassOn, _) {
+          if (!glassOn) return _drawnBar(context, rtl);
+          final dark = Theme.of(context).brightness == Brightness.dark;
+          return SizedBox(
+            height: 70,
+            child: UiKitView(
+              viewType: 'anivio/native-glass-tab-bar',
+              creationParams: <String, Object?>{
+                'index': widget.index,
+                'rtl': rtl,
+                'dark': dark,
+              },
+              creationParamsCodec: const StandardMessageCodec(),
+              onPlatformViewCreated: (id) {
+                final ch = MethodChannel('anivio/native-glass-tab-bar/$id');
+                _nativeChannel = ch;
+                ch.setMethodCallHandler((call) async {
+                  if (call.method == 'onSelect' && call.arguments is int) {
+                    widget.onChanged(call.arguments as int);
+                  }
+                });
+              },
+            ),
+          );
+        },
+      );
+    }
+    return _drawnBar(context, rtl);
+  }
+
+  Widget _drawnBar(BuildContext context, bool rtl) {
     // Brightness from the app theme, never the platform: the app is dark by
     // default even on a light-mode phone, so a platform-light capsule on the
     // black app was the bug.
