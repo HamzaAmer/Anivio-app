@@ -51,12 +51,10 @@ struct NativeGlassTabBarView: View {
     GeometryReader { geo in
       let pad: CGFloat = 5
       let slot = (geo.size.width - pad * 2) / CGFloat(nativeTabs.count)
-      // Lens centre x for a reading-order fraction (RTL: index 0 right).
-      func centreX(_ f: CGFloat) -> CGFloat {
-        model.rtl
-          ? geo.size.width - pad - slot * (f + 0.5)
-          : pad + slot * (f + 0.5)
-      }
+      // Lens centre x in reading order (RTL: index 0 right).
+      let lensX: CGFloat = model.rtl
+        ? geo.size.width - pad - slot * (pos + 0.5)
+        : pad + slot * (pos + 0.5)
       GlassEffectContainer(spacing: 10) {
         ZStack {
           // The lens: its own interactive crimson glass element inside
@@ -74,7 +72,7 @@ struct NativeGlassTabBarView: View {
               x: pressing ? 1.10 : 1.0,
               y: pressing ? 1.28 : 1.0
             )
-            .position(x: centreX(pos), y: geo.size.height / 2)
+            .position(x: lensX, y: geo.size.height / 2)
             .animation(
               .spring(response: 0.32, dampingFraction: 0.72),
               value: pressing
