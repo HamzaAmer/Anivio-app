@@ -127,7 +127,6 @@ struct NativeGlassTabBarView: View {
         }
       }
       }
-      }
       .frame(width: w, height: h)
       .contentShape(Rectangle())
       // One gesture for tap and drag: minimumDistance 0 means touch-down
