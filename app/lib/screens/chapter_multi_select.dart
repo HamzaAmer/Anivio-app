@@ -21,6 +21,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../design/hold_confirm.dart';
+import '../glass/native_glass.dart';
 
 abstract final class _C {
   static const crimson = Color(0xFFE11D48);
@@ -541,13 +542,15 @@ class ChapterSelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final has = count > 0;
-    return Container(
+    final bar = Container(
       key: const ValueKey('chapterSelectBar'),
       padding: const EdgeInsets.fromLTRB(2, 10, 2, 6),
       // No-cards preview: plain bar on the background colour with
       // a top hairline only — no card fill, border or shadow.
       decoration: BoxDecoration(
-        color: onGlass ? const Color(0x00000000) : AnivioColour.bg,
+        color: onGlass || nativeGlassActive
+            ? const Color(0x00000000)
+            : AnivioColour.bg,
         border: Border(top: BorderSide(color: _C.line)),
       ),
       child: Column(
@@ -652,6 +655,7 @@ class ChapterSelectionBar extends StatelessWidget {
         ],
       ),
     );
+    return NativeGlassBackground(radius: 22, fallback: bar, child: bar);
   }
 
   Widget _chip(

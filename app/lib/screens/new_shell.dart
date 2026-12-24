@@ -62,6 +62,7 @@ import '../design/anivio_tokens.dart';
 import '../design/mia_assistant_icon.dart';
 import '../glass/app_glass.dart';
 import '../glass/glass_tab_bar.dart';
+import '../glass/native_glass.dart';
 import 'about_reference.dart';
 import 'support_reference.dart';
 import 'account_reference.dart';
@@ -963,11 +964,22 @@ class _NewShellState extends State<NewShell> {
                         dy: 16,
                         child: _chrome(
                           AnivioBob(
-                            child: MiaAssistantIcon(
-                              key: const ValueKey('ai-fab'),
-                              state: MiaState.idle,
-                              size: AnivioSizes.miaFloating,
-                              onTap: () => _open('ai'),
+                            child: NativeGlassBackground(
+                              radius: AnivioSizes.miaFloating / 2,
+                              crimsonTint: true,
+                              interactive: true,
+                              fallback: MiaAssistantIcon(
+                                key: const ValueKey('ai-fab'),
+                                state: MiaState.idle,
+                                size: AnivioSizes.miaFloating,
+                                onTap: () => _open('ai'),
+                              ),
+                              child: MiaAssistantIcon(
+                                key: const ValueKey('ai-fab'),
+                                state: MiaState.idle,
+                                size: AnivioSizes.miaFloating,
+                                onTap: () => _open('ai'),
+                              ),
                             ),
                           ),
                         ),

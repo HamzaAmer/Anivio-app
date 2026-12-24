@@ -8,6 +8,11 @@
 //
 // `.fill-icon` in the reference sets `fill: currentColor` on the icon (the hero
 // play button and the poster rating star), which is the `filled` flag here.
+import 'dart:io' show Platform;
+import 'dart:typed_data' show Uint8List;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -151,6 +156,154 @@ abstract final class AnivioLucide {
   };
 }
 
+/// Apple SF Symbols for every Anivio icon name (Hamza liked Apple's icons
+/// and asked for them throughout). On iOS the glyph is rendered by the
+/// system itself (UIImage(systemName:)) and cached as an image; Android,
+/// web and any unmapped name keep the drawn Lucide paths above, so
+/// meanings and accessibility labels never change.
+abstract final class AnivioSfSymbols {
+  static const Map<String, String> names = {
+    'activity': 'clock.arrow.circlepath',
+    'apple': 'apple.logo',
+    'arrow-left': 'arrow.left',
+    'arrow-right': 'arrow.right',
+    'arrow-up': 'arrow.up',
+    'arrow-up-left': 'arrow.up.left',
+    'at': 'at',
+    'badge-check': 'checkmark.seal.fill',
+    'bell': 'bell.fill',
+    'bell-off': 'bell.slash.fill',
+    'book-open': 'book.fill',
+    'bookmark': 'bookmark.fill',
+    'calendar': 'calendar',
+    'calendar-days': 'calendar',
+    'camera': 'camera.fill',
+    'captions': 'captions.bubble.fill',
+    'chart-pie': 'chart.pie.fill',
+    'check': 'checkmark',
+    'check-check': 'checkmark.circle.fill',
+    'chevron-down': 'chevron.down',
+    'chevron-left': 'chevron.left',
+    'chevron-right': 'chevron.right',
+    'circle-alert': 'exclamationmark.circle.fill',
+    'circle-check': 'checkmark.circle.fill',
+    'circle-x': 'xmark.circle.fill',
+    'clapperboard': 'clapperboard.fill',
+    'clock': 'clock.fill',
+    'cloud-sun': 'cloud.sun.fill',
+    'compass': 'safari.fill',
+    'contrast': 'circle.lefthalf.filled',
+    'copy': 'doc.on.doc.fill',
+    'crop': 'crop',
+    'download': 'arrow.down.circle.fill',
+    'ellipsis': 'ellipsis',
+    'ellipsis-vertical': 'ellipsis',
+    'eraser': 'eraser.fill',
+    'external-link': 'arrow.up.right.square.fill',
+    'eye': 'eye.fill',
+    'eye-off': 'eye.slash.fill',
+    'flame': 'flame.fill',
+    'gauge': 'gauge.with.dots.needle.50percent',
+    'hand': 'hand.raised.fill',
+    'hash': 'number',
+    'heart': 'heart.fill',
+    'history': 'clock.arrow.circlepath',
+    'house': 'house.fill',
+    'image': 'photo.fill',
+    'info': 'info.circle.fill',
+    'layers': 'square.3.layers.3d.fill',
+    'library': 'books.vertical.fill',
+    'library-big': 'books.vertical.fill',
+    'link-2-off': 'link.badge.plus',
+    'list': 'list.bullet',
+    'list-video': 'list.bullet.rectangle.fill',
+    'lock': 'lock.fill',
+    'log-in': 'person.crop.circle.badge.checkmark',
+    'log-out': 'rectangle.portrait.and.arrow.right.fill',
+    'mail': 'envelope.fill',
+    'map': 'map.fill',
+    'maximize': 'arrow.up.left.and.arrow.down.right',
+    'message-circle': 'message.fill',
+    'messages-square': 'message.fill',
+    'mia-book': 'book.fill',
+    'mia-bookmark': 'bookmark.fill',
+    'mia-check': 'checkmark.circle.fill',
+    'mia-clock': 'clock.fill',
+    'mia-eye': 'eye.fill',
+    'mia-history': 'clock.arrow.circlepath',
+    'mia-mic': 'mic.fill',
+    'mia-moon': 'moon.fill',
+    'mia-msg': 'message.fill',
+    'mia-pen': 'pencil',
+    'mia-phone': 'phone.fill',
+    'mia-shield': 'shield.fill',
+    'mia-sliders': 'slider.horizontal.3',
+    'mia-spark': 'sparkles',
+    'mia-spark-single': 'sparkle',
+    'mia-trash': 'trash.fill',
+    'mia-tv': 'tv.fill',
+    'mia-warn': 'exclamationmark.triangle.fill',
+    'mic': 'mic.fill',
+    'minimize': 'arrow.down.right.and.arrow.up.left',
+    'monitor-play': 'play.tv.fill',
+    'moon': 'moon.fill',
+    'music': 'music.note',
+    'notebook-pen': 'note.text.badge.plus',
+    'palette': 'paintpalette.fill',
+    'panel-bottom': 'rectangle.bottomthird.inset.filled',
+    'pause': 'pause.fill',
+    'pencil': 'pencil',
+    'phone': 'phone.fill',
+    'play': 'play.fill',
+    'plus': 'plus',
+    'refresh-cw': 'arrow.clockwise',
+    'rotate-ccw': 'arrow.counterclockwise',
+    'rotate-cw': 'arrow.clockwise',
+    'rows-3': 'rectangle.split.1x2.fill',
+    'search': 'magnifyingglass',
+    'search-x': 'magnifyingglass',
+    'send': 'paperplane.fill',
+    'settings': 'gearshape.fill',
+    'share-2': 'square.and.arrow.up.fill',
+    'skip-forward': 'forward.end.fill',
+    'sliders-horizontal': 'slider.horizontal.3',
+    'sparkles': 'sparkles',
+    'square': 'square.fill',
+    'star': 'star.fill',
+    'sun': 'sun.max.fill',
+    'target': 'target',
+    'trash-2': 'trash.fill',
+    'trending-up': 'chart.line.uptrend.xyaxis',
+    'triangle-alert': 'exclamationmark.triangle.fill',
+    'type': 'textformat',
+    'unlock': 'lock.open.fill',
+    'user': 'person.fill',
+    'user-plus': 'person.badge.plus.fill',
+    'users': 'person.2.fill',
+    'wand-sparkles': 'wand.and.sparkles',
+    'wifi': 'wifi',
+    'wifi-off': 'wifi.slash',
+    'x': 'xmark',
+  };
+
+  static const _channel = MethodChannel('anivio/sf-symbol');
+  static final Map<String, Future<Uint8List?>> _cache = {};
+
+  static Future<Uint8List?> render(String symbol, double size, Color color) {
+    final key = '$symbol|${size.round()}|${color.toARGB32().toRadixString(16)}';
+    return _cache.putIfAbsent(
+      key,
+      () => _channel
+          .invokeMethod<Uint8List>('render', <String, Object?>{
+            'name': symbol,
+            'size': size,
+            'argb': color.toARGB32(),
+          })
+          .catchError((_) => null),
+    );
+  }
+}
+
 /// One Lucide icon at a given size and colour, drawn from the reference's own
 /// path data.
 class AnivioIcon extends StatelessWidget {
@@ -187,6 +340,32 @@ class AnivioIcon extends StatelessWidget {
         'fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" '
         'stroke-width="$strokeWidth" stroke-linecap="round" stroke-linejoin="round">'
         '$inner</svg>';
+    final symbol = AnivioSfSymbols.names[name];
+    if (!kIsWeb && Platform.isIOS && symbol != null) {
+      final sf = FutureBuilder<Uint8List?>(
+        future: AnivioSfSymbols.render(symbol, size, color),
+        builder: (context, snap) {
+          final bytes = snap.data;
+          if (bytes == null) {
+            return SizedBox(width: size, height: size);
+          }
+          return Image.memory(
+            bytes,
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+          );
+        },
+      );
+      final label = semanticLabel;
+      if (label == null) return ExcludeSemantics(child: sf);
+      return Semantics(
+        label: label,
+        image: true,
+        child: ExcludeSemantics(child: sf),
+      );
+    }
     final picture = SvgPicture.string(
       svg,
       width: size,

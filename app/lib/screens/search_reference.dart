@@ -44,6 +44,7 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
+import '../glass/native_glass.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
@@ -990,7 +991,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   /// .searchbar: search glyph, field, clear, microphone.
   Widget _searchbar() {
     final hasText = _q.text.isNotEmpty;
-    return Container(
+    final bar = Container(
       constraints: const BoxConstraints(minHeight: 54),
       padding: const EdgeInsetsDirectional.only(
         start: 16,
@@ -999,7 +1000,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
         bottom: 7,
       ),
       decoration: BoxDecoration(
-        color: _panel2,
+        color: nativeGlassActive ? const Color(0x00000000) : _panel2,
         borderRadius: BorderRadius.circular(AnivioShape.r_btn),
         border: Border.all(color: _line),
       ),
@@ -1081,6 +1082,12 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
           ),
         ],
       ),
+    );
+    return NativeGlassBackground(
+      radius: AnivioShape.r_btn,
+      interactive: true,
+      fallback: bar,
+      child: bar,
     );
   }
 

@@ -40,49 +40,104 @@ private let anivioCrimson = Color(red: 0.882, green: 0.114, blue: 0.282) // #E11
 @available(iOS 26.0, *)
 struct NativeGlassTabBarView: View {
   @ObservedObject var model: NativeGlassTabBarModel
-  @Namespace private var lensSpace
+  // Continuous lens position in reading order (0...4) while the finger
+  // drags; nil when settled on model.index.
+  @State private var dragPos: CGFloat? = nil
+  @State private var pressing = false
+
+  private var pos: CGFloat { dragPos ?? CGFloat(model.index) }
 
   var body: some View {
-    GlassEffectContainer(spacing: 6) {
-      HStack(spacing: 0) {
-        ForEach(Array(nativeTabs.enumerated()), id: \.offset) { i, tab in
-          Button {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-              model.index = i
-            }
-            model.onSelect?(i)
-          } label: {
-            VStack(spacing: 2) {
-              Image(systemName: tab.symbol)
-                .font(.system(size: 20, weight: .semibold))
-              Text(tab.label)
-                .font(.system(size: 10.5, weight: .bold))
-                .lineLimit(1)
-            }
-            .foregroundStyle(
-              model.index == i
-                ? Color.white
-                : (model.dark ? Color.white.opacity(0.62) : Color.black.opacity(0.62))
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: 58)
-            .background {
-              if model.index == i {
-                Capsule()
-                  .fill(anivioCrimson)
-                  .matchedGeometryEffect(id: "lens", in: lensSpace)
-              }
-            }
-            .contentShape(Capsule())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(tab.label)
-          .accessibilityAddTraits(model.index == i ? [.isButton, .isSelected] : [.isButton])
-        }
+    GeometryReader { geo in
+      let pad: CGFloat = 5
+      let slot = (geo.size.width - pad * 2) / CGFloat(nativeTabs.count)
+      // Lens centre x for a reading-order fraction (RTL: index 0 right).
+      func centreX(_ f: CGFloat) -> CGFloat {
+        model.rtl
+          ? geo.size.width - pad - slot * (f + 0.5)
+          : pad + slot * (f + 0.5)
       }
-      .padding(5)
-      .glassEffect(.regular.interactive(), in: .capsule)
+      GlassEffectContainer(spacing: 10) {
+        ZStack {
+          // The lens: its own interactive crimson glass element inside
+          // the container, so it morphs/refracts against the bar glass
+          // and magnifies while pressed or dragged, like Apple's tab
+          // bar selection pill growing under the finger.
+          Capsule()
+            .fill(anivioCrimson.opacity(0.92))
+            .frame(width: slot - 4, height: 58)
+            .glassEffect(
+              .regular.tint(anivioCrimson.opacity(0.55)).interactive(),
+              in: .capsule
+            )
+            .scaleEffect(
+              x: pressing ? 1.10 : 1.0,
+              y: pressing ? 1.28 : 1.0
+            )
+            .position(x: centreX(pos), y: geo.size.height / 2)
+            .animation(
+              .spring(response: 0.32, dampingFraction: 0.72),
+              value: pressing
+            )
+          HStack(spacing: 0) {
+            ForEach(Array(nativeTabs.enumerated()), id: \.offset) { i, tab in
+              // Nearest tab to the moving lens lights up and grows.
+              let near = abs(pos - CGFloat(i)) < 0.5
+              VStack(spacing: 2) {
+                Image(systemName: tab.symbol)
+                  .font(.system(size: 20, weight: .semibold))
+                Text(tab.label)
+                  .font(.system(size: 10.5, weight: .bold))
+                  .lineLimit(1)
+              }
+              .foregroundStyle(
+                near
+                  ? Color.white
+                  : (model.dark
+                      ? Color.white.opacity(0.62)
+                      : Color.black.opacity(0.62))
+              )
+              .scaleEffect(near && pressing ? 1.14 : 1.0)
+              .animation(
+                .spring(response: 0.3, dampingFraction: 0.7),
+                value: near && pressing
+              )
+              .frame(maxWidth: .infinity)
+              .frame(height: 58)
+              .accessibilityLabel(tab.label)
+              .accessibilityAddTraits(
+                model.index == i ? [.isButton, .isSelected] : [.isButton]
+              )
+            }
+          }
+          .padding(pad)
+        }
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(Capsule())
+        .gesture(
+          DragGesture(minimumDistance: 0)
+            .onChanged { v in
+              pressing = true
+              let x = min(max(v.location.x, pad), geo.size.width - pad)
+              let f = model.rtl
+                ? (geo.size.width - pad - x) / slot - 0.5
+                : (x - pad) / slot - 0.5
+              dragPos = min(max(f, 0), CGFloat(nativeTabs.count - 1))
+            }
+            .onEnded { _ in
+              let i = Int((dragPos ?? CGFloat(model.index)).rounded())
+              let clamped = min(max(i, 0), nativeTabs.count - 1)
+              withAnimation(.spring(response: 0.38, dampingFraction: 0.74)) {
+                model.index = clamped
+                dragPos = nil
+                pressing = false
+              }
+              model.onSelect?(clamped)
+            }
+        )
+      }
     }
+    .frame(height: 68)
     .environment(\.layoutDirection, model.rtl ? .rightToLeft : .leftToRight)
     .preferredColorScheme(model.dark ? .dark : .light)
   }
@@ -123,7 +178,7 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
       case "setIndex":
         if let i = call.arguments as? Int {
           DispatchQueue.main.async {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.74)) {
               self.model.index = i
             }
           }

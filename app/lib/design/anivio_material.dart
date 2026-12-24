@@ -24,6 +24,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import '../glass/app_glass.dart' show liquidGlassN, liquidGlassStyleN;
+import '../glass/native_glass.dart';
 import 'anivio_tokens.dart';
 import 'anivio_palette.dart';
 
@@ -381,8 +382,13 @@ class AnivioSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    ensureNativeGlassSupport();
     return AnimatedBuilder(
-      animation: Listenable.merge([liquidGlassN, liquidGlassStyleN]),
+      animation: Listenable.merge([
+        liquidGlassN,
+        liquidGlassStyleN,
+        nativeGlassSupportedN,
+      ]),
       builder: (context, _) => _build(context),
     );
   }
@@ -456,8 +462,9 @@ class AnivioSurface extends StatelessWidget {
       2 => const Color(0x1FE11D48),
       _ => const Color(0x00000000),
     };
+    final native = nativeGlassActive;
     final layers = <Widget>[
-      if (spec.blur > 0)
+      if (!native && spec.blur > 0)
         Positioned.fill(
           child: ColorFiltered(
             colorFilter: ColorFilter.matrix(
@@ -476,11 +483,13 @@ class AnivioSurface extends StatelessWidget {
             ),
           ),
         ),
-      for (final g in spec.gradients.reversed)
-        Positioned.fill(
-          child: DecoratedBox(decoration: BoxDecoration(gradient: g)),
-        ),
-      if (styleTint.a > 0) Positioned.fill(child: ColoredBox(color: styleTint)),
+      if (!native)
+        for (final g in spec.gradients.reversed)
+          Positioned.fill(
+            child: DecoratedBox(decoration: BoxDecoration(gradient: g)),
+          ),
+      if (!native && styleTint.a > 0)
+        Positioned.fill(child: ColoredBox(color: styleTint)),
       Padding(
         padding: padding ?? EdgeInsets.zero,
         child: child ?? const SizedBox.shrink(),
@@ -508,11 +517,20 @@ class AnivioSurface extends StatelessWidget {
         ),
     ];
 
+    final stack = Stack(fit: StackFit.passthrough, children: layers);
     return DecoratedBox(
       decoration: BoxDecoration(borderRadius: radius, boxShadow: spec.outer),
       child: ClipRRect(
         borderRadius: radius,
-        child: Stack(fit: StackFit.passthrough, children: layers),
+        // iOS 26+ with Liquid Glass on: Apple's own material behind the
+        // content instead of the drawn frost (layers above still paint
+        // content, border and insets; the blur/gradient layers are
+        // skipped when native glass is active).
+        child: NativeGlassBackground(
+          radius: radius.topLeft.x,
+          fallback: stack,
+          child: stack,
+        ),
       ),
     );
   }

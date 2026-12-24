@@ -33,6 +33,7 @@ import '../data/my_list.dart';
 import '../data/reading_progress.dart';
 import '../data/sources/anilist_source.dart' show BrowseSource;
 import '../design/anivio_icons.dart';
+import '../glass/native_glass.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
@@ -1971,26 +1972,47 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               }
             },
       behavior: HitTestBehavior.opaque,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(15),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              color: anivioTone(0x21FFFFFF),
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
-            ),
-            child: Text(
-              inList ? 'في مكتبتي ✓' : '+ مكتبتي',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s14_5,
-                fontWeight: FontWeight.w900,
-                color: anivioTone(0xFFFFFFFF),
+      child: NativeGlassBackground(
+        radius: 15,
+        interactive: true,
+        fallback: ClipRRect(
+          borderRadius: BorderRadius.circular(15),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: anivioTone(0x21FFFFFF),
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
               ),
+              child: Text(
+                inList ? 'في مكتبتي ✓' : '+ مكتبتي',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s14_5,
+                  fontWeight: FontWeight.w900,
+                  color: anivioTone(0xFFFFFFFF),
+                ),
+              ),
+            ),
+          ),
+        ),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
+          ),
+          child: Text(
+            inList ? 'في مكتبتي ✓' : '+ مكتبتي',
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: AnivioType.s14_5,
+              fontWeight: FontWeight.w900,
+              color: anivioTone(0xFFFFFFFF),
             ),
           ),
         ),

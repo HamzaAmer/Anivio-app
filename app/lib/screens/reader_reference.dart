@@ -71,6 +71,7 @@ import '../design/anivio_tokens.dart';
 import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/native_glass.dart';
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
@@ -1894,7 +1895,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     double radius = 26,
     EdgeInsetsGeometry? padding,
   }) {
-    return ClipRRect(
+    final drawn = ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
@@ -1908,6 +1909,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           child: child,
         ),
       ),
+    );
+    // iOS 26+ Liquid Glass on: Apple's material, content unchanged.
+    return NativeGlassBackground(
+      radius: radius,
+      fallback: drawn,
+      child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
     );
   }
 
@@ -2077,9 +2084,11 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                   final panel = Container(
                     key: const ValueKey('readerChapterPopPanel'),
                     decoration: BoxDecoration(
-                      color: glassOn
-                          ? const Color(0xAD1A1A20)
-                          : const Color(0xFF1A1A20),
+                      color: !glassOn
+                          ? const Color(0xFF1A1A20)
+                          : nativeGlassActive
+                          ? const Color(0x331A1A20)
+                          : const Color(0xAD1A1A20),
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: const Color(0x29FFFFFF)),
                     ),
@@ -2153,6 +2162,13 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                     ),
                   );
                   if (!glassOn) return panel;
+                  if (nativeGlassActive) {
+                    return NativeGlassBackground(
+                      radius: 24,
+                      fallback: panel,
+                      child: panel,
+                    );
+                  }
                   return BackdropFilter(
                     filter: ImageFilter.compose(
                       outer: ImageFilter.blur(sigmaX: 22, sigmaY: 22),

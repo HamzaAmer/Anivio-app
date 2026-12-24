@@ -57,6 +57,7 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/native_glass.dart';
 import 'nav_args.dart';
 
 class _Msg {
@@ -1337,11 +1338,15 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         valueListenable: liquidGlassN,
         child: child,
         builder: (context, glassOn, child) => glassOn
-            ? ClipRect(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                  child: child,
+            ? NativeGlassBackground(
+                radius: 0,
+                fallback: ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                    child: child,
+                  ),
                 ),
+                child: child!,
               )
             : child!,
       ),
