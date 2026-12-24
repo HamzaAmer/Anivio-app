@@ -25,6 +25,7 @@
 // is drawn here exactly as the two screens before it draw it: the shell hides
 // its own bar over a pushed route, so the screen carries it.
 import 'dart:ui' as ui;
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -496,45 +497,7 @@ class _ReferencePlaybackQualityScreenState
   }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, String label, VoidCallback onTap) {
-    return Semantics(
-      toggled: on,
-      label: label,
-      onTap: onTap,
-      child: SizedBox(
-        height: 44,
-        child: Center(
-          child: Container(
-            width: 51,
-            height: 31,
-            decoration: BoxDecoration(
-              color: on ? _accent : _toggleOff,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Stack(
-              children: [
-                AnimatedPositionedDirectional(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeOut,
-                  start: on ? 22 : 2,
-                  top: 2,
-                  child: Container(
-                    width: 27,
-                    height: 27,
-                    decoration: BoxDecoration(
-                      color: _white,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: anivioKnobRim),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _toggle(bool on, String label, VoidCallback onTap) => AnivioAppleSwitch(value: on, semanticLabel: label, onChanged: (_) => onTap());
 
   /// .seg: the choices in their own track, which dims as a whole when the
   /// thing it controls is switched off.

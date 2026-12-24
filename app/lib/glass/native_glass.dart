@@ -87,3 +87,50 @@ class NativeGlassBackground extends StatelessWidget {
     );
   }
 }
+
+/// Apple's own UISwitch as a platform view (iOS). Null elsewhere so the
+/// caller keeps the drawn switch on Android/web.
+class NativeAppleSwitch extends StatefulWidget {
+  const NativeAppleSwitch({super.key, required this.value, required this.onChanged, this.label});
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final String? label;
+  @override
+  State<NativeAppleSwitch> createState() => _NativeAppleSwitchState();
+}
+
+class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
+  MethodChannel? _channel;
+  @override
+  void didUpdateWidget(NativeAppleSwitch old) {
+    super.didUpdateWidget(old);
+    _channel?.invokeMethod('setValue', <String, Object?>{
+      'value': widget.value,
+      'enabled': widget.onChanged != null,
+    });
+  }
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 51,
+      height: 44,
+      child: UiKitView(
+        viewType: 'anivio/native-switch',
+        creationParams: <String, Object?>{
+          'value': widget.value,
+          'enabled': widget.onChanged != null,
+          'label': widget.label,
+        },
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: (id) {
+          _channel = MethodChannel('anivio/native-switch/$id')
+            ..setMethodCallHandler((call) async {
+              if (call.method == 'onChanged') {
+                widget.onChanged?.call(call.arguments == true);
+              }
+            });
+        },
+      ),
+    );
+  }
+}

@@ -40,6 +40,7 @@
 // physical width on high/max) with FilterQuality.high and a real
 // image-quality option.
 import 'dart:async';
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageByteFormat, ImageFilter;
@@ -4624,30 +4625,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           ),
           const SizedBox(width: 12),
-          Container(
-            width: 51,
-            height: 31,
-            decoration: BoxDecoration(
-              color: on ? _C.crimson : const Color(0x29FFFFFF),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Align(
-              alignment: on
-                  ? AlignmentDirectional.centerStart
-                  : AlignmentDirectional.centerEnd,
-              child: Padding(
-                padding: const EdgeInsets.all(2),
-                child: Container(
-                  width: 27,
-                  height: 27,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFFFFFF),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          IgnorePointer(child: AnivioAppleSwitch(value: on, onChanged: onPick)),
         ],
       ),
     );

@@ -5094,44 +5094,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     );
   }
 
-  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) {
-    return GestureDetector(
-      onTap: () => onChanged(!value),
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: value ? AnivioColors.accent : const Color(0x57787880),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 300),
-          curve: const Cubic(0.3, 1.35, 0.5, 1),
-          alignment: value
-              ? AlignmentDirectional.centerEnd
-              : AlignmentDirectional.centerStart,
-          child: Container(
-            width: 27,
-            height: 27,
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: const BoxDecoration(
-              color: Color(0xFFFFFFFF),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x59000000),
-                  blurRadius: 8,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) => AnivioAppleSwitch(value: value, onChanged: onChanged);
 
   Widget _menuRow({
     required String icon,

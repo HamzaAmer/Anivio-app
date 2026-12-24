@@ -13,6 +13,7 @@
 //
 // The cards open and close; the first one is open the way the reference opens
 // it. Connect/fetch/match/review/apply run through the real import service;
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 // a service whose build define is absent shows an honest not-configured
 // state instead of a form that cannot work.
 //
@@ -1323,35 +1324,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
               onTap: applicable
                   ? () => _toggleReviewItem(index, !item.confirmed)
                   : null,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 51,
-                height: 31,
-                decoration: BoxDecoration(
-                  color: item.confirmed
-                      ? AnivioColour.accent
-                      : anivioTone(0x57787880),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: AnimatedAlign(
-                    duration: const Duration(milliseconds: 200),
-                    alignment: item.confirmed
-                        ? AlignmentDirectional.centerEnd
-                        : AlignmentDirectional.centerStart,
-                    child: Container(
-                      width: 27,
-                      height: 27,
-                      decoration: BoxDecoration(
-                        color: anivioTone(0xFFFFFFFF),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: anivioKnobRim),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: IgnorePointer(child: AnivioAppleSwitch(value: item.confirmed, onChanged: (_) {})),
             ),
           ),
         ],

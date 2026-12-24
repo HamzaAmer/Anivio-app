@@ -1478,36 +1478,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   }
 
   /// .toggle: a 51×31 track with a 27 knob that slides 20 to the other side.
-  Widget _toggle({required bool on, required VoidCallback onTap}) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: on ? _accent : _toggleOff,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOutBack,
-          alignment: on ? Alignment.centerLeft : Alignment.centerRight,
-          child: Container(
-            width: 27,
-            height: 27,
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: BoxDecoration(
-              color: anivioTone(0xFFFFFFFF),
-              shape: BoxShape.circle,
-              border: Border.all(color: anivioKnobRim),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _toggle({required bool on, required VoidCallback onTap}) => AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
 
   Widget _progress(double value) {
     return ClipRRect(

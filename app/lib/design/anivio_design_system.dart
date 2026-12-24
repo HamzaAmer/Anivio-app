@@ -7,6 +7,9 @@
 // test/design_tokens_test.dart loads that asset and fails if any value
 // here drifts from it, so the JSON stays the single source of values
 // without a runtime async theme load or a code generator.
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../glass/native_glass.dart';
@@ -572,6 +575,13 @@ class AnivioAppleSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb && Platform.isIOS) {
+      return NativeAppleSwitch(
+        value: value,
+        onChanged: onChanged,
+        label: semanticLabel,
+      );
+    }
     final offTrack = Theme.of(context).brightness == Brightness.light
         ? AnivioColors.lightGrab
         : AnivioColors.surfaceRaised;

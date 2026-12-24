@@ -109,6 +109,10 @@ import UIKit
       NativeGlassSurfaceFactory(),
       withId: "anivio/native-glass-surface"
     )
+    engineBridge.applicationRegistrar.register(
+      NativeSwitchFactory(messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-switch"
+    )
 
     // The storage screen's usage card. attributesOfFileSystem on the home
     // path reports the data volume's size and free space in bytes, with no

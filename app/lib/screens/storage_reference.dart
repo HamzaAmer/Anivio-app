@@ -676,39 +676,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
   }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: on ? _accent : _toggleOff,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Stack(
-          children: [
-            AnimatedPositionedDirectional(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
-              start: on ? 22 : 2,
-              top: 2,
-              child: Container(
-                width: 27,
-                height: 27,
-                decoration: BoxDecoration(
-                  color: _white,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: anivioKnobRim),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _toggle(bool on, VoidCallback onTap) => AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
 
   Widget _downloadsBody() {
     return Column(

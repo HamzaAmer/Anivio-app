@@ -203,7 +203,7 @@ abstract final class AnivioSfSymbols {
     'eye': 'eye.fill',
     'eye-off': 'eye.slash.fill',
     'flame': 'flame.fill',
-    'gauge': 'gauge.with.dots.needle.50percent',
+    'gauge': 'gauge',
     'hand': 'hand.raised.fill',
     'hash': 'number',
     'heart': 'heart.fill',
@@ -211,15 +211,15 @@ abstract final class AnivioSfSymbols {
     'house': 'house.fill',
     'image': 'photo.fill',
     'info': 'info.circle.fill',
-    'layers': 'square.3.layers.3d.fill',
+    'layers': 'square.3.layers.3d',
     'library': 'books.vertical.fill',
     'library-big': 'books.vertical.fill',
-    'link-2-off': 'link.badge.plus',
+    'link-2-off': 'link',
     'list': 'list.bullet',
     'list-video': 'list.bullet.rectangle.fill',
     'lock': 'lock.fill',
     'log-in': 'person.crop.circle.badge.checkmark',
-    'log-out': 'rectangle.portrait.and.arrow.right.fill',
+    'log-out': 'rectangle.portrait.and.arrow.right',
     'mail': 'envelope.fill',
     'map': 'map.fill',
     'maximize': 'arrow.up.left.and.arrow.down.right',
@@ -259,7 +259,7 @@ abstract final class AnivioSfSymbols {
     'refresh-cw': 'arrow.clockwise',
     'rotate-ccw': 'arrow.counterclockwise',
     'rotate-cw': 'arrow.clockwise',
-    'rows-3': 'rectangle.split.1x2.fill',
+    'rows-3': 'rectangle.split.1x2',
     'search': 'magnifyingglass',
     'search-x': 'magnifyingglass',
     'send': 'paperplane.fill',
@@ -278,7 +278,7 @@ abstract final class AnivioSfSymbols {
     'type': 'textformat',
     'unlock': 'lock.open.fill',
     'user': 'person.fill',
-    'user-plus': 'person.badge.plus.fill',
+    'user-plus': 'person.badge.plus',
     'users': 'person.2.fill',
     'wand-sparkles': 'wand.and.sparkles',
     'wifi': 'wifi',
@@ -347,7 +347,14 @@ class AnivioIcon extends StatelessWidget {
         builder: (context, snap) {
           final bytes = snap.data;
           if (bytes == null) {
-            return SizedBox(width: size, height: size);
+            // Loading or an invalid symbol name: never an invisible
+            // icon — the drawn glyph shows until/if SF renders.
+            return SvgPicture.string(
+              svg,
+              width: size,
+              height: size,
+              colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+            );
           }
           return Image.memory(
             bytes,
