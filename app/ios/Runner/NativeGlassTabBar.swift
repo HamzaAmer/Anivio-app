@@ -61,11 +61,11 @@ struct NativeGlassTabBarView: View {
       let h = geo.size.height
       let slot = w / CGFloat(nativeTabs.count)
       // Center x of reading-order fraction f.
-      func centerX(_ f: CGFloat) -> CGFloat {
+      let centerX: (CGFloat) -> CGFloat = { f in
         model.rtl ? w - slot * (f + 0.5) : slot * (f + 0.5)
       }
       // Reading-order fraction for a touch x.
-      func fractionAt(_ x: CGFloat) -> CGFloat {
+      let fractionAt: (CGFloat) -> CGFloat = { x in
         let raw = model.rtl ? (w - x) / slot - 0.5 : x / slot - 0.5
         return min(max(raw, 0), CGFloat(nativeTabs.count - 1))
       }
