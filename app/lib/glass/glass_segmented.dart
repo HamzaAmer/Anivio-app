@@ -26,6 +26,7 @@ class GlassSegmented extends StatefulWidget {
     required this.onPick,
     this.height = 44,
     this.fontSize,
+    this.counts,
   });
 
   final List<String> labels;
@@ -33,6 +34,7 @@ class GlassSegmented extends StatefulWidget {
   final ValueChanged<int> onPick;
   final double height;
   final double? fontSize;
+  final List<String>? counts;
 
   @override
   State<GlassSegmented> createState() => _GlassSegmentedState();
@@ -214,7 +216,10 @@ class _GlassSegmentedState extends State<GlassSegmented>
                             padding: const EdgeInsets.symmetric(horizontal: 2),
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: Text(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
                               widget.labels[i],
                               textAlign: TextAlign.center,
                               maxLines: 1,
@@ -231,6 +236,22 @@ class _GlassSegmentedState extends State<GlassSegmented>
                                           : const Color(0x99000000)),
                                 decoration: TextDecoration.none,
                               ),
+                                  ),
+                                  if (widget.counts != null) ...[
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      widget.counts![i],
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: (f - i).abs() < 0.5
+                                            ? const Color(0xFFFFFFFF)
+                                            : (dark ? const Color(0xB3FFFFFF) : const Color(0x99000000)),
+                                        decoration: TextDecoration.none,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ),

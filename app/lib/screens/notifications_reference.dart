@@ -821,9 +821,10 @@ class _ReferenceNotificationsScreenState
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: GlassSegmented(
-        labels: [
+        labels: [for (final f in filters) f.$2],
+        counts: [
           for (final f in filters)
-            '${f.$2} ${f.$1 == null ? _items.length : _derived.counts[f.$1]}',
+            '${f.$1 == null ? _items.length : _derived.counts[f.$1]}',
         ],
         selected: selected < 0 ? 0 : selected,
         onPick: (i) => setState(() => _filter = filters[i].$1),
