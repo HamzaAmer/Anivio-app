@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart'
 import '../data/app_state.dart';
 import '../data/arabic_source.dart';
 import '../data/chapter_bookmarks.dart';
+import '../data/content_classification.dart';
 import '../data/chapter_selection.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
@@ -1727,14 +1728,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   // ---- Content classification / trailer / related (approved preview) ----
 
-  int _tagRank(RichDetail d, List<String> names) {
-    var rank = 0;
-    for (final t in d.tags) {
-      if (names.contains(t.name) && t.rank > rank) rank = t.rank;
-    }
-    return rank;
-  }
-
   Widget _sectionHead(String title, String hint) {
     return Padding(
       padding: const EdgeInsets.only(top: 26, bottom: 12),
@@ -1768,64 +1761,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   Widget _classification(RichDetail d) {
-    // Broad real AniList tag sets per row (the old 2-3 names per row
-    // left most rows «غير معروف» even on richly tagged works: FMAB
-    // showed only violence). Absence among a rich tag set is shown
-    // honestly as «لا يظهر» — community tags would have flagged it
-    // — while a sparse tag set stays «غير معروف».
-    int any(List<String> names) => _tagRank(d, names);
-    final rows = <(String, int)>[
-      (
-        'مشاهد غير لائقة',
-        d.isAdult
-            ? 100
-            : any([
-                'Nudity', 'Sexual Content', 'Ecchi', 'Erotic', 'Hentai',
-                'Psychosexual', 'Sexual Abuse', 'Rape', 'Incest',
-                'Bondage', 'Futanari', 'Yaoi', 'Yuri', 'Harem',
-                'Reverse Harem', 'Sex Toys', 'Stripping', 'Lingerie',
-                'Swimsuit', 'Bikini', 'Naked', 'Breasts', 'Panty Shot',
-              ]),
-      ),
-      (
-        'عنف ودموية',
-        any([
-          'Gore', 'Violence', 'War', 'Military', 'Weapons', 'Guns',
-          'Swordplay', 'Martial Arts', 'Death', 'Murder', 'Assassination',
-          'Torture', 'Crime', 'Mafia', 'Yakuza', 'Gangs', 'Terrorism',
-          'Battle Royale', 'Survival', 'Zombie', 'Vampire', 'Demon',
-          'Monsters', 'Kaiju', 'Boxing', 'Wrestling',
-        ]),
-      ),
-      (
-        'ألفاظ نابية',
-        any(['Profanity', 'Delinquents', 'Gangs', 'Yakuza', 'Mafia']),
-      ),
-      (
-        'مخدرات وكحول وتدخين',
-        any([
-          'Drugs', 'Alcohol', 'Smoking', 'Substance Use', 'Gambling',
-          'Crime', 'Mafia', 'Yakuza',
-        ]),
-      ),
-      (
-        'مشاهد مخيفة أو صادمة',
-        any([
-              'Body Horror', 'Horror', 'Psychological', 'Cosmic Horror',
-              'Eco-Horror', 'Tragedy', 'Suicide', 'Self-Harm', 'Bullying',
-              'Abuse', 'Trauma', 'Human Experimentation', 'Ghost',
-              'Haunted', 'Occult', 'Cult', 'Death',
-            ]) >
-            0
-            ? any([
-                'Body Horror', 'Horror', 'Psychological', 'Cosmic Horror',
-                'Eco-Horror', 'Tragedy', 'Suicide', 'Self-Harm', 'Bullying',
-                'Abuse', 'Trauma', 'Human Experimentation', 'Ghost',
-                'Haunted', 'Occult', 'Cult', 'Death',
-              ])
-            : (d.genres.contains('Horror') ? 70 : 0),
-      ),
-    ];
+    // Rows come from contentClassification: real AniList tag names
+    // only, capped proxies, genre evidence, and honest «غير معروف»
+    // where tag data cannot prove absence (profanity, alcohol).
+    final rows = contentClassification(
+      genres: d.genres,
+      tags: d.tags,
+      isAdult: d.isAdult,
+    );
     final richTags = d.tags.length >= 8;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1879,21 +1822,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _classRow((String, int) row, {bool richTags = false}) {
-    final (label, rank) = row;
-    // No tag among a rich community tag set reads «لا يظهر» (the
-    // taggers would have flagged it); a sparse set stays honestly
-    // «غير معروف» instead of inventing a clean bill.
-    final verdict = rank == 0
-        ? (richTags ? 'لا يظهر' : 'غير معروف')
-        : rank < 60
-        ? 'خفيف'
-        : 'واضح';
-    final colour = rank == 0
-        ? (richTags ? const Color(0xFF4ADE80) : const Color(0xFF8F8B96))
-        : rank < 60
-        ? const Color(0xFFFBBF24)
-        : const Color(0xFFF87171);
+  Widget _classRow(ContentClassRow row, {bool richTags = false}) {
+    final label = row.label;
+    // No evidence among a rich community tag set reads «لا يظهر»
+    // only where tags could have flagged it; rows AniList cannot
+    // prove absent (profanity, alcohol/smoking) and sparse tag
+    // sets stay honestly «غير معروف».
+    final verdict = row.verdict(richTags: richTags);
+    final colour = switch (verdict) {
+      'لا يظهر' => const Color(0xFF4ADE80),
+      'غير معروف' => const Color(0xFF8F8B96),
+      'خفيف' => const Color(0xFFFBBF24),
+      _ => const Color(0xFFF87171),
+    };
     return Container(
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: _hairline)),
