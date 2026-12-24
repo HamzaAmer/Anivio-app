@@ -1768,21 +1768,65 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   Widget _classification(RichDetail d) {
+    // Broad real AniList tag sets per row (the old 2-3 names per row
+    // left most rows «غير معروف» even on richly tagged works: FMAB
+    // showed only violence). Absence among a rich tag set is shown
+    // honestly as «لا يظهر» — community tags would have flagged it
+    // — while a sparse tag set stays «غير معروف».
+    int any(List<String> names) => _tagRank(d, names);
     final rows = <(String, int)>[
       (
         'مشاهد غير لائقة',
-        d.isAdult ? 100 : _tagRank(d, ['Nudity', 'Sexual Content', 'Ecchi']),
+        d.isAdult
+            ? 100
+            : any([
+                'Nudity', 'Sexual Content', 'Ecchi', 'Erotic', 'Hentai',
+                'Psychosexual', 'Sexual Abuse', 'Rape', 'Incest',
+                'Bondage', 'Futanari', 'Yaoi', 'Yuri', 'Harem',
+                'Reverse Harem', 'Sex Toys', 'Stripping', 'Lingerie',
+                'Swimsuit', 'Bikini', 'Naked', 'Breasts', 'Panty Shot',
+              ]),
       ),
-      ('عنف ودموية', _tagRank(d, ['Gore', 'Violence'])),
-      ('ألفاظ نابية', _tagRank(d, ['Profanity'])),
-      ('مخدرات وكحول وتدخين', _tagRank(d, ['Drugs', 'Alcohol', 'Smoking'])),
+      (
+        'عنف ودموية',
+        any([
+          'Gore', 'Violence', 'War', 'Military', 'Weapons', 'Guns',
+          'Swordplay', 'Martial Arts', 'Death', 'Murder', 'Assassination',
+          'Torture', 'Crime', 'Mafia', 'Yakuza', 'Gangs', 'Terrorism',
+          'Battle Royale', 'Survival', 'Zombie', 'Vampire', 'Demon',
+          'Monsters', 'Kaiju', 'Boxing', 'Wrestling',
+        ]),
+      ),
+      (
+        'ألفاظ نابية',
+        any(['Profanity', 'Delinquents', 'Gangs', 'Yakuza', 'Mafia']),
+      ),
+      (
+        'مخدرات وكحول وتدخين',
+        any([
+          'Drugs', 'Alcohol', 'Smoking', 'Substance Use', 'Gambling',
+          'Crime', 'Mafia', 'Yakuza',
+        ]),
+      ),
       (
         'مشاهد مخيفة أو صادمة',
-        _tagRank(d, ['Body Horror', 'Horror', 'Psychological']) > 0
-            ? _tagRank(d, ['Body Horror', 'Horror', 'Psychological'])
+        any([
+              'Body Horror', 'Horror', 'Psychological', 'Cosmic Horror',
+              'Eco-Horror', 'Tragedy', 'Suicide', 'Self-Harm', 'Bullying',
+              'Abuse', 'Trauma', 'Human Experimentation', 'Ghost',
+              'Haunted', 'Occult', 'Cult', 'Death',
+            ]) >
+            0
+            ? any([
+                'Body Horror', 'Horror', 'Psychological', 'Cosmic Horror',
+                'Eco-Horror', 'Tragedy', 'Suicide', 'Self-Harm', 'Bullying',
+                'Abuse', 'Trauma', 'Human Experimentation', 'Ghost',
+                'Haunted', 'Occult', 'Cult', 'Death',
+              ])
             : (d.genres.contains('Horror') ? 70 : 0),
       ),
     ];
+    final richTags = d.tags.length >= 8;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1793,7 +1837,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           ),
           child: Column(
             children: [
-              for (var i = 0; i < rows.length; i++) _classRow(rows[i]),
+              for (var i = 0; i < rows.length; i++)
+                _classRow(rows[i], richTags: richTags),
             ],
           ),
         ),
@@ -1802,6 +1847,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           spacing: 16,
           runSpacing: 6,
           children: [
+            _legend(const Color(0xFF4ADE80), 'لا يظهر'),
             _legend(const Color(0xFF8F8B96), 'غير معروف'),
             _legend(const Color(0xFFFBBF24), 'خفيف / أحياناً'),
             _legend(const Color(0xFFF87171), 'واضح / متكرر'),
@@ -1833,17 +1879,18 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  Widget _classRow((String, int) row) {
+  Widget _classRow((String, int) row, {bool richTags = false}) {
     final (label, rank) = row;
-    // No tag is absence of evidence, not evidence of absence:
-    // unknown in grey, never a green "none".
+    // No tag among a rich community tag set reads «لا يظهر» (the
+    // taggers would have flagged it); a sparse set stays honestly
+    // «غير معروف» instead of inventing a clean bill.
     final verdict = rank == 0
-        ? 'غير معروف'
+        ? (richTags ? 'لا يظهر' : 'غير معروف')
         : rank < 60
         ? 'خفيف'
         : 'واضح';
     final colour = rank == 0
-        ? const Color(0xFF8F8B96)
+        ? (richTags ? const Color(0xFF4ADE80) : const Color(0xFF8F8B96))
         : rank < 60
         ? const Color(0xFFFBBF24)
         : const Color(0xFFF87171);
@@ -2388,7 +2435,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             child: Text(
               value,
               textDirection: latin ? TextDirection.ltr : null,
-              textAlign: TextAlign.end,
+              textAlign: latin ? TextAlign.left : TextAlign.end,
               style: TextStyle(
                 fontFamily: latin
                     ? AnivioType.latinFace

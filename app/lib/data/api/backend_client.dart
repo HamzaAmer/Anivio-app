@@ -244,6 +244,14 @@ class BackendClient {
     ),
   )) as Map<String, dynamic>;
 
+  /// Arabic story by title in ONE backend call (server-side search
+  /// + source race + 6h title cache + peer race): replaces the
+  /// search-then-per-hit fan-out over device RTT.
+  Future<Map<String, dynamic>> animeSynopsisByTitle(String title) async =>
+      (await _get(
+        _url('/anime/synopsis/by-title?q=${Uri.encodeQueryComponent(title)}'),
+      )) as Map<String, dynamic>;
+
   Future<Map<String, dynamic>> mangaSynopsis(String title) async => (await _get(
     _url('/manga/synopsis?title=${Uri.encodeQueryComponent(title)}'),
   )) as Map<String, dynamic>;
