@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -28,14 +29,18 @@ void ensureNativeGlassSupport() {
 /// Appearance Liquid Glass toggle on. Glass off = approved flat surfaces.
 bool get nativeGlassActive => nativeGlassSupportedN.value && liquidGlassN.value;
 
-/// Apple's Liquid Glass as a background layer behind [child]: refraction,
-/// specular highlight and morphing are the system's, not a drawn imitation.
-/// When native glass is not active, [fallback] paints instead (the drawn
-/// frosted/flat surface), so Android, older iOS and glass-off are unchanged.
+/// Translucent glass background behind [child].
 ///
-/// The platform view sits behind the Flutter content and refracts what is
-/// behind the surface, the same way the native tab bar does. It never
-/// intercepts touches.
+/// Why not a native platform view here: a UiKitView glassEffect cannot
+/// refract the Flutter content beneath it — the platform view composites
+/// as its own layer, so Apple's material sampled nothing of the app and
+/// rendered as milky grey opaque pills, and a crimson tint at 0.55-0.72
+/// became a solid blob covering icons/labels (Hamza's device video).
+/// Flutter's BackdropFilter blurs the real app content behind the
+/// surface, so the glass is genuinely transparent. Native glassEffect
+/// remains only in the bottom capsule, where icons/labels/lens all live
+/// inside the same native view and composite correctly.
+/// When glass is inactive, [fallback] paints instead.
 class NativeGlassBackground extends StatelessWidget {
   const NativeGlassBackground({
     super.key,
@@ -48,9 +53,6 @@ class NativeGlassBackground extends StatelessWidget {
 
   final double radius;
   final Widget child;
-
-  /// Painted when native glass is inactive; receives [child] already
-  /// wrapped the drawn way by the caller.
   final Widget fallback;
   final bool crimsonTint;
   final bool interactive;
@@ -63,20 +65,44 @@ class NativeGlassBackground extends StatelessWidget {
       builder: (context, _) {
         if (!nativeGlassActive) return fallback;
         final dark = Theme.of(context).brightness == Brightness.dark;
+        final r = BorderRadius.circular(radius);
         return Stack(
           fit: StackFit.passthrough,
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: UiKitView(
-                  viewType: 'anivio/native-glass-surface',
-                  creationParams: <String, Object?>{
-                    'radius': radius,
-                    'dark': dark,
-                    'crimson': crimsonTint,
-                    'interactive': interactive,
-                  },
-                  creationParamsCodec: const StandardMessageCodec(),
+                child: ClipRRect(
+                  borderRadius: r,
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        // Translucent only: content behind must show
+                        // through; selected crimson stays a tint, never
+                        // a solid fill over icons/labels.
+                        gradient: crimsonTint
+                            ? const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Color(0x59FB7185), Color(0x40E11D48)],
+                              )
+                            : null,
+                        color: crimsonTint
+                            ? null
+                            : (dark
+                                  ? const Color(0x14FFFFFF)
+                                  : const Color(0x0F000000)),
+                        borderRadius: r,
+                        border: Border.all(
+                          color: crimsonTint
+                              ? const Color(0x4DFFFFFF)
+                              : (dark
+                                    ? const Color(0x2EFFFFFF)
+                                    : const Color(0x1F000000)),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),

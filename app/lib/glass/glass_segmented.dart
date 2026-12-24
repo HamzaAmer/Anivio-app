@@ -101,7 +101,7 @@ class _GlassSegmentedState extends State<GlassSegmented> {
                           child: DecoratedBox(
                             decoration: BoxDecoration(
                               color: dark
-                                  ? const Color(0x2EFFFFFF)
+                                  ? const Color(0x14FFFFFF)
                                   : const Color(0x1A000000),
                               borderRadius: BorderRadius.circular(
                                 widget.height / 2,
@@ -140,7 +140,7 @@ class _GlassSegmentedState extends State<GlassSegmented> {
                           gradient: const LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
                           ),
                           borderRadius: BorderRadius.circular(
                             (widget.height - 6) / 2,
@@ -250,13 +250,13 @@ class GlassChip extends StatelessWidget {
                         ? const LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: [Color(0xF2FB7185), Color(0xF2E11D48)],
+                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
                           )
                         : null,
                     color: on
                         ? null
                         : (dark
-                              ? const Color(0x2EFFFFFF)
+                              ? const Color(0x14FFFFFF)
                               : const Color(0x1A000000)),
                     borderRadius: BorderRadius.circular(height / 2),
                     border: Border.all(

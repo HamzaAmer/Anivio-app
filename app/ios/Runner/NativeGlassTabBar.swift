@@ -75,16 +75,20 @@ struct NativeGlassTabBarView: View {
         // outside its rounded shape — no white box behind the bar.
         Color.clear
           .glassEffect(
-            .regular.tint(Color.black.opacity(model.dark ? 0.35 : 0.08)).interactive(),
+            .clear.tint(Color.black.opacity(model.dark ? 0.18 : 0.04)).interactive(),
             in: .capsule
           )
           .frame(width: w, height: h)
+
+        Capsule()
+          .stroke(Color.white.opacity(model.dark ? 0.18 : 0.35), lineWidth: 1)
+          .frame(width: w - 1, height: h - 1)
 
         // The lens: crimson glass pill that magnifies slightly while the
         // finger is down and slides with it.
         Color.clear
           .glassEffect(
-            .regular.tint(anivioCrimson.opacity(0.72)).interactive(),
+            .clear.tint(anivioCrimson.opacity(0.32)).interactive(),
             in: .capsule
           )
           .frame(width: min(slot - 6, 76), height: h - 12)
@@ -108,7 +112,7 @@ struct NativeGlassTabBarView: View {
               .lineLimit(1)
           }
           .foregroundStyle(
-            on ? Color.white : (model.dark ? Color.white.opacity(0.62) : Color.black.opacity(0.55))
+            on ? Color.white : (model.dark ? Color.white.opacity(0.78) : Color.black.opacity(0.55))
           )
           .scaleEffect(on && dragFraction != nil ? 1.08 : 1.0)
           .frame(width: slot, height: h)
