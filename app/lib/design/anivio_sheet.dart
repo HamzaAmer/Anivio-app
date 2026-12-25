@@ -5,6 +5,8 @@ import 'package:flutter/physics.dart'
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material, MaterialType;
 
+import '../glass/app_glass.dart' show liquidGlassN;
+
 /// How many modal bottom sheets are open right now, app-wide.
 ///
 /// The capsule bar and Mia are shell chrome drawn over the Navigator
@@ -380,7 +382,50 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
               ),
             );
           },
-          child: KeyedSubtree(key: _bodyKey, child: widget.child),
+          child: KeyedSubtree(
+            key: _bodyKey,
+            // Liquid Glass on: every sheet (layer and dialog-route
+            // alike, they all pass through here) gets the glass rim
+            // and top sheen over its own near-opaque fill, which
+            // otherwise hid any glass behind it. Off: untouched.
+            child: ValueListenableBuilder<bool>(
+              valueListenable: liquidGlassN,
+              builder: (context, glassOn, child) => glassOn
+                  ? Stack(
+                      children: [
+                        child!,
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(28),
+                                ),
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Color(0x1FFFFFFF),
+                                    Color(0x00FFFFFF),
+                                  ],
+                                  stops: [0, 0.35],
+                                ),
+                                border: const Border(
+                                  top: BorderSide(
+                                    color: Color(0x59FFFFFF),
+                                    width: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : child!,
+              child: widget.child,
+            ),
+          ),
         ),
       ),
     );

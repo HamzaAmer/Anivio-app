@@ -9,6 +9,7 @@
 // The existing subtitle options (show/size) stay above this section
 // in playback_quality_reference.dart, untouched.
 import 'dart:async';
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -41,7 +42,6 @@ Color get _line => anivioTone(0x12FFFFFF); // rgba(255,255,255,.07)
 Color get _field => anivioTone(0xFF0A0A0C);
 Color get _green => anivioTone(0xFF30D158);
 Color get _red => anivioTone(0xFFFF6961);
-Color get _switchOff => anivioTone(0xFF39393F);
 const Color _white = Color(0xFFFFFFFF);
 
 /// The preview's own icon paths.
@@ -929,36 +929,8 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
     ),
   );
 
-  Widget _switch(bool on, VoidCallback onTap) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: onTap,
-    child: Container(
-      width: 51,
-      height: 31,
-      decoration: BoxDecoration(
-        color: on ? _accent : _switchOff,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Stack(
-        children: [
-          AnimatedPositionedDirectional(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-            start: on ? 22 : 2,
-            top: 2,
-            child: Container(
-              width: 27,
-              height: 27,
-              decoration: const BoxDecoration(
-                color: _white,
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+  Widget _switch(bool on, VoidCallback onTap) =>
+      AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
 
   Widget _addonRow(InstalledSubtitleAddon addon, int index) {
     return Opacity(

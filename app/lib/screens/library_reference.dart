@@ -25,6 +25,7 @@ import '../data/streak_reminder.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
+import '../glass/glass_segmented.dart';
 import '../design/anivio_motion.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
@@ -296,45 +297,10 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
         runSpacing: 8,
         children: [
           for (final f in filters)
-            AnivioPressable(
+            GlassChip(
+              label: f.$2,
+              on: _filter == f.$1,
               onTap: () => setState(() => _filter = f.$1),
-              semanticLabel: f.$2,
-              selected: _filter == f.$1,
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: _filter == f.$1
-                      ? AnivioColour.accent
-                      : AnivioColour.panel2,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: _filter == f.$1
-                        ? AnivioColour.accent
-                        : AnivioColour.line,
-                  ),
-                ),
-                child: Align(
-                  alignment: AlignmentDirectional.center,
-                  widthFactor: 1,
-                  heightFactor: 1,
-                  child: Text(
-                    f.$2,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: _filter == f.$1
-                          ? anivioTone(0xFFFFFFFF)
-                          : anivioTone(0xFFD9D4DC),
-                    ),
-                  ),
-                ),
-              ),
             ),
         ],
       ),

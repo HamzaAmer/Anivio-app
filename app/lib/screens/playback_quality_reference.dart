@@ -26,6 +26,8 @@
 // its own bar over a pushed route, so the screen carries it.
 import 'dart:ui' as ui;
 
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart' show Material;
@@ -41,7 +43,6 @@ Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _segTrack => anivioTone(0x57000000); // rgba(0,0,0,.34)
 Color get _segLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
 Color get _previewTop => anivioTone(0xFF17171C); // the preview's own gradient
@@ -496,45 +497,12 @@ class _ReferencePlaybackQualityScreenState
   }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, String label, VoidCallback onTap) {
-    return Semantics(
-      toggled: on,
-      label: label,
-      onTap: onTap,
-      child: SizedBox(
-        height: 44,
-        child: Center(
-          child: Container(
-            width: 51,
-            height: 31,
-            decoration: BoxDecoration(
-              color: on ? _accent : _toggleOff,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Stack(
-              children: [
-                AnimatedPositionedDirectional(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeOut,
-                  start: on ? 22 : 2,
-                  top: 2,
-                  child: Container(
-                    width: 27,
-                    height: 27,
-                    decoration: BoxDecoration(
-                      color: _white,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: anivioKnobRim),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _toggle(bool on, String label, VoidCallback onTap) =>
+      AnivioAppleSwitch(
+        value: on,
+        semanticLabel: label,
+        onChanged: (_) => onTap(),
+      );
 
   /// .seg: the choices in their own track, which dims as a whole when the
   /// thing it controls is switched off.
@@ -581,8 +549,15 @@ class _ReferencePlaybackQualityScreenState
           constraints: const BoxConstraints(minHeight: 42),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: on ? _accent : null,
-            borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
+            gradient: on
+                ? const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x59FB7185), Color(0x40E11D48)],
+                  )
+                : null,
+            border: on ? Border.all(color: const Color(0x66FFFFFF)) : null,
+            borderRadius: BorderRadius.circular(999),
           ),
           child: Text(
             label,

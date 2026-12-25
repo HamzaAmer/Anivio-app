@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 import '../design/anivio_design_system.dart';
+import '../design/anivio_icons.dart';
 
 /// The player's own controls, shared by the media_kit theme and the design
 /// preview page. Kept free of media_kit so they can be rendered on their own.
@@ -17,13 +18,23 @@ const kPlayerDim = Color(0x99FFFFFF);
 const kPlayerSurface = Color(0x4D000000);
 const kPlayerHairline = Color(0x24FFFFFF);
 
-Widget chromeIcon(String svg, {double size = 20, Color color = kPlayerInk}) =>
-    SvgPicture.asset(
-      svg,
-      width: size,
-      height: size,
-      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-    );
+Widget chromeIcon(String svg, {double size = 20, Color color = kPlayerInk}) {
+  // Apple SF Symbols on iOS via AnivioIcon; drawn asset elsewhere.
+  final name = switch (svg) {
+    'assets/hero/play-o.svg' => 'play',
+    'assets/hero/pause-o.svg' => 'pause',
+    'assets/hero/chevron-left-o.svg' => 'chevron-left',
+    'assets/hero/arrows-pointing-out-o.svg' => 'maximize',
+    _ => null,
+  };
+  if (name != null) return AnivioIcon(name, size: size, color: color);
+  return SvgPicture.asset(
+    svg,
+    width: size,
+    height: size,
+    colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+  );
+}
 
 /// Round translucent button used across the controls.
 Widget chromeCircle({

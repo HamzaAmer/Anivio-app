@@ -18,6 +18,9 @@
 // on-device first) with an undo button. Opening/search need no
 // confirmation (decision §22.12).
 import 'dart:async';
+
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
+
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart'
@@ -57,6 +60,7 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/native_glass.dart';
 import 'nav_args.dart';
 
 class _Msg {
@@ -1337,11 +1341,15 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         valueListenable: liquidGlassN,
         child: child,
         builder: (context, glassOn, child) => glassOn
-            ? ClipRect(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                  child: child,
+            ? NativeGlassBackground(
+                radius: 0,
+                fallback: ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                    child: child,
+                  ),
                 ),
+                child: child!,
               )
             : child!,
       ),
@@ -1674,10 +1682,17 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 38),
                   decoration: BoxDecoration(
-                    color: selected == options[i].$1
-                        ? AnivioColour.accent
+                    gradient: selected == options[i].$1
+                        ? const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
+                          )
                         : null,
-                    borderRadius: BorderRadius.circular(11),
+                    border: selected == options[i].$1
+                        ? Border.all(color: const Color(0x66FFFFFF))
+                        : null,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -3076,47 +3091,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   }
 
   /// Preview .apple-sw: 51x31, #39393f / #30d158, 27 knob.
-  Widget _appleSwitch(bool on, VoidCallback onTap, {Key? key}) {
-    return AnivioPressable(
-      key: key,
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: on ? const Color(0xFF30D158) : const Color(0xFF39393F),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Stack(
-          children: [
-            AnimatedPositionedDirectional(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutBack,
-              top: 2,
-              start: on ? 22 : 2,
-              child: Container(
-                width: 27,
-                height: 27,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFFFFF),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF000000).withValues(alpha: 0.35),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _appleSwitch(bool on, VoidCallback onTap, {Key? key}) =>
+      AnivioAppleSwitch(key: key, value: on, onChanged: (_) => onTap());
 
   /// Preview settings sheet, wired for real: style / library use /
   /// reveal offer persist on device and take effect in the next

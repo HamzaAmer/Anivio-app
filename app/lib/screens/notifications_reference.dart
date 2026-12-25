@@ -43,6 +43,7 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
+import '../glass/glass_segmented.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
@@ -816,80 +817,18 @@ class _ReferenceNotificationsScreenState
       (_Category.community, 'المجتمع'),
       (_Category.system, 'النظام'),
     ];
+    final selected = filters.indexWhere((f) => f.$1 == _filter);
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        children: [
-          for (final f in filters) ...[
-            if (f != filters.first) const SizedBox(width: 6),
-            Expanded(
-              child: AnivioPressable(
-                onTap: () => setState(() => _filter = f.$1),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 38),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _filter == f.$1 ? _accent : _panel2,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: _filter == f.$1 ? _accent : _line,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          f.$2,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s13,
-                            fontWeight: FontWeight.w800,
-                            color: _filter == f.$1
-                                ? anivioTone(0xFFFFFFFF)
-                                : AnivioColour.muted,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _filter == f.$1
-                              ? anivioTone(0x3DFFFFFF)
-                              : anivioTone(0x17FFFFFF),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Text(
-                            '${f.$1 == null ? _items.length : _derived.counts[f.$1]}',
-                            style: TextStyle(
-                              fontFamily: AnivioType.latinFace,
-                              fontSize: AnivioType.s11,
-                              fontWeight: FontWeight.w800,
-                              color: _filter == f.$1
-                                  ? anivioTone(0xFFFFFFFF)
-                                  : anivioTone(0xFFD8D4DA),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
+      child: GlassSegmented(
+        labels: [for (final f in filters) f.$2],
+        counts: [
+          for (final f in filters)
+            '${f.$1 == null ? _items.length : _derived.counts[f.$1]}',
         ],
+        selected: selected < 0 ? 0 : selected,
+        onPick: (i) => setState(() => _filter = filters[i].$1),
+        height: 40,
       ),
     );
   }

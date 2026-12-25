@@ -48,7 +48,6 @@ Color get _accentLine => anivioTone(0x59E11D48); // rgba(225,29,72,.35)
 Color get _barTrack => anivioTone(0xFF1C1C22);
 Color get _barOther => anivioTone(0xFF4B4753);
 Color get _legendInk => anivioTone(0xFFDDD9DE);
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _sheetFill => anivioTone(0xF018181E); // rgba(24,24,30,.94)
 Color get _sheetLine => anivioTone(0x1AFFFFFF); // rgba(255,255,255,.1)
 Color get _grab => anivioTone(0xFF3C3C45);
@@ -676,39 +675,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
   }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: on ? _accent : _toggleOff,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Stack(
-          children: [
-            AnimatedPositionedDirectional(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
-              start: on ? 22 : 2,
-              top: 2,
-              child: Container(
-                width: 27,
-                height: 27,
-                decoration: BoxDecoration(
-                  color: _white,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: anivioKnobRim),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _toggle(bool on, VoidCallback onTap) => AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
 
   Widget _downloadsBody() {
     return Column(

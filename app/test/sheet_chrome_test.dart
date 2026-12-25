@@ -105,20 +105,32 @@ Future<void> _pumpShell(WidgetTester t) async {
 /// The capsule bar and Mia, as the shell wraps them: pointer-ignoring
 /// and fully faded while a sheet is open, live otherwise.
 void _expectChrome(WidgetTester t, {required bool hidden}) {
-  for (final finder in [
-    find.byType(GlassTabBar),
-    find.byKey(const ValueKey('ai-fab')),
+  for (final (finder, isBar) in [
+    (find.byType(GlassTabBar), true),
+    (find.byKey(const ValueKey('ai-fab')), false),
   ]) {
     final ignore = t.widget<IgnorePointer>(
       find.ancestor(of: finder, matching: find.byType(IgnorePointer)).first,
     );
     expect(ignore.ignoring, hidden);
-    final fade = t.widget<AnimatedOpacity>(
-      find
-          .ancestor(of: finder, matching: find.byType(AnimatedOpacity))
-          .first,
-    );
-    expect(fade.opacity, hidden ? 0 : 1);
+    if (isBar) {
+      final pos = t.widget<AnimatedPositionedDirectional>(
+        find
+            .ancestor(
+              of: finder,
+              matching: find.byType(AnimatedPositionedDirectional),
+            )
+            .first,
+      );
+      expect((pos.bottom ?? 0) < 0, hidden);
+    } else {
+      final fade = t.widget<AnimatedOpacity>(
+        find
+            .ancestor(of: finder, matching: find.byType(AnimatedOpacity))
+            .first,
+      );
+      expect(fade.opacity, hidden ? 0 : 1);
+    }
   }
 }
 

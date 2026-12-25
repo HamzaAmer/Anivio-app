@@ -21,6 +21,10 @@
 // Scope: the appearance section only. It has no bottom navigation in the
 // reference, so none is built here; the section keeps its own bottom padding.
 import 'package:flutter/widgets.dart';
+import '../glass/native_glass.dart';
+
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
+
 import 'package:material_ui/material_ui.dart' show Material, ThemeMode;
 
 import '../design/anivio_icons.dart';
@@ -36,7 +40,6 @@ Color get _rowRule => anivioTone(0xFF1E1E24);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 Color get _segTrackFill => anivioTone(0x57000000);
 Color get _segLine => anivioTone(0x1FFFFFFF);
-Color get _toggleOff => anivioTone(0x57787880);
 
 /// Flat stand-ins for the reference's gradients, sampled from its own render.
 const Color _swGlass = navSwatchGlass;
@@ -203,8 +206,8 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
 
   /// The track both segmented controls sit in.
   Widget _segTrack({required List<Widget> children, required double gap}) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(0, 13, 0, 4),
+    final row = Container(
+      margin: EdgeInsets.zero,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: _segTrackFill,
@@ -218,6 +221,14 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
             Expanded(child: children[i]),
           ],
         ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 13, bottom: 4),
+      child: NativeGlassBackground(
+        radius: AnivioShape.r_btn,
+        fallback: row,
+        child: row,
       ),
     );
   }
@@ -238,7 +249,14 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
         constraints: BoxConstraints(minHeight: minHeight),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         decoration: BoxDecoration(
-          color: on ? AnivioColour.accent : anivioTone(0x00000000),
+          gradient: on
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x59FB7185), Color(0x40E11D48)],
+                )
+              : null,
+          color: on ? null : anivioTone(0x00000000),
           borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
           border: Border.all(
             color: on ? anivioTone(0x66FFFFFF) : anivioTone(0x00000000),
@@ -372,37 +390,9 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
   }
 
   /// .toggle: 51x31 track with a 27px white knob.
-  Widget _toggle(bool on) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
-      width: 51,
-      height: 31,
-      decoration: BoxDecoration(
-        color: on ? AnivioColour.accent : _toggleOff,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: AnimatedAlign(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOut,
-        alignment: on
-            ? AlignmentDirectional.centerStart
-            : AlignmentDirectional.centerEnd,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Container(
-            width: 27,
-            height: 27,
-            decoration: BoxDecoration(
-              color: anivioTone(0xFFFFFFFF),
-              shape: BoxShape.circle,
-              border: Border.all(color: anivioKnobRim),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _toggle(bool on) => IgnorePointer(
+    child: AnivioAppleSwitch(value: on, onChanged: (_) {}),
+  );
 
   /// The bottom-bar colour card: the value row and the four swatches.
   Widget _navColourCard() {

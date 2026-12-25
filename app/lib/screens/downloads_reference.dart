@@ -56,7 +56,6 @@ Color get _pillFill => anivioTone(0xFF1D1D23);
 Color get _pillLine => anivioTone(0xFF2E2E37);
 Color get _menuDivider => anivioTone(0xFF1E1E24);
 Color get _sheetFill => anivioTone(0xFF15151A);
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _okSoft => anivioTone(0x2434D399); // rgba(52,211,153,.14)
 Color get _okLine => anivioTone(0x8C34D399); // rgba(52,211,153,.55)
 Color get _scrim => anivioTone(0x8C000000); // rgba(0,0,0,.55)
@@ -1478,36 +1477,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   }
 
   /// .toggle: a 51×31 track with a 27 knob that slides 20 to the other side.
-  Widget _toggle({required bool on, required VoidCallback onTap}) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: on ? _accent : _toggleOff,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOutBack,
-          alignment: on ? Alignment.centerLeft : Alignment.centerRight,
-          child: Container(
-            width: 27,
-            height: 27,
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: BoxDecoration(
-              color: anivioTone(0xFFFFFFFF),
-              shape: BoxShape.circle,
-              border: Border.all(color: anivioKnobRim),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _toggle({required bool on, required VoidCallback onTap}) => AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
 
   Widget _progress(double value) {
     return ClipRRect(

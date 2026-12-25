@@ -29,6 +29,7 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
+import '../glass/glass_segmented.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart'
@@ -718,33 +719,7 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
 
   /// The reference chip: panel fill, accent fill when on, radius 999.
   Widget _chip(String label, bool on, VoidCallback onTap) {
-    return AnivioPressable(
-      onTap: onTap,
-      semanticLabel: label,
-      selected: on,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(
-          color: on ? AnivioColour.accent : _surface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: on ? AnivioColour.accent : _surfaceBorder),
-        ),
-        child: Center(
-          widthFactor: 1,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: on ? anivioTone(0xFFFFFFFF) : anivioTone(0xFFD9D4DC),
-            ),
-          ),
-        ),
-      ),
-    );
+    return GlassChip(label: label, on: on, onTap: onTap);
   }
 
   Widget _seasonBodySlivers() {

@@ -7,8 +7,12 @@
 // test/design_tokens_test.dart loads that asset and fails if any value
 // here drifts from it, so the JSON stays the single source of values
 // without a runtime async theme load or a code generator.
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
+import '../glass/native_glass.dart';
 import 'anivio_icons.dart';
 
 /// Color tokens (design_tokens.json -> color).
@@ -467,41 +471,86 @@ class _AnivioButton extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       child: Opacity(
         opacity: onTap == null ? 0.4 : 1,
-        child: Container(
-          height: AnivioSizes.buttonHeight,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: AnivioSpacing.md),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(AnivioRadius.button),
-            border: border == null ? null : Border.all(color: border!),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                AnivioIcon(
-                  icon!,
-                  size: 20,
-                  color: foreground,
-                  filled: icon == 'play',
-                ),
-                const SizedBox(width: AnivioSpacing.sm),
-              ],
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AnivioFonts.arabic,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w900,
+        child: NativeGlassBackground(
+          radius: AnivioRadius.button,
+          crimsonTint: background == AnivioColors.accent,
+          interactive: true,
+          fallback: Container(
+            height: AnivioSizes.buttonHeight,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: AnivioSpacing.md),
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(AnivioRadius.button),
+              border: border == null ? null : Border.all(color: border!),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  AnivioIcon(
+                    icon!,
+                    size: 20,
                     color: foreground,
+                    filled: icon == 'play',
+                  ),
+                  const SizedBox(width: AnivioSpacing.sm),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AnivioFonts.arabic,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: foreground,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
+          ),
+          child: Container(
+            height: AnivioSizes.buttonHeight,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: AnivioSpacing.md),
+            decoration: BoxDecoration(
+              // Crimson glass keeps identity; neutral glass clear.
+              color: background == AnivioColors.accent
+                  ? background.withValues(alpha: 0.55)
+                  : background.withValues(alpha: 0.25),
+              borderRadius: BorderRadius.circular(AnivioRadius.button),
+              border: border == null ? null : Border.all(color: border!),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  AnivioIcon(
+                    icon!,
+                    size: 20,
+                    color: foreground,
+                    filled: icon == 'play',
+                  ),
+                  const SizedBox(width: AnivioSpacing.sm),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AnivioFonts.arabic,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: foreground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -526,6 +575,13 @@ class AnivioAppleSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb && Platform.isIOS) {
+      return NativeAppleSwitch(
+        value: value,
+        onChanged: onChanged,
+        label: semanticLabel,
+      );
+    }
     final offTrack = Theme.of(context).brightness == Brightness.light
         ? AnivioColors.lightGrab
         : AnivioColors.surfaceRaised;
@@ -561,12 +617,24 @@ class AnivioAppleSwitch extends StatelessWidget {
                   alignment: value
                       ? AlignmentDirectional.centerEnd
                       : AlignmentDirectional.centerStart,
-                  child: Container(
-                    width: AnivioSwitchMetrics.knob,
-                    height: AnivioSwitchMetrics.knob,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFFFFFFF),
-                      shape: BoxShape.circle,
+                  child: NativeGlassBackground(
+                    radius: AnivioSwitchMetrics.knob / 2,
+                    interactive: true,
+                    fallback: Container(
+                      width: AnivioSwitchMetrics.knob,
+                      height: AnivioSwitchMetrics.knob,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFFFFF),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    child: Container(
+                      width: AnivioSwitchMetrics.knob,
+                      height: AnivioSwitchMetrics.knob,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFFFF).withValues(alpha: 0.35),
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
                 ),
@@ -591,33 +659,49 @@ class AnivioBadge extends StatelessWidget {
     final fg = Theme.of(context).brightness == Brightness.light
         ? AnivioColors.accent
         : AnivioColors.accentSoft;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AnivioSpacing.md,
-        vertical: AnivioSpacing.xs + 2,
-      ),
-      decoration: BoxDecoration(
-        color: AnivioColors.accentTranslucent,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: AnivioColors.accent.withValues(alpha: 0.4)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            AnivioIcon(icon!, size: 14, color: fg),
-            const SizedBox(width: AnivioSpacing.xs),
-          ],
-          Text(
-            label,
-            style: TextStyle(
-              fontFamily: AnivioFonts.arabic,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: fg,
-            ),
-          ),
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          AnivioIcon(icon!, size: 14, color: fg),
+          const SizedBox(width: AnivioSpacing.xs),
         ],
+        Text(
+          label,
+          style: TextStyle(
+            fontFamily: AnivioFonts.arabic,
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: fg,
+          ),
+        ),
+      ],
+    );
+    return NativeGlassBackground(
+      radius: 999,
+      crimsonTint: true,
+      fallback: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AnivioSpacing.md,
+          vertical: AnivioSpacing.xs + 2,
+        ),
+        decoration: BoxDecoration(
+          color: AnivioColors.accentTranslucent,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: AnivioColors.accent.withValues(alpha: 0.4)),
+        ),
+        child: content,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AnivioSpacing.md,
+          vertical: AnivioSpacing.xs + 2,
+        ),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: AnivioColors.accent.withValues(alpha: 0.4)),
+        ),
+        child: content,
       ),
     );
   }

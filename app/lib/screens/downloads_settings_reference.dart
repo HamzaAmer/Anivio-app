@@ -28,6 +28,7 @@
 // The auto-new-episodes and notify switches persist only — no
 // background/push infrastructure exists yet to act on them.
 import 'dart:ui' as ui;
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -43,7 +44,6 @@ Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 Color get _segTrack => anivioTone(0x57000000); // rgba(0,0,0,.34)
 Color get _segLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
 const Color _white = Color(0xFFFFFFFF);
@@ -461,45 +461,7 @@ class _ReferenceDownloadsSettingsScreenState
   );
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, String label, VoidCallback onTap) {
-    return Semantics(
-      toggled: on,
-      label: label,
-      onTap: onTap,
-      child: SizedBox(
-        height: 44,
-        child: Center(
-          child: Container(
-            width: 51,
-            height: 31,
-            decoration: BoxDecoration(
-              color: on ? _accent : _toggleOff,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Stack(
-              children: [
-                AnimatedPositionedDirectional(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeOut,
-                  start: on ? 22 : 2,
-                  top: 2,
-                  child: Container(
-                    width: 27,
-                    height: 27,
-                    decoration: BoxDecoration(
-                      color: _white,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: anivioKnobRim),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _toggle(bool on, String label, VoidCallback onTap) => AnivioAppleSwitch(value: on, semanticLabel: label, onChanged: (_) => onTap());
 
   /// .quality-seg: three equal choices in their own track.
   Widget _qualitySeg() {

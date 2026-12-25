@@ -21,6 +21,7 @@
 // is drawn here as this page's own markup draws its shape: 64x58 lens centred
 // in its slot, 23px glyphs, 10.5/700 labels.
 import 'dart:async';
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -43,9 +44,7 @@ Color get _rowRule => anivioTone(0xFF1E1E24); // the row's own hairline
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _toggleOff => anivioTone(0x57787880); // rgba(120,120,128,.34)
 
-const Color _white = Color(0xFFFFFFFF);
 Color get _ink => AnivioColour.ink;
 
 /// The reference's icon markup, exactly as its own ICONS table writes it.
@@ -404,49 +403,7 @@ class _ReferenceNotificationSettingsScreenState
   }
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, VoidCallback onTap, String label) {
-    return Semantics(
-      toggled: on,
-      label: label,
-      onTap: onTap,
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: SizedBox(
-          height: 44,
-          child: Center(
-            child: Container(
-              width: 51,
-              height: 31,
-              decoration: BoxDecoration(
-                color: on ? _accent : _toggleOff,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Stack(
-                children: [
-                  AnimatedPositionedDirectional(
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOut,
-                    start: on ? 22 : 2,
-                    top: 2,
-                    child: Container(
-                      width: 27,
-                      height: 27,
-                      decoration: BoxDecoration(
-                        color: _white,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: anivioKnobRim),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _toggle(bool on, VoidCallback onTap, String label) => AnivioAppleSwitch(value: on, semanticLabel: label, onChanged: (_) => onTap());
 }
 
 /// One icon from the reference's own path table.

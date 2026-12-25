@@ -86,6 +86,7 @@ import '../data/subtitle_addons/subtitle_addons.dart';
 import '../data/title_match.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_design_system.dart';
+import '../glass/native_glass.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -4832,97 +4833,110 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
             _armChromeTimer();
           },
           child: AnivioSheetKeyboardReveal(
-            child: Container(
-              constraints: BoxConstraints(
-                maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
-                    .clamp(0.0, available < 0 ? 0.0 : available),
-              ),
-              decoration: BoxDecoration(
-                color: const Color(0xF018181E),
-                borderRadius: landscape
-                    ? BorderRadius.circular(28)
-                    : const BorderRadius.vertical(top: Radius.circular(28)),
-                border: Border.all(color: const Color(0x1AFFFFFF)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
-                    child: SizedBox(
-                      width: 44,
-                      height: 5,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Color(0xFF3C3C45),
-                          borderRadius: BorderRadius.all(Radius.circular(99)),
-                        ),
-                      ),
-                    ),
+            child: Builder(
+              builder: (context) {
+                final sheet = Container(
+                  constraints: BoxConstraints(
+                    maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
+                        .clamp(0.0, available < 0 ? 0.0 : available),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w900,
-                              color: AnivioColour.ink,
-                            ),
-                          ),
-                        ),
-                        GestureDetector(
-                          onTap: () {
-                            setState(() => _sheet = null);
-                            _armChromeTimer();
-                          },
-                          behavior: HitTestBehavior.opaque,
-                          child: SizedBox(
-                            width: 36,
-                            height: 36,
-                            child: Center(
-                              child: AnivioIcon(
-                                'x',
-                                size: 16,
-                                color: AnivioColour.muted,
+                  decoration: BoxDecoration(
+                    color: nativeGlassActive
+                        ? const Color(0x4018181E)
+                        : const Color(0xF018181E),
+                    borderRadius: landscape
+                        ? BorderRadius.circular(28)
+                        : const BorderRadius.vertical(top: Radius.circular(28)),
+                    border: Border.all(color: const Color(0x1AFFFFFF)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
+                        child: SizedBox(
+                          width: 44,
+                          height: 5,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Color(0xFF3C3C45),
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(99),
                               ),
                             ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                  Flexible(
-                    // Episodes is a lazy ListView.builder of its own
-                    // (a long series must not build every row to open
-                    // the sheet); the small sheets keep the scroll view.
-                    child: _sheet == _Sheet.episodes
-                        ? _episodesBody(landscape: landscape)
-                        : SingleChildScrollView(
-                            padding: EdgeInsets.fromLTRB(
-                              20,
-                              0,
-                              20,
-                              landscape ? 20 : 30,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                style: TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                  color: AnivioColour.ink,
+                                ),
+                              ),
                             ),
-                            child: switch (_sheet) {
-                              _Sheet.gear => _gearBody(),
-                              _Sheet.quality => _qualityBody(),
-                              _Sheet.speed => _speedBody(),
-                              _Sheet.episodes => const SizedBox.shrink(),
-                              _Sheet.captions => _captionsBody(),
-                              _Sheet.tracking => _trackingBody(),
-                              _Sheet.together => const SizedBox.shrink(),
-                              null => const SizedBox.shrink(),
-                            },
-                          ),
+                            GestureDetector(
+                              onTap: () {
+                                setState(() => _sheet = null);
+                                _armChromeTimer();
+                              },
+                              behavior: HitTestBehavior.opaque,
+                              child: SizedBox(
+                                width: 36,
+                                height: 36,
+                                child: Center(
+                                  child: AnivioIcon(
+                                    'x',
+                                    size: 16,
+                                    color: AnivioColour.muted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Flexible(
+                        // Episodes is a lazy ListView.builder of its own
+                        // (a long series must not build every row to open
+                        // the sheet); the small sheets keep the scroll view.
+                        child: _sheet == _Sheet.episodes
+                            ? _episodesBody(landscape: landscape)
+                            : SingleChildScrollView(
+                                padding: EdgeInsets.fromLTRB(
+                                  20,
+                                  0,
+                                  20,
+                                  landscape ? 20 : 30,
+                                ),
+                                child: switch (_sheet) {
+                                  _Sheet.gear => _gearBody(),
+                                  _Sheet.quality => _qualityBody(),
+                                  _Sheet.speed => _speedBody(),
+                                  _Sheet.episodes => const SizedBox.shrink(),
+                                  _Sheet.captions => _captionsBody(),
+                                  _Sheet.tracking => _trackingBody(),
+                                  _Sheet.together => const SizedBox.shrink(),
+                                  null => const SizedBox.shrink(),
+                                },
+                              ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                );
+                return NativeGlassBackground(
+                  radius: 28,
+                  fallback: sheet,
+                  child: sheet,
+                );
+              },
             ),
           ),
         ),
@@ -5080,44 +5094,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     );
   }
 
-  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) {
-    return GestureDetector(
-      onTap: () => onChanged(!value),
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        width: 51,
-        height: 31,
-        decoration: BoxDecoration(
-          color: value ? AnivioColors.accent : const Color(0x57787880),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 300),
-          curve: const Cubic(0.3, 1.35, 0.5, 1),
-          alignment: value
-              ? AlignmentDirectional.centerEnd
-              : AlignmentDirectional.centerStart,
-          child: Container(
-            width: 27,
-            height: 27,
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: const BoxDecoration(
-              color: Color(0xFFFFFFFF),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x59000000),
-                  blurRadius: 8,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) => AnivioAppleSwitch(value: value, onChanged: onChanged);
 
   Widget _menuRow({
     required String icon,

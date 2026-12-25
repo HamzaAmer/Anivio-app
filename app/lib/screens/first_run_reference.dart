@@ -23,6 +23,7 @@
 // saved on the device, and the notification step asks the OS for
 // permission — there is no drawn fake system alert.
 import 'package:flutter/widgets.dart';
+import '../glass/glass_segmented.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
 import '../design/anivio_icons.dart';
@@ -838,30 +839,7 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
     required VoidCallback onTap,
     bool latin = false,
   }) {
-    return AnivioPressable(
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 40),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: on ? _accent : _panel2,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: on ? _accent : _line),
-        ),
-        child: Center(
-          widthFactor: 1,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: latin ? AnivioType.latinFace : AnivioType.arabicFace,
-              fontSize: AnivioType.s13_5,
-              fontWeight: FontWeight.w800,
-              color: on ? anivioTone(0xFFFFFFFF) : anivioTone(0xFFD9D4DC),
-            ),
-          ),
-        ),
-      ),
-    );
+    return GlassChip(label: label, on: on, onTap: onTap, height: 40);
   }
 
   /// Step 3: the genres, with the counter and a continue that needs one pick.

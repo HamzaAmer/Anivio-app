@@ -7,6 +7,7 @@
 // Offline, signed out, or migration 0008 not applied yet queues the
 // report on the device and says it has not been sent.
 import 'package:flutter/widgets.dart';
+import '../glass/glass_segmented.dart';
 import 'package:material_ui/material_ui.dart'
     show InputBorder, InputDecoration, Material, TextField;
 
@@ -20,7 +21,6 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
 
-Color get _surface => anivioTone(0xFF141418);
 Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _fieldFill => anivioTone(0xFF0C0C0F);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
@@ -258,29 +258,11 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
   }
 
   Widget _chip(BugCategory c) {
-    final selected = c == _category;
-    return AnivioPressable(
+    return GlassChip(
+      label: c.label,
+      on: c == _category,
       onTap: () => setState(() => _category = c),
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? AnivioColour.accent : _surface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? AnivioColour.accent : _surfaceBorder,
-          ),
-        ),
-        child: Text(
-          c.label,
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: 13.5,
-            fontWeight: FontWeight.w800,
-            color: selected ? const Color(0xFFFFFFFF) : _rowInk,
-          ),
-        ),
-      ),
+      height: 40,
     );
   }
 

@@ -31,7 +31,7 @@ import 'dart:async';
 
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart'
-    show SystemNavigator, SystemUiOverlayStyle;
+    show MethodChannel, SystemNavigator, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_state.dart'
@@ -62,6 +62,7 @@ import '../design/anivio_tokens.dart';
 import '../design/mia_assistant_icon.dart';
 import '../glass/app_glass.dart';
 import '../glass/glass_tab_bar.dart';
+import '../glass/native_glass.dart';
 import 'about_reference.dart';
 import 'support_reference.dart';
 import 'account_reference.dart';
@@ -84,7 +85,8 @@ import 'downloads_reference.dart';
 import 'email_confirm_reference.dart';
 import 'first_run_reference.dart';
 import 'home_reference.dart';
-import 'launch_splash.dart' show LaunchEntranceReveal;
+import 'launch_splash.dart'
+    show LaunchEntranceReveal, LaunchEntranceScope, LaunchEnterStyle;
 import 'library_reference.dart';
 import 'myprofile_reference.dart';
 import 'notifications_reference.dart';
@@ -464,6 +466,44 @@ class _NewShellState extends State<NewShell> {
 
   NavigatorState? get _nav => _navKey.currentState;
 
+  /// Genuine native Apple tab shell (iOS 26+, Liquid Glass on): the
+  /// system TabView owns the bar and its lens; this shell only syncs
+  /// selection/visibility and receives taps. Glass off, older iOS and
+  /// Android keep the drawn capsule exactly as approved.
+  static const _nativeShellChannel = MethodChannel('anivio/native-tab-shell');
+  String? _lastNativeShellState;
+
+  /// The native bar is a system view above the Flutter canvas, so the
+  /// opening splash (Flutter) cannot cover it: it must stay hidden
+  /// until the opening hands over and the capsule would rise (500ms
+  /// after home enters), never over the splash or the login gate
+  /// (Hamza photo 2026-12-25: bar visible over the opening logo).
+  bool _launchChromeReady = false;
+  bool _launchEnteredSeen = false;
+  Timer? _launchChromeTimer;
+
+  void _onNativeShellChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _syncNativeShell({
+    required bool visible,
+    required int index,
+    required bool dark,
+  }) {
+    if (!nativeGlassSupportedN.value) return;
+    final state = '$visible|$index|$dark';
+    if (state == _lastNativeShellState) return;
+    _lastNativeShellState = state;
+    _nativeShellChannel
+        .invokeMethod('setState', {
+          'visible': visible,
+          'index': index,
+          'dark': dark,
+        })
+        .catchError((_) {});
+  }
+
   /// Routes a signed-out user may sit on: the gate itself, the
   /// walkthrough, email confirmation, and the two end screens that
   /// report a logout/deletion before handing over to the gate.
@@ -507,6 +547,16 @@ class _NewShellState extends State<NewShell> {
     openPage.addListener(_onOpenPage);
     userTick.addListener(_onUserTickGate);
     anivioOpenSheetCount.addListener(_onSheetCount);
+    ensureNativeGlassSupport();
+    nativeGlassSupportedN.addListener(_onNativeShellChanged);
+    liquidGlassN.addListener(_onNativeShellChanged);
+    _nativeShellChannel.setMethodCallHandler((call) async {
+      // A genuine system-bar tap: same path as a capsule tap, so
+      // pushed routes pop back to the tab and sign-out gates to login.
+      if (call.method == 'onSelect' && call.arguments is int) {
+        _onTab(call.arguments as int);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _built = true;
       if (!mounted) return;
@@ -519,6 +569,26 @@ class _NewShellState extends State<NewShell> {
         _open('login'); // registration mandatory, no guest entry
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = LaunchEntranceScope.maybeOf(context);
+    if (scope == null || scope.style == LaunchEnterStyle.instant) {
+      _launchChromeReady = true;
+      return;
+    }
+    if (!scope.entered || _launchEnteredSeen) return;
+    _launchEnteredSeen = true;
+    if (scope.style == LaunchEnterStyle.plain) {
+      _launchChromeReady = true;
+    } else {
+      // Same beat as the drawn capsule's LaunchEntranceReveal delay.
+      _launchChromeTimer = Timer(const Duration(milliseconds: 500), () {
+        if (mounted) setState(() => _launchChromeReady = true);
+      });
+    }
   }
 
   @override
@@ -537,9 +607,12 @@ class _NewShellState extends State<NewShell> {
   @override
   void dispose() {
     _chromeReturnTimer?.cancel();
+    _launchChromeTimer?.cancel();
     openPage.removeListener(_onOpenPage);
     userTick.removeListener(_onUserTickGate);
     anivioOpenSheetCount.removeListener(_onSheetCount);
+    nativeGlassSupportedN.removeListener(_onNativeShellChanged);
+    liquidGlassN.removeListener(_onNativeShellChanged);
     super.dispose();
   }
 
@@ -900,6 +973,25 @@ class _NewShellState extends State<NewShell> {
     // Approved capsule geometry: bottom 14, inset-inline 16.
     final barBottom =
         AnivioCapsule.bottomInset + MediaQuery.paddingOf(context).bottom;
+    // Native shell active: the system bar replaces the drawn capsule.
+    // Sync after this frame so route/scroll/sheet/theme changes reach
+    // it without a side effect inside build.
+    final nativeShell = nativeGlassActive;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncNativeShell(
+        visible:
+            nativeShell &&
+            _launchChromeReady &&
+            _signedIn &&
+            FirstRun.done &&
+            showChrome &&
+            _chromeVisible &&
+            !_sheetOpen,
+        index: lens,
+        dark: dark,
+      );
+    });
 
     return PopScope(
       // The shell handles every system back itself, stepwise (see
@@ -955,7 +1047,7 @@ class _NewShellState extends State<NewShell> {
                             duration: const Duration(milliseconds: 300),
                             curve: Curves.easeOut,
                             end: 18,
-                            bottom: barBottom + 82 + lift,
+                            bottom: (nativeShell ? 96 : barBottom + 82) + lift,
                             child: child!,
                           ),
                       child: LaunchEntranceReveal(
@@ -963,34 +1055,55 @@ class _NewShellState extends State<NewShell> {
                         dy: 16,
                         child: _chrome(
                           AnivioBob(
-                            child: MiaAssistantIcon(
-                              key: const ValueKey('ai-fab'),
-                              state: MiaState.idle,
-                              size: AnivioSizes.miaFloating,
-                              onTap: () => _open('ai'),
+                            child: NativeGlassBackground(
+                              radius: AnivioSizes.miaFloating / 2,
+                              crimsonTint: true,
+                              interactive: true,
+                              fallback: MiaAssistantIcon(
+                                key: const ValueKey('ai-fab'),
+                                state: MiaState.idle,
+                                size: AnivioSizes.miaFloating,
+                                onTap: () => _open('ai'),
+                              ),
+                              child: MiaAssistantIcon(
+                                key: const ValueKey('ai-fab'),
+                                state: MiaState.idle,
+                                size: AnivioSizes.miaFloating,
+                                onTap: () => _open('ai'),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    PositionedDirectional(
-                      start: AnivioCapsule.inlineInset,
-                      end: AnivioCapsule.inlineInset,
-                      bottom: barBottom,
-                      child: LaunchEntranceReveal(
-                        delay: const Duration(milliseconds: 500),
-                        dy: 26,
-                        child: _chrome(
-                          RepaintBoundary(
-                            child: GlassTabBar(
-                              index: lens,
-                              onChanged: _onTab,
-                              showLabels: widget.barLabels,
+                    // Bar hide/show animates real layout (bottom), never a
+                    // transform/opacity: the native glass platform view
+                    // lags Flutter transforms and returned squashed with
+                    // clipped icons (Hamza video). Layout moves it whole.
+                    if (!nativeShell)
+                      AnimatedPositionedDirectional(
+                        duration: const Duration(milliseconds: 380),
+                        curve: Curves.easeOutCubic,
+                        start: AnivioCapsule.inlineInset,
+                        end: AnivioCapsule.inlineInset,
+                        bottom: (_chromeVisible && !_sheetOpen)
+                            ? barBottom
+                            : -(70 + barBottom + 24),
+                        child: LaunchEntranceReveal(
+                          delay: const Duration(milliseconds: 500),
+                          dy: 26,
+                          child: IgnorePointer(
+                            ignoring: !_chromeVisible || _sheetOpen,
+                            child: RepaintBoundary(
+                              child: GlassTabBar(
+                                index: lens,
+                                onChanged: _onTab,
+                                showLabels: widget.barLabels,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ],
               ),

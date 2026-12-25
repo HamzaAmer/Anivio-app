@@ -92,11 +92,16 @@ jobs:
           if-no-files-found: ignore
   ipa:
     if: github.event_name == 'push' || inputs.platform != 'apk'
-    runs-on: macos-15
+    runs-on: macos-15  # macos-26 queue stalled 15m+; Xcode 26 SDK is what Liquid Glass needs
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26.3 (macos-15 default is 16.4)
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app && xcodebuild -version
+      - name: Select Xcode 26 (native Liquid Glass needs the iOS 26 SDK)
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+          xcodebuild -version | grep -E '^Xcode 26\.'
       - uses: subosito/flutter-action@v2
         with: {flutter-version: '3.50.2', channel: stable, cache: true}
       - name: Read application version

@@ -38,12 +38,14 @@ import '../data/search_merge.dart';
 import '../data/my_list.dart';
 import '../data/sources/anilist_source.dart' show BrowseSource;
 import '../design/anivio_icons.dart';
+import '../glass/glass_segmented.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
+import '../glass/native_glass.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 
@@ -105,7 +107,6 @@ Color get _accentSoft => anivioTone(0x24E11D48); // rgba(225,29,72,.14)
 Color get _rateFill => anivioTone(0xD1000000); // rgba(0,0,0,.82)
 Color get _toastFill => anivioTone(0xF218181E); // rgba(24,24,30,.95)
 Color get _toastLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
-Color get _chipOnLine => anivioTone(0x80E11D48); // rgba(225,29,72,.5)
 Color get _voiceScrim => anivioLightMode
     ? const Color(0xE6F6F3EE)
     : const Color(0xE6050505); // rgba(5,5,5,.9); light bg at .9 in light mode
@@ -990,7 +991,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   /// .searchbar: search glyph, field, clear, microphone.
   Widget _searchbar() {
     final hasText = _q.text.isNotEmpty;
-    return Container(
+    final bar = Container(
       constraints: const BoxConstraints(minHeight: 54),
       padding: const EdgeInsetsDirectional.only(
         start: 16,
@@ -999,7 +1000,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
         bottom: 7,
       ),
       decoration: BoxDecoration(
-        color: _panel2,
+        color: nativeGlassActive ? const Color(0x00000000) : _panel2,
         borderRadius: BorderRadius.circular(AnivioShape.r_btn),
         border: Border.all(color: _line),
       ),
@@ -1081,6 +1082,12 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
           ),
         ],
       ),
+    );
+    return NativeGlassBackground(
+      radius: AnivioShape.r_btn,
+      interactive: true,
+      fallback: bar,
+      child: bar,
     );
   }
 
@@ -1863,38 +1870,11 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     required VoidCallback onTap,
     bool small = false,
   }) {
-    return AnivioPressable(
+    return GlassChip(
+      label: label,
+      on: on,
       onTap: onTap,
-      semanticLabel: label,
-      selected: on,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: EdgeInsets.symmetric(
-          horizontal: small ? 13 : 16,
-          vertical: small ? 6 : 8,
-        ),
-        decoration: BoxDecoration(
-          color: on ? (small ? _accentSoft : _accent) : _panel2,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: on ? (small ? _chipOnLine : _accent) : _line,
-          ),
-        ),
-        child: Center(
-          widthFactor: 1,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: small ? AnivioType.s12_5 : AnivioType.s13_5,
-              fontWeight: FontWeight.w800,
-              color: on
-                  ? (small ? _accent2 : anivioTone(0xFFFFFFFF))
-                  : AnivioColour.muted,
-            ),
-          ),
-        ),
-      ),
+      height: small ? 38 : 44,
     );
   }
 

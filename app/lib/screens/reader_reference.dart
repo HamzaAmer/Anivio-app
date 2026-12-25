@@ -40,6 +40,9 @@
 // physical width on high/max) with FilterQuality.high and a real
 // image-quality option.
 import 'dart:async';
+
+import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
+
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageByteFormat, ImageFilter;
@@ -71,6 +74,7 @@ import '../design/anivio_tokens.dart';
 import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/native_glass.dart';
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
@@ -1894,7 +1898,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     double radius = 26,
     EdgeInsetsGeometry? padding,
   }) {
-    return ClipRRect(
+    final drawn = ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
@@ -1908,6 +1912,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           child: child,
         ),
       ),
+    );
+    // iOS 26+ Liquid Glass on: Apple's material, content unchanged.
+    return NativeGlassBackground(
+      radius: radius,
+      fallback: drawn,
+      child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
     );
   }
 
@@ -2077,9 +2087,11 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                   final panel = Container(
                     key: const ValueKey('readerChapterPopPanel'),
                     decoration: BoxDecoration(
-                      color: glassOn
-                          ? const Color(0xAD1A1A20)
-                          : const Color(0xFF1A1A20),
+                      color: !glassOn
+                          ? const Color(0xFF1A1A20)
+                          : nativeGlassActive
+                          ? const Color(0x331A1A20)
+                          : const Color(0xAD1A1A20),
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: const Color(0x29FFFFFF)),
                     ),
@@ -2153,6 +2165,13 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                     ),
                   );
                   if (!glassOn) return panel;
+                  if (nativeGlassActive) {
+                    return NativeGlassBackground(
+                      radius: 24,
+                      fallback: panel,
+                      child: panel,
+                    );
+                  }
                   return BackdropFilter(
                     filter: ImageFilter.compose(
                       outer: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
@@ -4484,8 +4503,17 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 44),
                   decoration: BoxDecoration(
-                    color: it.$1 == value ? _C.crimson : null,
-                    borderRadius: BorderRadius.circular(12),
+                    gradient: it.$1 == value
+                        ? const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
+                          )
+                        : null,
+                    border: it.$1 == value
+                        ? Border.all(color: const Color(0x66FFFFFF))
+                        : null,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                   child: Center(
                     child: Row(
@@ -4608,29 +4636,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           ),
           const SizedBox(width: 12),
-          Container(
-            width: 51,
-            height: 31,
-            decoration: BoxDecoration(
-              color: on ? _C.crimson : const Color(0x29FFFFFF),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Align(
-              alignment: on
-                  ? AlignmentDirectional.centerStart
-                  : AlignmentDirectional.centerEnd,
-              child: Padding(
-                padding: const EdgeInsets.all(2),
-                child: Container(
-                  width: 27,
-                  height: 27,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFFFFFF),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ),
+          IgnorePointer(
+            child: AnivioAppleSwitch(value: on, onChanged: onPick),
           ),
         ],
       ),
