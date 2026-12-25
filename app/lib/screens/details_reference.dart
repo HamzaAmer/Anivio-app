@@ -38,7 +38,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
-import '../glass/glass_segmented.dart';
+import '../glass/native_glass.dart' show NativeGlassBackground;
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
@@ -2277,15 +2277,67 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// .d-card: margin-top 16, row gap 16, padding 0 2. Poster 96 wide at 2/3,
   /// rgba(0,0,0,.34) with a rgba(255,255,255,.13) border. The active tab is
   /// the accent fill at radius 13.
+  /// Approved sort-arrow preview v2 (2026-12-25): light text tabs,
+  /// muted resting, white active with a crimson underline glow over
+  /// a hairline — no segmented bar. Same in both glass states; the
+  /// underline is the lens language here.
   Widget _tabsBar() {
     return Padding(
-      padding: const EdgeInsets.only(top: 17),
-      child: GlassSegmented(
-        labels: _tabs,
-        selected: _tab,
-        onPick: (i) => setState(() => _tab = i),
-        height: 48,
-        fontSize: AnivioType.s12_8,
+      padding: const EdgeInsets.only(top: 12),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: anivioTone(0x14FFFFFF))),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < _tabs.length; i++) ...[
+                if (i > 0) const SizedBox(width: 26),
+                AnivioPressable(
+                  semanticLabel: _tabs[i],
+                  onTap: () => setState(() => _tab = i),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(2, 10, 2, 12),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: i == _tab
+                              ? AnivioColour.accent
+                              : const Color(0x00000000),
+                          width: 3,
+                        ),
+                      ),
+                      boxShadow: i == _tab
+                          ? [
+                              BoxShadow(
+                                color: AnivioColour.accent.withValues(
+                                  alpha: 0.45,
+                                ),
+                                blurRadius: 12,
+                                offset: const Offset(0, 3),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Text(
+                      _tabs[i],
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: i == _tab
+                            ? anivioTone(0xFFFFFFFF)
+                            : AnivioColour.muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2352,18 +2404,148 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   /// .d-sim: a poster at 2/3 radius 13 with a 0 10 22 shadow, the English title
-  /// Segmented controls as bare chips: active segment is the
-  /// accent pill, the rest plain text (no-cards preview).
-  Widget _seg(List<String> labels, int selected, void Function(int) onPick) {
-    return GlassSegmented(labels: labels, selected: selected, onPick: onPick);
-  }
-
   /// The episodes tab: sort and filter controls, then the rows the reference's
 
   /// The episodes/chapters tab as slivers: sort and filter
   /// controls, then the Arabic units the backend actually has.
   /// The ready list is a SliverList.builder — rows build lazily
   /// near the viewport instead of all 1200+ at once.
+  /// Approved sort-arrow preview v2: one compact header row —
+  /// «الحلقات/الفصول · العدد», a filter chip cycling
+  /// الكل/شاهد/غير شاهد (قرأت/لم أقرأ للفصول), and a circular sort
+  /// arrow that flips oldest/newest and rotates 180°. No
+  /// الأحدث/الأقدم bar taking space above the list.
+  Widget _unitsHeader(RichDetail d) {
+    final filters = _manga
+        ? const ['الكل', 'قرأت', 'لم أقرأ']
+        : const ['الكل', 'شاهد', 'غير شاهد'];
+    final count = _unitsState == _Units.ready
+        ? (_manga ? _chapters.length : _episodes.length)
+        : (_manga ? d.chapters : d.episodes);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: _manga ? 'الفصول' : 'الحلقات'),
+                    if (count != null)
+                      TextSpan(
+                        text: ' · $count',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: AnivioColour.muted,
+                        ),
+                      ),
+                  ],
+                ),
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w900,
+                  color: AnivioColour.ink,
+                ),
+              ),
+            ),
+            _filterChip(filters),
+            const SizedBox(width: 8),
+            _sortArrow(),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '${_newestFirst ? 'من الأحدث للأقدم' : 'من الأقدم للأحدث'} · ${filters[_epFilter]}',
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: 13,
+            color: AnivioColour.muted,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _filterChip(List<String> filters) {
+    final content = Container(
+      constraints: const BoxConstraints(minHeight: 38),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      alignment: Alignment.center,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            filters[_epFilter],
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: AnivioColour.ink,
+            ),
+          ),
+          const SizedBox(width: 6),
+          AnivioIcon('chevron-down', size: 12, color: AnivioColour.accent2),
+        ],
+      ),
+    );
+    return AnivioPressable(
+      semanticLabel: _manga ? 'تصفية الفصول' : 'تصفية الحلقات',
+      onTap: () => setState(() => _epFilter = (_epFilter + 1) % 3),
+      child: NativeGlassBackground(
+        radius: 999,
+        interactive: true,
+        fallback: Container(
+          decoration: BoxDecoration(
+            color: anivioTone(0xFF141418),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: anivioTone(0x1AFFFFFF)),
+          ),
+          child: content,
+        ),
+        child: content,
+      ),
+    );
+  }
+
+  Widget _sortArrow() {
+    final content = SizedBox(
+      width: 38,
+      height: 38,
+      child: Center(
+        child: AnimatedRotation(
+          turns: _newestFirst ? 0.5 : 0,
+          duration: const Duration(milliseconds: 550),
+          curve: const Cubic(0.34, 1.56, 0.64, 1),
+          child: AnivioIcon(
+            'arrow-down',
+            size: 18,
+            color: AnivioColour.accent2,
+          ),
+        ),
+      ),
+    );
+    return AnivioPressable(
+      semanticLabel: _manga ? 'قلب ترتيب الفصول' : 'قلب ترتيب الحلقات',
+      onTap: () => setState(() => _newestFirst = !_newestFirst),
+      child: NativeGlassBackground(
+        radius: 19,
+        interactive: true,
+        fallback: Container(
+          decoration: BoxDecoration(
+            color: anivioTone(0xFF141418),
+            shape: BoxShape.circle,
+            border: Border.all(color: anivioTone(0x1FFFFFFF)),
+          ),
+          child: content,
+        ),
+        child: content,
+      ),
+    );
+  }
+
   List<Widget> _epsSlivers() {
     final d = _detail!;
     return [
@@ -2373,20 +2555,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: 16),
-              _seg(
-                const ['الأحدث', 'الأقدم'],
-                _newestFirst ? 0 : 1,
-                (i) => setState(() => _newestFirst = i == 0),
-              ),
-              const SizedBox(height: 9),
-              _seg(
-                _manga
-                    ? const ['الكل', 'قرأت', 'لم أقرأ']
-                    : const ['الكل', 'شاهد', 'غير شاهد'],
-                _epFilter,
-                (i) => setState(() => _epFilter = i),
-              ),
+              const SizedBox(height: 20),
+              _unitsHeader(d),
               if (_unitsState == _Units.ready &&
                   (_manga ? _chapters.isNotEmpty : _episodes.isNotEmpty) &&
                   !_selectionActive) ...[
