@@ -113,6 +113,15 @@ import UIKit
       NativeSwitchFactory(messenger: engineBridge.applicationRegistrar.messenger()),
       withId: "anivio/native-switch"
     )
+    // Apple's own UISegmentedControl (iOS 26 Liquid Glass lens) for
+    // the details tabs and the notifications filter. Dart mounts it
+    // only with Liquid Glass on; everywhere else the drawn capsule
+    // stays exactly as approved.
+    engineBridge.applicationRegistrar.register(
+      NativeSegmentedControlFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-segmented-control"
+    )
 
     // The storage screen's usage card. attributesOfFileSystem on the home
     // path reports the data volume's size and free space in bytes, with no

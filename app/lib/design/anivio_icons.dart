@@ -90,6 +90,7 @@ abstract final class AnivioLucide {
     'mia-pen': '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     'mia-book': '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
     'arrow-up': '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+    'arrow-down': '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
     'check-check':
         '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
     'at': '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
@@ -168,6 +169,7 @@ abstract final class AnivioSfSymbols {
     'arrow-left': 'arrow.left',
     'arrow-right': 'arrow.right',
     'arrow-up': 'arrow.up',
+    'arrow-down': 'arrow.down',
     'arrow-up-left': 'arrow.up.left',
     'at': 'at',
     'badge-check': 'checkmark.seal.fill',
