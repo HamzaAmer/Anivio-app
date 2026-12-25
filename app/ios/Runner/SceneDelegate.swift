@@ -2,7 +2,6 @@ import Flutter
 import UIKit
 
 class SceneDelegate: FlutterSceneDelegate {
-  private var tabShellModel: NativeTabShellModel?
   private var tabShellChannel: FlutterMethodChannel?
 
   override func scene(
@@ -23,23 +22,22 @@ class SceneDelegate: FlutterSceneDelegate {
         window.rootViewController as? FlutterViewController
     else { return }
 
-    let model = NativeTabShellModel()
-    model.flutterViewController = flutterViewController
-    tabShellModel = model
+    let shell = NativeTabShellController(
+      flutterViewController: flutterViewController)
 
     let channel = FlutterMethodChannel(
       name: "anivio/native-tab-shell",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     tabShellChannel = channel
-    model.onSelect = { [weak channel] index in
+    shell.onSelect = { [weak channel] index in
       channel?.invokeMethod("onSelect", arguments: index)
     }
-    channel.setMethodCallHandler { [weak model] call, result in
+    channel.setMethodCallHandler { [weak shell] call, result in
       switch call.method {
       case "setState":
         let args = call.arguments as? [String: Any] ?? [:]
-        model?.setState(
+        shell?.setState(
           visible: args["visible"] as? Bool ?? false,
           index: args["index"] as? Int ?? 0,
           dark: args["dark"] as? Bool ?? true
@@ -50,9 +48,10 @@ class SceneDelegate: FlutterSceneDelegate {
       }
     }
 
-    let hosting = NativeTabShellHostingController(model: model)
-    hosting.addChild(flutterViewController)
-    window.rootViewController = hosting
-    flutterViewController.didMove(toParent: hosting)
+    // Root swap only. The shell adopts the Flutter controller in
+    // its own viewWillAppear, once it is in the window — the
+    // previous SwiftUI attempt re-parented during scene setup and
+    // crashed at launch on device.
+    window.rootViewController = shell
   }
 }
