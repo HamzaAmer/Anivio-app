@@ -59,17 +59,27 @@ class _GlassSegmentedState extends State<GlassSegmented>
   @override
   void didUpdateWidget(GlassSegmented old) {
     super.didUpdateWidget(old);
-    if (old.selected != widget.selected && !_dragging) _springTo(widget.selected);
+    if (old.selected != widget.selected && !_dragging)
+      _springTo(widget.selected);
   }
 
   void _springTo(int i) {
-    _pos.animateWith(SpringSimulation(
-      const SpringDescription(mass: 1, stiffness: 320, damping: 19),
-      _pos.value, i.toDouble(), _pos.velocity));
+    _pos.animateWith(
+      SpringSimulation(
+        const SpringDescription(mass: 1, stiffness: 320, damping: 19),
+        _pos.value,
+        i.toDouble(),
+        _pos.velocity,
+      ),
+    );
   }
 
   @override
-  void dispose() { _pos.dispose(); _press.dispose(); super.dispose(); }
+  void dispose() {
+    _pos.dispose();
+    _press.dispose();
+    super.dispose();
+  }
 
   void _touch(double x, double w, bool rtl) {
     final slot = w / widget.labels.length;
@@ -102,10 +112,14 @@ class _GlassSegmentedState extends State<GlassSegmented>
         final w = c.maxWidth;
         final slot = w / widget.labels.length;
         final f = _fraction;
-        double lensLeftFor(double ff) => rtl ? w - slot * (ff + 1) + 3 : slot * ff + 3;
+        double lensLeftFor(double ff) =>
+            rtl ? w - slot * (ff + 1) + 3 : slot * ff + 3;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (d) { _press.animateTo(1, curve: Curves.easeOutBack); _touch(d.localPosition.dx, w, rtl); },
+          onTapDown: (d) {
+            _press.animateTo(1, curve: Curves.easeOutBack);
+            _touch(d.localPosition.dx, w, rtl);
+          },
           onTapUp: (_) => _end(),
           onTapCancel: _end,
           onHorizontalDragStart: (d) {
@@ -135,16 +149,37 @@ class _GlassSegmentedState extends State<GlassSegmented>
                           ),
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              color: dark
-                                  ? const Color(0x14FFFFFF)
-                                  : const Color(0x1A000000),
+                              // Glass off: approved opaque surface.
+                              // Glass on (drawn path): sheen gradient
+                              // strong enough to read over #050505.
+                              gradient: glassOn
+                                  ? LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: dark
+                                          ? const [
+                                              Color(0x33FFFFFF),
+                                              Color(0x14FFFFFF),
+                                            ]
+                                          : const [
+                                              Color(0x59FFFFFF),
+                                              Color(0x26FFFFFF),
+                                            ],
+                                    )
+                                  : null,
+                              color: glassOn
+                                  ? null
+                                  : (dark
+                                        ? const Color(0xFF141418)
+                                        : const Color(0xFFFFFFFF)),
                               borderRadius: BorderRadius.circular(
                                 widget.height / 2,
                               ),
                               border: Border.all(
                                 color: dark
-                                    ? const Color(0x33FFFFFF)
-                                    : const Color(0x22000000),
+                                    ? const Color(0x59FFFFFF)
+                                    : const Color(0x40000000),
+                                width: 1.2,
                               ),
                             ),
                           ),
@@ -174,24 +209,36 @@ class _GlassSegmentedState extends State<GlassSegmented>
                       radius: (widget.height - 6) / 2,
                       crimsonTint: true,
                       interactive: true,
-                      fallback: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
-                          ),
-                          borderRadius: BorderRadius.circular(
-                            (widget.height - 6) / 2,
-                          ),
-                          border: Border.all(color: const Color(0x66FFFFFF)),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x55E11D48),
-                              blurRadius: 14,
-                              offset: Offset(0, 4),
+                      fallback: ValueListenableBuilder<bool>(
+                        valueListenable: liquidGlassN,
+                        builder: (context, glassOn, _) => DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: glassOn
+                                ? const LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0x8CFB7185),
+                                      Color(0x59E11D48),
+                                    ],
+                                  )
+                                : null,
+                            color: glassOn ? null : const Color(0xFFE11D48),
+                            borderRadius: BorderRadius.circular(
+                              (widget.height - 6) / 2,
                             ),
-                          ],
+                            border: Border.all(
+                              color: const Color(0x80FFFFFF),
+                              width: 1.2,
+                            ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x55E11D48),
+                                blurRadius: 14,
+                                offset: Offset(0, 4),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       child: const SizedBox.expand(),
@@ -220,22 +267,23 @@ class _GlassSegmentedState extends State<GlassSegmented>
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                              widget.labels[i],
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: TextStyle(
-                                fontFamily: AnivioType.arabicFace,
-                                fontSize: widget.fontSize ?? AnivioType.s13_5,
-                                fontWeight: FontWeight.w800,
-                                height: 1.3,
-                                color: (f - i).abs() < 0.5
-                                    ? const Color(0xFFFFFFFF)
-                                    : (dark
-                                          ? const Color(0xB3FFFFFF)
-                                          : const Color(0x99000000)),
-                                decoration: TextDecoration.none,
-                              ),
+                                    widget.labels[i],
+                                    textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: TextStyle(
+                                      fontFamily: AnivioType.arabicFace,
+                                      fontSize:
+                                          widget.fontSize ?? AnivioType.s13_5,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.3,
+                                      color: (f - i).abs() < 0.5
+                                          ? const Color(0xFFFFFFFF)
+                                          : (dark
+                                                ? const Color(0xB3FFFFFF)
+                                                : const Color(0x99000000)),
+                                      decoration: TextDecoration.none,
+                                    ),
                                   ),
                                   if (widget.counts != null) ...[
                                     const SizedBox(width: 5),
@@ -246,7 +294,9 @@ class _GlassSegmentedState extends State<GlassSegmented>
                                         fontWeight: FontWeight.w800,
                                         color: (f - i).abs() < 0.5
                                             ? const Color(0xFFFFFFFF)
-                                            : (dark ? const Color(0xB3FFFFFF) : const Color(0x99000000)),
+                                            : (dark
+                                                  ? const Color(0xB3FFFFFF)
+                                                  : const Color(0x99000000)),
                                         decoration: TextDecoration.none,
                                       ),
                                     ),
@@ -314,41 +364,63 @@ class _GlassChipState extends State<GlassChip> {
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOutBack,
             child: NativeGlassBackground(
-            radius: height / 2,
-            crimsonTint: on,
-            interactive: true,
-            fallback: ClipRRect(
-              borderRadius: BorderRadius.circular(height / 2),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: on
-                        ? const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
-                          )
-                        : null,
-                    color: on
-                        ? null
-                        : (dark
-                              ? const Color(0x14FFFFFF)
-                              : const Color(0x1A000000)),
-                    borderRadius: BorderRadius.circular(height / 2),
-                    border: Border.all(
-                      color: on
-                          ? const Color(0x66FFFFFF)
-                          : (dark
-                                ? const Color(0x33FFFFFF)
-                                : const Color(0x22000000)),
+              radius: height / 2,
+              crimsonTint: on,
+              interactive: true,
+              fallback: ValueListenableBuilder<bool>(
+                valueListenable: liquidGlassN,
+                builder: (context, glassOn, _) => ClipRRect(
+                  borderRadius: BorderRadius.circular(height / 2),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(
+                      sigmaX: glassOn ? 16 : 0.001,
+                      sigmaY: glassOn ? 16 : 0.001,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: glassOn
+                            ? LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: on
+                                    ? const [
+                                        Color(0x8CFB7185),
+                                        Color(0x59E11D48),
+                                      ]
+                                    : (dark
+                                          ? const [
+                                              Color(0x33FFFFFF),
+                                              Color(0x14FFFFFF),
+                                            ]
+                                          : const [
+                                              Color(0x59FFFFFF),
+                                              Color(0x26FFFFFF),
+                                            ]),
+                              )
+                            : null,
+                        color: glassOn
+                            ? null
+                            : (on
+                                  ? const Color(0xFFE11D48)
+                                  : (dark
+                                        ? const Color(0xFF141418)
+                                        : const Color(0xFFFFFFFF))),
+                        borderRadius: BorderRadius.circular(height / 2),
+                        border: Border.all(
+                          color: on
+                              ? const Color(0x80FFFFFF)
+                              : (dark
+                                    ? const Color(0x59FFFFFF)
+                                    : const Color(0x40000000)),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: _label(dark),
                     ),
                   ),
-                  child: _label(dark),
                 ),
               ),
-            ),
-            child: _label(dark),
+              child: _label(dark),
             ),
           ),
         ),

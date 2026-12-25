@@ -74,31 +74,46 @@ class NativeGlassBackground extends StatelessWidget {
                 child: ClipRRect(
                   borderRadius: r,
                   child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         // Translucent only: content behind must show
                         // through; selected crimson stays a tint, never
                         // a solid fill over icons/labels.
+                        // Visible over the near-black app: a top-light
+                        // sheen gradient, not a flat 8% wash — over
+                        // #050505 the old fill read as opaque dark,
+                        // so details tabs looked un-glassed on device.
                         gradient: crimsonTint
                             ? const LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
-                                colors: [Color(0x59FB7185), Color(0x40E11D48)],
+                                colors: [Color(0x8CFB7185), Color(0x59E11D48)],
                               )
-                            : null,
-                        color: crimsonTint
-                            ? null
-                            : (dark
-                                  ? const Color(0x14FFFFFF)
-                                  : const Color(0x0F000000)),
+                            : LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: dark
+                                    ? const [
+                                        Color(0x33FFFFFF),
+                                        Color(0x14FFFFFF),
+                                        Color(0x0AFFFFFF),
+                                      ]
+                                    : const [
+                                        Color(0x59FFFFFF),
+                                        Color(0x26FFFFFF),
+                                        Color(0x14FFFFFF),
+                                      ],
+                                stops: const [0, 0.45, 1],
+                              ),
                         borderRadius: r,
                         border: Border.all(
                           color: crimsonTint
-                              ? const Color(0x4DFFFFFF)
+                              ? const Color(0x80FFFFFF)
                               : (dark
-                                    ? const Color(0x2EFFFFFF)
-                                    : const Color(0x1F000000)),
+                                    ? const Color(0x59FFFFFF)
+                                    : const Color(0x40000000)),
+                          width: 1.2,
                         ),
                       ),
                     ),
@@ -107,6 +122,34 @@ class NativeGlassBackground extends StatelessWidget {
               ),
             ),
             child,
+            // Rim + top sheen ABOVE the child: several callers hand in
+            // a child with its own near-opaque decoration (player
+            // sheet, reader panel, search bar), which hid the glass
+            // painted behind it. The overlay is what makes those
+            // surfaces read as glass; it never takes pointers.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: r,
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x24FFFFFF), Color(0x00FFFFFF)],
+                      stops: [0, 0.5],
+                    ),
+                    border: radius > 0
+                        ? Border.all(
+                            color: dark
+                                ? const Color(0x40FFFFFF)
+                                : const Color(0x2E000000),
+                            width: 1,
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            ),
           ],
         );
       },
@@ -117,7 +160,12 @@ class NativeGlassBackground extends StatelessWidget {
 /// Apple's own UISwitch as a platform view (iOS). Null elsewhere so the
 /// caller keeps the drawn switch on Android/web.
 class NativeAppleSwitch extends StatefulWidget {
-  const NativeAppleSwitch({super.key, required this.value, required this.onChanged, this.label});
+  const NativeAppleSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.label,
+  });
   final bool value;
   final ValueChanged<bool>? onChanged;
   final String? label;
@@ -135,6 +183,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
       'enabled': widget.onChanged != null,
     });
   }
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(

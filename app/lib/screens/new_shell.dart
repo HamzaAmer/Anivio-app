@@ -85,7 +85,8 @@ import 'downloads_reference.dart';
 import 'email_confirm_reference.dart';
 import 'first_run_reference.dart';
 import 'home_reference.dart';
-import 'launch_splash.dart' show LaunchEntranceReveal;
+import 'launch_splash.dart'
+    show LaunchEntranceReveal, LaunchEntranceScope, LaunchEnterStyle;
 import 'library_reference.dart';
 import 'myprofile_reference.dart';
 import 'notifications_reference.dart';
@@ -472,6 +473,15 @@ class _NewShellState extends State<NewShell> {
   static const _nativeShellChannel = MethodChannel('anivio/native-tab-shell');
   String? _lastNativeShellState;
 
+  /// The native bar is a system view above the Flutter canvas, so the
+  /// opening splash (Flutter) cannot cover it: it must stay hidden
+  /// until the opening hands over and the capsule would rise (500ms
+  /// after home enters), never over the splash or the login gate
+  /// (Hamza photo 2026-12-25: bar visible over the opening logo).
+  bool _launchChromeReady = false;
+  bool _launchEnteredSeen = false;
+  Timer? _launchChromeTimer;
+
   void _onNativeShellChanged() {
     if (mounted) setState(() {});
   }
@@ -562,6 +572,26 @@ class _NewShellState extends State<NewShell> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = LaunchEntranceScope.maybeOf(context);
+    if (scope == null || scope.style == LaunchEnterStyle.instant) {
+      _launchChromeReady = true;
+      return;
+    }
+    if (!scope.entered || _launchEnteredSeen) return;
+    _launchEnteredSeen = true;
+    if (scope.style == LaunchEnterStyle.plain) {
+      _launchChromeReady = true;
+    } else {
+      // Same beat as the drawn capsule's LaunchEntranceReveal delay.
+      _launchChromeTimer = Timer(const Duration(milliseconds: 500), () {
+        if (mounted) setState(() => _launchChromeReady = true);
+      });
+    }
+  }
+
+  @override
   void didUpdateWidget(NewShell old) {
     super.didUpdateWidget(old);
     if (old.auth != widget.auth ||
@@ -577,6 +607,7 @@ class _NewShellState extends State<NewShell> {
   @override
   void dispose() {
     _chromeReturnTimer?.cancel();
+    _launchChromeTimer?.cancel();
     openPage.removeListener(_onOpenPage);
     userTick.removeListener(_onUserTickGate);
     anivioOpenSheetCount.removeListener(_onSheetCount);
@@ -949,7 +980,14 @@ class _NewShellState extends State<NewShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncNativeShell(
-        visible: nativeShell && showChrome && _chromeVisible && !_sheetOpen,
+        visible:
+            nativeShell &&
+            _launchChromeReady &&
+            _signedIn &&
+            FirstRun.done &&
+            showChrome &&
+            _chromeVisible &&
+            !_sheetOpen,
         index: lens,
         dark: dark,
       );
