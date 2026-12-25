@@ -1,7 +1,12 @@
 import 'dart:io' show Platform;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show Factory, kIsWeb;
+import 'package:flutter/gestures.dart'
+    show
+        HorizontalDragGestureRecognizer,
+        OneSequenceGestureRecognizer,
+        TapGestureRecognizer;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
@@ -204,6 +209,141 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
                 widget.onChanged?.call(call.arguments == true);
               }
             });
+        },
+      ),
+    );
+  }
+}
+
+/// The state Dart pushes to the native segmented control, at creation
+/// and on every change. Titles carry the count inline when there is
+/// one (UISegmentedControl shows one plain title per segment);
+/// reading order is the label order, with [rtl] putting the first
+/// label at the right edge.
+Map<String, Object?> nativeSegmentedParams({
+  required List<String> labels,
+  required int selected,
+  required bool rtl,
+  required bool dark,
+  required double fontSize,
+  List<String>? counts,
+  List<double>? weights,
+  double tintAlpha = 0.45,
+}) => <String, Object?>{
+  'titles': [
+    for (var i = 0; i < labels.length; i++)
+      counts == null ? labels[i] : '${labels[i]} ${counts[i]}',
+  ],
+  'selected': selected,
+  'rtl': rtl,
+  'dark': dark,
+  'fontSize': fontSize,
+  'weights': weights,
+  'tintAlpha': tintAlpha,
+};
+
+/// Apple's own UISegmentedControl as a platform view: on iOS 26 the
+/// system draws the Liquid Glass capsule and its sliding, magnifying
+/// lens. Mounted only when [nativeGlassActive]; the drawn capsule in
+/// GlassSegmented remains the fallback everywhere else. Selection is
+/// synced both ways — a native tap reports `onSelect`, and every
+/// Dart-side change is pushed back over the view's channel.
+class NativeSegmentedControl extends StatefulWidget {
+  const NativeSegmentedControl({
+    super.key,
+    required this.labels,
+    required this.selected,
+    required this.onPick,
+    required this.height,
+    required this.fontSize,
+    this.counts,
+    this.weights,
+    this.tintAlpha = 0.45,
+  });
+
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onPick;
+  final double height;
+  final double fontSize;
+  final List<String>? counts;
+
+  /// Flex-grow per segment, as in the approved preview (the wide
+  /// «الشخصيات والطاقم» tab grows 1.55). Null keeps equal segments.
+  final List<double>? weights;
+  final double tintAlpha;
+
+  @override
+  State<NativeSegmentedControl> createState() => _NativeSegmentedControlState();
+}
+
+class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
+  MethodChannel? _channel;
+
+  Map<String, Object?> _params(BuildContext context) => nativeSegmentedParams(
+    labels: widget.labels,
+    selected: widget.selected,
+    rtl: Directionality.of(context) == TextDirection.rtl,
+    dark: Theme.of(context).brightness == Brightness.dark,
+    fontSize: widget.fontSize,
+    counts: widget.counts,
+    weights: widget.weights,
+    tintAlpha: widget.tintAlpha,
+  );
+
+  void _push() {
+    if (!mounted) return;
+    _channel?.invokeMethod('setState', _params(context)).catchError((_) {});
+  }
+
+  @override
+  void didUpdateWidget(NativeSegmentedControl old) {
+    super.didUpdateWidget(old);
+    _push();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Direction/brightness live in the params, so a theme flip must
+    // reach the native control too.
+    _push();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.height,
+      child: UiKitView(
+        viewType: 'anivio/native-segmented-control',
+        creationParams: _params(context),
+        creationParamsCodec: const StandardMessageCodec(),
+        // The lens drags horizontally inside vertical scroll views:
+        // claim horizontal drags for the platform view so the system
+        // control tracks the finger instead of the page scrolling.
+        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+          Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+          Factory<HorizontalDragGestureRecognizer>(
+            () => HorizontalDragGestureRecognizer(),
+          ),
+        },
+        onPlatformViewCreated: (id) {
+          _channel = MethodChannel('anivio/native-segmented-control/$id')
+            ..setMethodCallHandler((call) async {
+              if (call.method == 'onSelect' && call.arguments is int) {
+                final i = call.arguments as int;
+                if (i >= 0 && i < widget.labels.length) widget.onPick(i);
+              }
+            });
+          // Sync anything that changed while the view was creating.
+          _push();
         },
       ),
     );

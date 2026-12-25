@@ -38,6 +38,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
+import '../glass/glass_segmented.dart' show GlassSegmented;
 import '../glass/native_glass.dart' show NativeGlassBackground;
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
@@ -2274,70 +2275,24 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     );
   }
 
-  /// .d-card: margin-top 16, row gap 16, padding 0 2. Poster 96 wide at 2/3,
-  /// rgba(0,0,0,.34) with a rgba(255,255,255,.13) border. The active tab is
-  /// the accent fill at radius 13.
-  /// Approved sort-arrow preview v2 (2026-12-25): light text tabs,
-  /// muted resting, white active with a crimson underline glow over
-  /// a hairline — no segmented bar. Same in both glass states; the
-  /// underline is the lens language here.
+  /// Approved sort-arrow preview v3 (2026-12-25), verbatim: a Liquid
+  /// Glass capsule (padding 5, radius 999) with a sliding crimson
+  /// lens, 14.5/700 labels and «الشخصيات والطاقم» the wide segment
+  /// (flex-grow 1.55). Height 52 is the preview's own: 5 + 10 + the
+  /// 14.5 label's 22px line + 10 + 5. On iOS 26 with Liquid Glass on
+  /// this is Apple's UISegmentedControl and its system lens; glass
+  /// off, Android and older iOS draw the same capsule.
   Widget _tabsBar() {
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: anivioTone(0x14FFFFFF))),
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (var i = 0; i < _tabs.length; i++) ...[
-                if (i > 0) const SizedBox(width: 26),
-                AnivioPressable(
-                  semanticLabel: _tabs[i],
-                  onTap: () => setState(() => _tab = i),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(2, 10, 2, 12),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(
-                          color: i == _tab
-                              ? AnivioColour.accent
-                              : const Color(0x00000000),
-                          width: 3,
-                        ),
-                      ),
-                      boxShadow: i == _tab
-                          ? [
-                              BoxShadow(
-                                color: AnivioColour.accent.withValues(
-                                  alpha: 0.45,
-                                ),
-                                blurRadius: 12,
-                                offset: const Offset(0, 3),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Text(
-                      _tabs[i],
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: i == _tab
-                            ? anivioTone(0xFFFFFFFF)
-                            : AnivioColour.muted,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+      padding: const EdgeInsets.only(top: 18),
+      child: GlassSegmented(
+        labels: _tabs,
+        selected: _tab,
+        onPick: (i) => setState(() => _tab = i),
+        height: 52,
+        fontSize: 14.5,
+        weights: const [1, 1, 1, 1.55],
+        previewCapsule: true,
       ),
     );
   }
