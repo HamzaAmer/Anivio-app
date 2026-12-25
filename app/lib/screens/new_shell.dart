@@ -31,7 +31,7 @@ import 'dart:async';
 
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart'
-    show SystemNavigator, SystemUiOverlayStyle;
+    show MethodChannel, SystemNavigator, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_state.dart'
@@ -465,6 +465,35 @@ class _NewShellState extends State<NewShell> {
 
   NavigatorState? get _nav => _navKey.currentState;
 
+  /// Genuine native Apple tab shell (iOS 26+, Liquid Glass on): the
+  /// system TabView owns the bar and its lens; this shell only syncs
+  /// selection/visibility and receives taps. Glass off, older iOS and
+  /// Android keep the drawn capsule exactly as approved.
+  static const _nativeShellChannel = MethodChannel('anivio/native-tab-shell');
+  String? _lastNativeShellState;
+
+  void _onNativeShellChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _syncNativeShell({
+    required bool visible,
+    required int index,
+    required bool dark,
+  }) {
+    if (!nativeGlassSupportedN.value) return;
+    final state = '$visible|$index|$dark';
+    if (state == _lastNativeShellState) return;
+    _lastNativeShellState = state;
+    _nativeShellChannel
+        .invokeMethod('setState', {
+          'visible': visible,
+          'index': index,
+          'dark': dark,
+        })
+        .catchError((_) {});
+  }
+
   /// Routes a signed-out user may sit on: the gate itself, the
   /// walkthrough, email confirmation, and the two end screens that
   /// report a logout/deletion before handing over to the gate.
@@ -508,6 +537,16 @@ class _NewShellState extends State<NewShell> {
     openPage.addListener(_onOpenPage);
     userTick.addListener(_onUserTickGate);
     anivioOpenSheetCount.addListener(_onSheetCount);
+    ensureNativeGlassSupport();
+    nativeGlassSupportedN.addListener(_onNativeShellChanged);
+    liquidGlassN.addListener(_onNativeShellChanged);
+    _nativeShellChannel.setMethodCallHandler((call) async {
+      // A genuine system-bar tap: same path as a capsule tap, so
+      // pushed routes pop back to the tab and sign-out gates to login.
+      if (call.method == 'onSelect' && call.arguments is int) {
+        _onTab(call.arguments as int);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _built = true;
       if (!mounted) return;
@@ -541,6 +580,8 @@ class _NewShellState extends State<NewShell> {
     openPage.removeListener(_onOpenPage);
     userTick.removeListener(_onUserTickGate);
     anivioOpenSheetCount.removeListener(_onSheetCount);
+    nativeGlassSupportedN.removeListener(_onNativeShellChanged);
+    liquidGlassN.removeListener(_onNativeShellChanged);
     super.dispose();
   }
 
@@ -901,6 +942,18 @@ class _NewShellState extends State<NewShell> {
     // Approved capsule geometry: bottom 14, inset-inline 16.
     final barBottom =
         AnivioCapsule.bottomInset + MediaQuery.paddingOf(context).bottom;
+    // Native shell active: the system bar replaces the drawn capsule.
+    // Sync after this frame so route/scroll/sheet/theme changes reach
+    // it without a side effect inside build.
+    final nativeShell = nativeGlassActive;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncNativeShell(
+        visible: nativeShell && showChrome && _chromeVisible && !_sheetOpen,
+        index: lens,
+        dark: dark,
+      );
+    });
 
     return PopScope(
       // The shell handles every system back itself, stepwise (see
@@ -956,7 +1009,7 @@ class _NewShellState extends State<NewShell> {
                             duration: const Duration(milliseconds: 300),
                             curve: Curves.easeOut,
                             end: 18,
-                            bottom: barBottom + 82 + lift,
+                            bottom: (nativeShell ? 96 : barBottom + 82) + lift,
                             child: child!,
                           ),
                       child: LaunchEntranceReveal(
@@ -989,29 +1042,30 @@ class _NewShellState extends State<NewShell> {
                     // transform/opacity: the native glass platform view
                     // lags Flutter transforms and returned squashed with
                     // clipped icons (Hamza video). Layout moves it whole.
-                    AnimatedPositionedDirectional(
-                      duration: const Duration(milliseconds: 380),
-                      curve: Curves.easeOutCubic,
-                      start: AnivioCapsule.inlineInset,
-                      end: AnivioCapsule.inlineInset,
-                      bottom: (_chromeVisible && !_sheetOpen)
-                          ? barBottom
-                          : -(70 + barBottom + 24),
-                      child: LaunchEntranceReveal(
-                        delay: const Duration(milliseconds: 500),
-                        dy: 26,
-                        child: IgnorePointer(
-                          ignoring: !_chromeVisible || _sheetOpen,
-                          child: RepaintBoundary(
-                            child: GlassTabBar(
-                              index: lens,
-                              onChanged: _onTab,
-                              showLabels: widget.barLabels,
+                    if (!nativeShell)
+                      AnimatedPositionedDirectional(
+                        duration: const Duration(milliseconds: 380),
+                        curve: Curves.easeOutCubic,
+                        start: AnivioCapsule.inlineInset,
+                        end: AnivioCapsule.inlineInset,
+                        bottom: (_chromeVisible && !_sheetOpen)
+                            ? barBottom
+                            : -(70 + barBottom + 24),
+                        child: LaunchEntranceReveal(
+                          delay: const Duration(milliseconds: 500),
+                          dy: 26,
+                          child: IgnorePointer(
+                            ignoring: !_chromeVisible || _sheetOpen,
+                            child: RepaintBoundary(
+                              child: GlassTabBar(
+                                index: lens,
+                                onChanged: _onTab,
+                                showLabels: widget.barLabels,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ],
               ),
