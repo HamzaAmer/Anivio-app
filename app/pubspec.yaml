@@ -16,11 +16,10 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-# 0.1.7+19 (2026-12-23): episode prefetch + approved watch-loading
-# button + playback fallback. Defaults in lib/data/bug_report.dart
-# and analytics_ping.dart are bumped with it so About/bug fallbacks
-# never claim a stale build.
-version: 0.1.8+20
+# 0.2.0+21 (2026-12-26): native Apple Liquid Glass. Defaults in
+# lib/data/bug_report.dart and analytics_ping.dart are bumped with it
+# so About/bug fallbacks never claim a stale build.
+version: 0.2.0+21
 
 environment:
   sdk: ^3.14.2
