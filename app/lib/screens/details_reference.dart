@@ -38,7 +38,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
-import '../glass/glass_segmented.dart' show GlassSegmented;
+import '../glass/glass_segmented.dart' show GlassChip, GlassSegmented;
 import '../glass/native_glass.dart'
     show
         GlassCircleButton,
@@ -4359,41 +4359,18 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           runSpacing: 8,
           children: [
             for (var score = 1; score <= 10; score++)
-              AnivioPressable(
-                onTap: _mediaId == null
-                    ? null
-                    : () {
-                        _markNegativeKeyTouched();
-                        historyStore.setRating(_mediaId!, score);
-                        setState(() => _sheet = _Sheet.none);
-                      },
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 52,
+              SizedBox(
+                width: 52,
+                child: GlassChip(
+                  label: '$score',
+                  on: rating == score,
                   height: 52,
-                  decoration: BoxDecoration(
-                    color: rating == score ? AnivioColour.accent : rdPanel2,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: rating == score
-                          ? AnivioColour.accent
-                          : rdSurfaceBorder,
-                    ),
-                  ),
-                  child: Center(
-                    child: Text(
-                      '$score',
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: AnivioType.s17,
-                        fontWeight: FontWeight.w900,
-                        color: rating == score
-                            ? anivioTone(0xFFFFFFFF)
-                            : AnivioColour.ink,
-                      ),
-                    ),
-                  ),
+                  onTap: () {
+                    if (_mediaId == null) return;
+                    _markNegativeKeyTouched();
+                    historyStore.setRating(_mediaId!, score);
+                    setState(() => _sheet = _Sheet.none);
+                  },
                 ),
               ),
           ],

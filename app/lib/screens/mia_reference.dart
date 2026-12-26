@@ -2669,7 +2669,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             24 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioSheetFill(anivioTone(0xF716161B)), // rgba(22,22,27,.97)
+            color: anivioSheetFill(
+              anivioTone(0xF716161B),
+            ), // rgba(22,22,27,.97)
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AnivioShape.r_card + 6), // --r-sheet 28
             ),
@@ -3108,17 +3110,26 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     : 'الإجابات تنحصر في آخر تقدم مسجل عندك',
                 switchKey: const ValueKey('miaSwitchSpoilerGuard'),
               ),
-              row('mia-eye', 'كشف الحرق لكل إجابة', _settings.allowReveal, () {
-                final next = !_settings.allowReveal;
-                _updateSettings(
-                  _settings.copyWith(allowReveal: next),
-                  next
-                      ? (_guest
-                            ? 'تمام، بنسمح بالكشف بعد تسجيل الدخول — وانت ضيف ما فيش كشف.'
-                            : 'تمام، الكشف مسموح لإجابة واحدة بس بعد تحذير وتأكيد.')
-                      : 'تمام، كشف الحرق مقفول: ما عادش نعرض الكشف أبداً.',
-                );
-              }, switchKey: const ValueKey('miaSwitchReveal')),
+              row(
+                'mia-eye',
+                'كشف الحرق لكل إجابة',
+                _settings.allowReveal,
+                () {
+                  final next = !_settings.allowReveal;
+                  _updateSettings(
+                    _settings.copyWith(allowReveal: next),
+                    next
+                        ? (_guest
+                              ? 'تمام، بنسمح بالكشف بعد تسجيل الدخول — وانت ضيف ما فيش كشف.'
+                              : 'تمام، الكشف مسموح لإجابة واحدة بس بعد تحذير وتأكيد.')
+                        : 'تمام، كشف الحرق مقفول: ما عادش نعرض الكشف أبداً.',
+                  );
+                },
+                sub:
+                    'زر كشف يظهر تحت الإجابة، والكشف لإجابة واحدة '
+                    'بس بعد تحذير وتأكيد',
+                switchKey: const ValueKey('miaSwitchReveal'),
+              ),
               row(
                 'mia-book',
                 'استخدام المكتبة والتقدم',
@@ -3134,6 +3145,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                         : 'تمام، ميا ما عادش تبعث تقدمك ولا تخصص إجاباتها حسب مكتبتك.',
                   );
                 },
+                sub: 'ترشيحات وإجابات مخصصة حسب مكتبتك وآخر تقدمك',
                 switchKey: const ValueKey('miaSwitchLibrary'),
                 last: true,
               ),

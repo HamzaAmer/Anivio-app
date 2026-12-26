@@ -30,6 +30,9 @@ struct NativeGlassSwitchView: View {
       }
     ))
     .labelsHidden()
+    .toggleStyle(.switch)
+    .controlSize(.small)
+    .fixedSize()
     .tint(Color(red: 0.882, green: 0.114, blue: 0.282))
     .disabled(!model.enabled)
     .accessibilityLabel(model.label ?? "")
