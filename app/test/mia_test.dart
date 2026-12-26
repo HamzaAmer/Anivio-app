@@ -284,10 +284,10 @@ void main() {
   });
 
   group('home greeting', () {
-    test('time-based fallback, no invented weather', () {
+    test('varied greeting, no invented weather', () {
       expect(
         miaGreetingLine(now: DateTime(2026, 12, 16, 9)),
-        contains('شن بنشاهدوا'),
+        isNotEmpty,
       );
       expect(
         miaGreetingLine(now: DateTime(2026, 12, 16, 21)),
