@@ -1808,7 +1808,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           Text(
             next == null
                 ? 'هذا آخر فصل عربي متاح حتى الآن'
-                : 'التالي: الفصل ${next.number}${next.title.trim().isNotEmpty ? ' — ${next.title.trim()}' : ''}',
+                : 'التالي: الفصل ${next.number}${next.displayTitle.isNotEmpty ? ' — ${next.displayTitle}' : ''}',
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontFamily: AnivioType.arabicFace,
@@ -2195,7 +2195,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
 
   Future<void> _shareChapter() async {
     setState(() => _sheet = '');
-    final chapterTitle = _chapter?.title.trim() ?? '';
+    final chapterTitle = _chapter?.displayTitle ?? '';
     final text =
         '$_title — الفصل $_chapterNumber${chapterTitle.isNotEmpty ? ' — $chapterTitle' : ''}';
     try {
@@ -2261,7 +2261,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                               ),
                             ),
                             Text(
-                              'الفصل $_chapterNumber${(_chapter?.title.trim().isNotEmpty ?? false) ? ' • ${_chapter!.title.trim()}' : ''}',
+                              'الفصل $_chapterNumber${(_chapter?.displayTitle.isNotEmpty ?? false) ? ' • ${_chapter!.displayTitle}' : ''}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -2342,7 +2342,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     var dragDy = 0.0;
     return GestureDetector(
       key: key,
-      onTap: onTap,
+      // Native glass button owns the tap when active; this detector
+      // keeps only the swipe-open gesture then.
+      onTap: nativeGlassActive ? null : onTap,
       // Swipe-open from the button's own side (approved preview):
       // drag/fling down on ⋯ opens chapter actions, up on the gear
       // opens reading settings. Tap still opens the same sheet.
@@ -2369,15 +2371,22 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         child: Stack(
           children: [
             Center(
-              child: AnivioIcon(
-                icon,
-                size: 22,
-                color: dimmed
-                    ? _C.faint
-                    : on
-                    ? _C.crimson2
-                    : _C.iconBtn,
-                filled: on && icon == 'bookmark',
+              child: GlassCircleButton(
+                onTap: onTap,
+                symbol: AnivioSfSymbols.names[icon] ?? icon,
+                label: icon,
+                size: 46,
+                selected: on,
+                fallback: AnivioIcon(
+                  icon,
+                  size: 22,
+                  color: dimmed
+                      ? _C.faint
+                      : on
+                      ? _C.crimson2
+                      : _C.iconBtn,
+                  filled: on && icon == 'bookmark',
+                ),
               ),
             ),
             if (badge > 0)
@@ -3369,8 +3378,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                 ),
               ),
               child: Container(
-                decoration: const BoxDecoration(
-                  color: _C.sheetBg,
+                decoration: BoxDecoration(
+                  color: anivioSheetFill(_C.sheetBg),
                   borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
                   border: Border(top: BorderSide(color: Color(0x1FFFFFFF))),
                 ),
@@ -3541,7 +3550,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     final selected = selecting && _chapterSelection.contains(c);
     final bookmarked =
         n != null && chapterBookmarks.isBookmarked(_chapterWorkKey, n);
-    final title = c.title.trim();
+    final title = c.displayTitle;
     // Preview label form; a bare «Chapter N» title would only
     // repeat the number, so it is not appended.
     final label =
@@ -4388,6 +4397,16 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     ValueChanged<double> onChanged, {
     Key? sliderKey,
   }) {
+    if (nativeGlassActive) {
+      return SizedBox(
+        key: sliderKey,
+        height: 36,
+        child: NativeGlassSlider(
+          value: t.clamp(0.0, 1.0),
+          onChanged: onChanged,
+        ),
+      );
+    }
     return LayoutBuilder(
       builder: (context, box) {
         void pick(double dx) {
@@ -4636,9 +4655,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           ),
           const SizedBox(width: 12),
-          IgnorePointer(
-            child: AnivioAppleSwitch(value: on, onChanged: onPick),
-          ),
+          AnivioAppleSwitch(value: on, onChanged: onPick),
         ],
       ),
     );

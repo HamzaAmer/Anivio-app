@@ -36,7 +36,13 @@ class ChapterSelection {
   }
 
   void toggle(Chapter c) {
-    if (!_ids.remove(c.id)) _ids.add(c.id);
+    if (!_ids.remove(c.id)) {
+      _ids.add(c.id);
+    } else if (_ids.isEmpty) {
+      // Back to zero: selection mode ends immediately (panel gone,
+      // Mia/bar return) — Hamza's rule.
+      _active = false;
+    }
   }
 
   /// Leave selection mode and drop every pick.
@@ -63,6 +69,7 @@ class ChapterSelection {
     _ids
       ..clear()
       ..addAll(flipped);
+    if (_ids.isEmpty) _active = false;
   }
 
   /// Pick exactly the chapters whose number is not in [readNumbers].
@@ -149,7 +156,11 @@ class EpisodeSelection {
   }
 
   void toggle(int episode) {
-    if (!_numbers.remove(episode)) _numbers.add(episode);
+    if (!_numbers.remove(episode)) {
+      _numbers.add(episode);
+    } else if (_numbers.isEmpty) {
+      _active = false;
+    }
   }
 
   void exit() {
@@ -170,6 +181,7 @@ class EpisodeSelection {
     _numbers
       ..clear()
       ..addAll(flipped);
+    if (_numbers.isEmpty) _active = false;
   }
 
   /// Pick exactly the episodes not in [watched] (exact watched set

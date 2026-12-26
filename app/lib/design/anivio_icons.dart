@@ -237,7 +237,7 @@ abstract final class AnivioSfSymbols {
     'mia-moon': 'moon.fill',
     'mia-msg': 'message.fill',
     'mia-pen': 'pencil',
-    'mia-phone': 'phone.fill',
+    'mia-phone': 'iphone',
     'mia-shield': 'shield.fill',
     'mia-sliders': 'slider.horizontal.3',
     'mia-spark': 'sparkles',

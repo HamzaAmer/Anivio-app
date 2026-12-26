@@ -38,8 +38,14 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
-import '../glass/glass_segmented.dart' show GlassSegmented;
-import '../glass/native_glass.dart' show NativeGlassBackground;
+import '../glass/glass_segmented.dart' show GlassChip, GlassSegmented;
+import '../glass/native_glass.dart'
+    show
+        GlassCircleButton,
+        GlassPillButton,
+        NativeGlassBackground,
+        NativeGlassButton,
+        nativeGlassActive;
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
@@ -983,115 +989,119 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 // list (tab 1) is a lazy SliverList.builder, so rows
                 // build as they near the viewport. The 108 bottom
                 // inset the scroll view carried is the last sliver.
-                child: CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(child: _hero()),
-                    if (_loading)
-                      const SliverPadding(
-                        padding: EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(height: 16),
-                              SakuraLoading(
-                                size: 76,
-                                minHeight: 300,
-                                label: 'جارٍ التحميل…',
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else if (_notFound)
-                      const SliverPadding(
-                        padding: EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(height: 16),
-                              StatePanel(
-                                icon: 'search-x',
-                                title: 'ما لقينا هذا العمل',
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else if (_failed)
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const SizedBox(height: 16),
-                              StatePanel.error(
-                                onRetry: _load,
-                                offline: _offline,
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else ...[
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _card(),
-                              _ratingCard(),
-                              _actions(),
-                              // Finished anime: continue the story in the
-                              // source manga/manhwa. The card hides itself
-                              // when there is no source to continue from,
-                              // and never invents a chapter (verified
-                              // Mangainfo chapter, labelled estimate, or
-                              // the user's pick from real Arabic chapters).
-                              if (!_manga &&
-                                  _entry?.status == 'completed' &&
-                                  isAniListWorkId(_mediaId)) ...[
-                                const SizedBox(height: 14),
-                                ContinueMangaCard(
-                                  anime: Media(
-                                    _title,
-                                    _detail?.cover ?? widget.args?.cover ?? '',
-                                    id: _mediaId,
-                                    episodes: _detail?.episodes,
-                                  ),
-                                  onOpenReader: widget.onOpenReader,
-                                  onOpenDetails: widget.onOpenDetails,
+                child: AnivioScrollNativeGate(
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverToBoxAdapter(child: _hero()),
+                      if (_loading)
+                        const SliverPadding(
+                          padding: EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SizedBox(height: 16),
+                                SakuraLoading(
+                                  size: 76,
+                                  minHeight: 300,
+                                  label: 'جارٍ التحميل…',
                                 ),
                               ],
-                              _tabsBar(),
-                            ],
+                            ),
+                          ),
+                        )
+                      else if (_notFound)
+                        const SliverPadding(
+                          padding: EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SizedBox(height: 16),
+                                StatePanel(
+                                  icon: 'search-x',
+                                  title: 'ما لقينا هذا العمل',
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else if (_failed)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(height: 16),
+                                StatePanel.error(
+                                  onRetry: _load,
+                                  offline: _offline,
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else ...[
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _card(),
+                                _ratingCard(),
+                                _actions(),
+                                // Finished anime: continue the story in the
+                                // source manga/manhwa. The card hides itself
+                                // when there is no source to continue from,
+                                // and never invents a chapter (verified
+                                // Mangainfo chapter, labelled estimate, or
+                                // the user's pick from real Arabic chapters).
+                                if (!_manga &&
+                                    _entry?.status == 'completed' &&
+                                    isAniListWorkId(_mediaId)) ...[
+                                  const SizedBox(height: 14),
+                                  ContinueMangaCard(
+                                    anime: Media(
+                                      _title,
+                                      _detail?.cover ??
+                                          widget.args?.cover ??
+                                          '',
+                                      id: _mediaId,
+                                      episodes: _detail?.episodes,
+                                    ),
+                                    onOpenReader: widget.onOpenReader,
+                                    onOpenDetails: widget.onOpenDetails,
+                                  ),
+                                ],
+                                _tabsBar(),
+                              ],
+                            ),
                           ),
                         ),
+                        if (_tab == 0)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            sliver: SliverToBoxAdapter(child: _infoPanel()),
+                          ),
+                        if (_tab == 1) ..._epsSlivers(),
+                        if (_tab == 2)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            sliver: SliverToBoxAdapter(child: _statsPanel()),
+                          ),
+                        if (_tab == 3)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            sliver: SliverToBoxAdapter(child: _charsPanel()),
+                          ),
+                      ],
+                      SliverToBoxAdapter(
+                        child: SizedBox(height: _selectionActive ? 240 : 108),
                       ),
-                      if (_tab == 0)
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          sliver: SliverToBoxAdapter(child: _infoPanel()),
-                        ),
-                      if (_tab == 1) ..._epsSlivers(),
-                      if (_tab == 2)
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          sliver: SliverToBoxAdapter(child: _statsPanel()),
-                        ),
-                      if (_tab == 3)
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          sliver: SliverToBoxAdapter(child: _charsPanel()),
-                        ),
                     ],
-                    SliverToBoxAdapter(
-                      child: SizedBox(height: _selectionActive ? 300 : 108),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1112,10 +1122,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   Widget _hero() {
     final d = _detail;
     final cover = d?.banner ?? d?.cover ?? widget.args?.cover ?? '';
-    final genres = [
-      for (final g in (d?.genres ?? const <String>[]).take(2)) genreAr(g),
-    ];
-    final year = d?.seasonYear ?? d?.startDate?.year;
     return SizedBox(
       height: 352,
       child: Stack(
@@ -1144,9 +1150,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             right: 18,
             child: Row(
               children: [
-                AnivioPressable(
+                GlassCircleButton(
                   onTap: widget.onBack,
-                  child: _heroIcon('chevron-right'),
+                  symbol: 'chevron.right',
+                  label: 'رجوع',
+                  fallback: AnivioPressable(
+                    onTap: widget.onBack,
+                    child: _heroIcon('chevron-right'),
+                  ),
                 ),
                 const Spacer(),
                 AnivioPressable(
@@ -1188,7 +1199,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                         },
                   child: Opacity(
                     opacity: _detail == null || _mediaId == null ? 0.35 : 1,
-                    child: _heroIcon('heart', filled: _entry != null),
+                    child: _AnimatedHeart(filled: _entry != null),
                   ),
                 ),
                 const SizedBox(width: 9),
@@ -1202,50 +1213,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                     child: _heroIcon('ellipsis-vertical'),
                   ),
                 ),
-              ],
-            ),
-          ),
-          Positioned(
-            left: 20,
-            right: 20,
-            bottom: 38,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  _title,
-                  textDirection: TextDirection.ltr,
-                  textAlign: TextAlign.right,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: _title.length > 42
-                        ? AnivioType.s18
-                        : _title.length > 28
-                        ? AnivioType.s20
-                        : AnivioType.s22,
-                    fontWeight: FontWeight.w800,
-                    height: 1.18,
-                    color: AnivioColour.ink,
-                  ),
-                ),
-                if (genres.isNotEmpty || year != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    [...genres, if (year != null) '$year'].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: AnivioType.s13_5,
-                      fontWeight: FontWeight.w800,
-                      height: 1.2,
-                      color: anivioTone(0xFFF3D9DF),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -1494,39 +1461,49 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       child: Row(
         children: [
           Expanded(
-            child: AnivioPressable(
+            child: GlassPillButton(
               onTap: _mediaId == null
                   ? null
                   : () => setState(() => _sheet = _Sheet.rating),
-              behavior: HitTestBehavior.opaque,
-              child: Opacity(
-                opacity: _mediaId == null ? 0.35 : 1,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 54),
-                  decoration: BoxDecoration(
-                    color: AnivioColour.accent,
-                    borderRadius: BorderRadius.circular(17),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnivioIcon(
-                        'star',
-                        size: 19,
-                        color: anivioTone(0xFFFFFFFF),
-                        filled: true,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        rating == null ? 'قيّم' : 'قيّمته $rating',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: AnivioType.s15_5,
-                          fontWeight: FontWeight.w900,
+              title: rating == null ? 'قيّم' : 'قيّمته $rating',
+              symbol: 'star.fill',
+              prominent: true,
+              height: 54,
+              fontSize: 15.5,
+              fallback: AnivioPressable(
+                onTap: _mediaId == null
+                    ? null
+                    : () => setState(() => _sheet = _Sheet.rating),
+                behavior: HitTestBehavior.opaque,
+                child: Opacity(
+                  opacity: _mediaId == null ? 0.35 : 1,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 54),
+                    decoration: BoxDecoration(
+                      color: AnivioColour.accent,
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnivioIcon(
+                          'star',
+                          size: 19,
                           color: anivioTone(0xFFFFFFFF),
+                          filled: true,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Text(
+                          rating == null ? 'قيّم' : 'قيّمته $rating',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s15_5,
+                            fontWeight: FontWeight.w900,
+                            color: anivioTone(0xFFFFFFFF),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1534,49 +1511,60 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: AnivioPressable(
+            child: GlassPillButton(
               onTap: _mediaId == null
                   ? null
                   : () => setState(() => _sheet = _Sheet.status),
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(17),
-                  border: Border.all(color: _hairline, width: 1.5),
-                ),
+              title: status == null
+                  ? 'أضف لمكتبتي'
+                  : statusAr(status, manga: _manga),
+              symbol: status == null ? 'plus' : 'checkmark',
+              height: 54,
+              fontSize: 15.5,
+              fallback: AnivioPressable(
+                onTap: _mediaId == null
+                    ? null
+                    : () => setState(() => _sheet = _Sheet.status),
+                behavior: HitTestBehavior.opaque,
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 54),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnivioIcon(
-                        status == null ? 'plus' : 'check',
-                        size: 19,
-                        color: AnivioColour.ink,
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          status == null
-                              ? 'أضف لمكتبتي'
-                              : statusAr(status, manga: _manga),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s15_5,
-                            fontWeight: FontWeight.w900,
-                            color: AnivioColour.ink,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(17),
+                    border: Border.all(color: _hairline, width: 1.5),
+                  ),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 54),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnivioIcon(
+                          status == null ? 'plus' : 'check',
+                          size: 19,
+                          color: AnivioColour.ink,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            status == null
+                                ? 'أضف لمكتبتي'
+                                : statusAr(status, manga: _manga),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s15_5,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 2),
-                      AnivioIcon(
-                        'chevron-down',
-                        size: 17,
-                        color: AnivioColour.muted,
-                      ),
-                    ],
+                        const SizedBox(width: 2),
+                        AnivioIcon(
+                          'chevron-down',
+                          size: 17,
+                          color: AnivioColour.muted,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2446,6 +2434,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ],
       ),
     );
+    if (nativeGlassActive) {
+      return SizedBox(
+        height: 38,
+        child: NativeGlassButton(
+          title: filters[_epFilter],
+          symbol: 'chevron.down',
+          fontSize: 14,
+          radius: 19,
+          label: _manga ? 'تصفية الفصول' : 'تصفية الحلقات',
+          onTap: () => setState(() => _epFilter = (_epFilter + 1) % 3),
+        ),
+      );
+    }
     return AnivioPressable(
       semanticLabel: _manga ? 'تصفية الفصول' : 'تصفية الحلقات',
       onTap: () => setState(() => _epFilter = (_epFilter + 1) % 3),
@@ -2482,6 +2483,24 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ),
       ),
     );
+    if (nativeGlassActive) {
+      return AnimatedRotation(
+        turns: _newestFirst ? 0.5 : 0,
+        duration: const Duration(milliseconds: 550),
+        curve: const Cubic(0.34, 1.56, 0.64, 1),
+        child: SizedBox(
+          width: 38,
+          height: 38,
+          child: NativeGlassButton(
+            symbol: 'arrow.down',
+            fontSize: 15,
+            radius: 19,
+            label: _manga ? 'قلب ترتيب الفصول' : 'قلب ترتيب الحلقات',
+            onTap: () => setState(() => _newestFirst = !_newestFirst),
+          ),
+        ),
+      );
+    }
     return AnivioPressable(
       semanticLabel: _manga ? 'قلب ترتيب الفصول' : 'قلب ترتيب الحلقات',
       onTap: () => setState(() => _newestFirst = !_newestFirst),
@@ -2987,9 +3006,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return _unitRow(
       tile: c.number,
       isFresh: _freshUnit == c.number,
-      title: c.title.trim().isEmpty
+      title: c.displayTitle.isEmpty
           ? 'الفصل ${c.number}'
-          : 'الفصل ${c.number} · ${c.title.trim()}',
+          : 'الفصل ${c.number} · ${c.displayTitle}',
       line: [
         'ترجمة عربية',
         if (seen) 'مقروء',
@@ -3109,11 +3128,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Positioned(
       left: 14,
       right: 14,
-      // Plain bar above the capsule (14 inset + 70 capsule + 10
-      // gap); Mia lifts above the bar.
-      bottom: MediaQuery.paddingOf(context).bottom + 94,
-      child: AnivioMiaLift(
-        lift: 192,
+      // Mia + bottom bar hide during selection (shell gate), so
+      // the panel owns the bottom edge and covers no rows beyond
+      // the list's own bottom spacer.
+      bottom: MediaQuery.paddingOf(context).bottom + 14,
+      child: AnivioSelectionGate(
         child: _manga
             ? ChapterSelectionBar(
                 count: _chapterSelection.count,
@@ -4109,7 +4128,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             26 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           ),
@@ -4134,26 +4153,36 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: AnivioPressable(
-                      semanticLabel: confirm.label,
+                    child: GlassPillButton(
+                      title: confirm.label,
+                      prominent: true,
+                      height: 50,
+                      fontSize: 15,
                       onTap: () async {
                         setState(() => _confirm = null);
                         await confirm.run();
                       },
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 50),
-                        decoration: BoxDecoration(
-                          color: AnivioColour.accent,
-                          borderRadius: BorderRadius.circular(15),
-                        ),
-                        child: Center(
-                          child: Text(
-                            confirm.label,
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: AnivioType.s15,
-                              fontWeight: FontWeight.w900,
-                              color: anivioTone(0xFFFFFFFF),
+                      fallback: AnivioPressable(
+                        semanticLabel: confirm.label,
+                        onTap: () async {
+                          setState(() => _confirm = null);
+                          await confirm.run();
+                        },
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          decoration: BoxDecoration(
+                            color: AnivioColour.accent,
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                          child: Center(
+                            child: Text(
+                              confirm.label,
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: AnivioType.s15,
+                                fontWeight: FontWeight.w900,
+                                color: anivioTone(0xFFFFFFFF),
+                              ),
                             ),
                           ),
                         ),
@@ -4162,24 +4191,30 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: AnivioPressable(
-                      semanticLabel: 'إلغاء',
+                    child: GlassPillButton(
+                      title: 'إلغاء',
+                      height: 50,
+                      fontSize: 15,
                       onTap: () => setState(() => _confirm = null),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 50),
-                        decoration: BoxDecoration(
-                          color: rdPanel2,
-                          borderRadius: BorderRadius.circular(15),
-                          border: Border.all(color: rdSurfaceBorder),
-                        ),
-                        child: Center(
-                          child: Text(
-                            'إلغاء',
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: AnivioType.s15,
-                              fontWeight: FontWeight.w900,
-                              color: AnivioColour.ink,
+                      fallback: AnivioPressable(
+                        semanticLabel: 'إلغاء',
+                        onTap: () => setState(() => _confirm = null),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          decoration: BoxDecoration(
+                            color: rdPanel2,
+                            borderRadius: BorderRadius.circular(15),
+                            border: Border.all(color: rdSurfaceBorder),
+                          ),
+                          child: Center(
+                            child: Text(
+                              'إلغاء',
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: AnivioType.s15,
+                                fontWeight: FontWeight.w900,
+                                color: AnivioColour.ink,
+                              ),
                             ),
                           ),
                         ),
@@ -4209,7 +4244,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             26 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
@@ -4324,41 +4359,18 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           runSpacing: 8,
           children: [
             for (var score = 1; score <= 10; score++)
-              AnivioPressable(
-                onTap: _mediaId == null
-                    ? null
-                    : () {
-                        _markNegativeKeyTouched();
-                        historyStore.setRating(_mediaId!, score);
-                        setState(() => _sheet = _Sheet.none);
-                      },
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 52,
+              SizedBox(
+                width: 52,
+                child: GlassChip(
+                  label: '$score',
+                  on: rating == score,
                   height: 52,
-                  decoration: BoxDecoration(
-                    color: rating == score ? AnivioColour.accent : rdPanel2,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: rating == score
-                          ? AnivioColour.accent
-                          : rdSurfaceBorder,
-                    ),
-                  ),
-                  child: Center(
-                    child: Text(
-                      '$score',
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: AnivioType.s17,
-                        fontWeight: FontWeight.w900,
-                        color: rating == score
-                            ? anivioTone(0xFFFFFFFF)
-                            : AnivioColour.ink,
-                      ),
-                    ),
-                  ),
+                  onTap: () {
+                    if (_mediaId == null) return;
+                    _markNegativeKeyTouched();
+                    historyStore.setRating(_mediaId!, score);
+                    setState(() => _sheet = _Sheet.none);
+                  },
                 ),
               ),
           ],
@@ -4819,4 +4831,88 @@ class _DonutPainter extends CustomPainter {
   @override
   bool shouldRepaint(_DonutPainter old) =>
       old.total != total || old.slices != slices || old.progress != progress;
+}
+
+/// Favourite heart with clear feedback: adding pops the heart,
+/// fills it crimson and bursts six sakura petals; removing shrinks
+/// it back. Previously the fill flipped silently (Hamza's video).
+class _AnimatedHeart extends StatefulWidget {
+  const _AnimatedHeart({required this.filled});
+  final bool filled;
+  @override
+  State<_AnimatedHeart> createState() => _AnimatedHeartState();
+}
+
+class _AnimatedHeartState extends State<_AnimatedHeart>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  );
+  @override
+  void didUpdateWidget(_AnimatedHeart old) {
+    super.didUpdateWidget(old);
+    if (widget.filled && !old.filled) _c.forward(from: 0);
+    if (!widget.filled && old.filled) _c.reverse(from: 1);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final t = _c.value;
+          final pop = 1 + 0.5 * math.sin(math.pi * t.clamp(0.0, 1.0));
+          return Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              if (t > 0 && t < 1)
+                for (var i = 0; i < 6; i++)
+                  Transform.translate(
+                    offset: Offset(
+                      math.cos(i * math.pi / 3) * 20 * t,
+                      math.sin(i * math.pi / 3) * 20 * t - 4 * t,
+                    ),
+                    child: Opacity(
+                      opacity: (1 - t).clamp(0.0, 1.0),
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFB7185),
+                          borderRadius: BorderRadius.only(
+                            topLeft: Radius.circular(6),
+                            bottomRight: Radius.circular(6),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              Transform.scale(
+                scale: widget.filled ? pop : 1,
+                child: AnivioIcon(
+                  'heart',
+                  size: 22,
+                  color: widget.filled
+                      ? const Color(0xFFE11D48)
+                      : anivioTone(0xFFFFFFFF),
+                  filled: widget.filled,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

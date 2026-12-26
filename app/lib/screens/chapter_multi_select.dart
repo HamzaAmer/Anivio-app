@@ -20,6 +20,7 @@ import '../data/typed_models.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
+import '../design/anivio_sheet.dart' show AnivioSheetGlass, anivioSheetFill;
 import '../design/hold_confirm.dart';
 import '../glass/native_glass.dart';
 
@@ -1364,63 +1365,74 @@ class _SheetShell extends StatelessWidget {
           left: 0,
           right: 0,
           bottom: media.viewInsets.bottom,
-          child: Container(
-            constraints: BoxConstraints(maxHeight: media.size.height * 0.86),
-            padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + media.padding.bottom),
-            decoration: BoxDecoration(
-              color: Color(0xFF121218),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border(top: BorderSide(color: _C.line)),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 42,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: const Color(0x47FFFFFF),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
-                            color: _C.txt,
-                          ),
+          child: AnivioSheetGlass(
+            child: Container(
+              constraints: BoxConstraints(maxHeight: media.size.height * 0.86),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                12,
+                20,
+                24 + media.padding.bottom,
+              ),
+              decoration: BoxDecoration(
+                color: anivioSheetFill(Color(0xFF121218)),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                border: Border(top: BorderSide(color: _C.line)),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: const Color(0x47FFFFFF),
+                          borderRadius: BorderRadius.circular(3),
                         ),
                       ),
-                      Semantics(
-                        button: true,
-                        label: 'إغلاق',
-                        child: GestureDetector(
-                          onTap: onClose,
-                          behavior: HitTestBehavior.opaque,
-                          child: SizedBox(
-                            width: 40,
-                            height: 40,
-                            child: Center(
-                              child: AnivioIcon('x', size: 20, color: _C.muted),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              color: _C.txt,
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  child,
-                ],
+                        Semantics(
+                          button: true,
+                          label: 'إغلاق',
+                          child: GestureDetector(
+                            onTap: onClose,
+                            behavior: HitTestBehavior.opaque,
+                            child: SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Center(
+                                child: AnivioIcon(
+                                  'x',
+                                  size: 20,
+                                  color: _C.muted,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    child,
+                  ],
+                ),
               ),
             ),
           ),

@@ -26,6 +26,9 @@
 // shows the empty state. Tests inject the simulated engine to drive
 // the reference's own catalogue.
 import 'dart:async';
+
+import '../glass/native_glass.dart' show GlassCircleButton, GlassPillButton;
+
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -495,7 +498,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
       ),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: () {
               if (widget.onBack != null) {
                 widget.onBack!();
@@ -503,14 +506,25 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                 _showToast('الرجوع إلى «المزيد»');
               }
             },
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 20,
-                  color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: () {
+                if (widget.onBack != null) {
+                  widget.onBack!();
+                } else {
+                  _showToast('الرجوع إلى «المزيد»');
+                }
+              },
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 20,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),
@@ -1477,7 +1491,8 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   }
 
   /// .toggle: a 51×31 track with a 27 knob that slides 20 to the other side.
-  Widget _toggle({required bool on, required VoidCallback onTap}) => AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
+  Widget _toggle({required bool on, required VoidCallback onTap}) =>
+      AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
 
   Widget _progress(double value) {
     return ClipRRect(
@@ -1589,7 +1604,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
             30 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: _sheetFill,
+            color: anivioSheetFill(_sheetFill),
             border: Border(top: BorderSide(color: _line)),
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(AnivioRadius.sheet),
@@ -1735,23 +1750,29 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
           },
         ),
         const SizedBox(height: 10),
-        AnivioPressable(
+        GlassPillButton(
+          title: 'إلغاء',
+          height: 50,
+          fontSize: 15,
           onTap: () => setState(() => _sheet = null),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 50),
-            decoration: BoxDecoration(
-              color: _panel2,
-              borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-              border: Border.all(color: _line),
-            ),
-            child: Center(
-              child: Text(
-                'إلغاء',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s15,
-                  fontWeight: FontWeight.w900,
-                  color: AnivioColour.ink,
+          fallback: AnivioPressable(
+            onTap: () => setState(() => _sheet = null),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 50),
+              decoration: BoxDecoration(
+                color: _panel2,
+                borderRadius: BorderRadius.circular(AnivioShape.r_btn),
+                border: Border.all(color: _line),
+              ),
+              child: Center(
+                child: Text(
+                  'إلغاء',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s15,
+                    fontWeight: FontWeight.w900,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),

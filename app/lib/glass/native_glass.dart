@@ -34,6 +34,42 @@ void ensureNativeGlassSupport() {
 /// Appearance Liquid Glass toggle on. Glass off = approved flat surfaces.
 bool get nativeGlassActive => nativeGlassSupportedN.value && liquidGlassN.value;
 
+/// >0 while a route/tab transition is animating. Native platform
+/// views do not composite under Flutter opacity/transforms the way
+/// drawn widgets do: during a push/pop they stayed at full strength
+/// over the incoming page — duplicated titles, chips and switches
+/// ghosting everywhere (Hamza's 2026-12-26 video, every screen).
+/// While this is up, every native control swaps to a same-size drawn
+/// placeholder; the real Apple view returns the frame the transition
+/// settles. Layout never moves, nothing overlaps.
+final ValueNotifier<int> nativeViewsHiddenN = ValueNotifier<int>(0);
+
+void nativeViewsHide() => nativeViewsHiddenN.value++;
+void nativeViewsShow() {
+  if (nativeViewsHiddenN.value > 0) nativeViewsHiddenN.value--;
+}
+
+/// Same-size drawn stand-in shown only during transitions.
+class NativeViewGate extends StatelessWidget {
+  const NativeViewGate({super.key, required this.child, this.placeholder});
+  final Widget child;
+  final Widget? placeholder;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: nativeViewsHiddenN,
+    builder: (context, hidden, child) => hidden > 0
+        ? (placeholder ??
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0x1FFFFFFF),
+                  borderRadius: BorderRadius.all(Radius.circular(22)),
+                ),
+              ))
+        : child!,
+    child: child,
+  );
+}
+
 /// Translucent glass background behind [child].
 ///
 /// Why not a native platform view here: a UiKitView glassEffect cannot
@@ -90,10 +126,12 @@ class NativeGlassBackground extends StatelessWidget {
                         // #050505 the old fill read as opaque dark,
                         // so details tabs looked un-glassed on device.
                         gradient: crimsonTint
-                            ? const LinearGradient(
+                            ? LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
-                                colors: [Color(0x8CFB7185), Color(0x59E11D48)],
+                                colors: dark
+                                    ? [Color(0x8CFB7185), Color(0x59E11D48)]
+                                    : [Color(0xF2E11D48), Color(0xE6C8103E)],
                               )
                             : LinearGradient(
                                 begin: Alignment.topCenter,
@@ -194,22 +232,46 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
     return SizedBox(
       width: 51,
       height: 44,
-      child: UiKitView(
-        viewType: 'anivio/native-switch',
-        creationParams: <String, Object?>{
-          'value': widget.value,
-          'enabled': widget.onChanged != null,
-          'label': widget.label,
-        },
-        creationParamsCodec: const StandardMessageCodec(),
-        onPlatformViewCreated: (id) {
-          _channel = MethodChannel('anivio/native-switch/$id')
-            ..setMethodCallHandler((call) async {
-              if (call.method == 'onChanged') {
-                widget.onChanged?.call(call.arguments == true);
-              }
-            });
-        },
+      child: NativeViewGate(
+        placeholder: Align(
+          alignment: Alignment.center,
+          child: Container(
+            width: 51,
+            height: 31,
+            decoration: BoxDecoration(
+              color: widget.value
+                  ? const Color(0xFFE11D48)
+                  : const Color(0xFF3A3A3C),
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+        ),
+        child: UiKitView(
+          viewType: 'anivio/native-switch',
+          creationParams: <String, Object?>{
+            'value': widget.value,
+            'enabled': widget.onChanged != null,
+            'label': widget.label,
+          },
+          creationParamsCodec: const StandardMessageCodec(),
+          // Claim tap+horizontal drag so Flutter's arena does not steal
+          // the thumb drag: the iOS 26 Toggle lens magnifies only while
+          // the native view tracks the finger (Hamza: no heavy animation).
+          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            Factory<HorizontalDragGestureRecognizer>(
+              () => HorizontalDragGestureRecognizer(),
+            ),
+          },
+          onPlatformViewCreated: (id) {
+            _channel = MethodChannel('anivio/native-switch/$id')
+              ..setMethodCallHandler((call) async {
+                if (call.method == 'onChanged') {
+                  widget.onChanged?.call(call.arguments == true);
+                }
+              });
+          },
+        ),
       ),
     );
   }
@@ -229,6 +291,8 @@ Map<String, Object?> nativeSegmentedParams({
   List<String>? counts,
   List<double>? weights,
   double tintAlpha = 0.45,
+  bool enabled = true,
+  Set<int> disabledIndices = const {},
 }) => <String, Object?>{
   'titles': [
     for (var i = 0; i < labels.length; i++)
@@ -240,6 +304,8 @@ Map<String, Object?> nativeSegmentedParams({
   'fontSize': fontSize,
   'weights': weights,
   'tintAlpha': tintAlpha,
+  'enabled': enabled,
+  'disabled': disabledIndices.toList()..sort(),
 };
 
 /// Apple's own UISegmentedControl as a platform view: on iOS 26 the
@@ -259,6 +325,8 @@ class NativeSegmentedControl extends StatefulWidget {
     this.counts,
     this.weights,
     this.tintAlpha = 0.45,
+    this.enabled = true,
+    this.disabledIndices = const {},
   });
 
   final List<String> labels;
@@ -273,12 +341,19 @@ class NativeSegmentedControl extends StatefulWidget {
   final List<double>? weights;
   final double tintAlpha;
 
+  /// Whole control off (subtitle size while subtitles are hidden) and
+  /// individual segments off (720p/1080p under data saver): the
+  /// system dims them; Dart also refuses their onSelect.
+  final bool enabled;
+  final Set<int> disabledIndices;
+
   @override
   State<NativeSegmentedControl> createState() => _NativeSegmentedControlState();
 }
 
 class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
   MethodChannel? _channel;
+  String? _lastPushed;
 
   Map<String, Object?> _params(BuildContext context) => nativeSegmentedParams(
     labels: widget.labels,
@@ -289,11 +364,17 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
     counts: widget.counts,
     weights: widget.weights,
     tintAlpha: widget.tintAlpha,
+    enabled: widget.enabled,
+    disabledIndices: widget.disabledIndices,
   );
 
   void _push() {
-    if (!mounted) return;
-    _channel?.invokeMethod('setState', _params(context)).catchError((_) {});
+    if (!mounted || _channel == null) return;
+    final params = _params(context);
+    final key = params.toString();
+    if (key == _lastPushed) return;
+    _lastPushed = key;
+    _channel?.invokeMethod('setState', params).catchError((_) {});
   }
 
   @override
@@ -321,30 +402,501 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
   Widget build(BuildContext context) {
     return SizedBox(
       height: widget.height,
-      child: UiKitView(
-        viewType: 'anivio/native-segmented-control',
-        creationParams: _params(context),
-        creationParamsCodec: const StandardMessageCodec(),
-        // The lens drags horizontally inside vertical scroll views:
-        // claim horizontal drags for the platform view so the system
-        // control tracks the finger instead of the page scrolling.
-        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-          Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-          Factory<HorizontalDragGestureRecognizer>(
-            () => HorizontalDragGestureRecognizer(),
+      child: NativeViewGate(
+        placeholder: Builder(
+          builder: (context) {
+            final dark = Theme.of(context).brightness == Brightness.dark;
+            return Row(
+              children: [
+                for (var i = 0; i < widget.labels.length; i++)
+                  Expanded(
+                    // Same flex as the native control, so the wide
+                    // details tab does not jump width mid-transition.
+                    flex: ((widget.weights?[i] ?? 1) * 100).round(),
+                    child: Opacity(
+                      opacity:
+                          widget.enabled && !widget.disabledIndices.contains(i)
+                          ? 1
+                          : 0.36,
+                      child: Container(
+                        margin: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: i == widget.selected
+                              ? (dark
+                                    ? const Color(0x8CE11D48)
+                                    : const Color(0xF2E11D48))
+                              : (dark
+                                    ? const Color(0x14FFFFFF)
+                                    : const Color(0x0F000000)),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          widget.counts == null
+                              ? widget.labels[i]
+                              : '${widget.labels[i]} ${widget.counts![i]}',
+                          style: TextStyle(
+                            fontSize: widget.fontSize,
+                            fontWeight: FontWeight.w700,
+                            color: i == widget.selected
+                                ? const Color(0xFFFFFFFF)
+                                : (dark
+                                      ? const Color(0xFFC9C5CC)
+                                      : const Color(0x99000000)),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        child: UiKitView(
+          viewType: 'anivio/native-segmented-control',
+          creationParams: _params(context),
+          creationParamsCodec: const StandardMessageCodec(),
+          // The lens drags horizontally inside vertical scroll views:
+          // claim horizontal drags for the platform view so the system
+          // control tracks the finger instead of the page scrolling.
+          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            Factory<HorizontalDragGestureRecognizer>(
+              () => HorizontalDragGestureRecognizer(),
+            ),
+          },
+          onPlatformViewCreated: (id) {
+            _channel = MethodChannel('anivio/native-segmented-control/$id')
+              ..setMethodCallHandler((call) async {
+                if (call.method == 'onSelect' && call.arguments is int) {
+                  final i = call.arguments as int;
+                  if (widget.enabled &&
+                      i >= 0 &&
+                      i < widget.labels.length &&
+                      !widget.disabledIndices.contains(i)) {
+                    widget.onPick(i);
+                  }
+                }
+              });
+            // Sync anything that changed while the view was creating.
+            _push();
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Apple's own glass UIButton as a platform view (iOS 26). Mounted
+/// only when [nativeGlassActive]; callers keep their drawn fallback
+/// everywhere else. Title and/or SF Symbol, crimson when
+/// [selected]/[prominent].
+class NativeGlassButton extends StatefulWidget {
+  const NativeGlassButton({
+    super.key,
+    required this.onTap,
+    this.title,
+    this.symbol,
+    this.selected = false,
+    this.prominent = false,
+    this.enabled = true,
+    this.fontSize = 13.5,
+    this.radius = 22,
+    this.label,
+  });
+  final VoidCallback? onTap;
+  final String? title;
+  final String? symbol;
+  final bool selected;
+  final bool prominent;
+  final bool enabled;
+  final double fontSize;
+  final double radius;
+  final String? label;
+  @override
+  State<NativeGlassButton> createState() => _NativeGlassButtonState();
+}
+
+class _NativeGlassButtonState extends State<NativeGlassButton> {
+  MethodChannel? _channel;
+  String? _lastPushed;
+  Map<String, Object?> _params(BuildContext context) => <String, Object?>{
+    'title': widget.title,
+    'symbol': widget.symbol,
+    'selected': widget.selected,
+    'prominent': widget.prominent,
+    'enabled': widget.enabled && widget.onTap != null,
+    'dark': Theme.of(context).brightness == Brightness.dark,
+    'fontSize': widget.fontSize,
+    'radius': widget.radius,
+    'label': widget.label ?? widget.title,
+  };
+  void _push() {
+    if (!mounted || _channel == null) return;
+    final params = _params(context);
+    final key = params.toString();
+    if (key == _lastPushed) return;
+    _lastPushed = key;
+    _channel?.invokeMethod('setState', params).catchError((_) {});
+  }
+
+  @override
+  void didUpdateWidget(NativeGlassButton old) {
+    super.didUpdateWidget(old);
+    _push();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _push();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Self-bound always: a UiKitView handed infinite width/height
+    // (a Row child with only a height, e.g. the details episode
+    // filter chip) hangs then kills the app on device — the same
+    // crash as the hero pill in cc0fe8f, one screen later. Finite
+    // constraints (Expanded, SizedBox) pass through untouched;
+    // unbounded axes get an intrinsic estimate from the title.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final title = widget.title ?? '';
+        final estWidth = title.isEmpty
+            ? 44.0
+            : 44 +
+                  title.length * (widget.fontSize * 0.72) +
+                  (widget.symbol == null ? 0 : 26);
+        return SizedBox(
+          width: constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : estWidth,
+          height: constraints.maxHeight.isFinite ? constraints.maxHeight : 44,
+          child: NativeViewGate(
+            placeholder: Container(
+              decoration: BoxDecoration(
+                color: widget.prominent || widget.selected
+                    ? const Color(0xFFE11D48)
+                    : (Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0x24FFFFFF)
+                          : const Color(0x14000000)),
+                borderRadius: BorderRadius.circular(widget.radius),
+              ),
+              alignment: Alignment.center,
+              child: widget.title == null
+                  ? null
+                  : Text(
+                      widget.title!,
+                      style: TextStyle(
+                        fontSize: widget.fontSize,
+                        fontWeight: FontWeight.w700,
+                        color:
+                            widget.prominent ||
+                                widget.selected ||
+                                Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFFFFFFFF)
+                            : const Color(0xFF23232B),
+                      ),
+                      maxLines: 1,
+                    ),
+            ),
+            child: UiKitView(
+              viewType: 'anivio/native-glass-button',
+              creationParams: _params(context),
+              creationParamsCodec: const StandardMessageCodec(),
+              gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+              },
+              onPlatformViewCreated: (id) {
+                _channel = MethodChannel('anivio/native-glass-button/$id')
+                  ..setMethodCallHandler((call) async {
+                    if (call.method == 'onTap') widget.onTap?.call();
+                  });
+                _push();
+              },
+            ),
           ),
-        },
-        onPlatformViewCreated: (id) {
-          _channel = MethodChannel('anivio/native-segmented-control/$id')
-            ..setMethodCallHandler((call) async {
-              if (call.method == 'onSelect' && call.arguments is int) {
-                final i = call.arguments as int;
-                if (i >= 0 && i < widget.labels.length) widget.onPick(i);
-              }
-            });
-          // Sync anything that changed while the view was creating.
-          _push();
-        },
+        );
+      },
+    );
+  }
+}
+
+/// Apple's own UISlider as a platform view (iOS 26 glass thumb).
+class NativeGlassSlider extends StatefulWidget {
+  const NativeGlassSlider({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.onStart,
+    this.onEnd,
+    this.rtl = true,
+  });
+  final double value;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onStart;
+  final ValueChanged<double>? onEnd;
+  final bool rtl;
+  @override
+  State<NativeGlassSlider> createState() => _NativeGlassSliderState();
+}
+
+class _NativeGlassSliderState extends State<NativeGlassSlider> {
+  MethodChannel? _channel;
+  @override
+  void didUpdateWidget(NativeGlassSlider old) {
+    super.didUpdateWidget(old);
+    _channel?.invokeMethod('setValue', widget.value).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) => SizedBox(
+        width: c.maxWidth.isFinite ? c.maxWidth : 220,
+        height: c.maxHeight.isFinite ? c.maxHeight : 44,
+        child: NativeViewGate(
+          placeholder: const Center(
+            child: SizedBox(
+              height: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0x59FFFFFF),
+                  borderRadius: BorderRadius.all(Radius.circular(2)),
+                ),
+              ),
+            ),
+          ),
+          child: UiKitView(
+            viewType: 'anivio/native-glass-slider',
+            creationParams: <String, Object?>{
+              'value': widget.value,
+              'rtl': widget.rtl,
+            },
+            creationParamsCodec: const StandardMessageCodec(),
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<HorizontalDragGestureRecognizer>(
+                () => HorizontalDragGestureRecognizer(),
+              ),
+              Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            },
+            onPlatformViewCreated: (id) {
+              _channel = MethodChannel('anivio/native-glass-slider/$id')
+                ..setMethodCallHandler((call) async {
+                  final v = (call.arguments as num?)?.toDouble();
+                  if (v == null) return;
+                  switch (call.method) {
+                    case 'onStart':
+                      widget.onStart?.call(v);
+                    case 'onChanged':
+                      widget.onChanged(v);
+                    case 'onEnd':
+                      widget.onEnd?.call(v);
+                  }
+                });
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Round-2 shared native controls. When Liquid Glass is active on
+/// iOS 26 these are Apple's own glass UIButton; everywhere else the
+/// caller's drawn [fallback] paints exactly as approved. Used for
+/// back buttons, icon buttons and pill actions app-wide so no screen
+/// keeps a drawn imitation beside native glass.
+class GlassCircleButton extends StatelessWidget {
+  const GlassCircleButton({
+    super.key,
+    required this.onTap,
+    required this.symbol,
+    required this.label,
+    required this.fallback,
+    this.size = 44,
+    this.selected = false,
+  });
+  final VoidCallback? onTap;
+  final String symbol;
+  final String label;
+  final Widget fallback;
+  final double size;
+  final bool selected;
+  @override
+  Widget build(BuildContext context) {
+    ensureNativeGlassSupport();
+    return AnimatedBuilder(
+      animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+      builder: (context, _) => nativeGlassActive
+          ? SizedBox(
+              width: size,
+              height: size,
+              child: NativeGlassButton(
+                onTap: onTap,
+                symbol: symbol,
+                label: label,
+                selected: selected,
+                fontSize: size * 0.42,
+                radius: size / 2,
+              ),
+            )
+          : fallback,
+    );
+  }
+}
+
+/// Pill action (mark-all-read, hero/details/sheet buttons).
+class GlassPillButton extends StatelessWidget {
+  const GlassPillButton({
+    super.key,
+    required this.onTap,
+    required this.title,
+    required this.fallback,
+    this.symbol,
+    this.prominent = false,
+    this.selected = false,
+    this.height = 44,
+    this.fontSize = 14,
+  });
+  final VoidCallback? onTap;
+  final String title;
+  final Widget fallback;
+  final String? symbol;
+  final bool prominent;
+  final bool selected;
+  final double height;
+  final double fontSize;
+  @override
+  Widget build(BuildContext context) {
+    ensureNativeGlassSupport();
+    return AnimatedBuilder(
+      animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+      builder: (context, _) => nativeGlassActive
+          ? SizedBox(
+              // Bounded width always: a UiKitView in a Row without a
+              // width gets infinite constraints and crashes on launch
+              // (hero 'في مكتبتي', cc0fe8f). Expanded parents still
+              // stretch it to their tight width.
+              width: 44 + title.length * 9.5 + (symbol == null ? 0 : 26),
+              height: height,
+              child: NativeGlassButton(
+                onTap: onTap,
+                title: title,
+                symbol: symbol,
+                prominent: prominent,
+                selected: selected,
+                fontSize: fontSize,
+                radius: height / 2,
+              ),
+            )
+          : fallback,
+    );
+  }
+}
+
+/// Apple's own UISearchTextField (iOS 26 glass search field) as a
+/// platform view. Text syncs both ways; Dart keeps the query state.
+class NativeGlassSearchField extends StatefulWidget {
+  const NativeGlassSearchField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.onChanged,
+    required this.onSubmitted,
+  });
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
+  @override
+  State<NativeGlassSearchField> createState() => _NativeGlassSearchFieldState();
+}
+
+class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
+  MethodChannel? _channel;
+  bool _fromNative = false;
+  void _sync() {
+    if (_fromNative) return;
+    _channel
+        ?.invokeMethod('setText', widget.controller.text)
+        .catchError((_) {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_sync);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_sync);
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) => SizedBox(
+        width: c.maxWidth.isFinite ? c.maxWidth : 220,
+        height: c.maxHeight.isFinite ? c.maxHeight : 48,
+        child: NativeViewGate(
+          placeholder: Container(
+            decoration: BoxDecoration(
+              color: const Color(0x1FFFFFFF),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            alignment: AlignmentDirectional.centerStart,
+            padding: const EdgeInsetsDirectional.only(start: 16),
+            child: Text(
+              widget.hint,
+              style: const TextStyle(color: Color(0xFFA7A3AB)),
+            ),
+          ),
+          child: UiKitView(
+            viewType: 'anivio/native-search-field',
+            creationParams: <String, Object?>{
+              'text': widget.controller.text,
+              'hint': widget.hint,
+              'dark': Theme.of(context).brightness == Brightness.dark,
+            },
+            creationParamsCodec: const StandardMessageCodec(),
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            },
+            onPlatformViewCreated: (id) {
+              _channel = MethodChannel('anivio/native-search-field/$id')
+                ..setMethodCallHandler((call) async {
+                  final v = call.arguments as String? ?? '';
+                  if (call.method == 'onChanged') {
+                    _fromNative = true;
+                    if (widget.controller.text != v) widget.controller.text = v;
+                    _fromNative = false;
+                    widget.onChanged(v);
+                  } else if (call.method == 'onSubmitted') {
+                    widget.onSubmitted(v);
+                  }
+                });
+            },
+          ),
+        ),
       ),
     );
   }

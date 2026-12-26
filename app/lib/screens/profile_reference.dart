@@ -294,7 +294,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
             30 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: _surface,
+            color: anivioSheetFill(_surface),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
             border: Border.all(color: _surfaceBorder),
           ),

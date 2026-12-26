@@ -59,7 +59,7 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
-import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/glass_segmented.dart' show GlassChip, GlassSegmented;
 import '../glass/native_glass.dart';
 import 'nav_args.dart';
 
@@ -1313,48 +1313,31 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     required String icon,
     required VoidCallback? onTap,
   }) {
-    return AnivioPressable(
+    return GlassCircleButton(
       key: key,
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 40,
-        height: 40,
-        child: Center(
-          child: AnivioIcon(icon, size: 19, color: AnivioColour.ink),
+      symbol: AnivioSfSymbols.names[icon] ?? icon,
+      label: icon,
+      size: 40,
+      fallback: AnivioPressable(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Center(
+            child: AnivioIcon(icon, size: 19, color: AnivioColour.ink),
+          ),
         ),
       ),
     );
   }
 
-  /// Header/composer frost. The blur14 ran always, even with Liquid
-  /// Glass off (the flat default everywhere else — AnivioSurface
-  /// paints no blur then). These bars sit in the column over the
-  /// route's opaque background, not over the scrolling messages, so
-  /// blurring that uniform backdrop changed nothing visually; the
-  /// translucent gradient above it is untouched. Blur therefore
-  /// follows Liquid Glass, and a RepaintBoundary isolates the bar's
-  /// repaint (Mia in the header, typing in the composer) either way.
-  Widget _frosted(Widget child) {
-    return RepaintBoundary(
-      child: ValueListenableBuilder<bool>(
-        valueListenable: liquidGlassN,
-        child: child,
-        builder: (context, glassOn, child) => glassOn
-            ? NativeGlassBackground(
-                radius: 0,
-                fallback: ClipRect(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                    child: child,
-                  ),
-                ),
-                child: child!,
-              )
-            : child!,
-      ),
-    );
-  }
+  /// Header/composer bars: transparent with a hairline only. The
+  /// old frosted rectangle painted a white sheen over the opaque
+  /// route background — nothing to refract, so it read as a grey
+  /// slab (Hamza's photo). Glass lives on the controls inside.
+  Widget _frosted(Widget child) => RepaintBoundary(child: child);
 
   Widget _header() {
     return _frosted(
@@ -1607,7 +1590,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           ),
         ),
         // Library personalization off hides the context card too.
-        if (_settings.useLibrary && _ctxEntry != null) _ctxCard(_ctxEntry!),
+        if (_settings.useLibrary) _ctxCard(_ctxEntry),
         Padding(
           padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
           child: Text(
@@ -1619,35 +1602,12 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final (icon, label) in _suggs)
-              AnivioPressable(
+            for (final (_, label) in _suggs)
+              GlassChip(
+                label: label,
+                on: false,
+                height: 42,
                 onTap: () => _ask(label),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 42),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 15,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _panel,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: _line),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnivioIcon(icon, size: 15, color: AnivioColour.accent2),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          label,
-                          style: _ar(13.5, FontWeight.w700, AnivioColour.ink),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ),
           ],
         ),
@@ -1663,76 +1623,25 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     required ValueChanged<String> onSelect,
     String? keyPrefix,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: _line)),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < options.length; i++) ...[
-            if (i > 0) const SizedBox(width: 3),
-            Expanded(
-              child: AnivioPressable(
-                key: keyPrefix == null
-                    ? null
-                    : ValueKey('$keyPrefix-${options[i].$1}'),
-                onTap: () => onSelect(options[i].$1),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 38),
-                  decoration: BoxDecoration(
-                    gradient: selected == options[i].$1
-                        ? const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
-                          )
-                        : null,
-                    border: selected == options[i].$1
-                        ? Border.all(color: const Color(0x66FFFFFF))
-                        : null,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (options[i].$2 != null) ...[
-                        AnivioIcon(
-                          options[i].$2!,
-                          size: 15,
-                          color: selected == options[i].$1
-                              ? const Color(0xFFFFFFFF)
-                              : AnivioColour.muted,
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      Text(
-                        options[i].$3,
-                        style: _ar(
-                          13.5,
-                          FontWeight.w700,
-                          selected == options[i].$1
-                              ? const Color(0xFFFFFFFF)
-                              : AnivioColour.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
+    // Apple's UISegmentedControl lens when glass is on, drawn
+    // capsule otherwise — never the hand-drawn imitation, and no
+    // icons (the مانهوا phone glyph was wrong on iOS).
+    return GlassSegmented(
+      labels: [for (final o in options) o.$3],
+      selected: options
+          .indexWhere((o) => o.$1 == selected)
+          .clamp(0, options.length - 1),
+      onPick: (i) => onSelect(options[i].$1),
+      height: 44,
+      fontSize: 13.5,
     );
   }
 
   /// Preview .ctx-card (empty state): current context head + spoiler
   /// tag, medium seg, current work with real recorded progress and
   /// edit-progress, library≠watched foot note. Values are the CSS.
-  Widget _ctxCard(ListEntry entry) {
-    final progress = _ctxProgress(entry);
+  Widget _ctxCard(ListEntry? entry) {
+    final progress = entry == null ? null : _ctxProgress(entry);
     final mediumAr = switch (_ctxMedium) {
       'manga' => 'المانغا',
       'manhwa' => 'المانهوا',
@@ -1743,7 +1652,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     // note (preview names Attack on Titan; here it is real or generic).
     ListEntry? noProgress;
     for (final e in myList.entries) {
-      if (e.id == entry.id) continue;
+      if (entry != null && e.id == entry.id) continue;
       final p = e.manga ? null : _ctxProgress(e);
       if (!e.manga && p == null) {
         noProgress = e;
@@ -1796,29 +1705,21 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             },
           ),
           const SizedBox(height: 13),
-          Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: SizedBox(
-                  width: 52,
-                  height: 78,
-                  child: entry.cover.isEmpty
-                      ? ColoredBox(
-                          color: _panel2,
-                          child: Center(
-                            child: AnivioIcon(
-                              'mia-spark-single',
-                              size: 20,
-                              color: AnivioColour.faint,
-                            ),
-                          ),
-                        )
-                      : CachedNetworkImage(
-                          imageUrl: entry.cover,
-                          fit: BoxFit.cover,
-                          memCacheWidth: 156,
-                          errorWidget: (_, _, _) => ColoredBox(
+          if (entry == null)
+            Text(
+              'ما عندكش $mediumAr في مكتبتك بعد.',
+              style: _ar(13, FontWeight.w700, AnivioColour.muted, height: 1.6),
+            )
+          else
+            Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: SizedBox(
+                    width: 52,
+                    height: 78,
+                    child: entry.cover.isEmpty
+                        ? ColoredBox(
                             color: _panel2,
                             child: Center(
                               child: AnivioIcon(
@@ -1827,84 +1728,98 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                                 color: AnivioColour.faint,
                               ),
                             ),
-                          ),
-                        ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      entry.title,
-                      textDirection: TextDirection.ltr,
-                      textAlign: TextAlign.left,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: AnivioColour.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    if (progress != null)
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(text: 'وصلت $unit '),
-                            TextSpan(
-                              text: _num(progress),
-                              style: _ar(
-                                13,
-                                FontWeight.w700,
-                                AnivioColour.accent2,
-                                height: 1.6,
+                          )
+                        : CachedNetworkImage(
+                            imageUrl: entry.cover,
+                            fit: BoxFit.cover,
+                            memCacheWidth: 156,
+                            errorWidget: (_, _, _) => ColoredBox(
+                              color: _panel2,
+                              child: Center(
+                                child: AnivioIcon(
+                                  'mia-spark-single',
+                                  size: 20,
+                                  color: AnivioColour.faint,
+                                ),
                               ),
                             ),
-                            const TextSpan(
-                              text: ' — إجاباتي تنحصر عند النقطة هذي.',
-                            ),
-                          ],
-                        ),
-                        style: _ar(
-                          13,
-                          FontWeight.w700,
-                          AnivioColour.muted,
-                          height: 1.6,
-                        ),
-                      )
-                    else
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       Text(
-                        'ما عندكش تقدم مسجل في $mediumAr لهذا العمل، فميا بتسألك وين وصلت قبل ما تجاوب.',
-                        style: _ar(
-                          13,
-                          FontWeight.w700,
-                          AnivioColour.muted,
-                          height: 1.6,
+                        entry.title,
+                        textDirection: TextDirection.ltr,
+                        textAlign: TextAlign.left,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: AnivioType.latinFace,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AnivioColour.ink,
                         ),
                       ),
-                  ],
+                      const SizedBox(height: 3),
+                      if (progress != null)
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: 'وصلت $unit '),
+                              TextSpan(
+                                text: _num(progress),
+                                style: _ar(
+                                  13,
+                                  FontWeight.w700,
+                                  AnivioColour.accent2,
+                                  height: 1.6,
+                                ),
+                              ),
+                              const TextSpan(
+                                text: ' — إجاباتي تنحصر عند النقطة هذي.',
+                              ),
+                            ],
+                          ),
+                          style: _ar(
+                            13,
+                            FontWeight.w700,
+                            AnivioColour.muted,
+                            height: 1.6,
+                          ),
+                        )
+                      else
+                        Text(
+                          'ما عندكش تقدم مسجل في $mediumAr لهذا العمل، فميا بتسألك وين وصلت قبل ما تجاوب.',
+                          style: _ar(
+                            13,
+                            FontWeight.w700,
+                            AnivioColour.muted,
+                            height: 1.6,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              _actButton(
-                'تعديل التقدم',
-                icon: 'mia-pen',
-                key: const ValueKey('miaCtxEdit'),
-                onTap: () => setState(() {
-                  _context = MiaScreenContext(
-                    workId: '${entry.id}',
-                    medium: _ctxMedium == 'anime' ? 'anime' : 'manga',
-                    titleEn: entry.title,
-                  );
-                  _askProgressOpen = true;
-                }),
-              ),
-            ],
-          ),
+                const SizedBox(width: 12),
+                _actButton(
+                  'تعديل التقدم',
+                  icon: 'mia-pen',
+                  key: const ValueKey('miaCtxEdit'),
+                  onTap: () => setState(() {
+                    _context = MiaScreenContext(
+                      workId: '${entry.id}',
+                      medium: _ctxMedium == 'anime' ? 'anime' : 'manga',
+                      titleEn: entry.title,
+                    );
+                    _askProgressOpen = true;
+                  }),
+                ),
+              ],
+            ),
           Container(
             margin: const EdgeInsets.only(top: 13),
             padding: const EdgeInsets.only(top: 12),
@@ -2592,130 +2507,140 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            AnivioPressable(
+            GlassCircleButton(
               key: const ValueKey('miaMic'),
-              semanticLabel: _listening ? 'إيقاف الاستماع' : 'سؤال صوتي',
-              toggled: _listening,
+              symbol: 'mic.fill',
+              label: _listening ? 'إيقاف الاستماع' : 'سؤال صوتي',
+              size: 44,
+              selected: _listening,
               onTap: _toggleMic,
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: _listening ? AnivioColour.accent : _panel2,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: _listening ? AnivioColour.accent : _line,
+              fallback: AnivioPressable(
+                semanticLabel: _listening ? 'إيقاف الاستماع' : 'سؤال صوتي',
+                toggled: _listening,
+                onTap: _toggleMic,
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _listening ? AnivioColour.accent : _panel2,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: _listening ? AnivioColour.accent : _line,
+                    ),
                   ),
-                ),
-                child: Center(
-                  child: AnivioIcon(
-                    'mia-mic',
-                    size: 19,
-                    color: _listening
-                        ? const Color(0xFFFFFFFF)
-                        : AnivioColour.muted,
+                  child: Center(
+                    child: AnivioIcon(
+                      'mia-mic',
+                      size: 19,
+                      color: _listening
+                          ? const Color(0xFFFFFFFF)
+                          : AnivioColour.muted,
+                    ),
                   ),
                 ),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 48),
-                padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
-                decoration: BoxDecoration(
-                  color: _panel2,
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: _line),
-                ),
-                child: AnivioAutoDirection(
-                  controller: _draft,
-                  child: TextField(
-                    controller: _draft,
-                    maxLength: 2000,
-                    buildCounter: (
-                      _, {
-                      required currentLength,
-                      required isFocused,
-                      maxLength,
-                    }) => null,
-                    textInputAction: TextInputAction.send,
-                    maxLines: 4,
-                    minLines: 1,
-                    onSubmitted: (v) async {
-                      if (await _ask(v)) _draft.clear();
-                    },
-                    cursorColor: AnivioColour.accent,
-                    strutStyle: const StrutStyle(
-                      fontSize: 15,
-                      height: 1.55,
-                      forceStrutHeight: true,
-                    ),
-                    style: _ar(
-                      15,
-                      FontWeight.w400,
-                      AnivioColour.ink,
-                      height: 1.55,
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                      hintText: 'اسأل ميا عن أنمي أو مانغا أو مانهوا…',
-                      hintStyle: _ar(
-                        15,
-                        FontWeight.w400,
-                        AnivioColour.faint,
-                        height: 1.55,
-                      ),
-                    ),
+              child: NativeGlassBackground(
+                radius: 22,
+                fallback: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                  decoration: BoxDecoration(
+                    color: _panel2,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: _line),
                   ),
+                  child: _composerField(),
+                ),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                  child: _composerField(),
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            AnivioPressable(
+            GlassCircleButton(
               key: const ValueKey('miaSend'),
-              semanticLabel: 'إرسال السؤال',
+              symbol: 'arrow.up',
+              label: 'إرسال السؤال',
+              size: 44,
+              selected: true,
               onTap: canSend
                   ? () async {
                       final text = _draft.text;
                       if (await _ask(text)) _draft.clear();
                     }
                   : null,
-              behavior: HitTestBehavior.opaque,
-              child: Opacity(
-                opacity: canSend ? 1 : 0.35,
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AnivioColour.accent,
-                    shape: BoxShape.circle,
-                    boxShadow: canSend
-                        ? [
-                            BoxShadow(
-                              color: AnivioColour.accent.withValues(
-                                alpha: 0.35,
-                              ),
-                              blurRadius: 20,
-                              offset: const Offset(0, 8),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: const Center(
-                    child: AnivioIcon(
-                      'arrow-up',
-                      size: 19,
-                      color: Color(0xFFFFFFFF),
-                    ),
-                  ),
-                ),
-              ),
+              fallback: _sendFallback(canSend),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sendFallback(bool canSend) {
+    return AnivioPressable(
+      semanticLabel: 'إرسال السؤال',
+      onTap: canSend
+          ? () async {
+              final text = _draft.text;
+              if (await _ask(text)) _draft.clear();
+            }
+          : null,
+      behavior: HitTestBehavior.opaque,
+      child: Opacity(
+        opacity: canSend ? 1 : 0.35,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: AnivioColour.accent,
+            shape: BoxShape.circle,
+          ),
+          child: const Center(
+            child: AnivioIcon('arrow-up', size: 19, color: Color(0xFFFFFFFF)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _composerField() {
+    return AnivioAutoDirection(
+      controller: _draft,
+      child: TextField(
+        controller: _draft,
+        maxLength: 2000,
+        buildCounter: (
+          _, {
+          required currentLength,
+          required isFocused,
+          maxLength,
+        }) => null,
+        textInputAction: TextInputAction.send,
+        maxLines: 4,
+        minLines: 1,
+        onSubmitted: (v) async {
+          if (await _ask(v)) _draft.clear();
+        },
+        cursorColor: AnivioColour.accent,
+        strutStyle: const StrutStyle(
+          fontSize: 15,
+          height: 1.55,
+          forceStrutHeight: true,
+        ),
+        style: _ar(15, FontWeight.w400, AnivioColour.ink, height: 1.55),
+        decoration: InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 9),
+          hintText: 'اسأل ميا عن أنمي أو مانغا أو مانهوا…',
+          hintStyle: _ar(15, FontWeight.w400, AnivioColour.faint, height: 1.55),
         ),
       ),
     );
@@ -2744,7 +2669,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             24 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF716161B), // rgba(22,22,27,.97)
+            color: anivioSheetFill(
+              anivioTone(0xF716161B),
+            ), // rgba(22,22,27,.97)
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AnivioShape.r_card + 6), // --r-sheet 28
             ),
@@ -3183,17 +3110,26 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     : 'الإجابات تنحصر في آخر تقدم مسجل عندك',
                 switchKey: const ValueKey('miaSwitchSpoilerGuard'),
               ),
-              row('mia-eye', 'كشف الحرق لكل إجابة', _settings.allowReveal, () {
-                final next = !_settings.allowReveal;
-                _updateSettings(
-                  _settings.copyWith(allowReveal: next),
-                  next
-                      ? (_guest
-                            ? 'تمام، بنسمح بالكشف بعد تسجيل الدخول — وانت ضيف ما فيش كشف.'
-                            : 'تمام، الكشف مسموح لإجابة واحدة بس بعد تحذير وتأكيد.')
-                      : 'تمام، كشف الحرق مقفول: ما عادش نعرض الكشف أبداً.',
-                );
-              }, switchKey: const ValueKey('miaSwitchReveal')),
+              row(
+                'mia-eye',
+                'كشف الحرق لكل إجابة',
+                _settings.allowReveal,
+                () {
+                  final next = !_settings.allowReveal;
+                  _updateSettings(
+                    _settings.copyWith(allowReveal: next),
+                    next
+                        ? (_guest
+                              ? 'تمام، بنسمح بالكشف بعد تسجيل الدخول — وانت ضيف ما فيش كشف.'
+                              : 'تمام، الكشف مسموح لإجابة واحدة بس بعد تحذير وتأكيد.')
+                        : 'تمام، كشف الحرق مقفول: ما عادش نعرض الكشف أبداً.',
+                  );
+                },
+                sub:
+                    'زر كشف يظهر تحت الإجابة، والكشف لإجابة واحدة '
+                    'بس بعد تحذير وتأكيد',
+                switchKey: const ValueKey('miaSwitchReveal'),
+              ),
               row(
                 'mia-book',
                 'استخدام المكتبة والتقدم',
@@ -3209,6 +3145,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                         : 'تمام، ميا ما عادش تبعث تقدمك ولا تخصص إجاباتها حسب مكتبتك.',
                   );
                 },
+                sub: 'ترشيحات وإجابات مخصصة حسب مكتبتك وآخر تقدمك',
                 switchKey: const ValueKey('miaSwitchLibrary'),
                 last: true,
               ),

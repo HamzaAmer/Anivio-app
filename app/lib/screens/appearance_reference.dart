@@ -21,7 +21,9 @@
 // Scope: the appearance section only. It has no bottom navigation in the
 // reference, so none is built here; the section keeps its own bottom padding.
 import 'package:flutter/widgets.dart';
+
 import '../glass/native_glass.dart';
+import '../glass/glass_segmented.dart' show GlassSegmented;
 
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
@@ -38,7 +40,6 @@ import '../design/anivio_tokens.dart';
 
 Color get _rowRule => anivioTone(0xFF1E1E24);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
-Color get _segTrackFill => anivioTone(0x57000000);
 Color get _segLine => anivioTone(0x1FFFFFFF);
 
 /// Flat stand-ins for the reference's gradients, sampled from its own render.
@@ -107,17 +108,22 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 20,
-                  color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 20,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),
@@ -204,142 +210,32 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
     );
   }
 
-  /// The track both segmented controls sit in.
-  Widget _segTrack({required List<Widget> children, required double gap}) {
-    final row = Container(
-      margin: EdgeInsets.zero,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: _segTrackFill,
-        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-        border: Border.all(color: _segLine),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) SizedBox(width: gap),
-            Expanded(child: children[i]),
-          ],
-        ],
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.only(top: 13, bottom: 4),
-      child: NativeGlassBackground(
-        radius: AnivioShape.r_btn,
-        fallback: row,
-        child: row,
-      ),
-    );
-  }
-
-  /// One button inside a segmented control.
-  Widget _segButton({
-    required String label,
-    String? icon,
-    required bool on,
-    required double minHeight,
-    required double fontSize,
-    VoidCallback? onTap,
-  }) {
-    return AnivioPressable(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: BoxConstraints(minHeight: minHeight),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-        decoration: BoxDecoration(
-          gradient: on
-              ? const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x59FB7185), Color(0x40E11D48)],
-                )
-              : null,
-          color: on ? null : anivioTone(0x00000000),
-          borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
-          border: Border.all(
-            color: on ? anivioTone(0x66FFFFFF) : anivioTone(0x00000000),
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              AnivioIcon(
-                icon,
-                size: 18,
-                color: on
-                    ? (anivioLightMode
-                          ? const Color(0xFFFFFFFF)
-                          : AnivioColour.ink)
-                    : AnivioColour.muted,
-              ),
-              const SizedBox(width: 8),
-            ],
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w900,
-                  color: on ? anivioTone(0xFFFFFFFF) : AnivioColour.muted,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   /// The mode card: the label and the two-way segment.
   Widget _themeCard() {
     return _card(
       children: [
         _row(icon: 'contrast', label: 'الوضع'),
-        _segTrack(
-          gap: 4,
-          children: [
-            _segButton(
-              label: 'مظلم',
-              icon: 'moon',
-              on: _mode == ThemeMode.dark,
-              minHeight: 44,
-              fontSize: 14,
-              onTap: () {
-                setState(() => _mode = ThemeMode.dark);
-                themeModeN.value = ThemeMode.dark;
-              },
-            ),
-            _segButton(
-              label: 'فاتح',
-              icon: 'sun',
-              on: _mode == ThemeMode.light,
-              minHeight: 44,
-              fontSize: 14,
-              onTap: () {
-                setState(() => _mode = ThemeMode.light);
-                themeModeN.value = ThemeMode.light;
-              },
-            ),
-            // «تلقائي» is real: ThemeMode.system follows the device
-            // brightness (main resolves the palette from it too).
-            _segButton(
-              label: 'تلقائي',
-              icon: 'contrast',
-              on: _mode == ThemeMode.system,
-              minHeight: 44,
-              fontSize: 14,
-              onTap: () {
-                setState(() => _mode = ThemeMode.system);
-                themeModeN.value = ThemeMode.system;
-              },
-            ),
-          ],
+        Padding(
+          padding: const EdgeInsets.only(top: 13, bottom: 4),
+          child: GlassSegmented(
+            labels: const ['مظلم', 'فاتح', 'تلقائي'],
+            selected: switch (_mode) {
+              ThemeMode.dark => 0,
+              ThemeMode.light => 1,
+              ThemeMode.system => 2,
+            },
+            height: 48,
+            fontSize: 14,
+            onPick: (i) {
+              final mode = [
+                ThemeMode.dark,
+                ThemeMode.light,
+                ThemeMode.system,
+              ][i];
+              setState(() => _mode = mode);
+              themeModeN.value = mode;
+            },
+          ),
         ),
         const SizedBox(height: 12),
       ],
@@ -365,23 +261,23 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
         // The reference dims the style segment to 36% while the glass is off.
         Opacity(
           opacity: _glass ? 1 : 0.36,
-          child: _segTrack(
-            gap: 4,
-            children: [
-              for (var i = 0; i < _glassStyles.length; i++)
-                _segButton(
-                  label: _glassStyles[i],
-                  on: _glassStyle == i,
-                  minHeight: 39,
-                  fontSize: 13.5,
-                  onTap: _glass
-                      ? () {
-                          setState(() => _glassStyle = i);
-                          LiquidGlassSetting.save(style: i);
-                        }
-                      : null,
-                ),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.only(top: 13, bottom: 4),
+            child: GlassSegmented(
+              labels: _glassStyles,
+              selected: _glassStyle,
+              height: 44,
+              fontSize: 13.5,
+              // Opacity alone does not dim a native platform view;
+              // enabled makes UISegmentedControl dim itself.
+              enabled: _glass,
+              onPick: _glass
+                  ? (i) {
+                      setState(() => _glassStyle = i);
+                      LiquidGlassSetting.save(style: i);
+                    }
+                  : (_) {},
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -390,8 +286,13 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
   }
 
   /// .toggle: 51x31 track with a 27px white knob.
-  Widget _toggle(bool on) => IgnorePointer(
-    child: AnivioAppleSwitch(value: on, onChanged: (_) {}),
+  Widget _toggle(bool on) => AnivioAppleSwitch(
+    value: on,
+    semanticLabel: 'زجاج Liquid Glass',
+    onChanged: (v) {
+      setState(() => _glass = v);
+      LiquidGlassSetting.save(on: v);
+    },
   );
 
   /// The bottom-bar colour card: the value row and the four swatches.

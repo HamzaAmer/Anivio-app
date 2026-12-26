@@ -1336,7 +1336,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
             26 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(AnivioRadius.sheet),
@@ -1882,7 +1882,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
             26 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(AnivioRadius.sheet),

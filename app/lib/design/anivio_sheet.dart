@@ -3,9 +3,93 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/physics.dart'
     show SpringDescription, SpringSimulation, Tolerance;
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material, MaterialType;
+import 'package:material_ui/material_ui.dart'
+    show Material, MaterialType, Theme;
 
 import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/native_glass.dart' show nativeViewsHide, nativeViewsShow;
+
+/// A sheet body's fill, glass-aware: Liquid Glass on, the approved
+/// opaque fill goes translucent so [AnivioSheetGlass]'s backdrop blur
+/// shows through it (the sheet reads as glass, its text stays full
+/// strength — fading the whole sheet with Opacity washed the labels
+/// and native controls inside ignored it anyway). Glass off: the
+/// fill is returned untouched, the approved opaque sheet.
+Color anivioSheetFill(Color opaque) {
+  if (!liquidGlassN.value) return opaque;
+  final light = opaque.computeLuminance() > 0.5;
+  // 0.60 let buttons/tabs behind read through the rating sheet
+  // (Hamza); glass sheen stays, content behind no longer legible.
+  return opaque.withValues(alpha: light ? 0.90 : 0.88);
+}
+
+/// The glass material behind one sheet body: backdrop blur of the app
+/// behind the sheet, a translucent tint, top sheen and rim. Pair with
+/// [anivioSheetFill] on the body's own decoration — blur behind an
+/// opaque fill is invisible, which is why sheets read as slabs.
+/// Glass off: [child] untouched.
+class AnivioSheetGlass extends StatelessWidget {
+  const AnivioSheetGlass({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.vertical(top: Radius.circular(28)),
+  });
+  final Widget child;
+  final BorderRadius borderRadius;
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<bool>(
+      valueListenable: liquidGlassN,
+      builder: (context, glassOn, child) => glassOn
+          ? Stack(
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: borderRadius,
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 42, sigmaY: 42),
+                      child: ColoredBox(
+                        color: dark
+                            ? const Color(0x14FFFFFF)
+                            : const Color(0x33FFFFFF),
+                      ),
+                    ),
+                  ),
+                ),
+                child!,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: borderRadius,
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: dark
+                              ? const [Color(0x1FFFFFFF), Color(0x00FFFFFF)]
+                              : const [Color(0x40FFFFFF), Color(0x00FFFFFF)],
+                          stops: const [0, 0.35],
+                        ),
+                        border: Border(
+                          top: BorderSide(
+                            color: dark
+                                ? const Color(0x59FFFFFF)
+                                : const Color(0x2E000000),
+                            width: 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : child!,
+      child: child,
+    );
+  }
+}
 
 /// How many modal bottom sheets are open right now, app-wide.
 ///
@@ -17,6 +101,42 @@ import '../glass/app_glass.dart' show liquidGlassN;
 /// count and slides the chrome away while any sheet is open, so the
 /// sheet is the topmost thing on screen and every option is reachable.
 final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
+
+/// True while episode/chapter multi-select is active: Mia and the
+/// bottom bar hide (Hamza), the selection panel sits at the bottom
+/// edge instead of floating over rows/Mia.
+final ValueNotifier<bool> anivioSelectionMode = ValueNotifier<bool>(false);
+
+/// Reports selection mode to the shell while mounted.
+class AnivioSelectionGate extends StatefulWidget {
+  const AnivioSelectionGate({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AnivioSelectionGate> createState() => _AnivioSelectionGateState();
+}
+
+class _AnivioSelectionGateState extends State<AnivioSelectionGate> {
+  bool _disposed = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) anivioSelectionMode.value = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      anivioSelectionMode.value = false;
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
 
 /// Extra bottom lift for floating Mia while a compact bar sits above
 /// the capsule (chapter multi-select, approved preview): Mia rises
@@ -192,9 +312,33 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     duration: const Duration(milliseconds: 300),
   );
 
+  // Native platform views inside the sheet ignore its entrance
+  // opacity/translate and lag its drag transform, ghosting over the
+  // scrim while the sheet moves. Hold them as drawn placeholders
+  // while the sheet is entering, dragged, or settling; release at
+  // rest so switch/segmented drag inside the sheet is untouched.
+  bool _nativeHeld = false;
+  bool _nativeApplied = false;
+
+  void _syncNativeHold() {
+    final want = _enter.isAnimating || _engaged || _settling;
+    if (want == _nativeHeld) return;
+    _nativeHeld = want;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_nativeHeld && !_nativeApplied) {
+        _nativeApplied = true;
+        nativeViewsHide();
+      } else if (!_nativeHeld && _nativeApplied) {
+        _nativeApplied = false;
+        nativeViewsShow();
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _enter.addStatusListener((_) => _syncNativeHold());
     if (WidgetsBinding
         .instance
         .platformDispatcher
@@ -204,10 +348,16 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     } else {
       _enter.forward();
     }
+    _syncNativeHold();
   }
 
   @override
   void dispose() {
+    if (_nativeApplied) {
+      _nativeApplied = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
+    }
+    _nativeHeld = false;
     _anim.dispose();
     _enter.dispose();
     super.dispose();
@@ -247,6 +397,7 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
       _anim.removeListener(tick);
     }
     _setOffset(target);
+    _syncNativeHold();
   }
 
   Future<void> dismissAnimated([double velocity = 0]) async {
@@ -255,6 +406,7 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     final confirm = widget.confirmDismiss;
     if (confirm != null && !await confirm()) {
       _settling = false;
+      _syncNativeHold();
       await _springTo(0, velocity);
       return;
     }
@@ -269,6 +421,7 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     _settling = true;
     await _springTo(0, velocity);
     _settling = false;
+    _syncNativeHold();
   }
 
   void _release(double velocity) {
@@ -333,6 +486,7 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
           e.position.dy - base > (e.position.dx - _startX).abs()) {
         _engaged = true;
         _engageBaseY = base + 12;
+        _syncNativeHold();
       } else {
         return;
       }
@@ -355,6 +509,7 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     _pointer = null;
     _engaged = false;
     if (engaged && !_settling) _release(velocity);
+    _syncNativeHold();
   }
 
   @override
@@ -385,46 +540,10 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
           child: KeyedSubtree(
             key: _bodyKey,
             // Liquid Glass on: every sheet (layer and dialog-route
-            // alike, they all pass through here) gets the glass rim
-            // and top sheen over its own near-opaque fill, which
-            // otherwise hid any glass behind it. Off: untouched.
-            child: ValueListenableBuilder<bool>(
-              valueListenable: liquidGlassN,
-              builder: (context, glassOn, child) => glassOn
-                  ? Stack(
-                      children: [
-                        child!,
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(28),
-                                ),
-                                gradient: const LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Color(0x1FFFFFFF),
-                                    Color(0x00FFFFFF),
-                                  ],
-                                  stops: [0, 0.35],
-                                ),
-                                border: const Border(
-                                  top: BorderSide(
-                                    color: Color(0x59FFFFFF),
-                                    width: 1.2,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : child!,
-              child: widget.child,
-            ),
+            // alike, they all pass through here) gets the glass
+            // material behind its body; bodies paint anivioSheetFill
+            // so the blur shows through. Off: untouched.
+            child: AnivioSheetGlass(child: widget.child),
           ),
         ),
       ),

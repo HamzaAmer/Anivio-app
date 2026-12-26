@@ -3922,15 +3922,20 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
   }
 
   Widget _topButton(String name, {Key? key, VoidCallback? onTap}) {
-    return GestureDetector(
+    return GlassCircleButton(
       key: key,
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: Center(
-          child: AnivioIcon(name, size: 23, color: const Color(0xFFFFFFFF)),
+      symbol: AnivioSfSymbols.names[name] ?? name,
+      label: name,
+      fallback: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: AnivioIcon(name, size: 23, color: const Color(0xFFFFFFFF)),
+          ),
         ),
       ),
     );
@@ -4141,25 +4146,32 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     required bool primary,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return GlassPillButton(
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 46),
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
-        decoration: BoxDecoration(
-          color: primary ? AnivioColour.accent : const Color(0x26FFFFFF),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Center(
-          widthFactor: 1,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 14,
-              fontWeight: FontWeight.w900,
-              color: Color(0xFFFFFFFF),
+      title: label,
+      prominent: primary,
+      height: 46,
+      fontSize: 14,
+      fallback: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
+          decoration: BoxDecoration(
+            color: primary ? AnivioColour.accent : const Color(0x26FFFFFF),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFFFFFFFF),
+              ),
             ),
           ),
         ),
@@ -5094,7 +5106,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     );
   }
 
-  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) => AnivioAppleSwitch(value: value, onChanged: onChanged);
+  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) =>
+      AnivioAppleSwitch(value: value, onChanged: onChanged);
 
   Widget _menuRow({
     required String icon,
@@ -5251,12 +5264,21 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                 trackHeight: 5,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 12),
               ),
-              child: Slider(
-                value: v,
-                min: min,
-                max: max,
-                onChanged: hardsub ? null : onChanged,
-              ),
+              child: nativeGlassActive && !hardsub
+                  ? SizedBox(
+                      height: 36,
+                      child: NativeGlassSlider(
+                        value: ((v - min) / (max - min)).clamp(0.0, 1.0),
+                        rtl: false,
+                        onChanged: (t) => onChanged(min + t * (max - min)),
+                      ),
+                    )
+                  : Slider(
+                      value: v,
+                      min: min,
+                      max: max,
+                      onChanged: hardsub ? null : onChanged,
+                    ),
             ),
           ],
         ),

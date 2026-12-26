@@ -457,6 +457,9 @@ class _NewShellState extends State<NewShell> {
   /// is fully visible and every option reachable.
   bool _sheetOpen = false;
 
+  /// Multi-select active: Mia + bar hide (Hamza), panel owns bottom.
+  bool _selectionMode = false;
+
   /// The state the login route opens in; a recovery link sets it to the
   /// new-password step through openPage ('newpass' from main).
   AccountScreenState _accountInitial = AccountScreenState.login;
@@ -547,6 +550,7 @@ class _NewShellState extends State<NewShell> {
     openPage.addListener(_onOpenPage);
     userTick.addListener(_onUserTickGate);
     anivioOpenSheetCount.addListener(_onSheetCount);
+    anivioSelectionMode.addListener(_onSelectionMode);
     ensureNativeGlassSupport();
     nativeGlassSupportedN.addListener(_onNativeShellChanged);
     liquidGlassN.addListener(_onNativeShellChanged);
@@ -611,6 +615,7 @@ class _NewShellState extends State<NewShell> {
     openPage.removeListener(_onOpenPage);
     userTick.removeListener(_onUserTickGate);
     anivioOpenSheetCount.removeListener(_onSheetCount);
+    anivioSelectionMode.removeListener(_onSelectionMode);
     nativeGlassSupportedN.removeListener(_onNativeShellChanged);
     liquidGlassN.removeListener(_onNativeShellChanged);
     super.dispose();
@@ -625,6 +630,16 @@ class _NewShellState extends State<NewShell> {
       // Closing a sheet brings the chrome back even if the page
       // behind it was scrolled down when the sheet opened.
       if (!open) _chromeVisible = true;
+    });
+  }
+
+  void _onSelectionMode() {
+    if (!mounted) return;
+    final active = anivioSelectionMode.value;
+    if (active == _selectionMode) return;
+    setState(() {
+      _selectionMode = active;
+      if (!active) _chromeVisible = true;
     });
   }
 
@@ -913,7 +928,7 @@ class _NewShellState extends State<NewShell> {
 
   /// Scroll-hide wrapper: a simple 300ms slide + fade, no pulse or grow.
   Widget _chrome(Widget child) {
-    final hidden = !_chromeVisible || _sheetOpen;
+    final hidden = !_chromeVisible || _sheetOpen || _selectionMode;
     return IgnorePointer(
       ignoring: hidden,
       child: AnimatedSlide(
@@ -987,7 +1002,8 @@ class _NewShellState extends State<NewShell> {
             FirstRun.done &&
             showChrome &&
             _chromeVisible &&
-            !_sheetOpen,
+            !_sheetOpen &&
+            !_selectionMode,
         index: lens,
         dark: dark,
       );
@@ -1054,23 +1070,15 @@ class _NewShellState extends State<NewShell> {
                         delay: const Duration(milliseconds: 680),
                         dy: 16,
                         child: _chrome(
+                          // No glass circle behind floating Mia (Hamza
+                          // 2026-12-26): she floats as herself, same
+                          // position, size and overlap as before.
                           AnivioBob(
-                            child: NativeGlassBackground(
-                              radius: AnivioSizes.miaFloating / 2,
-                              crimsonTint: true,
-                              interactive: true,
-                              fallback: MiaAssistantIcon(
-                                key: const ValueKey('ai-fab'),
-                                state: MiaState.idle,
-                                size: AnivioSizes.miaFloating,
-                                onTap: () => _open('ai'),
-                              ),
-                              child: MiaAssistantIcon(
-                                key: const ValueKey('ai-fab'),
-                                state: MiaState.idle,
-                                size: AnivioSizes.miaFloating,
-                                onTap: () => _open('ai'),
-                              ),
+                            child: MiaAssistantIcon(
+                              key: const ValueKey('ai-fab'),
+                              state: MiaState.idle,
+                              size: AnivioSizes.miaFloating,
+                              onTap: () => _open('ai'),
                             ),
                           ),
                         ),
@@ -1086,14 +1094,16 @@ class _NewShellState extends State<NewShell> {
                         curve: Curves.easeOutCubic,
                         start: AnivioCapsule.inlineInset,
                         end: AnivioCapsule.inlineInset,
-                        bottom: (_chromeVisible && !_sheetOpen)
+                        bottom:
+                            (_chromeVisible && !_sheetOpen && !_selectionMode)
                             ? barBottom
                             : -(70 + barBottom + 24),
                         child: LaunchEntranceReveal(
                           delay: const Duration(milliseconds: 500),
                           dy: 26,
                           child: IgnorePointer(
-                            ignoring: !_chromeVisible || _sheetOpen,
+                            ignoring:
+                                !_chromeVisible || _sheetOpen || _selectionMode,
                             child: RepaintBoundary(
                               child: GlassTabBar(
                                 index: lens,

@@ -898,7 +898,7 @@ class _ReferenceStorageScreenState extends State<ReferenceStorageScreen> {
           26 + MediaQuery.paddingOf(context).bottom,
         ),
         decoration: BoxDecoration(
-          color: _sheetFill,
+          color: anivioSheetFill(_sheetFill),
           border: Border(top: BorderSide(color: _sheetLine)),
           borderRadius: BorderRadius.vertical(
             top: Radius.circular(AnivioRadius.sheet),

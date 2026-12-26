@@ -224,6 +224,17 @@ void main() {
       expect(sel.count, 0);
     });
 
+    test('deselecting the last pick exits selection mode', () {
+      final chapters = _chapters(3);
+      final sel = ChapterSelection()..start(chapters[0]);
+      sel.toggle(chapters[0]);
+      expect(sel.count, 0);
+      expect(sel.active, isFalse);
+      final eps = EpisodeSelection()..start(4);
+      eps.toggle(4);
+      expect(eps.active, isFalse);
+    });
+
     test('all / invert / unread-only over the visible list', () {
       final chapters = _chapters(5);
       final sel = ChapterSelection()..start(chapters[0]);
@@ -231,7 +242,9 @@ void main() {
       expect(sel.count, 5);
       sel.invert(chapters);
       expect(sel.count, 0);
-      sel.toggle(chapters[1]);
+      // Zero picks ends selection mode immediately (Hamza).
+      expect(sel.active, isFalse);
+      sel.start(chapters[1]);
       sel.invert(chapters);
       expect(sel.selectedIn(chapters).map((c) => c.number), [
         '1',

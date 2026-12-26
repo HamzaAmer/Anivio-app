@@ -98,8 +98,9 @@ class _CoverImageState extends State<CoverImage> {
         alignment: widget.alignment,
         filterQuality: FilterQuality.medium,
         memCacheWidth: memWidth,
-        fadeInDuration: const Duration(milliseconds: 150),
-        placeholder: (_, _) => const _CoverFallback(),
+        fadeInDuration: const Duration(milliseconds: 280),
+        useOldImageOnUrlChange: true,
+        placeholder: (_, _) => const ColoredBox(color: Color(0xFF101013)),
         errorWidget: (_, _, _) {
           _scheduleAutoRetry();
           // No tap target of its own: a failed cover inside a card
@@ -271,7 +272,8 @@ class AvatarImage extends StatelessWidget {
         cacheKey: '$url#avatar$revision',
         fit: BoxFit.cover,
         memCacheWidth: 192,
-        fadeInDuration: const Duration(milliseconds: 150),
+        fadeInDuration: const Duration(milliseconds: 280),
+        useOldImageOnUrlChange: true,
         placeholder: (_, _) => _preset(),
         errorWidget: (_, _, _) => _preset(),
       );
@@ -628,8 +630,10 @@ Future<void> showPosterStatusSheet(BuildContext context, Media media) {
     barrierLabel: 'إغلاق',
     barrierColor: anivioTone(0x99000000),
     transitionDuration: const Duration(milliseconds: 180),
-    transitionBuilder: (_, animation, _, child) =>
-        FadeTransition(opacity: animation, child: child),
+    transitionBuilder: (_, animation, _, child) => AnivioTransitionNativeGate(
+      animation: animation,
+      child: FadeTransition(opacity: animation, child: child),
+    ),
     pageBuilder: (sheetContext, _, _) {
       final current = myList.of(id)?.status;
       // A dialog route on the shell Navigator still renders under the
@@ -679,7 +683,7 @@ Future<void> showPosterStatusSheet(BuildContext context, Media media) {
                         ),
                         padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
                         decoration: BoxDecoration(
-                          color: rdSurface,
+                          color: anivioSheetFill(rdSurface),
                           borderRadius: BorderRadius.circular(
                             AnivioRadius.sheet,
                           ),
