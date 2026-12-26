@@ -1054,23 +1054,15 @@ class _NewShellState extends State<NewShell> {
                         delay: const Duration(milliseconds: 680),
                         dy: 16,
                         child: _chrome(
+                          // No glass circle behind floating Mia (Hamza
+                          // 2026-12-26): she floats as herself, same
+                          // position, size and overlap as before.
                           AnivioBob(
-                            child: NativeGlassBackground(
-                              radius: AnivioSizes.miaFloating / 2,
-                              crimsonTint: true,
-                              interactive: true,
-                              fallback: MiaAssistantIcon(
-                                key: const ValueKey('ai-fab'),
-                                state: MiaState.idle,
-                                size: AnivioSizes.miaFloating,
-                                onTap: () => _open('ai'),
-                              ),
-                              child: MiaAssistantIcon(
-                                key: const ValueKey('ai-fab'),
-                                state: MiaState.idle,
-                                size: AnivioSizes.miaFloating,
-                                onTap: () => _open('ai'),
-                              ),
+                            child: MiaAssistantIcon(
+                              key: const ValueKey('ai-fab'),
+                              state: MiaState.idle,
+                              size: AnivioSizes.miaFloating,
+                              onTap: () => _open('ai'),
                             ),
                           ),
                         ),

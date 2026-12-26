@@ -1669,7 +1669,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// own Lucide path at 20px.
   Widget _iconBtn(String icon, {bool dot = false, VoidCallback? onTap}) {
     return AnivioPressable(
-      onTap: onTap,
+      // Native glass button owns the tap when it is mounted.
+      onTap: nativeGlassActive ? null : onTap,
       semanticLabel: switch (icon) {
         'search' => 'البحث',
         'bell' => dot ? 'الإشعارات، عندك جديد' : 'الإشعارات',
@@ -1678,17 +1679,33 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          AnivioSurface(
-            spec: AnivioMaterial.panel,
-            radius: const BorderRadius.all(Radius.circular(AnivioRadius.card)),
-            child: SizedBox(
+          // Genuine Apple glass circle button when Liquid Glass on.
+          if (nativeGlassActive)
+            SizedBox(
               width: 44,
               height: 44,
-              child: Center(
-                child: AnivioIcon(icon, size: 20, color: AnivioColour.ink),
+              child: NativeGlassButton(
+                symbol: AnivioSfSymbols.names[icon],
+                fontSize: 17,
+                radius: 22,
+                label: icon,
+                onTap: onTap,
+              ),
+            )
+          else
+            AnivioSurface(
+              spec: AnivioMaterial.panel,
+              radius: const BorderRadius.all(
+                Radius.circular(AnivioRadius.card),
+              ),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: AnivioIcon(icon, size: 20, color: AnivioColour.ink),
+                ),
               ),
             ),
-          ),
           if (dot)
             Positioned(
               top: 10,

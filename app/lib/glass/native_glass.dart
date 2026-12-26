@@ -349,3 +349,154 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
     );
   }
 }
+
+/// Apple's own glass UIButton as a platform view (iOS 26). Mounted
+/// only when [nativeGlassActive]; callers keep their drawn fallback
+/// everywhere else. Title and/or SF Symbol, crimson when
+/// [selected]/[prominent].
+class NativeGlassButton extends StatefulWidget {
+  const NativeGlassButton({
+    super.key,
+    required this.onTap,
+    this.title,
+    this.symbol,
+    this.selected = false,
+    this.prominent = false,
+    this.enabled = true,
+    this.fontSize = 13.5,
+    this.radius = 22,
+    this.label,
+  });
+  final VoidCallback? onTap;
+  final String? title;
+  final String? symbol;
+  final bool selected;
+  final bool prominent;
+  final bool enabled;
+  final double fontSize;
+  final double radius;
+  final String? label;
+  @override
+  State<NativeGlassButton> createState() => _NativeGlassButtonState();
+}
+
+class _NativeGlassButtonState extends State<NativeGlassButton> {
+  MethodChannel? _channel;
+  Map<String, Object?> _params(BuildContext context) => <String, Object?>{
+    'title': widget.title,
+    'symbol': widget.symbol,
+    'selected': widget.selected,
+    'prominent': widget.prominent,
+    'enabled': widget.enabled && widget.onTap != null,
+    'dark': Theme.of(context).brightness == Brightness.dark,
+    'fontSize': widget.fontSize,
+    'radius': widget.radius,
+    'label': widget.label ?? widget.title,
+  };
+  void _push() {
+    if (mounted) {
+      _channel?.invokeMethod('setState', _params(context)).catchError((_) {});
+    }
+  }
+
+  @override
+  void didUpdateWidget(NativeGlassButton old) {
+    super.didUpdateWidget(old);
+    _push();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _push();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiKitView(
+      viewType: 'anivio/native-glass-button',
+      creationParams: _params(context),
+      creationParamsCodec: const StandardMessageCodec(),
+      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+        Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+      },
+      onPlatformViewCreated: (id) {
+        _channel = MethodChannel('anivio/native-glass-button/$id')
+          ..setMethodCallHandler((call) async {
+            if (call.method == 'onTap') widget.onTap?.call();
+          });
+        _push();
+      },
+    );
+  }
+}
+
+/// Apple's own UISlider as a platform view (iOS 26 glass thumb).
+class NativeGlassSlider extends StatefulWidget {
+  const NativeGlassSlider({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.onStart,
+    this.onEnd,
+    this.rtl = true,
+  });
+  final double value;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onStart;
+  final ValueChanged<double>? onEnd;
+  final bool rtl;
+  @override
+  State<NativeGlassSlider> createState() => _NativeGlassSliderState();
+}
+
+class _NativeGlassSliderState extends State<NativeGlassSlider> {
+  MethodChannel? _channel;
+  @override
+  void didUpdateWidget(NativeGlassSlider old) {
+    super.didUpdateWidget(old);
+    _channel?.invokeMethod('setValue', widget.value).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiKitView(
+      viewType: 'anivio/native-glass-slider',
+      creationParams: <String, Object?>{'value': widget.value, 'rtl': widget.rtl},
+      creationParamsCodec: const StandardMessageCodec(),
+      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+        Factory<HorizontalDragGestureRecognizer>(
+          () => HorizontalDragGestureRecognizer(),
+        ),
+        Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+      },
+      onPlatformViewCreated: (id) {
+        _channel = MethodChannel('anivio/native-glass-slider/$id')
+          ..setMethodCallHandler((call) async {
+            final v = (call.arguments as num?)?.toDouble();
+            if (v == null) return;
+            switch (call.method) {
+              case 'onStart':
+                widget.onStart?.call(v);
+              case 'onChanged':
+                widget.onChanged(v);
+              case 'onEnd':
+                widget.onEnd?.call(v);
+            }
+          });
+      },
+    );
+  }
+}

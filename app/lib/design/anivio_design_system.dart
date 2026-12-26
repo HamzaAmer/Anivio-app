@@ -466,6 +466,21 @@ class _AnivioButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Genuine Apple glass button when Liquid Glass is on.
+    if (nativeGlassActive) {
+      return SizedBox(
+        height: AnivioSizes.buttonHeight,
+        child: NativeGlassButton(
+          title: label,
+          symbol: icon == null ? null : AnivioSfSymbols.names[icon],
+          prominent: background == AnivioColors.accent,
+          fontSize: 15,
+          radius: AnivioRadius.button,
+          label: label,
+          onTap: onTap,
+        ),
+      );
+    }
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,

@@ -4388,6 +4388,13 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     ValueChanged<double> onChanged, {
     Key? sliderKey,
   }) {
+    if (nativeGlassActive) {
+      return SizedBox(
+        key: sliderKey,
+        height: 36,
+        child: NativeGlassSlider(value: t.clamp(0.0, 1.0), onChanged: onChanged),
+      );
+    }
     return LayoutBuilder(
       builder: (context, box) {
         void pick(double dx) {

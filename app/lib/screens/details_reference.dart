@@ -39,7 +39,8 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
 import '../glass/glass_segmented.dart' show GlassSegmented;
-import '../glass/native_glass.dart' show NativeGlassBackground;
+import '../glass/native_glass.dart'
+    show NativeGlassBackground, NativeGlassButton, nativeGlassActive;
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
@@ -2446,6 +2447,19 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ],
       ),
     );
+    if (nativeGlassActive) {
+      return SizedBox(
+        height: 38,
+        child: NativeGlassButton(
+          title: filters[_epFilter],
+          symbol: 'chevron.down',
+          fontSize: 14,
+          radius: 19,
+          label: _manga ? 'تصفية الفصول' : 'تصفية الحلقات',
+          onTap: () => setState(() => _epFilter = (_epFilter + 1) % 3),
+        ),
+      );
+    }
     return AnivioPressable(
       semanticLabel: _manga ? 'تصفية الفصول' : 'تصفية الحلقات',
       onTap: () => setState(() => _epFilter = (_epFilter + 1) % 3),
@@ -2482,6 +2496,24 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         ),
       ),
     );
+    if (nativeGlassActive) {
+      return AnimatedRotation(
+        turns: _newestFirst ? 0.5 : 0,
+        duration: const Duration(milliseconds: 550),
+        curve: const Cubic(0.34, 1.56, 0.64, 1),
+        child: SizedBox(
+          width: 38,
+          height: 38,
+          child: NativeGlassButton(
+            symbol: 'arrow.down',
+            fontSize: 15,
+            radius: 19,
+            label: _manga ? 'قلب ترتيب الفصول' : 'قلب ترتيب الحلقات',
+            onTap: () => setState(() => _newestFirst = !_newestFirst),
+          ),
+        ),
+      );
+    }
     return AnivioPressable(
       semanticLabel: _manga ? 'قلب ترتيب الفصول' : 'قلب ترتيب الحلقات',
       onTap: () => setState(() => _newestFirst = !_newestFirst),

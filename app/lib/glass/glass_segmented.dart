@@ -9,6 +9,7 @@ import 'app_glass.dart' show liquidGlassN;
 import 'native_glass.dart'
     show
         NativeGlassBackground,
+        NativeGlassButton,
         NativeSegmentedControl,
         ensureNativeGlassSupport,
         nativeGlassActive,
@@ -546,6 +547,42 @@ class _GlassChipState extends State<GlassChip> {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    // Genuine Apple glass button when Liquid Glass is on (Hamza:
+    // كله بزجاج ابل); drawn chip remains everywhere else.
+    return AnimatedBuilder(
+      animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+      builder: (context, _) {
+        if (nativeGlassActive) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: label,
+              style: const TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            textDirection: TextDirection.rtl,
+          )..layout();
+          return SizedBox(
+            width: tp.width + 36,
+            height: height,
+            child: NativeGlassButton(
+              title: label,
+              selected: on,
+              fontSize: 13.5,
+              radius: height / 2,
+              label: label,
+              onTap: onTap,
+            ),
+          );
+        }
+        return _drawn(context, dark);
+      },
+    );
+  }
+
+  Widget _drawn(BuildContext context, bool dark) {
     return Semantics(
       button: true,
       selected: on,

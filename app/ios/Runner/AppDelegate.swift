@@ -122,6 +122,18 @@ import UIKit
         messenger: engineBridge.applicationRegistrar.messenger()),
       withId: "anivio/native-segmented-control"
     )
+    // Apple's own glass UIButton/UISlider (iOS 26) for chips, buttons
+    // and sliders. Dart mounts them only with Liquid Glass on.
+    engineBridge.applicationRegistrar.register(
+      NativeGlassButtonFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-glass-button"
+    )
+    engineBridge.applicationRegistrar.register(
+      NativeGlassSliderFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-glass-slider"
+    )
 
     // The storage screen's usage card. attributesOfFileSystem on the home
     // path reports the data volume's size and free space in bytes, with no

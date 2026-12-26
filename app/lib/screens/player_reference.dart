@@ -5251,12 +5251,21 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                 trackHeight: 5,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 12),
               ),
-              child: Slider(
-                value: v,
-                min: min,
-                max: max,
-                onChanged: hardsub ? null : onChanged,
-              ),
+              child: nativeGlassActive && !hardsub
+                  ? SizedBox(
+                      height: 36,
+                      child: NativeGlassSlider(
+                        value: ((v - min) / (max - min)).clamp(0.0, 1.0),
+                        rtl: false,
+                        onChanged: (t) => onChanged(min + t * (max - min)),
+                      ),
+                    )
+                  : Slider(
+                      value: v,
+                      min: min,
+                      max: max,
+                      onChanged: hardsub ? null : onChanged,
+                    ),
             ),
           ],
         ),
