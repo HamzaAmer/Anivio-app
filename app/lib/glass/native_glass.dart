@@ -585,6 +585,11 @@ class GlassPillButton extends StatelessWidget {
       animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
       builder: (context, _) => nativeGlassActive
           ? SizedBox(
+              // Bounded width always: a UiKitView in a Row without a
+              // width gets infinite constraints and crashes on launch
+              // (hero 'في مكتبتي', cc0fe8f). Expanded parents still
+              // stretch it to their tight width.
+              width: 44 + title.length * 9.5 + (symbol == null ? 0 : 26),
               height: height,
               child: NativeGlassButton(
                 onTap: onTap,
