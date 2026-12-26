@@ -26,6 +26,9 @@
 // are shell chrome, so they are not built here; the section keeps its own
 // bottom padding.
 import 'dart:async';
+
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -423,14 +426,20 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   /// Preview .topbar: plain 42px icon buttons, title 23/900 + sub.
   Widget _head() {
     Widget iconBtn(String icon, VoidCallback? onTap, String label) =>
-        AnivioPressable(
+        GlassCircleButton(
           onTap: onTap,
-          behavior: HitTestBehavior.opaque,
-          semanticLabel: label,
-          child: SizedBox(
-            width: 42,
-            height: 42,
-            child: Center(child: AnivioIcon(icon, size: 19, color: _ink)),
+          symbol: AnivioSfSymbols.names[icon] ?? icon,
+          label: label,
+          size: 42,
+          fallback: AnivioPressable(
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            semanticLabel: label,
+            child: SizedBox(
+              width: 42,
+              height: 42,
+              child: Center(child: AnivioIcon(icon, size: 19, color: _ink)),
+            ),
           ),
         );
     return Padding(

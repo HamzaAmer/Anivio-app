@@ -44,6 +44,7 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_design_system.dart';
 import '../glass/glass_segmented.dart';
+import '../glass/native_glass.dart' show GlassCircleButton, GlassPillButton;
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
@@ -708,7 +709,7 @@ class _ReferenceNotificationsScreenState
       padding: const EdgeInsets.only(top: 8, bottom: 18),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: () {
               if (widget.onBack != null) {
                 widget.onBack!();
@@ -716,19 +717,30 @@ class _ReferenceNotificationsScreenState
                 _showToast('الرجوع');
               }
             },
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: _panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line),
-              ),
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 20,
-                  color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: () {
+                if (widget.onBack != null) {
+                  widget.onBack!();
+                } else {
+                  _showToast('الرجوع');
+                }
+              },
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: _panel2,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _line),
+                ),
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 20,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),
@@ -764,42 +776,49 @@ class _ReferenceNotificationsScreenState
             ),
           ),
           const SizedBox(width: 8),
-          AnivioPressable(
+          GlassPillButton(
             onTap: unread == 0 ? null : _markAllRead,
-            child: Opacity(
-              opacity: unread == 0 ? 0.45 : 1,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 36),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: _panel2,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: _line),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AnivioIcon(
-                      'check-check',
-                      size: 16,
-                      color: unread == 0 ? AnivioColour.faint : _accent2,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'تعليم الكل كمقروء',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: AnivioType.s13,
-                        fontWeight: FontWeight.w800,
-                        color: unread == 0
-                            ? AnivioColour.faint
-                            : AnivioColour.muted,
+            title: 'تعليم الكل كمقروء',
+            symbol: 'checkmark.circle.fill',
+            height: 36,
+            fontSize: 13,
+            fallback: AnivioPressable(
+              onTap: unread == 0 ? null : _markAllRead,
+              child: Opacity(
+                opacity: unread == 0 ? 0.45 : 1,
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 36),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _panel2,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: _line),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AnivioIcon(
+                        'check-check',
+                        size: 16,
+                        color: unread == 0 ? AnivioColour.faint : _accent2,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      Text(
+                        'تعليم الكل كمقروء',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: AnivioType.s13,
+                          fontWeight: FontWeight.w800,
+                          color: unread == 0
+                              ? AnivioColour.faint
+                              : AnivioColour.muted,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

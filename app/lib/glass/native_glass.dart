@@ -202,6 +202,15 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
           'label': widget.label,
         },
         creationParamsCodec: const StandardMessageCodec(),
+        // Claim tap+horizontal drag so Flutter's arena does not steal
+        // the thumb drag: the iOS 26 Toggle lens magnifies only while
+        // the native view tracks the finger (Hamza: no heavy animation).
+        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+          Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+          Factory<HorizontalDragGestureRecognizer>(
+            () => HorizontalDragGestureRecognizer(),
+          ),
+        },
         onPlatformViewCreated: (id) {
           _channel = MethodChannel('anivio/native-switch/$id')
             ..setMethodCallHandler((call) async {
@@ -474,7 +483,10 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
   Widget build(BuildContext context) {
     return UiKitView(
       viewType: 'anivio/native-glass-slider',
-      creationParams: <String, Object?>{'value': widget.value, 'rtl': widget.rtl},
+      creationParams: <String, Object?>{
+        'value': widget.value,
+        'rtl': widget.rtl,
+      },
       creationParamsCodec: const StandardMessageCodec(),
       gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
         Factory<HorizontalDragGestureRecognizer>(
@@ -494,6 +506,166 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
                 widget.onChanged(v);
               case 'onEnd':
                 widget.onEnd?.call(v);
+            }
+          });
+      },
+    );
+  }
+}
+
+/// Round-2 shared native controls. When Liquid Glass is active on
+/// iOS 26 these are Apple's own glass UIButton; everywhere else the
+/// caller's drawn [fallback] paints exactly as approved. Used for
+/// back buttons, icon buttons and pill actions app-wide so no screen
+/// keeps a drawn imitation beside native glass.
+class GlassCircleButton extends StatelessWidget {
+  const GlassCircleButton({
+    super.key,
+    required this.onTap,
+    required this.symbol,
+    required this.label,
+    required this.fallback,
+    this.size = 44,
+    this.selected = false,
+  });
+  final VoidCallback? onTap;
+  final String symbol;
+  final String label;
+  final Widget fallback;
+  final double size;
+  final bool selected;
+  @override
+  Widget build(BuildContext context) {
+    ensureNativeGlassSupport();
+    return AnimatedBuilder(
+      animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+      builder: (context, _) => nativeGlassActive
+          ? SizedBox(
+              width: size,
+              height: size,
+              child: NativeGlassButton(
+                onTap: onTap,
+                symbol: symbol,
+                label: label,
+                selected: selected,
+                fontSize: size * 0.42,
+                radius: size / 2,
+              ),
+            )
+          : fallback,
+    );
+  }
+}
+
+/// Pill action (mark-all-read, hero/details/sheet buttons).
+class GlassPillButton extends StatelessWidget {
+  const GlassPillButton({
+    super.key,
+    required this.onTap,
+    required this.title,
+    required this.fallback,
+    this.symbol,
+    this.prominent = false,
+    this.selected = false,
+    this.height = 44,
+    this.fontSize = 14,
+  });
+  final VoidCallback? onTap;
+  final String title;
+  final Widget fallback;
+  final String? symbol;
+  final bool prominent;
+  final bool selected;
+  final double height;
+  final double fontSize;
+  @override
+  Widget build(BuildContext context) {
+    ensureNativeGlassSupport();
+    return AnimatedBuilder(
+      animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+      builder: (context, _) => nativeGlassActive
+          ? SizedBox(
+              height: height,
+              child: NativeGlassButton(
+                onTap: onTap,
+                title: title,
+                symbol: symbol,
+                prominent: prominent,
+                selected: selected,
+                fontSize: fontSize,
+                radius: height / 2,
+              ),
+            )
+          : fallback,
+    );
+  }
+}
+
+/// Apple's own UISearchTextField (iOS 26 glass search field) as a
+/// platform view. Text syncs both ways; Dart keeps the query state.
+class NativeGlassSearchField extends StatefulWidget {
+  const NativeGlassSearchField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.onChanged,
+    required this.onSubmitted,
+  });
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
+  @override
+  State<NativeGlassSearchField> createState() => _NativeGlassSearchFieldState();
+}
+
+class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
+  MethodChannel? _channel;
+  bool _fromNative = false;
+  void _sync() {
+    if (_fromNative) return;
+    _channel
+        ?.invokeMethod('setText', widget.controller.text)
+        .catchError((_) {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_sync);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_sync);
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiKitView(
+      viewType: 'anivio/native-search-field',
+      creationParams: <String, Object?>{
+        'text': widget.controller.text,
+        'hint': widget.hint,
+        'dark': Theme.of(context).brightness == Brightness.dark,
+      },
+      creationParamsCodec: const StandardMessageCodec(),
+      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+        Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+      },
+      onPlatformViewCreated: (id) {
+        _channel = MethodChannel('anivio/native-search-field/$id')
+          ..setMethodCallHandler((call) async {
+            final v = call.arguments as String? ?? '';
+            if (call.method == 'onChanged') {
+              _fromNative = true;
+              if (widget.controller.text != v) widget.controller.text = v;
+              _fromNative = false;
+              widget.onChanged(v);
+            } else if (call.method == 'onSubmitted') {
+              widget.onSubmitted(v);
             }
           });
       },

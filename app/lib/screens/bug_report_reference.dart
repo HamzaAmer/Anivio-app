@@ -7,7 +7,10 @@
 // Offline, signed out, or migration 0008 not applied yet queues the
 // report on the device and says it has not been sent.
 import 'package:flutter/widgets.dart';
+
+import '../glass/native_glass.dart' show GlassCircleButton;
 import '../glass/glass_segmented.dart';
+
 import 'package:material_ui/material_ui.dart'
     show InputBorder, InputDecoration, Material, TextField;
 
@@ -123,17 +126,22 @@ class _ReferenceBugReportScreenState extends State<ReferenceBugReportScreen> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: 44,
-              height: 44,
-              alignment: Alignment.center,
-              child: AnivioIcon(
-                'chevron-right',
-                size: 21,
-                color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                child: AnivioIcon(
+                  'chevron-right',
+                  size: 21,
+                  color: AnivioColour.ink,
+                ),
               ),
             ),
           ),

@@ -944,7 +944,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       padding: const EdgeInsets.only(bottom: 16),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: () {
               if (_q.text.isNotEmpty) {
                 _clearSearch();
@@ -956,19 +956,34 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                 _showToast('أنت في شاشة البحث');
               }
             },
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: _panel2,
-                shape: BoxShape.circle,
-                border: Border.all(color: _line),
-              ),
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 20,
-                  color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: () {
+                if (_q.text.isNotEmpty) {
+                  _clearSearch();
+                  return;
+                }
+                if (widget.onBack != null) {
+                  widget.onBack!();
+                } else {
+                  _showToast('أنت في شاشة البحث');
+                }
+              },
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: _panel2,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _line),
+                ),
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 20,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),
@@ -990,6 +1005,45 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
 
   /// .searchbar: search glyph, field, clear, microphone.
   Widget _searchbar() {
+    if (nativeGlassActive) {
+      return Row(
+        children: [
+          Expanded(
+            child: SizedBox(
+              height: 54,
+              child: NativeGlassSearchField(
+                controller: _q,
+                hint: 'ابحث عن أنمي، مانغا، مانهوا…',
+                onChanged: _onQueryChanged,
+                onSubmitted: (v) => _run(v, remember: true),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          GlassCircleButton(
+            onTap: _startVoice,
+            symbol: 'mic.fill',
+            label: 'بحث صوتي',
+            size: 44,
+            fallback: AnivioPressable(
+              onTap: _startVoice,
+              semanticLabel: 'بحث صوتي',
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: _accentSoft,
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: AnivioIcon('mic', size: 18, color: _accent2),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     final hasText = _q.text.isNotEmpty;
     final bar = Container(
       constraints: const BoxConstraints(minHeight: 54),

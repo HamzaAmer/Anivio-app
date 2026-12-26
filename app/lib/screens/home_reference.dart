@@ -1895,45 +1895,53 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// .btn.primary inside the hero: accent, white, radius 15, min-height 50.
   /// Plays the hero work (resuming the last episode when there is one).
   Widget _heroPrimary(Media media) {
-    return AnivioPressable(
-      onTap: widget.onOpenPlayer == null
-          ? null
-          : () => widget.onOpenPlayer!(
-              PlayerArgs(
-                mediaId: media.id,
-                title: media.name,
-                episode:
-                    (media.id == null ? null : lastEpisode.value[media.id]) ??
-                    1,
-              ),
+    final tap = widget.onOpenPlayer == null
+        ? null
+        : () => widget.onOpenPlayer!(
+            PlayerArgs(
+              mediaId: media.id,
+              title: media.name,
+              episode:
+                  (media.id == null ? null : lastEpisode.value[media.id]) ?? 1,
             ),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color: AnivioColour.accent,
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnivioIcon(
-              'play',
-              size: 18,
-              color: anivioTone(0xFFFFFFFF),
-              filled: true,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'شاهد الآن',
-              style: TextStyle(
-                fontFamily: AnivioType.arabicFace,
-                fontSize: AnivioType.s14_5,
-                fontWeight: FontWeight.w900,
+          );
+    return GlassPillButton(
+      onTap: tap,
+      title: 'شاهد الآن',
+      symbol: 'play.fill',
+      prominent: true,
+      height: 44,
+      fontSize: 14.5,
+      fallback: AnivioPressable(
+        onTap: tap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            color: AnivioColour.accent,
+            borderRadius: BorderRadius.circular(15),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnivioIcon(
+                'play',
+                size: 18,
                 color: anivioTone(0xFFFFFFFF),
+                filled: true,
               ),
-            ),
-          ],
+              const SizedBox(width: 8),
+              Text(
+                'شاهد الآن',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: AnivioType.s14_5,
+                  fontWeight: FontWeight.w900,
+                  color: anivioTone(0xFFFFFFFF),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1942,69 +1950,81 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// .btn.glass: rgba(255,255,255,.13), blur 10, white, 1px rgba(255,255,255,.16).
   Widget _heroGlass(Media media) {
     final inList = media.id != null && myList.of(media.id) != null;
-    return AnivioPressable(
-      onTap: media.id == null
-          ? null
-          : () {
-              if (inList) {
-                myList.remove(media.id!);
-              } else {
-                myList.set(
-                  ListEntry(
-                    id: media.id!,
-                    manga: media.manga,
-                    manhwa: media.medium == 'manhwa',
-                    title: media.name,
-                    cover: media.cover,
-                    status: 'planned',
-                    genres: media.genres,
-                    totalUnits: media.manga ? media.chapters : media.episodes,
+    final tap = media.id == null
+        ? null
+        : () {
+            if (inList) {
+              myList.remove(media.id!);
+            } else {
+              myList.set(
+                ListEntry(
+                  id: media.id!,
+                  manga: media.manga,
+                  manhwa: media.medium == 'manhwa',
+                  title: media.name,
+                  cover: media.cover,
+                  status: 'planned',
+                  genres: media.genres,
+                  totalUnits: media.manga ? media.chapters : media.episodes,
+                ),
+              );
+            }
+          };
+    return GlassPillButton(
+      onTap: tap,
+      title: inList ? 'في مكتبتي' : 'مكتبتي',
+      symbol: inList ? 'checkmark' : 'plus',
+      selected: inList,
+      height: 44,
+      fontSize: 14.5,
+      fallback: AnivioPressable(
+        onTap: tap,
+        behavior: HitTestBehavior.opaque,
+        child: NativeGlassBackground(
+          radius: 15,
+          interactive: true,
+          fallback: ClipRRect(
+            borderRadius: BorderRadius.circular(15),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: anivioTone(0x21FFFFFF),
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
+                ),
+                child: Text(
+                  inList ? 'في مكتبتي ✓' : '+ مكتبتي',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s14_5,
+                    fontWeight: FontWeight.w900,
+                    color: anivioTone(0xFFFFFFFF),
                   ),
-                );
-              }
-            },
-      behavior: HitTestBehavior.opaque,
-      child: NativeGlassBackground(
-        radius: 15,
-        interactive: true,
-        fallback: ClipRRect(
-          borderRadius: BorderRadius.circular(15),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 44),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: anivioTone(0x21FFFFFF),
-                borderRadius: BorderRadius.circular(15),
-                border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
-              ),
-              child: Text(
-                inList ? 'في مكتبتي ✓' : '+ مكتبتي',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s14_5,
-                  fontWeight: FontWeight.w900,
-                  color: anivioTone(0xFFFFFFFF),
                 ),
               ),
             ),
           ),
-        ),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
-          ),
-          child: Text(
-            inList ? 'في مكتبتي ✓' : '+ مكتبتي',
-            style: TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: AnivioType.s14_5,
-              fontWeight: FontWeight.w900,
-              color: anivioTone(0xFFFFFFFF),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: anivioTone(0x29FFFFFF), width: 1),
+            ),
+            child: Text(
+              inList ? 'في مكتبتي ✓' : '+ مكتبتي',
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: AnivioType.s14_5,
+                fontWeight: FontWeight.w900,
+                color: anivioTone(0xFFFFFFFF),
+              ),
             ),
           ),
         ),

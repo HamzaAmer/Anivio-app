@@ -2342,7 +2342,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     var dragDy = 0.0;
     return GestureDetector(
       key: key,
-      onTap: onTap,
+      // Native glass button owns the tap when active; this detector
+      // keeps only the swipe-open gesture then.
+      onTap: nativeGlassActive ? null : onTap,
       // Swipe-open from the button's own side (approved preview):
       // drag/fling down on ⋯ opens chapter actions, up on the gear
       // opens reading settings. Tap still opens the same sheet.
@@ -2369,15 +2371,22 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         child: Stack(
           children: [
             Center(
-              child: AnivioIcon(
-                icon,
-                size: 22,
-                color: dimmed
-                    ? _C.faint
-                    : on
-                    ? _C.crimson2
-                    : _C.iconBtn,
-                filled: on && icon == 'bookmark',
+              child: GlassCircleButton(
+                onTap: onTap,
+                symbol: AnivioSfSymbols.names[icon] ?? icon,
+                label: icon,
+                size: 46,
+                selected: on,
+                fallback: AnivioIcon(
+                  icon,
+                  size: 22,
+                  color: dimmed
+                      ? _C.faint
+                      : on
+                      ? _C.crimson2
+                      : _C.iconBtn,
+                  filled: on && icon == 'bookmark',
+                ),
               ),
             ),
             if (badge > 0)
@@ -4392,7 +4401,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       return SizedBox(
         key: sliderKey,
         height: 36,
-        child: NativeGlassSlider(value: t.clamp(0.0, 1.0), onChanged: onChanged),
+        child: NativeGlassSlider(
+          value: t.clamp(0.0, 1.0),
+          onChanged: onChanged,
+        ),
       );
     }
     return LayoutBuilder(
@@ -4643,9 +4655,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           ),
           const SizedBox(width: 12),
-          IgnorePointer(
-            child: AnivioAppleSwitch(value: on, onChanged: onPick),
-          ),
+          AnivioAppleSwitch(value: on, onChanged: onPick),
         ],
       ),
     );

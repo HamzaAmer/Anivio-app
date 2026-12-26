@@ -40,7 +40,12 @@ import '../design/anivio_material.dart';
 import '../design/anivio_tokens.dart';
 import '../glass/glass_segmented.dart' show GlassSegmented;
 import '../glass/native_glass.dart'
-    show NativeGlassBackground, NativeGlassButton, nativeGlassActive;
+    show
+        GlassCircleButton,
+        GlassPillButton,
+        NativeGlassBackground,
+        NativeGlassButton,
+        nativeGlassActive;
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
@@ -1145,9 +1150,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             right: 18,
             child: Row(
               children: [
-                AnivioPressable(
+                GlassCircleButton(
                   onTap: widget.onBack,
-                  child: _heroIcon('chevron-right'),
+                  symbol: 'chevron.right',
+                  label: 'رجوع',
+                  fallback: AnivioPressable(
+                    onTap: widget.onBack,
+                    child: _heroIcon('chevron-right'),
+                  ),
                 ),
                 const Spacer(),
                 AnivioPressable(
@@ -1495,39 +1505,49 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       child: Row(
         children: [
           Expanded(
-            child: AnivioPressable(
+            child: GlassPillButton(
               onTap: _mediaId == null
                   ? null
                   : () => setState(() => _sheet = _Sheet.rating),
-              behavior: HitTestBehavior.opaque,
-              child: Opacity(
-                opacity: _mediaId == null ? 0.35 : 1,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 54),
-                  decoration: BoxDecoration(
-                    color: AnivioColour.accent,
-                    borderRadius: BorderRadius.circular(17),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnivioIcon(
-                        'star',
-                        size: 19,
-                        color: anivioTone(0xFFFFFFFF),
-                        filled: true,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        rating == null ? 'قيّم' : 'قيّمته $rating',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: AnivioType.s15_5,
-                          fontWeight: FontWeight.w900,
+              title: rating == null ? 'قيّم' : 'قيّمته $rating',
+              symbol: 'star.fill',
+              prominent: true,
+              height: 54,
+              fontSize: 15.5,
+              fallback: AnivioPressable(
+                onTap: _mediaId == null
+                    ? null
+                    : () => setState(() => _sheet = _Sheet.rating),
+                behavior: HitTestBehavior.opaque,
+                child: Opacity(
+                  opacity: _mediaId == null ? 0.35 : 1,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 54),
+                    decoration: BoxDecoration(
+                      color: AnivioColour.accent,
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnivioIcon(
+                          'star',
+                          size: 19,
                           color: anivioTone(0xFFFFFFFF),
+                          filled: true,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Text(
+                          rating == null ? 'قيّم' : 'قيّمته $rating',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s15_5,
+                            fontWeight: FontWeight.w900,
+                            color: anivioTone(0xFFFFFFFF),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1535,49 +1555,60 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: AnivioPressable(
+            child: GlassPillButton(
               onTap: _mediaId == null
                   ? null
                   : () => setState(() => _sheet = _Sheet.status),
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(17),
-                  border: Border.all(color: _hairline, width: 1.5),
-                ),
+              title: status == null
+                  ? 'أضف لمكتبتي'
+                  : statusAr(status, manga: _manga),
+              symbol: status == null ? 'plus' : 'checkmark',
+              height: 54,
+              fontSize: 15.5,
+              fallback: AnivioPressable(
+                onTap: _mediaId == null
+                    ? null
+                    : () => setState(() => _sheet = _Sheet.status),
+                behavior: HitTestBehavior.opaque,
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 54),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnivioIcon(
-                        status == null ? 'plus' : 'check',
-                        size: 19,
-                        color: AnivioColour.ink,
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          status == null
-                              ? 'أضف لمكتبتي'
-                              : statusAr(status, manga: _manga),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s15_5,
-                            fontWeight: FontWeight.w900,
-                            color: AnivioColour.ink,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(17),
+                    border: Border.all(color: _hairline, width: 1.5),
+                  ),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 54),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnivioIcon(
+                          status == null ? 'plus' : 'check',
+                          size: 19,
+                          color: AnivioColour.ink,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            status == null
+                                ? 'أضف لمكتبتي'
+                                : statusAr(status, manga: _manga),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s15_5,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 2),
-                      AnivioIcon(
-                        'chevron-down',
-                        size: 17,
-                        color: AnivioColour.muted,
-                      ),
-                    ],
+                        const SizedBox(width: 2),
+                        AnivioIcon(
+                          'chevron-down',
+                          size: 17,
+                          color: AnivioColour.muted,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

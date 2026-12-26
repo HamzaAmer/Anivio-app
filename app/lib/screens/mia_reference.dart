@@ -1313,15 +1313,21 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     required String icon,
     required VoidCallback? onTap,
   }) {
-    return AnivioPressable(
+    return GlassCircleButton(
       key: key,
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 40,
-        height: 40,
-        child: Center(
-          child: AnivioIcon(icon, size: 19, color: AnivioColour.ink),
+      symbol: AnivioSfSymbols.names[icon] ?? icon,
+      label: icon,
+      size: 40,
+      fallback: AnivioPressable(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Center(
+            child: AnivioIcon(icon, size: 19, color: AnivioColour.ink),
+          ),
         ),
       ),
     );

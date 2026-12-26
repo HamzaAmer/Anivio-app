@@ -26,6 +26,9 @@
 // shows the empty state. Tests inject the simulated engine to drive
 // the reference's own catalogue.
 import 'dart:async';
+
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -495,7 +498,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
       ),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: () {
               if (widget.onBack != null) {
                 widget.onBack!();
@@ -503,14 +506,25 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
                 _showToast('الرجوع إلى «المزيد»');
               }
             },
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 20,
-                  color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: () {
+                if (widget.onBack != null) {
+                  widget.onBack!();
+                } else {
+                  _showToast('الرجوع إلى «المزيد»');
+                }
+              },
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 20,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),
@@ -1477,7 +1491,8 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
   }
 
   /// .toggle: a 51×31 track with a 27 knob that slides 20 to the other side.
-  Widget _toggle({required bool on, required VoidCallback onTap}) => AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
+  Widget _toggle({required bool on, required VoidCallback onTap}) =>
+      AnivioAppleSwitch(value: on, onChanged: (_) => onTap());
 
   Widget _progress(double value) {
     return ClipRRect(

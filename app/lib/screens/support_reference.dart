@@ -5,6 +5,8 @@
 // his four crypto wallets with QR/copy/wrong-network warning.
 import 'dart:async' show Timer;
 
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material, SelectableText;
@@ -83,17 +85,22 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: 44,
-              height: 44,
-              alignment: Alignment.center,
-              child: AnivioIcon(
-                'chevron-right',
-                size: 21,
-                color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                child: AnivioIcon(
+                  'chevron-right',
+                  size: 21,
+                  color: AnivioColour.ink,
+                ),
               ),
             ),
           ),

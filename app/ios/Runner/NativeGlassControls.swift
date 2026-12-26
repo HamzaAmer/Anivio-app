@@ -168,3 +168,73 @@ final class NativeGlassSliderFactory: NSObject, FlutterPlatformViewFactory {
       frame: frame, viewId: viewId, args: args, messenger: messenger)
   }
 }
+
+/// Apple's own UISearchTextField (iOS 26 Liquid Glass search field).
+/// Dart mounts it only with Liquid Glass on; the drawn search bar
+/// stays everywhere else. Text syncs both ways over the channel.
+final class NativeSearchFieldPlatformView: NSObject, FlutterPlatformView,
+  UITextFieldDelegate
+{
+  private let field: UISearchTextField
+  private let channel: FlutterMethodChannel
+
+  init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
+    field = UISearchTextField(frame: frame)
+    channel = FlutterMethodChannel(
+      name: "anivio/native-search-field/\(viewId)", binaryMessenger: messenger)
+    super.init()
+    let params = args as? [String: Any] ?? [:]
+    field.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    field.delegate = self
+    field.placeholder = params["hint"] as? String
+    field.text = params["text"] as? String
+    field.returnKeyType = .search
+    field.autocorrectionType = .no
+    field.tintColor = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
+    field.overrideUserInterfaceStyle =
+      (params["dark"] as? Bool ?? true) ? .dark : .light
+    field.semanticContentAttribute = .forceRightToLeft
+    field.textAlignment = .right
+    field.font = .systemFont(ofSize: 15.5, weight: .medium)
+    field.addTarget(self, action: #selector(changed), for: .editingChanged)
+    channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "setText", let v = call.arguments as? String {
+        DispatchQueue.main.async {
+          guard let self, self.field.text != v else { return }
+          self.field.text = v
+        }
+      }
+      result(nil)
+    }
+  }
+
+  deinit { channel.setMethodCallHandler(nil) }
+  func view() -> UIView { field }
+
+  @objc private func changed() {
+    channel.invokeMethod("onChanged", arguments: field.text ?? "")
+  }
+
+  func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+    channel.invokeMethod("onSubmitted", arguments: field.text ?? "")
+    textField.resignFirstResponder()
+    return true
+  }
+}
+
+final class NativeSearchFieldFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+  init(messenger: FlutterBinaryMessenger) {
+    self.messenger = messenger
+    super.init()
+  }
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?)
+    -> FlutterPlatformView
+  {
+    NativeSearchFieldPlatformView(
+      frame: frame, viewId: viewId, args: args, messenger: messenger)
+  }
+}

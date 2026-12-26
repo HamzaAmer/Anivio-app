@@ -28,6 +28,8 @@
 // state, so none is built and the bar stays the shell's chrome.
 import 'dart:async';
 
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart'
     show InputBorder, InputDecoration, Material, TextField;
@@ -458,18 +460,23 @@ class _ReferenceEmailConfirmScreenState
           padding: const EdgeInsets.only(top: 6),
           child: Row(
             children: [
-              AnivioPressable(
-                scale: 0.97,
+              GlassCircleButton(
                 onTap: widget.onBack ?? () => _go(EmailConfirmState.sent),
-                child: SizedBox(
-                  width: 42,
-                  height: 42,
-                  child: Center(
-                    child: AnivioIcon(
-                      'chevron-right',
-                      size: 20,
-                      color: AnivioColour.ink,
-                      strokeWidth: 2.2,
+                symbol: 'chevron.right',
+                label: 'رجوع',
+                fallback: AnivioPressable(
+                  scale: 0.97,
+                  onTap: widget.onBack ?? () => _go(EmailConfirmState.sent),
+                  child: SizedBox(
+                    width: 42,
+                    height: 42,
+                    child: Center(
+                      child: AnivioIcon(
+                        'chevron-right',
+                        size: 20,
+                        color: AnivioColour.ink,
+                        strokeWidth: 2.2,
+                      ),
                     ),
                   ),
                 ),

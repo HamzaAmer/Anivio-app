@@ -134,6 +134,11 @@ import UIKit
         messenger: engineBridge.applicationRegistrar.messenger()),
       withId: "anivio/native-glass-slider"
     )
+    engineBridge.applicationRegistrar.register(
+      NativeSearchFieldFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-search-field"
+    )
 
     // The storage screen's usage card. attributesOfFileSystem on the home
     // path reports the data volume's size and free space in bytes, with no

@@ -19,6 +19,9 @@
 // Scope: the avatar section only. It has no bottom navigation in the reference
 // (`no-nav`), so none is built; the section keeps its own bottom padding.
 import 'package:flutter/widgets.dart';
+
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'package:material_ui/material_ui.dart'
     show InputDecoration, Material, TextField;
 
@@ -221,17 +224,22 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 21,
-                  color: anivioWhiteInDark,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 21,
+                    color: anivioWhiteInDark,
+                  ),
                 ),
               ),
             ),
