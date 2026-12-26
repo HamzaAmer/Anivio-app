@@ -1092,7 +1092,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
         child: Container(
           height: sheetHeight,
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
@@ -1190,7 +1190,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
               Container(
                 padding: EdgeInsets.fromLTRB(20, 12, 20, capsuleClearance),
                 decoration: BoxDecoration(
-                  color: anivioTone(0xF018181E),
+                  color: anivioSheetFill(anivioTone(0xF018181E)),
                   border: Border(
                     top: BorderSide(color: anivioTone(0x1AFFFFFF)),
                   ),

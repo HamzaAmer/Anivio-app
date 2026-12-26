@@ -9,6 +9,7 @@
 // The existing subtitle options (show/size) stay above this section
 // in playback_quality_reference.dart, untouched.
 import 'dart:async';
+
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
 import 'package:flutter/widgets.dart';
@@ -24,10 +25,12 @@ import 'package:material_ui/material_ui.dart'
 
 import '../data/app_state.dart' show subtitleAddonEngine;
 import '../data/subtitle_addons/subtitle_addons.dart';
+import '../design/anivio_motion.dart' show AnivioTransitionNativeGate;
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/sakura_loading.dart';
+import '../glass/native_glass.dart' show GlassPillButton;
 
 // Preview tokens (its :root), resolved mode-aware like the rest of
 // the settings screens.
@@ -260,8 +263,10 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
       barrierLabel: 'إغلاق',
       barrierColor: const Color(0x9E000000),
       transitionDuration: const Duration(milliseconds: 250),
-      transitionBuilder: (_, animation, _, child) =>
-          FadeTransition(opacity: animation, child: child),
+      transitionBuilder: (_, animation, _, child) => AnivioTransitionNativeGate(
+        animation: animation,
+        child: FadeTransition(opacity: animation, child: child),
+      ),
       pageBuilder: (sheetContext, _, _) => Material(
         type: MaterialType.transparency,
         child: DefaultTextStyle.merge(
@@ -304,7 +309,7 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
                           20 + MediaQuery.paddingOf(sheetContext).bottom,
                         ),
                         decoration: BoxDecoration(
-                          color: anivioTone(0xFF141418),
+                          color: anivioSheetFill(anivioTone(0xFF141418)),
                           borderRadius: const BorderRadius.vertical(
                             top: Radius.circular(28),
                           ),
@@ -405,22 +410,43 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
                                 ),
                               ),
                               const SizedBox(height: 17),
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () =>
-                                    Navigator.of(sheetContext).pop(true),
-                                child: Container(
-                                  height: 52,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: _accent,
-                                    borderRadius: BorderRadius.circular(16),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: GlassPillButton(
+                                      title: 'تثبيت الإضافة',
+                                      prominent: true,
+                                      height: 52,
+                                      fontSize: 16,
+                                      onTap: () =>
+                                          Navigator.of(sheetContext).pop(true),
+                                      fallback: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () =>
+                                            Navigator.of(sheetContext)
+                                                .pop(true),
+                                        child: Container(
+                                          height: 52,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: _accent,
+                                            borderRadius: BorderRadius.circular(
+                                              16,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'تثبيت الإضافة',
+                                            style: _t(
+                                              16,
+                                              FontWeight.w800,
+                                              _white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                  child: Text(
-                                    'تثبيت الإضافة',
-                                    style: _t(16, FontWeight.w800, _white),
-                                  ),
-                                ),
+                                ],
                               ),
                               GestureDetector(
                                 behavior: HitTestBehavior.opaque,

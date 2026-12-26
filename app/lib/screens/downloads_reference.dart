@@ -27,7 +27,7 @@
 // the reference's own catalogue.
 import 'dart:async';
 
-import '../glass/native_glass.dart' show GlassCircleButton;
+import '../glass/native_glass.dart' show GlassCircleButton, GlassPillButton;
 
 import 'dart:math' as math;
 
@@ -1604,7 +1604,7 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
             30 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: _sheetFill,
+            color: anivioSheetFill(_sheetFill),
             border: Border(top: BorderSide(color: _line)),
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(AnivioRadius.sheet),
@@ -1750,23 +1750,29 @@ class _ReferenceDownloadsScreenState extends State<ReferenceDownloadsScreen> {
           },
         ),
         const SizedBox(height: 10),
-        AnivioPressable(
+        GlassPillButton(
+          title: 'إلغاء',
+          height: 50,
+          fontSize: 15,
           onTap: () => setState(() => _sheet = null),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 50),
-            decoration: BoxDecoration(
-              color: _panel2,
-              borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-              border: Border.all(color: _line),
-            ),
-            child: Center(
-              child: Text(
-                'إلغاء',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: AnivioType.s15,
-                  fontWeight: FontWeight.w900,
-                  color: AnivioColour.ink,
+          fallback: AnivioPressable(
+            onTap: () => setState(() => _sheet = null),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 50),
+              decoration: BoxDecoration(
+                color: _panel2,
+                borderRadius: BorderRadius.circular(AnivioShape.r_btn),
+                border: Border.all(color: _line),
+              ),
+              child: Center(
+                child: Text(
+                  'إلغاء',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s15,
+                    fontWeight: FontWeight.w900,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),

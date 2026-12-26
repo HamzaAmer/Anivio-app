@@ -3378,8 +3378,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                 ),
               ),
               child: Container(
-                decoration: const BoxDecoration(
-                  color: _C.sheetBg,
+                decoration: BoxDecoration(
+                  color: anivioSheetFill(_C.sheetBg),
                   borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
                   border: Border(top: BorderSide(color: Color(0x1FFFFFFF))),
                 ),

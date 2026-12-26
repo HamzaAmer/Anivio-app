@@ -36,6 +36,8 @@ class GlassSegmented extends StatefulWidget {
     this.counts,
     this.weights,
     this.previewCapsule = false,
+    this.enabled = true,
+    this.disabledIndices = const {},
   });
 
   final List<String> labels;
@@ -59,6 +61,12 @@ class GlassSegmented extends StatefulWidget {
   /// look in both glass states; the native control gets the matching
   /// crimson tint alpha.
   final bool previewCapsule;
+
+  /// Whole control / individual segments off (data-saver quality cap,
+  /// subtitle size while subtitles are hidden): native dims them via
+  /// UISegmentedControl, the drawn capsule dims and refuses the pick.
+  final bool enabled;
+  final Set<int> disabledIndices;
 
   @override
   State<GlassSegmented> createState() => _GlassSegmentedState();
@@ -179,7 +187,11 @@ class _GlassSegmentedState extends State<GlassSegmented>
     }
     setState(() => _dragFraction = f);
     final i = f.round();
-    if (i != widget.selected) widget.onPick(i);
+    if (widget.enabled &&
+        !widget.disabledIndices.contains(i) &&
+        i != widget.selected) {
+      widget.onPick(i);
+    }
   }
 
   void _end() {
@@ -211,6 +223,8 @@ class _GlassSegmentedState extends State<GlassSegmented>
             counts: widget.counts,
             weights: widget.weights,
             tintAlpha: widget.previewCapsule ? 0.38 : 0.45,
+            enabled: widget.enabled,
+            disabledIndices: widget.disabledIndices,
           );
         }
         return _drawn(context);
@@ -250,19 +264,24 @@ class _GlassSegmentedState extends State<GlassSegmented>
         final lensInsetY = preview ? 5.0 : 3.0;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (d) {
-            _press.animateTo(1, curve: Curves.easeOutBack);
-            _touch(d.localPosition.dx, slots, w, rtl);
-          },
+          onTapDown: widget.enabled
+              ? (d) {
+                  _press.animateTo(1, curve: Curves.easeOutBack);
+                  _touch(d.localPosition.dx, slots, w, rtl);
+                }
+              : null,
           onTapUp: (_) => _end(),
           onTapCancel: _end,
-          onHorizontalDragStart: (d) {
-            _dragging = true;
-            _press.animateTo(1, curve: Curves.easeOutBack);
-            _touch(d.localPosition.dx, slots, w, rtl);
-          },
-          onHorizontalDragUpdate: (d) =>
-              _touch(d.localPosition.dx, slots, w, rtl),
+          onHorizontalDragStart: widget.enabled
+              ? (d) {
+                  _dragging = true;
+                  _press.animateTo(1, curve: Curves.easeOutBack);
+                  _touch(d.localPosition.dx, slots, w, rtl);
+                }
+              : null,
+          onHorizontalDragUpdate: widget.enabled
+              ? (d) => _touch(d.localPosition.dx, slots, w, rtl)
+              : null,
           onHorizontalDragEnd: (_) => _end(),
           onHorizontalDragCancel: _end,
           child: SizedBox(
@@ -300,63 +319,75 @@ class _GlassSegmentedState extends State<GlassSegmented>
                       button: true,
                       selected: i == widget.selected,
                       label: widget.labels[i],
-                      onTap: () => widget.onPick(i),
+                      onTap:
+                          widget.enabled && !widget.disabledIndices.contains(i)
+                          ? () => widget.onPick(i)
+                          : null,
                       child: ExcludeSemantics(
                         // Label colour follows the lens as it springs,
                         // not only the settled selection.
                         child: AnimatedBuilder(
                           animation: _pos,
-                          builder: (context, _) => Center(
-                            child: Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: preview ? 4 : 2,
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      widget.labels[i],
-                                      textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: TextStyle(
-                                        fontFamily: AnivioType.arabicFace,
-                                        fontSize: _fontSize,
-                                        fontWeight: preview
-                                            ? FontWeight.w700
-                                            : FontWeight.w800,
-                                        height: preview ? 1.517 : 1.3,
-                                        color: (_fraction - i).abs() < 0.5
-                                            ? const Color(0xFFFFFFFF)
-                                            : preview
-                                            ? (dark
-                                                  ? const Color(0xFFC9C5CC)
-                                                  : const Color(0x99000000))
-                                            : (dark
-                                                  ? const Color(0xB3FFFFFF)
-                                                  : const Color(0x99000000)),
-                                        decoration: TextDecoration.none,
-                                      ),
-                                    ),
-                                    if (widget.counts != null) ...[
-                                      const SizedBox(width: 5),
+                          builder: (context, _) => Opacity(
+                            opacity:
+                                widget.enabled &&
+                                    !widget.disabledIndices.contains(i)
+                                ? 1
+                                : 0.36,
+                            child: Center(
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: preview ? 4 : 2,
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
                                       Text(
-                                        widget.counts![i],
+                                        widget.labels[i],
+                                        textAlign: TextAlign.center,
+                                        maxLines: 1,
+                                        softWrap: false,
                                         style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
+                                          fontFamily: AnivioType.arabicFace,
+                                          fontSize: _fontSize,
+                                          fontWeight: preview
+                                              ? FontWeight.w700
+                                              : FontWeight.w800,
+                                          height: preview ? 1.517 : 1.3,
                                           color: (_fraction - i).abs() < 0.5
                                               ? const Color(0xFFFFFFFF)
+                                              : preview
+                                              ? (dark
+                                                    ? const Color(0xFFC9C5CC)
+                                                    : const Color(0x99000000))
                                               : (dark
                                                     ? const Color(0xB3FFFFFF)
                                                     : const Color(0x99000000)),
                                           decoration: TextDecoration.none,
                                         ),
                                       ),
+                                      if (widget.counts != null) ...[
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          widget.counts![i],
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: (_fraction - i).abs() < 0.5
+                                                ? const Color(0xFFFFFFFF)
+                                                : (dark
+                                                      ? const Color(0xB3FFFFFF)
+                                                      : const Color(
+                                                          0x99000000,
+                                                        )),
+                                            decoration: TextDecoration.none,
+                                          ),
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),

@@ -4124,7 +4124,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             26 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           ),
@@ -4149,26 +4149,36 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: AnivioPressable(
-                      semanticLabel: confirm.label,
+                    child: GlassPillButton(
+                      title: confirm.label,
+                      prominent: true,
+                      height: 50,
+                      fontSize: 15,
                       onTap: () async {
                         setState(() => _confirm = null);
                         await confirm.run();
                       },
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 50),
-                        decoration: BoxDecoration(
-                          color: AnivioColour.accent,
-                          borderRadius: BorderRadius.circular(15),
-                        ),
-                        child: Center(
-                          child: Text(
-                            confirm.label,
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: AnivioType.s15,
-                              fontWeight: FontWeight.w900,
-                              color: anivioTone(0xFFFFFFFF),
+                      fallback: AnivioPressable(
+                        semanticLabel: confirm.label,
+                        onTap: () async {
+                          setState(() => _confirm = null);
+                          await confirm.run();
+                        },
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          decoration: BoxDecoration(
+                            color: AnivioColour.accent,
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                          child: Center(
+                            child: Text(
+                              confirm.label,
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: AnivioType.s15,
+                                fontWeight: FontWeight.w900,
+                                color: anivioTone(0xFFFFFFFF),
+                              ),
                             ),
                           ),
                         ),
@@ -4177,24 +4187,30 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: AnivioPressable(
-                      semanticLabel: 'إلغاء',
+                    child: GlassPillButton(
+                      title: 'إلغاء',
+                      height: 50,
+                      fontSize: 15,
                       onTap: () => setState(() => _confirm = null),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 50),
-                        decoration: BoxDecoration(
-                          color: rdPanel2,
-                          borderRadius: BorderRadius.circular(15),
-                          border: Border.all(color: rdSurfaceBorder),
-                        ),
-                        child: Center(
-                          child: Text(
-                            'إلغاء',
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: AnivioType.s15,
-                              fontWeight: FontWeight.w900,
-                              color: AnivioColour.ink,
+                      fallback: AnivioPressable(
+                        semanticLabel: 'إلغاء',
+                        onTap: () => setState(() => _confirm = null),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 50),
+                          decoration: BoxDecoration(
+                            color: rdPanel2,
+                            borderRadius: BorderRadius.circular(15),
+                            border: Border.all(color: rdSurfaceBorder),
+                          ),
+                          child: Center(
+                            child: Text(
+                              'إلغاء',
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: AnivioType.s15,
+                                fontWeight: FontWeight.w900,
+                                color: AnivioColour.ink,
+                              ),
                             ),
                           ),
                         ),
@@ -4224,7 +4240,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             26 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),

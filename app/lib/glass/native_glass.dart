@@ -291,6 +291,8 @@ Map<String, Object?> nativeSegmentedParams({
   List<String>? counts,
   List<double>? weights,
   double tintAlpha = 0.45,
+  bool enabled = true,
+  Set<int> disabledIndices = const {},
 }) => <String, Object?>{
   'titles': [
     for (var i = 0; i < labels.length; i++)
@@ -302,6 +304,8 @@ Map<String, Object?> nativeSegmentedParams({
   'fontSize': fontSize,
   'weights': weights,
   'tintAlpha': tintAlpha,
+  'enabled': enabled,
+  'disabled': disabledIndices.toList()..sort(),
 };
 
 /// Apple's own UISegmentedControl as a platform view: on iOS 26 the
@@ -321,6 +325,8 @@ class NativeSegmentedControl extends StatefulWidget {
     this.counts,
     this.weights,
     this.tintAlpha = 0.45,
+    this.enabled = true,
+    this.disabledIndices = const {},
   });
 
   final List<String> labels;
@@ -334,6 +340,12 @@ class NativeSegmentedControl extends StatefulWidget {
   /// «الشخصيات والطاقم» tab grows 1.55). Null keeps equal segments.
   final List<double>? weights;
   final double tintAlpha;
+
+  /// Whole control off (subtitle size while subtitles are hidden) and
+  /// individual segments off (720p/1080p under data saver): the
+  /// system dims them; Dart also refuses their onSelect.
+  final bool enabled;
+  final Set<int> disabledIndices;
 
   @override
   State<NativeSegmentedControl> createState() => _NativeSegmentedControlState();
@@ -352,6 +364,8 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
     counts: widget.counts,
     weights: widget.weights,
     tintAlpha: widget.tintAlpha,
+    enabled: widget.enabled,
+    disabledIndices: widget.disabledIndices,
   );
 
   void _push() {
@@ -389,34 +403,56 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
     return SizedBox(
       height: widget.height,
       child: NativeViewGate(
-        placeholder: Row(
-          children: [
-            for (var i = 0; i < widget.labels.length; i++)
-              Expanded(
-                child: Container(
-                  margin: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: i == widget.selected
-                        ? const Color(0x8CE11D48)
-                        : const Color(0x14FFFFFF),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    widget.labels[i],
-                    style: TextStyle(
-                      fontSize: widget.fontSize,
-                      fontWeight: FontWeight.w700,
-                      color: i == widget.selected
-                          ? const Color(0xFFFFFFFF)
-                          : const Color(0xFFC9C5CC),
+        placeholder: Builder(
+          builder: (context) {
+            final dark = Theme.of(context).brightness == Brightness.dark;
+            return Row(
+              children: [
+                for (var i = 0; i < widget.labels.length; i++)
+                  Expanded(
+                    // Same flex as the native control, so the wide
+                    // details tab does not jump width mid-transition.
+                    flex: ((widget.weights?[i] ?? 1) * 100).round(),
+                    child: Opacity(
+                      opacity:
+                          widget.enabled && !widget.disabledIndices.contains(i)
+                          ? 1
+                          : 0.36,
+                      child: Container(
+                        margin: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: i == widget.selected
+                              ? (dark
+                                    ? const Color(0x8CE11D48)
+                                    : const Color(0xF2E11D48))
+                              : (dark
+                                    ? const Color(0x14FFFFFF)
+                                    : const Color(0x0F000000)),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          widget.counts == null
+                              ? widget.labels[i]
+                              : '${widget.labels[i]} ${widget.counts![i]}',
+                          style: TextStyle(
+                            fontSize: widget.fontSize,
+                            fontWeight: FontWeight.w700,
+                            color: i == widget.selected
+                                ? const Color(0xFFFFFFFF)
+                                : (dark
+                                      ? const Color(0xFFC9C5CC)
+                                      : const Color(0x99000000)),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
-                ),
-              ),
-          ],
+              ],
+            );
+          },
         ),
         child: UiKitView(
           viewType: 'anivio/native-segmented-control',
@@ -436,7 +472,12 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
               ..setMethodCallHandler((call) async {
                 if (call.method == 'onSelect' && call.arguments is int) {
                   final i = call.arguments as int;
-                  if (i >= 0 && i < widget.labels.length) widget.onPick(i);
+                  if (widget.enabled &&
+                      i >= 0 &&
+                      i < widget.labels.length &&
+                      !widget.disabledIndices.contains(i)) {
+                    widget.onPick(i);
+                  }
                 }
               });
             // Sync anything that changed while the view was creating.
@@ -545,7 +586,9 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
               decoration: BoxDecoration(
                 color: widget.prominent || widget.selected
                     ? const Color(0xFFE11D48)
-                    : const Color(0x24FFFFFF),
+                    : (Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0x24FFFFFF)
+                          : const Color(0x14000000)),
                 borderRadius: BorderRadius.circular(widget.radius),
               ),
               alignment: Alignment.center,
@@ -556,7 +599,12 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
                       style: TextStyle(
                         fontSize: widget.fontSize,
                         fontWeight: FontWeight.w700,
-                        color: const Color(0xFFFFFFFF),
+                        color:
+                            widget.prominent ||
+                                widget.selected ||
+                                Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFFFFFFFF)
+                            : const Color(0xFF23232B),
                       ),
                       maxLines: 1,
                     ),

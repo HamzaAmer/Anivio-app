@@ -2669,7 +2669,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             24 + MediaQuery.paddingOf(context).bottom,
           ),
           decoration: BoxDecoration(
-            color: anivioTone(0xF716161B), // rgba(22,22,27,.97)
+            color: anivioSheetFill(anivioTone(0xF716161B)), // rgba(22,22,27,.97)
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AnivioShape.r_card + 6), // --r-sheet 28
             ),

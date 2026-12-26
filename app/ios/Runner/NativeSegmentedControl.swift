@@ -32,6 +32,8 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
   private var tintAlpha: CGFloat = 0.45
   private var lastWidth: CGFloat = 0
   private var applyingWidths = false
+  private var lastStyleKey: String?
+  private var lastEnabledKey: String?
 
   init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
     let params = args as? [String: Any] ?? [:]
@@ -92,25 +94,38 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
     if let size = params["fontSize"] as? Double { fontSize = CGFloat(size) }
     if let value = params["dark"] as? Bool { dark = value }
     if let alpha = params["tintAlpha"] as? Double { tintAlpha = CGFloat(alpha) }
-    weights = (params["weights"] as? [Double])?.map { max($0, 0.01) }
+    let newWeights = (params["weights"] as? [Double])?.map { max($0, 0.01) }
+    if newWeights != weights {
+      weights = newWeights
+      lastWidth = 0
+    }
 
+    // Style only when it actually changed: Dart pushes the full state
+    // on every selection (including the echo of a native tap), and
+    // re-applying attributes/tints mid-lens-animation made the pill
+    // jump and briefly duplicate.
     let rtl = params["rtl"] as? Bool ?? true
-    let semantic: UISemanticContentAttribute =
-      rtl ? .forceRightToLeft : .forceLeftToRight
-    container.semanticContentAttribute = semantic
-    control.semanticContentAttribute = semantic
-    let style: UIUserInterfaceStyle = dark ? .dark : .light
-    container.overrideUserInterfaceStyle = style
-    control.overrideUserInterfaceStyle = style
+    let styleKey = "\(rtl)|\(dark)|\(fontSize)|\(tintAlpha)"
+    let styleChanged = styleKey != lastStyleKey
+    if styleChanged {
+      lastStyleKey = styleKey
+      let semantic: UISemanticContentAttribute =
+        rtl ? .forceRightToLeft : .forceLeftToRight
+      container.semanticContentAttribute = semantic
+      control.semanticContentAttribute = semantic
+      let style: UIUserInterfaceStyle = dark ? .dark : .light
+      container.overrideUserInterfaceStyle = style
+      control.overrideUserInterfaceStyle = style
 
-    // Crimson lens, matching the preview's rgba(225,29,72,.38) top
-    // stop for the details tabs; the glass itself is Apple's.
-    let crimson = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
-    control.tintColor = crimson
-    // Light mode: a 45% crimson lens over a pale capsule washed the
-    // white selected title out (Hamza's video). Near-solid in light.
-    control.selectedSegmentTintColor = crimson.withAlphaComponent(
-      dark ? tintAlpha : max(tintAlpha, 0.88))
+      // Crimson lens, matching the preview's rgba(225,29,72,.38) top
+      // stop for the details tabs; the glass itself is Apple's.
+      let crimson = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
+      control.tintColor = crimson
+      // Light mode: a 45% crimson lens over a pale capsule washed the
+      // white selected title out (Hamza's video). Near-solid in light.
+      control.selectedSegmentTintColor = crimson.withAlphaComponent(
+        dark ? tintAlpha : max(tintAlpha, 0.88))
+    }
 
     let newTitles = params["titles"] as? [String] ?? []
     if newTitles != titles {
@@ -131,14 +146,27 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
       titles = newTitles
     }
 
-    let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
-    let resting = dark
-      ? UIColor(red: 0.788, green: 0.773, blue: 0.800, alpha: 1) // #c9c5cc
-      : UIColor(white: 0, alpha: 0.78)
-    control.setTitleTextAttributes(
-      [.font: font, .foregroundColor: resting], for: .normal)
-    control.setTitleTextAttributes(
-      [.font: font, .foregroundColor: UIColor.white], for: .selected)
+    if styleChanged {
+      let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
+      let resting = dark
+        ? UIColor(red: 0.788, green: 0.773, blue: 0.800, alpha: 1) // #c9c5cc
+        : UIColor(white: 0, alpha: 0.78)
+      control.setTitleTextAttributes(
+        [.font: font, .foregroundColor: resting], for: .normal)
+      control.setTitleTextAttributes(
+        [.font: font, .foregroundColor: UIColor.white], for: .selected)
+    }
+
+    let enabled = params["enabled"] as? Bool ?? true
+    let disabled = Set(params["disabled"] as? [Int] ?? [])
+    let enabledKey = "\(enabled)|\(disabled.sorted())|\(titles.count)"
+    if enabledKey != lastEnabledKey {
+      lastEnabledKey = enabledKey
+      control.isEnabled = enabled
+      for index in titles.indices {
+        control.setEnabled(enabled && !disabled.contains(index), forSegmentAt: index)
+      }
+    }
 
     if let selected = params["selected"] as? Int,
       titles.indices.contains(selected),

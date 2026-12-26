@@ -268,6 +268,9 @@ class _ReferenceAppearanceScreenState extends State<ReferenceAppearanceScreen> {
               selected: _glassStyle,
               height: 44,
               fontSize: 13.5,
+              // Opacity alone does not dim a native platform view;
+              // enabled makes UISegmentedControl dim itself.
+              enabled: _glass,
               onPick: _glass
                   ? (i) {
                       setState(() => _glassStyle = i);

@@ -62,7 +62,7 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
             // they composite above Flutter's slide/fade and ghosted
             // over the incoming page on every screen. The gate
             // releases the frame the transition settles.
-            _TransitionNativeGate(
+            AnivioTransitionNativeGate(
               animation: animation,
               secondaryAnimation: secondaryAnimation,
               child: nativeGlassActive
@@ -84,26 +84,32 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
 
 /// Holds native platform views hidden while a route transition
 /// (push, pop, or being covered by the next route) is animating.
-class _TransitionNativeGate extends StatefulWidget {
-  const _TransitionNativeGate({
+/// Also wraps the two dialog-route sheets (library status, subtitle
+/// addon review), whose fade would ghost the native controls under
+/// and inside them the same way a page slide did.
+class AnivioTransitionNativeGate extends StatefulWidget {
+  const AnivioTransitionNativeGate({
+    super.key,
     required this.animation,
-    required this.secondaryAnimation,
+    this.secondaryAnimation,
     required this.child,
   });
   final Animation<double> animation;
-  final Animation<double> secondaryAnimation;
+  final Animation<double>? secondaryAnimation;
   final Widget child;
   @override
-  State<_TransitionNativeGate> createState() => _TransitionNativeGateState();
+  State<AnivioTransitionNativeGate> createState() =>
+      _AnivioTransitionNativeGateState();
 }
 
-class _TransitionNativeGateState extends State<_TransitionNativeGate> {
+class _AnivioTransitionNativeGateState
+    extends State<AnivioTransitionNativeGate> {
   bool _held = false;
   bool get _animating =>
       widget.animation.status == AnimationStatus.forward ||
       widget.animation.status == AnimationStatus.reverse ||
-      widget.secondaryAnimation.status == AnimationStatus.forward ||
-      widget.secondaryAnimation.status == AnimationStatus.reverse;
+      widget.secondaryAnimation?.status == AnimationStatus.forward ||
+      widget.secondaryAnimation?.status == AnimationStatus.reverse;
   void _sync() {
     final want = _animating;
     if (want == _held) return;
@@ -122,7 +128,7 @@ class _TransitionNativeGateState extends State<_TransitionNativeGate> {
   void initState() {
     super.initState();
     widget.animation.addStatusListener(_onStatus);
-    widget.secondaryAnimation.addStatusListener(_onStatus);
+    widget.secondaryAnimation?.addStatusListener(_onStatus);
     _sync();
   }
 
@@ -131,7 +137,7 @@ class _TransitionNativeGateState extends State<_TransitionNativeGate> {
   @override
   void dispose() {
     widget.animation.removeStatusListener(_onStatus);
-    widget.secondaryAnimation.removeStatusListener(_onStatus);
+    widget.secondaryAnimation?.removeStatusListener(_onStatus);
     if (_held) {
       _held = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
@@ -164,13 +170,48 @@ class AnivioTabTransition extends StatefulWidget {
 }
 
 class _AnivioTabTransitionState extends State<AnivioTabTransition> {
+  // One held hide per entrance: rapid tab taps restart the tween
+  // without stacking hides, and dispose releases it — a leaked count
+  // would leave every native control a placeholder forever.
+  bool _held = false;
+  bool _applied = false;
+
+  void _release() {
+    if (!_held) return;
+    _held = false;
+    if (_applied) {
+      _applied = false;
+      nativeViewsShow();
+    }
+  }
+
   @override
   void didUpdateWidget(AnivioTabTransition old) {
     super.didUpdateWidget(old);
-    if (old.tab != widget.tab && !MediaQuery.disableAnimationsOf(context)) {
+    if (old.tab != widget.tab &&
+        !_held &&
+        !MediaQuery.disableAnimationsOf(context)) {
       // Crossfade would ghost native views over the new tab.
-      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsHide());
+      _held = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_held && !_applied) {
+          _applied = true;
+          nativeViewsHide();
+        }
+      });
     }
+  }
+
+  @override
+  void dispose() {
+    if (_held && _applied) {
+      _held = false;
+      _applied = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
+    } else {
+      _held = false;
+    }
+    super.dispose();
   }
 
   @override
@@ -183,7 +224,7 @@ class _AnivioTabTransitionState extends State<AnivioTabTransition> {
       tween: Tween<double>(begin: 0, end: 1),
       duration: const Duration(milliseconds: 550),
       curve: anivioEase,
-      onEnd: nativeViewsShow,
+      onEnd: _release,
       builder: (context, t, child) => Opacity(
         opacity: t,
         child: Transform.translate(

@@ -630,8 +630,10 @@ Future<void> showPosterStatusSheet(BuildContext context, Media media) {
     barrierLabel: 'إغلاق',
     barrierColor: anivioTone(0x99000000),
     transitionDuration: const Duration(milliseconds: 180),
-    transitionBuilder: (_, animation, _, child) =>
-        FadeTransition(opacity: animation, child: child),
+    transitionBuilder: (_, animation, _, child) => AnivioTransitionNativeGate(
+      animation: animation,
+      child: FadeTransition(opacity: animation, child: child),
+    ),
     pageBuilder: (sheetContext, _, _) {
       final current = myList.of(id)?.status;
       // A dialog route on the shell Navigator still renders under the
@@ -681,7 +683,7 @@ Future<void> showPosterStatusSheet(BuildContext context, Media media) {
                         ),
                         padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
                         decoration: BoxDecoration(
-                          color: rdSurface,
+                          color: anivioSheetFill(rdSurface),
                           borderRadius: BorderRadius.circular(
                             AnivioRadius.sheet,
                           ),

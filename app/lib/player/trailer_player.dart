@@ -1558,180 +1558,185 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
       left: inset,
       right: inset,
       bottom: landscape ? 10 : 0,
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.78,
-        ),
-        decoration: BoxDecoration(
-          color: const Color(0xF018181E),
-          borderRadius: landscape
-              ? BorderRadius.circular(28)
-              : const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(color: const Color(0x1AFFFFFF)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
-              child: SizedBox(
-                width: 44,
-                height: 5,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color(0xFF3C3C45),
-                    borderRadius: BorderRadius.all(Radius.circular(99)),
+      child: AnivioSheetGlass(
+        borderRadius: landscape
+            ? BorderRadius.circular(28)
+            : const BorderRadius.vertical(top: Radius.circular(28)),
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.78,
+          ),
+          decoration: BoxDecoration(
+            color: anivioSheetFill(Color(0xF018181E)),
+            borderRadius: landscape
+                ? BorderRadius.circular(28)
+                : const BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border.all(color: const Color(0x1AFFFFFF)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
+                child: SizedBox(
+                  width: 44,
+                  height: 5,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Color(0xFF3C3C45),
+                      borderRadius: BorderRadius.all(Radius.circular(99)),
+                    ),
                   ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'ترجمة التريلر',
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        color: AnivioColour.ink,
-                      ),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () {
-                      setState(() => _ccSheetOpen = false);
-                      _armHide();
-                    },
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF23232B),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0x1FFFFFFF)),
-                      ),
-                      child: Center(
-                        child: AnivioIcon(
-                          'x',
-                          size: 16,
-                          color: AnivioColour.muted,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'ترجمة التريلر',
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          color: AnivioColour.ink,
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, 30 + safeBottom),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_ccAutoAr) ...[
-                      row(
-                        label: 'العربية',
-                        sub: 'ترجمة التريلر نفسه',
-                        selected: true,
-                      ),
-                      row(
-                        label: 'بدون ترجمة',
-                        sub: 'التريلر يكمل عادي',
-                        onTap: _clearCc,
-                      ),
-                    ],
-                    if (_ccSearching)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 18),
-                        child: Text(
-                          'جارٍ البحث في إضافات الترجمة…',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s14,
+                    GestureDetector(
+                      onTap: () {
+                        setState(() => _ccSheetOpen = false);
+                        _armHide();
+                      },
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF23232B),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0x1FFFFFFF)),
+                        ),
+                        child: Center(
+                          child: AnivioIcon(
+                            'x',
+                            size: 16,
                             color: AnivioColour.muted,
                           ),
                         ),
-                      )
-                    else if (_ccEntries.isEmpty && !_ccAutoAr) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Text(
-                          'لا ترجمة متاحة للتريلر',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: AnivioType.s14,
-                            fontWeight: FontWeight.w800,
-                            color: AnivioColour.ink,
-                          ),
-                        ),
                       ),
-                      Text(
-                        _ccNoAddons
-                            ? 'ثبّت إضافة ترجمة من الإعدادات ← المشغّل ← '
-                                  'إضافات الترجمة، وستظهر هنا إن توفرت. '
-                                  'التريلر يشتغل عادي بدونها.'
-                            : 'إضافات الترجمة ما لقت ملفاً لهذا العمل. '
-                                  'التريلر يشتغل عادي بدونها.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 12.5,
-                          height: 1.7,
-                          color: AnivioColour.muted,
-                        ),
-                      ),
-                      if (!_ccNoAddons)
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 30 + safeBottom),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_ccAutoAr) ...[
                         row(
-                          label: 'حاول البحث مجددًا',
-                          sub: 'إعادة سؤال إضافات الترجمة',
-                          onTap: _ccSearching
-                              ? null
-                              : () => _searchAddonSubtitles(),
+                          label: 'العربية',
+                          sub: 'ترجمة التريلر نفسه',
+                          selected: true,
                         ),
-                    ] else ...[
-                      if (_ccSelectedUrl != null)
                         row(
                           label: 'بدون ترجمة',
                           sub: 'التريلر يكمل عادي',
                           onTap: _clearCc,
                         ),
-                      for (final entry in _ccEntries)
-                        row(
-                          label: entry.isArabic
-                              ? 'العربية'
-                              : 'الإنجليزية — تُترجم تلقائياً للعربية',
-                          sub: 'ترجمة بواسطة الإضافات',
-                          selected: _ccSelectedUrl == entry.url,
-                          loading: _ccLoadingUrl == entry.url,
-                          onTap: _ccLoadingUrl == null
-                              ? () => _selectCcEntry(entry)
-                              : null,
+                      ],
+                      if (_ccSearching)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          child: Text(
+                            'جارٍ البحث في إضافات الترجمة…',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s14,
+                              color: AnivioColour.muted,
+                            ),
+                          ),
+                        )
+                      else if (_ccEntries.isEmpty && !_ccAutoAr) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Text(
+                            'لا ترجمة متاحة للتريلر',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s14,
+                              fontWeight: FontWeight.w800,
+                              color: AnivioColour.ink,
+                            ),
+                          ),
                         ),
-                    ],
-                    if (_ccMessage != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Text(
-                          _ccMessage!,
+                        Text(
+                          _ccNoAddons
+                              ? 'ثبّت إضافة ترجمة من الإعدادات ← المشغّل ← '
+                                    'إضافات الترجمة، وستظهر هنا إن توفرت. '
+                                    'التريلر يشتغل عادي بدونها.'
+                              : 'إضافات الترجمة ما لقت ملفاً لهذا العمل. '
+                                    'التريلر يشتغل عادي بدونها.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontFamily: AnivioType.arabicFace,
                             fontSize: 12.5,
+                            height: 1.7,
                             color: AnivioColour.muted,
                           ),
                         ),
-                      ),
-                  ],
+                        if (!_ccNoAddons)
+                          row(
+                            label: 'حاول البحث مجددًا',
+                            sub: 'إعادة سؤال إضافات الترجمة',
+                            onTap: _ccSearching
+                                ? null
+                                : () => _searchAddonSubtitles(),
+                          ),
+                      ] else ...[
+                        if (_ccSelectedUrl != null)
+                          row(
+                            label: 'بدون ترجمة',
+                            sub: 'التريلر يكمل عادي',
+                            onTap: _clearCc,
+                          ),
+                        for (final entry in _ccEntries)
+                          row(
+                            label: entry.isArabic
+                                ? 'العربية'
+                                : 'الإنجليزية — تُترجم تلقائياً للعربية',
+                            sub: 'ترجمة بواسطة الإضافات',
+                            selected: _ccSelectedUrl == entry.url,
+                            loading: _ccLoadingUrl == entry.url,
+                            onTap: _ccLoadingUrl == null
+                                ? () => _selectCcEntry(entry)
+                                : null,
+                          ),
+                      ],
+                      if (_ccMessage != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                            _ccMessage!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 12.5,
+                              color: AnivioColour.muted,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

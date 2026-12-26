@@ -28,6 +28,7 @@
 // The auto-new-episodes and notify switches persist only — no
 // background/push infrastructure exists yet to act on them.
 import 'dart:ui' as ui;
+
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
 import 'package:flutter/widgets.dart';
@@ -38,15 +39,13 @@ import '../data/downloads/download_engine.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
+import '../glass/glass_segmented.dart' show GlassSegmented;
 
 // From the reference CSS.
 Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _segTrack => anivioTone(0x57000000); // rgba(0,0,0,.34)
-Color get _segLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
-const Color _white = Color(0xFFFFFFFF);
 Color get _ink => AnivioColour.ink;
 Color get _muted => AnivioColour.muted;
 Color get _faint => AnivioColour.faint;
@@ -461,45 +460,28 @@ class _ReferenceDownloadsSettingsScreenState
   );
 
   /// .toggle: 51x31 with a 27 knob that crosses to the other side when on.
-  Widget _toggle(bool on, String label, VoidCallback onTap) => AnivioAppleSwitch(value: on, semanticLabel: label, onChanged: (_) => onTap());
+  Widget _toggle(bool on, String label, VoidCallback onTap) =>
+      AnivioAppleSwitch(
+        value: on,
+        semanticLabel: label,
+        onChanged: (_) => onTap(),
+      );
 
-  /// .quality-seg: three equal choices in their own track.
+  /// .quality-seg: the shared segmented lens (Apple's
+  /// UISegmentedControl with Liquid Glass on, drawn capsule
+  /// otherwise), same margins and 52px height as the reference
+  /// track it replaces — the hand-drawn pill jumped with no lens.
   Widget _qualitySeg() {
+    final qualities = _qualityNotes.keys.toList();
+    final selected = qualities.indexOf(_quality);
     return Container(
       margin: const EdgeInsets.fromLTRB(0, 13, 0, 4),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: _segTrack,
-        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-        border: Border.all(color: _segLine),
-      ),
-      child: Row(
-        children: [
-          for (final q in _qualityNotes.keys)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => _engine.setQuality(q),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: _quality == q ? _accent : null,
-                    borderRadius: BorderRadius.circular(AnivioShape.r_thumb),
-                  ),
-                  child: Text(
-                    q,
-                    style: TextStyle(
-                      fontFamily: AnivioType.latinFace,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: _quality == q ? _white : _muted,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
+      child: GlassSegmented(
+        labels: qualities,
+        selected: selected < 0 ? 0 : selected,
+        onPick: (i) => _engine.setQuality(qualities[i]),
+        height: 52,
+        fontSize: 14,
       ),
     );
   }
