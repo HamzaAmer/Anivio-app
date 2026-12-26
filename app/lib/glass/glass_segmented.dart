@@ -494,10 +494,12 @@ class _GlassSegmentedState extends State<GlassSegmented>
         builder: (context, glassOn, _) => DecoratedBox(
           decoration: BoxDecoration(
             gradient: glassOn
-                ? const LinearGradient(
+                ? LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0x8CFB7185), Color(0x59E11D48)],
+                    colors: dark
+                        ? [Color(0x8CFB7185), Color(0x59E11D48)]
+                        : [Color(0xF2E11D48), Color(0xE6C8103E)],
                   )
                 : null,
             color: glassOn ? null : const Color(0xFFE11D48),
@@ -619,10 +621,15 @@ class _GlassChipState extends State<GlassChip> {
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: on
-                                    ? const [
-                                        Color(0x8CFB7185),
-                                        Color(0x59E11D48),
-                                      ]
+                                    ? (dark
+                                          ? const [
+                                              Color(0x8CFB7185),
+                                              Color(0x59E11D48),
+                                            ]
+                                          : const [
+                                              Color(0xF2E11D48),
+                                              Color(0xE6C8103E),
+                                            ])
                                     : (dark
                                           ? const [
                                               Color(0x33FFFFFF),

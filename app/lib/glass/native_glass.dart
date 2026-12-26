@@ -34,6 +34,42 @@ void ensureNativeGlassSupport() {
 /// Appearance Liquid Glass toggle on. Glass off = approved flat surfaces.
 bool get nativeGlassActive => nativeGlassSupportedN.value && liquidGlassN.value;
 
+/// >0 while a route/tab transition is animating. Native platform
+/// views do not composite under Flutter opacity/transforms the way
+/// drawn widgets do: during a push/pop they stayed at full strength
+/// over the incoming page — duplicated titles, chips and switches
+/// ghosting everywhere (Hamza's 2026-12-26 video, every screen).
+/// While this is up, every native control swaps to a same-size drawn
+/// placeholder; the real Apple view returns the frame the transition
+/// settles. Layout never moves, nothing overlaps.
+final ValueNotifier<int> nativeViewsHiddenN = ValueNotifier<int>(0);
+
+void nativeViewsHide() => nativeViewsHiddenN.value++;
+void nativeViewsShow() {
+  if (nativeViewsHiddenN.value > 0) nativeViewsHiddenN.value--;
+}
+
+/// Same-size drawn stand-in shown only during transitions.
+class NativeViewGate extends StatelessWidget {
+  const NativeViewGate({super.key, required this.child, this.placeholder});
+  final Widget child;
+  final Widget? placeholder;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: nativeViewsHiddenN,
+    builder: (context, hidden, child) => hidden > 0
+        ? (placeholder ??
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0x1FFFFFFF),
+                  borderRadius: BorderRadius.all(Radius.circular(22)),
+                ),
+              ))
+        : child!,
+    child: child,
+  );
+}
+
 /// Translucent glass background behind [child].
 ///
 /// Why not a native platform view here: a UiKitView glassEffect cannot
@@ -90,10 +126,12 @@ class NativeGlassBackground extends StatelessWidget {
                         // #050505 the old fill read as opaque dark,
                         // so details tabs looked un-glassed on device.
                         gradient: crimsonTint
-                            ? const LinearGradient(
+                            ? LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
-                                colors: [Color(0x8CFB7185), Color(0x59E11D48)],
+                                colors: dark
+                                    ? [Color(0x8CFB7185), Color(0x59E11D48)]
+                                    : [Color(0xF2E11D48), Color(0xE6C8103E)],
                               )
                             : LinearGradient(
                                 begin: Alignment.topCenter,
@@ -194,31 +232,46 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
     return SizedBox(
       width: 51,
       height: 44,
-      child: UiKitView(
-        viewType: 'anivio/native-switch',
-        creationParams: <String, Object?>{
-          'value': widget.value,
-          'enabled': widget.onChanged != null,
-          'label': widget.label,
-        },
-        creationParamsCodec: const StandardMessageCodec(),
-        // Claim tap+horizontal drag so Flutter's arena does not steal
-        // the thumb drag: the iOS 26 Toggle lens magnifies only while
-        // the native view tracks the finger (Hamza: no heavy animation).
-        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-          Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-          Factory<HorizontalDragGestureRecognizer>(
-            () => HorizontalDragGestureRecognizer(),
+      child: NativeViewGate(
+        placeholder: Align(
+          alignment: Alignment.center,
+          child: Container(
+            width: 51,
+            height: 31,
+            decoration: BoxDecoration(
+              color: widget.value
+                  ? const Color(0xFFE11D48)
+                  : const Color(0xFF3A3A3C),
+              borderRadius: BorderRadius.circular(16),
+            ),
           ),
-        },
-        onPlatformViewCreated: (id) {
-          _channel = MethodChannel('anivio/native-switch/$id')
-            ..setMethodCallHandler((call) async {
-              if (call.method == 'onChanged') {
-                widget.onChanged?.call(call.arguments == true);
-              }
-            });
-        },
+        ),
+        child: UiKitView(
+          viewType: 'anivio/native-switch',
+          creationParams: <String, Object?>{
+            'value': widget.value,
+            'enabled': widget.onChanged != null,
+            'label': widget.label,
+          },
+          creationParamsCodec: const StandardMessageCodec(),
+          // Claim tap+horizontal drag so Flutter's arena does not steal
+          // the thumb drag: the iOS 26 Toggle lens magnifies only while
+          // the native view tracks the finger (Hamza: no heavy animation).
+          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            Factory<HorizontalDragGestureRecognizer>(
+              () => HorizontalDragGestureRecognizer(),
+            ),
+          },
+          onPlatformViewCreated: (id) {
+            _channel = MethodChannel('anivio/native-switch/$id')
+              ..setMethodCallHandler((call) async {
+                if (call.method == 'onChanged') {
+                  widget.onChanged?.call(call.arguments == true);
+                }
+              });
+          },
+        ),
       ),
     );
   }
@@ -335,30 +388,61 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
   Widget build(BuildContext context) {
     return SizedBox(
       height: widget.height,
-      child: UiKitView(
-        viewType: 'anivio/native-segmented-control',
-        creationParams: _params(context),
-        creationParamsCodec: const StandardMessageCodec(),
-        // The lens drags horizontally inside vertical scroll views:
-        // claim horizontal drags for the platform view so the system
-        // control tracks the finger instead of the page scrolling.
-        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-          Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-          Factory<HorizontalDragGestureRecognizer>(
-            () => HorizontalDragGestureRecognizer(),
-          ),
-        },
-        onPlatformViewCreated: (id) {
-          _channel = MethodChannel('anivio/native-segmented-control/$id')
-            ..setMethodCallHandler((call) async {
-              if (call.method == 'onSelect' && call.arguments is int) {
-                final i = call.arguments as int;
-                if (i >= 0 && i < widget.labels.length) widget.onPick(i);
-              }
-            });
-          // Sync anything that changed while the view was creating.
-          _push();
-        },
+      child: NativeViewGate(
+        placeholder: Row(
+          children: [
+            for (var i = 0; i < widget.labels.length; i++)
+              Expanded(
+                child: Container(
+                  margin: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: i == widget.selected
+                        ? const Color(0x8CE11D48)
+                        : const Color(0x14FFFFFF),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    widget.labels[i],
+                    style: TextStyle(
+                      fontSize: widget.fontSize,
+                      fontWeight: FontWeight.w700,
+                      color: i == widget.selected
+                          ? const Color(0xFFFFFFFF)
+                          : const Color(0xFFC9C5CC),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        child: UiKitView(
+          viewType: 'anivio/native-segmented-control',
+          creationParams: _params(context),
+          creationParamsCodec: const StandardMessageCodec(),
+          // The lens drags horizontally inside vertical scroll views:
+          // claim horizontal drags for the platform view so the system
+          // control tracks the finger instead of the page scrolling.
+          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            Factory<HorizontalDragGestureRecognizer>(
+              () => HorizontalDragGestureRecognizer(),
+            ),
+          },
+          onPlatformViewCreated: (id) {
+            _channel = MethodChannel('anivio/native-segmented-control/$id')
+              ..setMethodCallHandler((call) async {
+                if (call.method == 'onSelect' && call.arguments is int) {
+                  final i = call.arguments as int;
+                  if (i >= 0 && i < widget.labels.length) widget.onPick(i);
+                }
+              });
+            // Sync anything that changed while the view was creating.
+            _push();
+          },
+        ),
       ),
     );
   }
@@ -456,20 +540,42 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
               ? constraints.maxWidth
               : estWidth,
           height: constraints.maxHeight.isFinite ? constraints.maxHeight : 44,
-          child: UiKitView(
-            viewType: 'anivio/native-glass-button',
-            creationParams: _params(context),
-            creationParamsCodec: const StandardMessageCodec(),
-            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-              Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-            },
-            onPlatformViewCreated: (id) {
-              _channel = MethodChannel('anivio/native-glass-button/$id')
-                ..setMethodCallHandler((call) async {
-                  if (call.method == 'onTap') widget.onTap?.call();
-                });
-              _push();
-            },
+          child: NativeViewGate(
+            placeholder: Container(
+              decoration: BoxDecoration(
+                color: widget.prominent || widget.selected
+                    ? const Color(0xFFE11D48)
+                    : const Color(0x24FFFFFF),
+                borderRadius: BorderRadius.circular(widget.radius),
+              ),
+              alignment: Alignment.center,
+              child: widget.title == null
+                  ? null
+                  : Text(
+                      widget.title!,
+                      style: TextStyle(
+                        fontSize: widget.fontSize,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFFFFFFFF),
+                      ),
+                      maxLines: 1,
+                    ),
+            ),
+            child: UiKitView(
+              viewType: 'anivio/native-glass-button',
+              creationParams: _params(context),
+              creationParamsCodec: const StandardMessageCodec(),
+              gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+              },
+              onPlatformViewCreated: (id) {
+                _channel = MethodChannel('anivio/native-glass-button/$id')
+                  ..setMethodCallHandler((call) async {
+                    if (call.method == 'onTap') widget.onTap?.call();
+                  });
+                _push();
+              },
+            ),
           ),
         );
       },
@@ -516,34 +622,47 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
       builder: (context, c) => SizedBox(
         width: c.maxWidth.isFinite ? c.maxWidth : 220,
         height: c.maxHeight.isFinite ? c.maxHeight : 44,
-        child: UiKitView(
-          viewType: 'anivio/native-glass-slider',
-          creationParams: <String, Object?>{
-            'value': widget.value,
-            'rtl': widget.rtl,
-          },
-          creationParamsCodec: const StandardMessageCodec(),
-          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-            Factory<HorizontalDragGestureRecognizer>(
-              () => HorizontalDragGestureRecognizer(),
+        child: NativeViewGate(
+          placeholder: const Center(
+            child: SizedBox(
+              height: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0x59FFFFFF),
+                  borderRadius: BorderRadius.all(Radius.circular(2)),
+                ),
+              ),
             ),
-            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-          },
-          onPlatformViewCreated: (id) {
-            _channel = MethodChannel('anivio/native-glass-slider/$id')
-              ..setMethodCallHandler((call) async {
-                final v = (call.arguments as num?)?.toDouble();
-                if (v == null) return;
-                switch (call.method) {
-                  case 'onStart':
-                    widget.onStart?.call(v);
-                  case 'onChanged':
-                    widget.onChanged(v);
-                  case 'onEnd':
-                    widget.onEnd?.call(v);
-                }
-              });
-          },
+          ),
+          child: UiKitView(
+            viewType: 'anivio/native-glass-slider',
+            creationParams: <String, Object?>{
+              'value': widget.value,
+              'rtl': widget.rtl,
+            },
+            creationParamsCodec: const StandardMessageCodec(),
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<HorizontalDragGestureRecognizer>(
+                () => HorizontalDragGestureRecognizer(),
+              ),
+              Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            },
+            onPlatformViewCreated: (id) {
+              _channel = MethodChannel('anivio/native-glass-slider/$id')
+                ..setMethodCallHandler((call) async {
+                  final v = (call.arguments as num?)?.toDouble();
+                  if (v == null) return;
+                  switch (call.method) {
+                    case 'onStart':
+                      widget.onStart?.call(v);
+                    case 'onChanged':
+                      widget.onChanged(v);
+                    case 'onEnd':
+                      widget.onEnd?.call(v);
+                  }
+                });
+            },
+          ),
         ),
       ),
     );
@@ -690,31 +809,45 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
       builder: (context, c) => SizedBox(
         width: c.maxWidth.isFinite ? c.maxWidth : 220,
         height: c.maxHeight.isFinite ? c.maxHeight : 48,
-        child: UiKitView(
-          viewType: 'anivio/native-search-field',
-          creationParams: <String, Object?>{
-            'text': widget.controller.text,
-            'hint': widget.hint,
-            'dark': Theme.of(context).brightness == Brightness.dark,
-          },
-          creationParamsCodec: const StandardMessageCodec(),
-          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-          },
-          onPlatformViewCreated: (id) {
-            _channel = MethodChannel('anivio/native-search-field/$id')
-              ..setMethodCallHandler((call) async {
-                final v = call.arguments as String? ?? '';
-                if (call.method == 'onChanged') {
-                  _fromNative = true;
-                  if (widget.controller.text != v) widget.controller.text = v;
-                  _fromNative = false;
-                  widget.onChanged(v);
-                } else if (call.method == 'onSubmitted') {
-                  widget.onSubmitted(v);
-                }
-              });
-          },
+        child: NativeViewGate(
+          placeholder: Container(
+            decoration: BoxDecoration(
+              color: const Color(0x1FFFFFFF),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            alignment: AlignmentDirectional.centerStart,
+            padding: const EdgeInsetsDirectional.only(start: 16),
+            child: Text(
+              widget.hint,
+              style: const TextStyle(color: Color(0xFFA7A3AB)),
+            ),
+          ),
+          child: UiKitView(
+            viewType: 'anivio/native-search-field',
+            creationParams: <String, Object?>{
+              'text': widget.controller.text,
+              'hint': widget.hint,
+              'dark': Theme.of(context).brightness == Brightness.dark,
+            },
+            creationParamsCodec: const StandardMessageCodec(),
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            },
+            onPlatformViewCreated: (id) {
+              _channel = MethodChannel('anivio/native-search-field/$id')
+                ..setMethodCallHandler((call) async {
+                  final v = call.arguments as String? ?? '';
+                  if (call.method == 'onChanged') {
+                    _fromNative = true;
+                    if (widget.controller.text != v) widget.controller.text = v;
+                    _fromNative = false;
+                    widget.onChanged(v);
+                  } else if (call.method == 'onSubmitted') {
+                    widget.onSubmitted(v);
+                  }
+                });
+            },
+          ),
         ),
       ),
     );

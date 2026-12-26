@@ -107,22 +107,34 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
     // stop for the details tabs; the glass itself is Apple's.
     let crimson = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
     control.tintColor = crimson
-    control.selectedSegmentTintColor = crimson.withAlphaComponent(tintAlpha)
+    // Light mode: a 45% crimson lens over a pale capsule washed the
+    // white selected title out (Hamza's video). Near-solid in light.
+    control.selectedSegmentTintColor = crimson.withAlphaComponent(
+      dark ? tintAlpha : max(tintAlpha, 0.88))
 
     let newTitles = params["titles"] as? [String] ?? []
     if newTitles != titles {
-      titles = newTitles
-      control.removeAllSegments()
-      for (index, title) in titles.enumerated() {
-        control.insertSegment(withTitle: title, at: index, animated: false)
+      // Update titles in place when the count is unchanged (counts
+      // ticking 2->3): removeAllSegments rebuilt the control and the
+      // lens jumped/duplicated mid-animation.
+      if newTitles.count == titles.count, control.numberOfSegments == newTitles.count {
+        for (index, title) in newTitles.enumerated() where title != titles[index] {
+          control.setTitle(title, forSegmentAt: index)
+        }
+      } else {
+        control.removeAllSegments()
+        for (index, title) in newTitles.enumerated() {
+          control.insertSegment(withTitle: title, at: index, animated: false)
+        }
+        lastWidth = 0
       }
-      lastWidth = 0
+      titles = newTitles
     }
 
     let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
     let resting = dark
       ? UIColor(red: 0.788, green: 0.773, blue: 0.800, alpha: 1) // #c9c5cc
-      : UIColor(white: 0, alpha: 0.6)
+      : UIColor(white: 0, alpha: 0.78)
     control.setTitleTextAttributes(
       [.font: font, .foregroundColor: resting], for: .normal)
     control.setTitleTextAttributes(
@@ -134,7 +146,7 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
     {
       control.selectedSegmentIndex = selected
     }
-    applyWidths(force: true)
+    applyWidths()
   }
 
   /// Segment widths follow the preview's flex row: each tab's base is

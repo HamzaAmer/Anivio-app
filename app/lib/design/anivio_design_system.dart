@@ -12,6 +12,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
+import '../glass/app_glass.dart' show liquidGlassN;
 import '../glass/native_glass.dart';
 import 'anivio_icons.dart';
 
@@ -589,8 +590,18 @@ class AnivioAppleSwitch extends StatelessWidget {
   final String? semanticLabel;
 
   @override
-  Widget build(BuildContext context) {
-    if (!kIsWeb && Platform.isIOS) {
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
+    // One switch everywhere: Apple's own only while Liquid Glass is
+    // active (same 51x31, crimson tint); glass off / Android / older
+    // iOS all draw the identical metrics below. Previously iOS always
+    // mounted the native switch even with glass off, so sizes and
+    // colours differed screen to screen (Hamza's video).
+    if (!kIsWeb && Platform.isIOS && nativeGlassActive) {
       return NativeAppleSwitch(
         value: value,
         onChanged: onChanged,

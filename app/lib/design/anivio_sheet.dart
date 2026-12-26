@@ -393,7 +393,22 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
               builder: (context, glassOn, child) => glassOn
                   ? Stack(
                       children: [
-                        child!,
+                        // Genuine glass: blur the app behind the sheet
+                        // and let it show through the sheet's own fill
+                        // (previously only a rim sheen over an opaque
+                        // slab — Hamza: sheets are not glass).
+                        Positioned.fill(
+                          child: ClipRRect(
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(28),
+                            ),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                              child: const ColoredBox(color: Color(0x2EFFFFFF)),
+                            ),
+                          ),
+                        ),
+                        Opacity(opacity: 0.86, child: child!),
                         Positioned.fill(
                           child: IgnorePointer(
                             child: DecoratedBox(

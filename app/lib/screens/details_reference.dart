@@ -1118,10 +1118,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   Widget _hero() {
     final d = _detail;
     final cover = d?.banner ?? d?.cover ?? widget.args?.cover ?? '';
-    final genres = [
-      for (final g in (d?.genres ?? const <String>[]).take(2)) genreAr(g),
-    ];
-    final year = d?.seasonYear ?? d?.startDate?.year;
     return SizedBox(
       height: 352,
       child: Stack(
@@ -1199,7 +1195,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                         },
                   child: Opacity(
                     opacity: _detail == null || _mediaId == null ? 0.35 : 1,
-                    child: _heroIcon('heart', filled: _entry != null),
+                    child: _AnimatedHeart(filled: _entry != null),
                   ),
                 ),
                 const SizedBox(width: 9),
@@ -1213,50 +1209,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                     child: _heroIcon('ellipsis-vertical'),
                   ),
                 ),
-              ],
-            ),
-          ),
-          Positioned(
-            left: 20,
-            right: 20,
-            bottom: 38,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  _title,
-                  textDirection: TextDirection.ltr,
-                  textAlign: TextAlign.right,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: _title.length > 42
-                        ? AnivioType.s18
-                        : _title.length > 28
-                        ? AnivioType.s20
-                        : AnivioType.s22,
-                    fontWeight: FontWeight.w800,
-                    height: 1.18,
-                    color: AnivioColour.ink,
-                  ),
-                ),
-                if (genres.isNotEmpty || year != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    [...genres, if (year != null) '$year'].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: AnivioType.s13_5,
-                      fontWeight: FontWeight.w800,
-                      height: 1.2,
-                      color: anivioTone(0xFFF3D9DF),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -3176,7 +3128,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       // gap); Mia lifts above the bar.
       bottom: MediaQuery.paddingOf(context).bottom + 94,
       child: AnivioMiaLift(
-        lift: 192,
+        lift: 268,
         child: _manga
             ? ChapterSelectionBar(
                 count: _chapterSelection.count,
@@ -4882,4 +4834,88 @@ class _DonutPainter extends CustomPainter {
   @override
   bool shouldRepaint(_DonutPainter old) =>
       old.total != total || old.slices != slices || old.progress != progress;
+}
+
+/// Favourite heart with clear feedback: adding pops the heart,
+/// fills it crimson and bursts six sakura petals; removing shrinks
+/// it back. Previously the fill flipped silently (Hamza's video).
+class _AnimatedHeart extends StatefulWidget {
+  const _AnimatedHeart({required this.filled});
+  final bool filled;
+  @override
+  State<_AnimatedHeart> createState() => _AnimatedHeartState();
+}
+
+class _AnimatedHeartState extends State<_AnimatedHeart>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  );
+  @override
+  void didUpdateWidget(_AnimatedHeart old) {
+    super.didUpdateWidget(old);
+    if (widget.filled && !old.filled) _c.forward(from: 0);
+    if (!widget.filled && old.filled) _c.reverse(from: 1);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final t = _c.value;
+          final pop = 1 + 0.5 * math.sin(math.pi * t.clamp(0.0, 1.0));
+          return Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              if (t > 0 && t < 1)
+                for (var i = 0; i < 6; i++)
+                  Transform.translate(
+                    offset: Offset(
+                      math.cos(i * math.pi / 3) * 20 * t,
+                      math.sin(i * math.pi / 3) * 20 * t - 4 * t,
+                    ),
+                    child: Opacity(
+                      opacity: (1 - t).clamp(0.0, 1.0),
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFB7185),
+                          borderRadius: BorderRadius.only(
+                            topLeft: Radius.circular(6),
+                            bottomRight: Radius.circular(6),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              Transform.scale(
+                scale: widget.filled ? pop : 1,
+                child: AnivioIcon(
+                  'heart',
+                  size: 22,
+                  color: widget.filled
+                      ? const Color(0xFFE11D48)
+                      : anivioTone(0xFFFFFFFF),
+                  filled: widget.filled,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

@@ -2,7 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
 
 import 'anivio_ambient.dart';
-import '../glass/native_glass.dart' show nativeGlassActive;
+import '../glass/native_glass.dart'
+    show nativeGlassActive, nativeViewsHide, nativeViewsShow;
 import 'anivio_palette.dart' show anivioLightMode;
 
 /// The one page transition: approved whole-app animation overlay
@@ -17,10 +18,10 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
   });
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 600);
+  Duration get transitionDuration => const Duration(milliseconds: 380);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 450);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 320);
 
   /// Every page paints its own opaque background + living ambient,
   /// and only the content fades. Fading the whole transparent page
@@ -56,21 +57,90 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
             // screen — duplicated titles/buttons on details entry
             // (2026-12-26 device video). With native glass on, the
             // Cupertino slide alone carries the transition.
-            if (nativeGlassActive)
-              child
-            else
-              FadeTransition(
-                opacity: CurvedAnimation(
-                  parent: animation,
-                  curve: Curves.easeOut,
-                ),
-                child: child,
-              ),
+            // While either animation runs, native platform views
+            // app-wide swap to drawn placeholders (NativeViewGate):
+            // they composite above Flutter's slide/fade and ghosted
+            // over the incoming page on every screen. The gate
+            // releases the frame the transition settles.
+            _TransitionNativeGate(
+              animation: animation,
+              secondaryAnimation: secondaryAnimation,
+              child: nativeGlassActive
+                  ? child
+                  : FadeTransition(
+                      opacity: CurvedAnimation(
+                        parent: animation,
+                        curve: Curves.easeOut,
+                      ),
+                      child: child,
+                    ),
+            ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Holds native platform views hidden while a route transition
+/// (push, pop, or being covered by the next route) is animating.
+class _TransitionNativeGate extends StatefulWidget {
+  const _TransitionNativeGate({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+  @override
+  State<_TransitionNativeGate> createState() => _TransitionNativeGateState();
+}
+
+class _TransitionNativeGateState extends State<_TransitionNativeGate> {
+  bool _held = false;
+  bool get _animating =>
+      widget.animation.status == AnimationStatus.forward ||
+      widget.animation.status == AnimationStatus.reverse ||
+      widget.secondaryAnimation.status == AnimationStatus.forward ||
+      widget.secondaryAnimation.status == AnimationStatus.reverse;
+  void _sync() {
+    final want = _animating;
+    if (want == _held) return;
+    _held = want;
+    // Post-frame: status listeners fire during build/animation ticks.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (want) {
+        nativeViewsHide();
+      } else {
+        nativeViewsShow();
+      }
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addStatusListener(_onStatus);
+    widget.secondaryAnimation.addStatusListener(_onStatus);
+    _sync();
+  }
+
+  void _onStatus(AnimationStatus _) => _sync();
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_onStatus);
+    widget.secondaryAnimation.removeStatusListener(_onStatus);
+    if (_held) {
+      _held = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Approved animation easing cubic-bezier(.22,1,.36,1), shared by
@@ -81,7 +151,7 @@ const anivioEase = Cubic(0.22, 1, 0.36, 1);
 /// crossfade + 14px gentle rise, replayed when [tab] changes. The
 /// child keeps its identity (and scroll state); only opacity and
 /// offset animate — compositor work, no layout per frame.
-class AnivioTabTransition extends StatelessWidget {
+class AnivioTabTransition extends StatefulWidget {
   const AnivioTabTransition({
     super.key,
     required this.tab,
@@ -89,15 +159,31 @@ class AnivioTabTransition extends StatelessWidget {
   });
   final int tab;
   final Widget child;
+  @override
+  State<AnivioTabTransition> createState() => _AnivioTabTransitionState();
+}
+
+class _AnivioTabTransitionState extends State<AnivioTabTransition> {
+  @override
+  void didUpdateWidget(AnivioTabTransition old) {
+    super.didUpdateWidget(old);
+    if (old.tab != widget.tab && !MediaQuery.disableAnimationsOf(context)) {
+      // Crossfade would ghost native views over the new tab.
+      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsHide());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final tab = widget.tab;
+    final child = widget.child;
     if (MediaQuery.disableAnimationsOf(context)) return child;
     return TweenAnimationBuilder<double>(
       key: ValueKey<int>(tab),
       tween: Tween<double>(begin: 0, end: 1),
       duration: const Duration(milliseconds: 550),
       curve: anivioEase,
+      onEnd: nativeViewsShow,
       builder: (context, t, child) => Opacity(
         opacity: t,
         child: Transform.translate(
