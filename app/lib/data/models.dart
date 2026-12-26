@@ -154,6 +154,24 @@ class Chapter {
   /// so the reader can label each chapter and filter by language instead
   /// of silently showing one language's partial list as the whole series.
   final String language;
+
+  /// Title with bare "Chapter N" / "Nchapter" source labels removed:
+  /// rows already say «الفصل N», so the raw label only duplicates it
+  /// in English («الفصل 1 · Chapter 1», «الفصل 0 - 0chapter»).
+  String get displayTitle {
+    final t = title.trim();
+    final n = RegExp.escape(number);
+    final bare = RegExp(
+      '^(chapter|chap|ch\\.?|الفصل)?\\s*[-:.#]?\\s*$n\$'
+      '|^$n\\s*[-:.#]?\\s*(chapter|chap|ch\\.?|الفصل)\$',
+      caseSensitive: false,
+    );
+    if (bare.hasMatch(t)) return '';
+    return t.replaceFirst(
+      RegExp('^(chapter|chap|ch\\.?)\\s*$n\\s*[-:.]\\s*', caseSensitive: false),
+      '',
+    );
+  }
 }
 
 /// Which service answered a catalog request. Shown in the UI when it is

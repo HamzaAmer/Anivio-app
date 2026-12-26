@@ -317,6 +317,12 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   bool _offline = false;
   int _gen = 0;
 
+  /// AniList page-1 settlement: backend manga can publish first, so
+  /// a type filter must wait for AniList instead of paging forward
+  /// past the page that holds the anime (2026-12-26 device bug).
+  bool _anilistSettled = true;
+  bool _anilistFailed = false;
+
   /// Idle trending rows; null while loading.
   List<_Work>? _trending;
   bool _trendingFailed = false;
@@ -618,6 +624,8 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       _moreFailed = false;
       _moreEnded = false;
       _autoFillPages = 0;
+      _anilistSettled = false;
+      _anilistFailed = false;
     });
     // AniList and the backend manga catalog race concurrently and
     // merge (see search_merge.dart): AniList cannot match an Arabic
@@ -666,7 +674,12 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
       }
       setState(() {
         final a = anilist;
-        if (a != null) _moreEnded = a.length < _searchPer;
+        _searchPage = 1;
+        if (a != null) {
+          _moreEnded = a.length < _searchPer;
+        } else if (anilistError != null) {
+          _moreEnded = true;
+        }
         _setFound(merged, forQuery: query);
         _state =
             then ??
@@ -701,15 +714,20 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
     }
     try {
       anilist = await _source.search(query, page: 1, per: _searchPer);
+      if (gen == _gen) _anilistSettled = true;
       publish(force: backendSettled);
     } catch (e) {
       anilistError = e;
+      if (gen == _gen) {
+        _anilistSettled = true;
+        _anilistFailed = true;
+      }
       publish(force: true);
     }
   }
 
   void _onScroll() {
-    if (!_scroll.hasClients) return;
+    if (!_scroll.hasClients || _filterCapped || !_anilistSettled) return;
     final pos = _scroll.position;
     if (pos.pixels >= pos.maxScrollExtent - 800) {
       _loadMoreResults();
@@ -752,6 +770,7 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
   /// catalog honestly ends — otherwise a manhwa further down the
   /// merged results could never be reached under its filter.
   void _maybeFillFiltered() {
+    if (!_anilistSettled) return;
     if (_type == null && _genre == null) return;
     if (_state != SearchScreenState.results) return;
     if (_moreBusy || _moreEnded || _moreFailed) return;
@@ -1593,7 +1612,11 @@ class _ReferenceSearchScreenState extends State<ReferenceSearchScreen>
                         _type = t.$1;
                         _autoFillPages = 0;
                       });
-                      _maybeFillFiltered();
+                      if (t.$1 != null && _anilistFailed && _matches.isEmpty) {
+                        _run(_q.text);
+                      } else {
+                        _maybeFillFiltered();
+                      }
                     },
                   ),
               ],

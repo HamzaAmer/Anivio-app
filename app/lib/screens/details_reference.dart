@@ -3050,9 +3050,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return _unitRow(
       tile: c.number,
       isFresh: _freshUnit == c.number,
-      title: c.title.trim().isEmpty
+      title: c.displayTitle.isEmpty
           ? 'الفصل ${c.number}'
-          : 'الفصل ${c.number} · ${c.title.trim()}',
+          : 'الفصل ${c.number} · ${c.displayTitle}',
       line: [
         'ترجمة عربية',
         if (seen) 'مقروء',

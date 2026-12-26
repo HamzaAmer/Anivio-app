@@ -1808,7 +1808,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           Text(
             next == null
                 ? 'هذا آخر فصل عربي متاح حتى الآن'
-                : 'التالي: الفصل ${next.number}${next.title.trim().isNotEmpty ? ' — ${next.title.trim()}' : ''}',
+                : 'التالي: الفصل ${next.number}${next.displayTitle.isNotEmpty ? ' — ${next.displayTitle}' : ''}',
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontFamily: AnivioType.arabicFace,
@@ -2195,7 +2195,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
 
   Future<void> _shareChapter() async {
     setState(() => _sheet = '');
-    final chapterTitle = _chapter?.title.trim() ?? '';
+    final chapterTitle = _chapter?.displayTitle ?? '';
     final text =
         '$_title — الفصل $_chapterNumber${chapterTitle.isNotEmpty ? ' — $chapterTitle' : ''}';
     try {
@@ -2261,7 +2261,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                               ),
                             ),
                             Text(
-                              'الفصل $_chapterNumber${(_chapter?.title.trim().isNotEmpty ?? false) ? ' • ${_chapter!.title.trim()}' : ''}',
+                              'الفصل $_chapterNumber${(_chapter?.displayTitle.isNotEmpty ?? false) ? ' • ${_chapter!.displayTitle}' : ''}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -3550,7 +3550,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     final selected = selecting && _chapterSelection.contains(c);
     final bookmarked =
         n != null && chapterBookmarks.isBookmarked(_chapterWorkKey, n);
-    final title = c.title.trim();
+    final title = c.displayTitle;
     // Preview label form; a bare «Chapter N» title would only
     // repeat the number, so it is not appended.
     final label =

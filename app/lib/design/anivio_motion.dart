@@ -2,8 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
 
 import 'anivio_ambient.dart';
+import '../glass/native_glass.dart' show nativeGlassActive;
 import 'anivio_palette.dart' show anivioLightMode;
-
 
 /// The one page transition: approved whole-app animation overlay
 /// entrance (.6s fade + gentle rise) over the iOS edge swipe-back
@@ -50,13 +50,22 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
                   : const Color(0xFF050505),
             ),
             const AnivioAmbient(),
-            FadeTransition(
-              opacity: CurvedAnimation(
-                parent: animation,
-                curve: Curves.easeOut,
+            // Native platform views (Apple glass buttons/segmented)
+            // do not composite under Flutter opacity: fading the
+            // page left them at full strength over the outgoing
+            // screen — duplicated titles/buttons on details entry
+            // (2026-12-26 device video). With native glass on, the
+            // Cupertino slide alone carries the transition.
+            if (nativeGlassActive)
+              child
+            else
+              FadeTransition(
+                opacity: CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOut,
+                ),
+                child: child,
               ),
-              child: child,
-            ),
           ],
         ),
       ),

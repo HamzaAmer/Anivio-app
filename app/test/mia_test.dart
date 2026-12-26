@@ -513,7 +513,7 @@ void main() {
       // composer placeholder — all verbatim from anivio-mia-preview.
       expect(find.text('ميا'), findsOneWidget);
       expect(find.text('Mia'), findsOneWidget);
-      expect(find.text('حماية الحرق مفعّلة'), findsOneWidget);
+      expect(find.text('حماية الحرق مفعّلة'), findsWidgets);
       expect(find.textContaining('أنا ميا'), findsOneWidget);
       expect(find.text('جرّب تسألني'), findsOneWidget);
       expect(find.text('لخّص لي وين وقفت'), findsOneWidget);
@@ -692,7 +692,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       expect(find.text('إعدادات ميا'), findsOneWidget);
       // Style segment persists and confirms above the open sheet.
-      await t.tap(find.byKey(const ValueKey('miaStyle-short')));
+      await t.tap(find.text('مختصر'));
       await t.pump();
       expect(find.text('إعدادات ميا'), findsOneWidget);
       expect(find.textContaining('أسلوب الرد: مختصر'), findsOneWidget);

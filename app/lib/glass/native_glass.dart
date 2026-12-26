@@ -288,6 +288,7 @@ class NativeSegmentedControl extends StatefulWidget {
 
 class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
   MethodChannel? _channel;
+  String? _lastPushed;
 
   Map<String, Object?> _params(BuildContext context) => nativeSegmentedParams(
     labels: widget.labels,
@@ -301,8 +302,12 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
   );
 
   void _push() {
-    if (!mounted) return;
-    _channel?.invokeMethod('setState', _params(context)).catchError((_) {});
+    if (!mounted || _channel == null) return;
+    final params = _params(context);
+    final key = params.toString();
+    if (key == _lastPushed) return;
+    _lastPushed = key;
+    _channel?.invokeMethod('setState', params).catchError((_) {});
   }
 
   @override
@@ -391,6 +396,7 @@ class NativeGlassButton extends StatefulWidget {
 
 class _NativeGlassButtonState extends State<NativeGlassButton> {
   MethodChannel? _channel;
+  String? _lastPushed;
   Map<String, Object?> _params(BuildContext context) => <String, Object?>{
     'title': widget.title,
     'symbol': widget.symbol,
@@ -403,9 +409,12 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
     'label': widget.label ?? widget.title,
   };
   void _push() {
-    if (mounted) {
-      _channel?.invokeMethod('setState', _params(context)).catchError((_) {});
-    }
+    if (!mounted || _channel == null) return;
+    final params = _params(context);
+    final key = params.toString();
+    if (key == _lastPushed) return;
+    _lastPushed = key;
+    _channel?.invokeMethod('setState', params).catchError((_) {});
   }
 
   @override
@@ -428,19 +437,41 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
 
   @override
   Widget build(BuildContext context) {
-    return UiKitView(
-      viewType: 'anivio/native-glass-button',
-      creationParams: _params(context),
-      creationParamsCodec: const StandardMessageCodec(),
-      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-      },
-      onPlatformViewCreated: (id) {
-        _channel = MethodChannel('anivio/native-glass-button/$id')
-          ..setMethodCallHandler((call) async {
-            if (call.method == 'onTap') widget.onTap?.call();
-          });
-        _push();
+    // Self-bound always: a UiKitView handed infinite width/height
+    // (a Row child with only a height, e.g. the details episode
+    // filter chip) hangs then kills the app on device — the same
+    // crash as the hero pill in cc0fe8f, one screen later. Finite
+    // constraints (Expanded, SizedBox) pass through untouched;
+    // unbounded axes get an intrinsic estimate from the title.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final title = widget.title ?? '';
+        final estWidth = title.isEmpty
+            ? 44.0
+            : 44 +
+                  title.length * (widget.fontSize * 0.72) +
+                  (widget.symbol == null ? 0 : 26);
+        return SizedBox(
+          width: constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : estWidth,
+          height: constraints.maxHeight.isFinite ? constraints.maxHeight : 44,
+          child: UiKitView(
+            viewType: 'anivio/native-glass-button',
+            creationParams: _params(context),
+            creationParamsCodec: const StandardMessageCodec(),
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+            },
+            onPlatformViewCreated: (id) {
+              _channel = MethodChannel('anivio/native-glass-button/$id')
+                ..setMethodCallHandler((call) async {
+                  if (call.method == 'onTap') widget.onTap?.call();
+                });
+              _push();
+            },
+          ),
+        );
       },
     );
   }
@@ -481,34 +512,40 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
 
   @override
   Widget build(BuildContext context) {
-    return UiKitView(
-      viewType: 'anivio/native-glass-slider',
-      creationParams: <String, Object?>{
-        'value': widget.value,
-        'rtl': widget.rtl,
-      },
-      creationParamsCodec: const StandardMessageCodec(),
-      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<HorizontalDragGestureRecognizer>(
-          () => HorizontalDragGestureRecognizer(),
+    return LayoutBuilder(
+      builder: (context, c) => SizedBox(
+        width: c.maxWidth.isFinite ? c.maxWidth : 220,
+        height: c.maxHeight.isFinite ? c.maxHeight : 44,
+        child: UiKitView(
+          viewType: 'anivio/native-glass-slider',
+          creationParams: <String, Object?>{
+            'value': widget.value,
+            'rtl': widget.rtl,
+          },
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+            Factory<HorizontalDragGestureRecognizer>(
+              () => HorizontalDragGestureRecognizer(),
+            ),
+            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+          },
+          onPlatformViewCreated: (id) {
+            _channel = MethodChannel('anivio/native-glass-slider/$id')
+              ..setMethodCallHandler((call) async {
+                final v = (call.arguments as num?)?.toDouble();
+                if (v == null) return;
+                switch (call.method) {
+                  case 'onStart':
+                    widget.onStart?.call(v);
+                  case 'onChanged':
+                    widget.onChanged(v);
+                  case 'onEnd':
+                    widget.onEnd?.call(v);
+                }
+              });
+          },
         ),
-        Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-      },
-      onPlatformViewCreated: (id) {
-        _channel = MethodChannel('anivio/native-glass-slider/$id')
-          ..setMethodCallHandler((call) async {
-            final v = (call.arguments as num?)?.toDouble();
-            if (v == null) return;
-            switch (call.method) {
-              case 'onStart':
-                widget.onStart?.call(v);
-              case 'onChanged':
-                widget.onChanged(v);
-              case 'onEnd':
-                widget.onEnd?.call(v);
-            }
-          });
-      },
+      ),
     );
   }
 }
@@ -649,31 +686,37 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
 
   @override
   Widget build(BuildContext context) {
-    return UiKitView(
-      viewType: 'anivio/native-search-field',
-      creationParams: <String, Object?>{
-        'text': widget.controller.text,
-        'hint': widget.hint,
-        'dark': Theme.of(context).brightness == Brightness.dark,
-      },
-      creationParamsCodec: const StandardMessageCodec(),
-      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
-      },
-      onPlatformViewCreated: (id) {
-        _channel = MethodChannel('anivio/native-search-field/$id')
-          ..setMethodCallHandler((call) async {
-            final v = call.arguments as String? ?? '';
-            if (call.method == 'onChanged') {
-              _fromNative = true;
-              if (widget.controller.text != v) widget.controller.text = v;
-              _fromNative = false;
-              widget.onChanged(v);
-            } else if (call.method == 'onSubmitted') {
-              widget.onSubmitted(v);
-            }
-          });
-      },
+    return LayoutBuilder(
+      builder: (context, c) => SizedBox(
+        width: c.maxWidth.isFinite ? c.maxWidth : 220,
+        height: c.maxHeight.isFinite ? c.maxHeight : 48,
+        child: UiKitView(
+          viewType: 'anivio/native-search-field',
+          creationParams: <String, Object?>{
+            'text': widget.controller.text,
+            'hint': widget.hint,
+            'dark': Theme.of(context).brightness == Brightness.dark,
+          },
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+            Factory<TapGestureRecognizer>(() => TapGestureRecognizer()),
+          },
+          onPlatformViewCreated: (id) {
+            _channel = MethodChannel('anivio/native-search-field/$id')
+              ..setMethodCallHandler((call) async {
+                final v = call.arguments as String? ?? '';
+                if (call.method == 'onChanged') {
+                  _fromNative = true;
+                  if (widget.controller.text != v) widget.controller.text = v;
+                  _fromNative = false;
+                  widget.onChanged(v);
+                } else if (call.method == 'onSubmitted') {
+                  widget.onSubmitted(v);
+                }
+              });
+          },
+        ),
+      ),
     );
   }
 }
