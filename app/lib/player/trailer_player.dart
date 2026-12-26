@@ -463,12 +463,12 @@ List<SubtitleTrack> arabicCaptionTracks(
   if (renderer is! Map) return const [];
   final tracks = renderer['captionTracks'];
   if (tracks is! List) return const [];
-  final arabic =
+  List<Map> byLang(String prefix) =>
       <Map>[
         for (final t in tracks)
           if (t is Map &&
               (t['languageCode'] as String? ?? '').toLowerCase().startsWith(
-                'ar',
+                prefix,
               ) &&
               t['baseUrl'] is String &&
               (t['baseUrl'] as String).isNotEmpty)
@@ -478,11 +478,17 @@ List<SubtitleTrack> arabicCaptionTracks(
           (b['kind'] == 'asr') ? 1 : 0,
         ),
       );
+  // Arabic first; English rides along ONLY as auto-translate input
+  // (its timing is the trailer's own, unlike addon episode files).
+  final picked = <(Map, String)>[
+    for (final t in byLang('ar').take(1)) (t, 'ar'),
+    for (final t in byLang('en').take(1)) (t, 'en'),
+  ];
   return [
-    for (final t in arabic.take(1))
+    for (final (t, lang) in picked)
       SubtitleTrack(
-        lang: 'ar',
-        label: 'العربية',
+        lang: lang,
+        label: lang == 'ar' ? 'العربية' : 'English',
         loadSrt: () async {
           final uri = Uri.parse('${t['baseUrl']}&fmt=json3');
           final response =
@@ -720,12 +726,18 @@ PlayableStream? invidiousTrailerStream(
       if (caption is! Map) continue;
       final code = (caption['language_code'] as String? ?? '').toLowerCase();
       final url = caption['url'];
-      if (!code.startsWith('ar') || url is! String || url.isEmpty) continue;
+      final lang = code.startsWith('ar')
+          ? 'ar'
+          : code.startsWith('en')
+          ? 'en'
+          : null;
+      if (lang == null || url is! String || url.isEmpty) continue;
+      if (subtitles.any((t) => t.lang == lang)) continue;
       final captionUri = Uri.parse(base).resolve(url);
       subtitles.add(
         SubtitleTrack(
-          lang: 'ar',
-          label: 'العربية',
+          lang: lang,
+          label: lang == 'ar' ? 'العربية' : 'English',
           loadSrt: () async {
             final response =
                 await (client?.get(
@@ -744,7 +756,7 @@ PlayableStream? invidiousTrailerStream(
           },
         ),
       );
-      break;
+      if (subtitles.length >= 2) break;
     }
   }
 
@@ -1178,7 +1190,10 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
         final arabic = stream.subtitles
             .where((t) => t.lang == 'ar')
             .firstOrNull;
-        if (arabic != null && _ccSelectedUrl == null) {
+        final english = stream.subtitles
+            .where((t) => t.lang == 'en')
+            .firstOrNull;
+        if (_ccSelectedUrl == null && arabic != null) {
           try {
             await _backend
                 .setSubtitle(arabic)
@@ -1186,6 +1201,14 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
             if (mounted && gen == _generation) _ccAutoAr = true;
           } catch (_) {}
           if (!mounted || gen != _generation) return;
+        } else if (_ccSelectedUrl == null &&
+            english != null &&
+            widget.subtitleEngine != null) {
+          // No Arabic captions: the trailer's own English captions
+          // auto-translated (when the user enabled it) — timing is
+          // the trailer's, so dialogue actually appears. English
+          // text itself is never shown.
+          unawaited(_applyTranslatedCaptions(english, gen));
         }
         _attemptInFlight = false;
         setState(() => _loading = false);
@@ -1299,7 +1322,51 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     return '$m:$s';
   }
 
+  Future<void> _applyTranslatedCaptions(SubtitleTrack english, int gen) async {
+    try {
+      final engine = widget.subtitleEngine;
+      if (engine == null) return;
+      if (!await engine.store.autoTranslateEnabled()) return;
+      final srt = await english.loadSrt().timeout(const Duration(seconds: 15));
+      final arabicSrt = await engine
+          .translateSrtToArabic(srt, anilistId: widget.anilistId)
+          .timeout(const Duration(seconds: 45));
+      if (arabicSrt == null || !mounted || gen != _generation) return;
+      if (_ccSelectedUrl != null || _ccAutoAr) return;
+      await _backend
+          .setSubtitle(
+            SubtitleTrack(
+              lang: 'ar',
+              label: 'العربية',
+              loadSrt: () async => arabicSrt,
+            ),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (mounted && gen == _generation) {
+        setState(() {
+          _ccAutoAr = true;
+          _ccAutoTranslated = true;
+        });
+      }
+    } catch (_) {
+      // Honest silence: trailer plays without subtitles.
+    }
+  }
+
+  bool _ccAutoTranslated = false;
+
   // ---------------------------------------------------------- CC sheet
+
+  /// One CC row per language (first candidate); the rest are
+  /// silent fallbacks tried on select. Five identical rows was
+  /// Hamza's sheet.
+  List<SubtitleEntry> get _ccDisplayEntries {
+    final seen = <String>{};
+    return [
+      for (final e in _ccEntries)
+        if (seen.add(e.lang)) e,
+    ];
+  }
 
   Future<void> _openCcSheet() async {
     setState(() {
@@ -1404,37 +1471,90 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     }
   }
 
+  /// Whether [srt] can be this trailer's subtitles: dialogue cues
+  /// inside the trailer's own span and no long tail beyond it.
+  /// Addon work-level results are usually EPISODE files (23min of
+  /// cues): attaching one showed a frozen title card then nothing
+  /// (Hamza's Apothecary trailer). Those are rejected honestly.
+  bool _fitsTrailer(String srt) {
+    final cues = parseSubtitleFile(srt);
+    if (cues.isEmpty) return false;
+    final duration = _backend.duration;
+    final limit = duration > Duration.zero
+        ? duration + const Duration(seconds: 45)
+        : const Duration(minutes: 6);
+    if (cues.last.end > limit) return false;
+    final inside = cues.where((c) => c.start < limit).length;
+    return inside >= 1;
+  }
+
   Future<void> _selectCcEntry(SubtitleEntry entry) async {
     final engine = widget.subtitleEngine;
     final query = _ccQuery;
     if (engine == null || query == null) return;
-    final track = engine.trackForEntry(
-      entry,
-      query,
-      autoTranslate: _ccAutoTranslate,
-    );
-    if (track == null) return;
     setState(() {
       _ccLoadingUrl = entry.url;
       _ccMessage = null;
     });
-    try {
-      await _backend.setSubtitle(track).timeout(const Duration(seconds: 30));
-      if (!mounted) return;
-      setState(() {
-        _ccSelectedUrl = entry.url;
-        _ccLoadingUrl = null;
-        _ccSheetOpen = false;
-      });
-      _armHide();
-    } catch (_) {
-      if (!mounted) return;
-      // The subtitle file failed; the trailer itself keeps playing.
-      setState(() {
-        _ccLoadingUrl = null;
-        _ccMessage = 'تعذّر تحميل هذه الترجمة. التريلر يكمل عادي.';
-      });
+    // The sheet shows one row per language; behind it, every
+    // same-language candidate is tried until one actually fits
+    // the trailer. Unfit/failed candidates leave the list.
+    final candidates = [
+      entry,
+      for (final e in _ccEntries)
+        if (e.url != entry.url && e.lang == entry.lang) e,
+    ];
+    var sawUnfit = false;
+    for (final candidate in candidates) {
+      final track = engine.trackForEntry(
+        candidate,
+        query,
+        autoTranslate: _ccAutoTranslate,
+      );
+      if (track == null) continue;
+      try {
+        final srt = await track.loadSrt().timeout(const Duration(seconds: 30));
+        if (!_fitsTrailer(srt)) {
+          sawUnfit = true;
+          _ccEntries = [
+            for (final e in _ccEntries)
+              if (e.url != candidate.url) e,
+          ];
+          continue;
+        }
+        await _backend
+            .setSubtitle(
+              SubtitleTrack(
+                lang: 'ar',
+                label: 'العربية',
+                loadSrt: () async => srt,
+              ),
+            )
+            .timeout(const Duration(seconds: 10));
+        if (!mounted) return;
+        setState(() {
+          _ccSelectedUrl = candidate.url;
+          _ccLoadingUrl = null;
+          _ccSheetOpen = false;
+        });
+        _armHide();
+        return;
+      } catch (_) {
+        _ccEntries = [
+          for (final e in _ccEntries)
+            if (e.url != candidate.url) e,
+        ];
+        continue;
+      }
     }
+    if (!mounted) return;
+    setState(() {
+      _ccLoadingUrl = null;
+      _ccMessage = sawUnfit
+          ? 'الترجمات اللي لقيناها للحلقات، ما تناسبش توقيت التريلر. '
+                'التريلر يكمل عادي بدونها.'
+          : 'تعذّر تحميل هذه الترجمة. التريلر يكمل عادي.';
+    });
   }
 
   Future<void> _clearCc() async {
@@ -1639,7 +1759,9 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                       if (_ccAutoAr) ...[
                         row(
                           label: 'العربية',
-                          sub: 'ترجمة التريلر نفسه',
+                          sub: _ccAutoTranslated
+                              ? 'ترجمة التريلر نفسه، مترجمة تلقائياً'
+                              : 'ترجمة التريلر نفسه',
                           selected: true,
                         ),
                         row(
@@ -1705,7 +1827,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                             sub: 'التريلر يكمل عادي',
                             onTap: _clearCc,
                           ),
-                        for (final entry in _ccEntries)
+                        for (final entry in _ccDisplayEntries)
                           row(
                             label: entry.isArabic
                                 ? 'العربية'

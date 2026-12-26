@@ -989,115 +989,119 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 // list (tab 1) is a lazy SliverList.builder, so rows
                 // build as they near the viewport. The 108 bottom
                 // inset the scroll view carried is the last sliver.
-                child: CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(child: _hero()),
-                    if (_loading)
-                      const SliverPadding(
-                        padding: EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(height: 16),
-                              SakuraLoading(
-                                size: 76,
-                                minHeight: 300,
-                                label: 'جارٍ التحميل…',
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else if (_notFound)
-                      const SliverPadding(
-                        padding: EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(height: 16),
-                              StatePanel(
-                                icon: 'search-x',
-                                title: 'ما لقينا هذا العمل',
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else if (_failed)
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const SizedBox(height: 16),
-                              StatePanel.error(
-                                onRetry: _load,
-                                offline: _offline,
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else ...[
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        sliver: SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _card(),
-                              _ratingCard(),
-                              _actions(),
-                              // Finished anime: continue the story in the
-                              // source manga/manhwa. The card hides itself
-                              // when there is no source to continue from,
-                              // and never invents a chapter (verified
-                              // Mangainfo chapter, labelled estimate, or
-                              // the user's pick from real Arabic chapters).
-                              if (!_manga &&
-                                  _entry?.status == 'completed' &&
-                                  isAniListWorkId(_mediaId)) ...[
-                                const SizedBox(height: 14),
-                                ContinueMangaCard(
-                                  anime: Media(
-                                    _title,
-                                    _detail?.cover ?? widget.args?.cover ?? '',
-                                    id: _mediaId,
-                                    episodes: _detail?.episodes,
-                                  ),
-                                  onOpenReader: widget.onOpenReader,
-                                  onOpenDetails: widget.onOpenDetails,
+                child: AnivioScrollNativeGate(
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverToBoxAdapter(child: _hero()),
+                      if (_loading)
+                        const SliverPadding(
+                          padding: EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SizedBox(height: 16),
+                                SakuraLoading(
+                                  size: 76,
+                                  minHeight: 300,
+                                  label: 'جارٍ التحميل…',
                                 ),
                               ],
-                              _tabsBar(),
-                            ],
+                            ),
+                          ),
+                        )
+                      else if (_notFound)
+                        const SliverPadding(
+                          padding: EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SizedBox(height: 16),
+                                StatePanel(
+                                  icon: 'search-x',
+                                  title: 'ما لقينا هذا العمل',
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else if (_failed)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(height: 16),
+                                StatePanel.error(
+                                  onRetry: _load,
+                                  offline: _offline,
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else ...[
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _card(),
+                                _ratingCard(),
+                                _actions(),
+                                // Finished anime: continue the story in the
+                                // source manga/manhwa. The card hides itself
+                                // when there is no source to continue from,
+                                // and never invents a chapter (verified
+                                // Mangainfo chapter, labelled estimate, or
+                                // the user's pick from real Arabic chapters).
+                                if (!_manga &&
+                                    _entry?.status == 'completed' &&
+                                    isAniListWorkId(_mediaId)) ...[
+                                  const SizedBox(height: 14),
+                                  ContinueMangaCard(
+                                    anime: Media(
+                                      _title,
+                                      _detail?.cover ??
+                                          widget.args?.cover ??
+                                          '',
+                                      id: _mediaId,
+                                      episodes: _detail?.episodes,
+                                    ),
+                                    onOpenReader: widget.onOpenReader,
+                                    onOpenDetails: widget.onOpenDetails,
+                                  ),
+                                ],
+                                _tabsBar(),
+                              ],
+                            ),
                           ),
                         ),
+                        if (_tab == 0)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            sliver: SliverToBoxAdapter(child: _infoPanel()),
+                          ),
+                        if (_tab == 1) ..._epsSlivers(),
+                        if (_tab == 2)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            sliver: SliverToBoxAdapter(child: _statsPanel()),
+                          ),
+                        if (_tab == 3)
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            sliver: SliverToBoxAdapter(child: _charsPanel()),
+                          ),
+                      ],
+                      SliverToBoxAdapter(
+                        child: SizedBox(height: _selectionActive ? 240 : 108),
                       ),
-                      if (_tab == 0)
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          sliver: SliverToBoxAdapter(child: _infoPanel()),
-                        ),
-                      if (_tab == 1) ..._epsSlivers(),
-                      if (_tab == 2)
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          sliver: SliverToBoxAdapter(child: _statsPanel()),
-                        ),
-                      if (_tab == 3)
-                        SliverPadding(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          sliver: SliverToBoxAdapter(child: _charsPanel()),
-                        ),
                     ],
-                    SliverToBoxAdapter(
-                      child: SizedBox(height: _selectionActive ? 300 : 108),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -3124,11 +3128,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Positioned(
       left: 14,
       right: 14,
-      // Plain bar above the capsule (14 inset + 70 capsule + 10
-      // gap); Mia lifts above the bar.
-      bottom: MediaQuery.paddingOf(context).bottom + 94,
-      child: AnivioMiaLift(
-        lift: 268,
+      // Mia + bottom bar hide during selection (shell gate), so
+      // the panel owns the bottom edge and covers no rows beyond
+      // the list's own bottom spacer.
+      bottom: MediaQuery.paddingOf(context).bottom + 14,
+      child: AnivioSelectionGate(
         child: _manga
             ? ChapterSelectionBar(
                 count: _chapterSelection.count,

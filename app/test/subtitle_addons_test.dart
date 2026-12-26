@@ -293,6 +293,46 @@ void main() {
       expect(cues.first.start, const Duration(milliseconds: 1500));
     });
 
+    test('ASS dialogue, long cue clamp, duplicate cues', () {
+      final cues = parseSubtitleFile(
+        '[Events]\n'
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, '
+        'MarginV, Effect, Text\n'
+        'Dialogue: 0,0:00:01.00,0:00:40.00,Default,,0,0,0,,'
+        '{\\pos(10,10)}مذكرات الصيدلانية\n'
+        'Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,'
+        'مرحبا\\Nبالعالم\n'
+        'Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,'
+        'مرحبا\\Nبالعالم\n',
+      );
+      expect(cues, hasLength(2));
+      expect(cues.first.end, const Duration(seconds: 11));
+      expect(cues.last.text, 'مرحبا\nبالعالم');
+    });
+
+    test('windows-1256 Arabic decodes', () {
+      // مرحبا in windows-1256 bytes.
+      expect(decodeWindows1256([0xDF, 0xD0, 0xCC, 0xC7, 0xC6]), 'مرحبا');
+    });
+
+    test('entry dedupe ignores signed query strings', () {
+      SubtitleEntry e(String url, String id) => SubtitleEntry(
+        id: id,
+        url: url,
+        lang: 'ar',
+        addonId: 'a',
+        addonName: 'A',
+      );
+      expect(
+        SubtitleAddonEngine.subtitleEntryKey(
+          e('https://x.example/sub.srt?token=1', ''),
+        ),
+        SubtitleAddonEngine.subtitleEntryKey(
+          e('https://x.example/sub.srt?token=2', ''),
+        ),
+      );
+    });
+
     test('garbage is not a subtitle file', () {
       expect(parseSubtitleFile('<html><body>404</body></html>'), isEmpty);
       expect(parseSubtitleFile('{"subtitles":[]}'), isEmpty);

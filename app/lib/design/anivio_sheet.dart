@@ -18,7 +18,9 @@ import '../glass/native_glass.dart' show nativeViewsHide, nativeViewsShow;
 Color anivioSheetFill(Color opaque) {
   if (!liquidGlassN.value) return opaque;
   final light = opaque.computeLuminance() > 0.5;
-  return opaque.withValues(alpha: light ? 0.68 : 0.60);
+  // 0.60 let buttons/tabs behind read through the rating sheet
+  // (Hamza); glass sheen stays, content behind no longer legible.
+  return opaque.withValues(alpha: light ? 0.90 : 0.88);
 }
 
 /// The glass material behind one sheet body: backdrop blur of the app
@@ -46,7 +48,7 @@ class AnivioSheetGlass extends StatelessWidget {
                   child: ClipRRect(
                     borderRadius: borderRadius,
                     child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                      filter: ImageFilter.blur(sigmaX: 42, sigmaY: 42),
                       child: ColoredBox(
                         color: dark
                             ? const Color(0x14FFFFFF)
@@ -99,6 +101,42 @@ class AnivioSheetGlass extends StatelessWidget {
 /// count and slides the chrome away while any sheet is open, so the
 /// sheet is the topmost thing on screen and every option is reachable.
 final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
+
+/// True while episode/chapter multi-select is active: Mia and the
+/// bottom bar hide (Hamza), the selection panel sits at the bottom
+/// edge instead of floating over rows/Mia.
+final ValueNotifier<bool> anivioSelectionMode = ValueNotifier<bool>(false);
+
+/// Reports selection mode to the shell while mounted.
+class AnivioSelectionGate extends StatefulWidget {
+  const AnivioSelectionGate({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AnivioSelectionGate> createState() => _AnivioSelectionGateState();
+}
+
+class _AnivioSelectionGateState extends State<AnivioSelectionGate> {
+  bool _disposed = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) anivioSelectionMode.value = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      anivioSelectionMode.value = false;
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
 
 /// Extra bottom lift for floating Mia while a compact bar sits above
 /// the capsule (chapter multi-select, approved preview): Mia rises

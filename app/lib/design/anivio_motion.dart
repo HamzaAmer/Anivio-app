@@ -149,6 +149,59 @@ class _AnivioTransitionNativeGateState
   Widget build(BuildContext context) => widget.child;
 }
 
+/// Holds native platform views as drawn placeholders while the
+/// wrapped scrollable is actively scrolling: platform views lag
+/// Flutter scroll transforms by a frame and ghost/duplicate the
+/// header (Hamza's details scroll). Released on scroll end, so
+/// native controls are real at rest.
+class AnivioScrollNativeGate extends StatefulWidget {
+  const AnivioScrollNativeGate({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AnivioScrollNativeGate> createState() => _AnivioScrollNativeGateState();
+}
+
+class _AnivioScrollNativeGateState extends State<AnivioScrollNativeGate> {
+  bool _held = false;
+  bool _applied = false;
+
+  void _set(bool want) {
+    if (want == _held) return;
+    _held = want;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_held && !_applied) {
+        _applied = true;
+        nativeViewsHide();
+      } else if (!_held && _applied) {
+        _applied = false;
+        nativeViewsShow();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_held && _applied) {
+      _held = false;
+      _applied = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollStartNotification) _set(true);
+        if (n is ScrollEndNotification) _set(false);
+        return false;
+      },
+      child: widget.child,
+    );
+  }
+}
+
 /// Approved animation easing cubic-bezier(.22,1,.36,1), shared by
 /// every entrance/transition in the whole-app animation preview.
 const anivioEase = Cubic(0.22, 1, 0.36, 1);

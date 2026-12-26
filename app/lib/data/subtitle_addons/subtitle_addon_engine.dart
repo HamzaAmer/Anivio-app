@@ -156,7 +156,7 @@ class SubtitleAddonEngine {
     // Install order is the user's priority order.
     for (final entries in perAddon) {
       for (final e in entries) {
-        if (!seen.add(e.url)) continue;
+        if (!seen.add(subtitleEntryKey(e))) continue;
         if (e.isArabic) {
           arabic.add(e);
         } else if (e.isEnglish) {
@@ -232,6 +232,23 @@ class SubtitleAddonEngine {
       );
     }
     return null;
+  }
+
+  /// Translates an English SRT (e.g. the trailer's own English
+  /// captions, whose timing actually matches the trailer) to
+  /// Arabic. Null when translation is unavailable or unverifiable;
+  /// English text itself never reaches the player.
+  Future<String?> translateSrtToArabic(String srt, {int? anilistId}) async {
+    final cues = parseSubtitleFile(srt);
+    if (cues.isEmpty) return null;
+    final translated = await translator.translateCues([
+      for (final c in cues) c.text,
+    ], anilistId: anilistId);
+    if (translated == null || translated.length != cues.length) return null;
+    if (!translated.any(containsArabic)) return null;
+    return cuesToSrt([
+      for (var i = 0; i < cues.length; i++) cues[i].withText(translated[i]),
+    ]);
   }
 
   /// First entry whose file actually loads and verifies; throws
@@ -313,6 +330,20 @@ class SubtitleAddonEngine {
   /// Stable cache identity for a query+entry pair, for a future
   /// persistent (on-disk) subtitle cache. Not used yet: translated
   /// SRTs are large and SharedPreferences is the wrong store for them.
+  /// Identity for dedupe: same language + same file behind
+  /// different signed/query URLs or addon mirrors is one entry,
+  /// not five identical CC rows (Hamza's trailer sheet).
+  static String subtitleEntryKey(SubtitleEntry e) {
+    final uri = Uri.tryParse(e.url);
+    final path = (uri?.path ?? e.url).replaceAll(RegExp(r'/+$'), '');
+    final host = uri?.host ?? '';
+    // Entry ids often carry the real file identity when the URL is
+    // a signed redirect; prefer a stable-looking id.
+    final id = e.id.trim();
+    final idKey = (id.isNotEmpty && !id.startsWith('http')) ? id : '';
+    return '${e.lang}|$host$path|$idKey';
+  }
+
   static String cacheKeyFor(SubtitleEntry entry) =>
       sha256.convert(utf8.encode('${entry.addonId}|${entry.url}')).toString();
 }
