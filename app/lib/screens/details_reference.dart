@@ -999,7 +999,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: const Color(0x00000000),
+        color: const Color(0xFF050505), // opaque page: transparent page double-painted over hybrid native views while scrolling
         child: Stack(
           children: [
             Positioned.fill(
@@ -1016,7 +1016,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 // build as they near the viewport. The 108 bottom
                 // inset the scroll view carried is the last sliver.
                 child: AnivioScrollNativeGate(
-                  child: CustomScrollView(
+                  child: ClipRect(
+                    child: CustomScrollView(
                     slivers: [
                       SliverToBoxAdapter(child: _hero()),
                       if (_loading)
@@ -1159,6 +1160,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                         child: SizedBox(height: _selectionActive ? 240 : 108),
                       ),
                     ],
+                    ),
                   ),
                 ),
               ),

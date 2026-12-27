@@ -9,6 +9,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../glass/native_glass.dart' show nativeViewsHiddenN;
 import 'anivio_palette.dart';
 
 /// Living environment: breathing crimson/rose/violet glows + sparse
@@ -35,6 +36,7 @@ class AnivioAmbientState extends State<AnivioAmbient>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    nativeViewsHiddenN.addListener(_onGate);
   }
 
   @override
@@ -52,15 +54,21 @@ class AnivioAmbientState extends State<AnivioAmbient>
   void _sync() {
     final reduce = MediaQuery.disableAnimationsOf(context);
     final visible = TickerMode.valuesOf(context).enabled;
-    if (!reduce && visible && _foreground) {
+    // Living-background repaint over hybrid native views while
+    // scrolling duplicated details content; freeze petals while
+    // the native gate is held, resume at rest.
+    if (!reduce && visible && _foreground && nativeViewsHiddenN.value == 0) {
       if (!_c.isAnimating) _c.repeat();
     } else {
       _c.stop();
     }
   }
 
+  void _onGate() { if (mounted) _sync(); }
+
   @override
   void dispose() {
+    nativeViewsHiddenN.removeListener(_onGate);
     WidgetsBinding.instance.removeObserver(this);
     _c.dispose();
     super.dispose();

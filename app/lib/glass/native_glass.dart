@@ -153,7 +153,7 @@ class NativeViewGate extends StatelessWidget {
 /// Flutter scroll, duplicating titles/buttons/tabs/rows while
 /// scrolling (Hamza's details video). Any scroll anywhere swaps
 /// every native control to its same-size drawn placeholder;
-/// release only 150ms after scrolling fully rests.
+/// release only 300ms after scrolling fully rests incl. momentum.
 class NativeScrollGate extends StatefulWidget {
   const NativeScrollGate({super.key, required this.child});
   final Widget child;
@@ -174,7 +174,7 @@ class _NativeScrollGateState extends State<NativeScrollGate> {
 
   void _scheduleRelease() {
     _release?.cancel();
-    _release = Timer(const Duration(milliseconds: 150), () {
+    _release = Timer(const Duration(milliseconds: 300), () {
       if (_held) {
         _held = false;
         nativeViewsShow();

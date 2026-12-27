@@ -1,4 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
+import 'dart:async' show Timer;
+
 import 'package:flutter/widgets.dart';
 
 import 'anivio_ambient.dart';
@@ -164,6 +166,7 @@ class AnivioScrollNativeGate extends StatefulWidget {
 class _AnivioScrollNativeGateState extends State<AnivioScrollNativeGate> {
   bool _held = false;
   bool _applied = false;
+  Timer? _idle;
 
   void _set(bool want) {
     if (want == _held) return;
@@ -179,10 +182,11 @@ class _AnivioScrollNativeGateState extends State<AnivioScrollNativeGate> {
 
   @override
   void dispose() {
+    _idle?.cancel();
     if (_held && _applied) {
       _held = false;
       _applied = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
+      nativeViewsShow();
     }
     super.dispose();
   }
@@ -191,8 +195,16 @@ class _AnivioScrollNativeGateState extends State<AnivioScrollNativeGate> {
   Widget build(BuildContext context) {
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n is ScrollStartNotification) _set(true);
-        if (n is ScrollEndNotification) _set(false);
+        // Hold through momentum: every update (incl. ballistic)
+        // cancels the idle release; release only 300ms after the
+        // last update AND scroll end, synchronously, no post-frame.
+        if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
+          _idle?.cancel();
+          _set(true);
+        } else if (n is ScrollEndNotification) {
+          _idle?.cancel();
+          _idle = Timer(const Duration(milliseconds: 300), () => _set(false));
+        }
         return false;
       },
       child: widget.child,
@@ -267,7 +279,13 @@ class _AnivioTabTransitionState extends State<AnivioTabTransition> {
   Widget build(BuildContext context) {
     final tab = widget.tab;
     final child = widget.child;
-    if (MediaQuery.disableAnimationsOf(context)) return child;
+    if (MediaQuery.disableAnimationsOf(context) || nativeGlassActive) {
+      // Opacity/transform ancestors over hybrid-composed native
+      // views duplicate content while scrolling (Fruits Basket
+      // details video, b2baa23). Native glass = no fade/rise.
+      _release();
+      return child;
+    }
     return TweenAnimationBuilder<double>(
       key: ValueKey<int>(tab),
       tween: Tween<double>(begin: 0, end: 1),
@@ -340,7 +358,7 @@ class _AnivioPressableState extends State<AnivioPressable> {
     // A Listener rather than onTapDown: the scale starts the moment the finger
     // lands, instead of waiting out the tap deadline.
     Widget child = AnimatedScale(
-      scale: _down ? widget.scale : 1,
+      scale: nativeGlassActive ? 1 : (_down ? widget.scale : 1),
       // Approved preview press: .25s ease both ways.
       duration: const Duration(milliseconds: 250),
       curve: anivioEase,
@@ -422,6 +440,7 @@ class _AnivioRevealState extends State<AnivioReveal>
 
   @override
   Widget build(BuildContext context) {
+    if (nativeGlassActive) return widget.builder(context, 1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_started || !mounted) return;
       final box = _key.currentContext?.findRenderObject() as RenderBox?;
