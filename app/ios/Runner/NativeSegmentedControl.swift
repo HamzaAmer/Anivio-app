@@ -154,8 +154,13 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
         : UIColor(white: 0, alpha: 0.78)
       control.setTitleTextAttributes(
         [.font: font, .foregroundColor: resting], for: .normal)
+      // Selected label: white on the dark lens, ink in light
+      // mode, where Apple's lens is pale and white washes out.
+      let selected = dark
+        ? UIColor.white
+        : UIColor(red: 0.082, green: 0.082, blue: 0.106, alpha: 1) // #15151B
       control.setTitleTextAttributes(
-        [.font: font, .foregroundColor: UIColor.white], for: .selected)
+        [.font: font, .foregroundColor: selected], for: .selected)
     }
 
     let enabled = params["enabled"] as? Bool ?? true

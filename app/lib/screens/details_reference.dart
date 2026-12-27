@@ -999,7 +999,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
-        color: const Color(0xFF050505), // opaque page: transparent page double-painted over hybrid native views while scrolling
+        color: AnivioColour.bg, // opaque page (light bg in light mode): transparent page double-painted over hybrid native views while scrolling
         child: Stack(
           children: [
             Positioned.fill(
@@ -1013,8 +1013,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 // built every row up front. Hero/card/tabs/panels are
                 // the same widgets in the same order; only the units
                 // list (tab 1) is a lazy SliverList.builder, so rows
-                // build as they near the viewport. The 108 bottom
-                // inset the scroll view carried is the last sliver.
+                // build as they near the viewport. The bottom
+                // inset (172 + safe-area bottom, clearing the
+                // floating Mia and the capsule bar) is the last
+                // sliver.
                 child: AnivioScrollNativeGate(
                   child: ClipRect(
                     child: CustomScrollView(
@@ -1157,7 +1159,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                           ),
                       ],
                       SliverToBoxAdapter(
-                        child: SizedBox(height: _selectionActive ? 240 : 108),
+                        child: SizedBox(
+                          height: _selectionActive
+                              ? 240
+                              : 172 + MediaQuery.paddingOf(context).bottom,
+                        ),
                       ),
                     ],
                     ),
@@ -1194,11 +1200,17 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  anivioTone(0x8C050505),
-                  anivioTone(0x00050505),
-                  anivioTone(0x00050505),
-                  anivioTone(0xB8050505),
-                  anivioTone(0xFF050505),
+                  // Top shade stays dark raw in both modes, so
+                  // the white top icons stay legible over any
+                  // banner; the bottom stops tone into the page
+                  // background (cream in light, #050505 in dark).
+                  const Color(0x8C050505),
+                  const Color(0x00050505),
+                  const Color(0x00050505),
+                  anivioLightMode
+                      ? const Color(0xB8F6F3EE)
+                      : const Color(0xB8050505),
+                  AnivioColour.bg,
                 ],
                 stops: [0.0, 0.26, 0.46, 0.78, 0.99],
               ),
@@ -1846,10 +1858,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           spacing: 16,
           runSpacing: 6,
           children: [
-            _legend(const Color(0xFF4ADE80), 'لا يظهر'),
-            _legend(const Color(0xFF8F8B96), 'غير معروف'),
-            _legend(const Color(0xFFFBBF24), 'خفيف / أحياناً'),
-            _legend(const Color(0xFFF87171), 'واضح / متكرر'),
+            _legend(anivioTone(0xFF4ADE80), 'لا يظهر'),
+            _legend(anivioTone(0xFF8F8B96), 'غير معروف'),
+            _legend(anivioTone(0xFFFBBF24), 'خفيف / أحياناً'),
+            _legend(anivioTone(0xFFF87171), 'واضح / متكرر'),
           ],
         ),
       ],
@@ -1885,11 +1897,14 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     // prove absent (profanity, alcohol/smoking) and sparse tag
     // sets stay honestly «غير معروف».
     final verdict = row.verdict(richTags: richTags);
+    // Through anivioTone: the bright dark-mode green/amber/red
+    // wash out as text on the light background, so light mode
+    // takes their deep counterparts (anivio_palette.dart).
     final colour = switch (verdict) {
-      'لا يظهر' => const Color(0xFF4ADE80),
-      'غير معروف' => const Color(0xFF8F8B96),
-      'خفيف' => const Color(0xFFFBBF24),
-      _ => const Color(0xFFF87171),
+      'لا يظهر' => anivioTone(0xFF4ADE80),
+      'غير معروف' => anivioTone(0xFF8F8B96),
+      'خفيف' => anivioTone(0xFFFBBF24),
+      _ => anivioTone(0xFFF87171),
     };
     return Container(
       decoration: BoxDecoration(
@@ -2313,8 +2328,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
 
   /// Hero top icons: bare, 42 tap box (no-cards preview).
   Widget _heroIcon(String name, {bool filled = false}) {
-    // Bare icon over the banner (no-cards preview); the banner
-    // shade keeps it legible.
+    // Bare icon over the banner (no-cards preview); raw white in
+    // both modes — the hero's top shade stays dark in light mode
+    // too, so the icons stay legible over any banner.
     return SizedBox(
       width: 42,
       height: 42,
@@ -2322,7 +2338,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         child: AnivioIcon(
           name,
           size: 22,
-          color: anivioTone(0xFFFFFFFF),
+          color: const Color(0xFFFFFFFF),
           filled: filled,
         ),
       ),
@@ -4983,9 +4999,11 @@ class _AnimatedHeartState extends State<_AnimatedHeart>
                 child: AnivioIcon(
                   'heart',
                   size: 22,
+                  // Unfilled: raw white over the dark top shade,
+                  // legible in light mode too (see _heroIcon).
                   color: widget.filled
                       ? const Color(0xFFE11D48)
-                      : anivioTone(0xFFFFFFFF),
+                      : const Color(0xFFFFFFFF),
                   filled: widget.filled,
                 ),
               ),

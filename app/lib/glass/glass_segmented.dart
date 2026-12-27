@@ -4,6 +4,7 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
 
+import '../design/anivio_palette.dart' show AnivioLight;
 import '../design/anivio_tokens.dart';
 import 'app_glass.dart' show liquidGlassN;
 import 'native_glass.dart'
@@ -247,6 +248,11 @@ class _GlassSegmentedState extends State<GlassSegmented>
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final preview = widget.previewCapsule;
+    // Selected label: white on the dark crimson lens; ink in
+    // light preview mode, where the lens is pale (see _lens).
+    final selectedLabel = preview && !dark
+        ? AnivioLight.ink
+        : const Color(0xFFFFFFFF);
     return LayoutBuilder(
       builder: (context, c) {
         final w = c.maxWidth;
@@ -368,7 +374,7 @@ class _GlassSegmentedState extends State<GlassSegmented>
                                               : FontWeight.w800,
                                           height: preview ? 1.517 : 1.3,
                                           color: (_fraction - i).abs() < 0.5
-                                              ? const Color(0xFFFFFFFF)
+                                              ? selectedLabel
                                               : preview
                                               ? (dark
                                                     ? const Color(0xFFC9C5CC)
@@ -387,7 +393,7 @@ class _GlassSegmentedState extends State<GlassSegmented>
                                             fontSize: 11,
                                             fontWeight: FontWeight.w800,
                                             color: (_fraction - i).abs() < 0.5
-                                                ? const Color(0xFFFFFFFF)
+                                                ? selectedLabel
                                                 : (dark
                                                       ? const Color(0xB3FFFFFF)
                                                       : const Color(
@@ -506,22 +512,28 @@ class _GlassSegmentedState extends State<GlassSegmented>
   Widget _lens(bool dark) {
     final radius = (widget.height - (widget.previewCapsule ? 10 : 6)) / 2;
     if (widget.previewCapsule) {
-      // Preview .lens verbatim: crimson .38→.20, border #fb7185 .45,
-      // shadow 0 4 18 crimson .35.
+      // Preview .lens verbatim (dark): crimson .38→.20, border
+      // #fb7185 .45, shadow 0 4 18 crimson .35. Light mode: a pale
+      // crimson wash (selectedFill → deeper wash) carrying the ink
+      // selected label, with a softer border/shadow.
       return DecoratedBox(
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
+          gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x61E11D48), Color(0x33E11D48)],
+            colors: dark
+                ? const [Color(0x61E11D48), Color(0x33E11D48)]
+                : const [AnivioLight.selectedFill, Color(0xFFF6DCE2)],
           ),
           borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: const Color(0x73FB7185)),
-          boxShadow: const [
+          border: Border.all(
+            color: dark ? const Color(0x73FB7185) : const Color(0x59E11D48),
+          ),
+          boxShadow: [
             BoxShadow(
-              color: Color(0x59E11D48),
+              color: dark ? const Color(0x59E11D48) : const Color(0x2EE11D48),
               blurRadius: 18,
-              offset: Offset(0, 4),
+              offset: const Offset(0, 4),
             ),
           ],
         ),

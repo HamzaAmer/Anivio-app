@@ -86,6 +86,8 @@ const Map<int, int> _lightRgb = {
   // better too.
   0xFBBF24: 0xB45309, // warn amber text -> deep amber
   0x34D399: 0x047857, // ok green text -> deep green
+  0x4ADE80: 0x047857, // classification green -> deep green
+  0xF87171: 0xB91C1C, // classification red -> deep red
 };
 
 /// Foreground that is pure white in the approved dark appearance
