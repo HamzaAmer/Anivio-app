@@ -31,8 +31,8 @@ private struct NativeGlassSurfaceView: View {
 
   var body: some View {
     let tint: Color? = model.crimson
-      ? Color(red: 0.882, green: 0.114, blue: 0.282).opacity(0.55) // #E11D48
-      : nil
+      ? Color(red: 0.882, green: 0.114, blue: 0.282).opacity(0.55)
+      : model.dark ? Color.black.opacity(0.35) : Color.white.opacity(0.18)
     let glass: Glass = model.interactive
       ? .regular.tint(tint).interactive()
       : .regular.tint(tint)

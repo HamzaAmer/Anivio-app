@@ -190,12 +190,18 @@ class NativeGlassBackground extends StatefulWidget {
     required this.fallback,
     this.crimsonTint = false,
     this.interactive = false,
+    this.forceDark = false,
   });
   final double radius;
   final Widget child;
   final Widget fallback;
   final bool crimsonTint;
   final bool interactive;
+
+  /// Always-dark surfaces (reader chrome/sheets, player) pin the
+  /// dark glass + dark tint whatever the app theme is; their text
+  /// and icons are white in both themes.
+  final bool forceDark;
   @override
   State<NativeGlassBackground> createState() => _NativeGlassBackgroundState();
 }
@@ -220,7 +226,7 @@ class _NativeGlassBackgroundState extends State<NativeGlassBackground> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _dark = Theme.of(context).brightness == Brightness.dark;
+    _dark = widget.forceDark || Theme.of(context).brightness == Brightness.dark;
     _pushDark();
   }
 
@@ -234,7 +240,7 @@ class _NativeGlassBackgroundState extends State<NativeGlassBackground> {
   @override
   Widget build(BuildContext context) {
     ensureNativeGlassSupport();
-    _dark = Theme.of(context).brightness == Brightness.dark;
+    _dark = widget.forceDark || Theme.of(context).brightness == Brightness.dark;
     return AnimatedBuilder(
       animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
       builder: (context, _) {
@@ -318,7 +324,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _dark = Theme.of(context).brightness == Brightness.dark;
+    _dark = widget.dark || Theme.of(context).brightness == Brightness.dark;
     // Theme flip: re-scheme the mounted switch, never remount it.
     _push();
   }
@@ -350,7 +356,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
             'value': widget.value,
             'enabled': widget.onChanged != null,
             'label': widget.label,
-            'dark': Theme.of(context).brightness == Brightness.dark,
+            'dark': widget.dark || Theme.of(context).brightness == Brightness.dark,
           },
           creationParamsCodec: const StandardMessageCodec(),
           // Claim tap+horizontal drag so Flutter's arena does not steal
@@ -642,7 +648,7 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
     'selected': widget.selected,
     'prominent': widget.prominent,
     'enabled': widget.enabled && widget.onTap != null,
-    'dark': Theme.of(context).brightness == Brightness.dark,
+    'dark': widget.dark || Theme.of(context).brightness == Brightness.dark,
     'fontSize': widget.fontSize,
     'radius': widget.radius,
     'label': widget.label ?? widget.title,
@@ -759,12 +765,17 @@ class NativeGlassSlider extends StatefulWidget {
     this.onStart,
     this.onEnd,
     this.rtl = true,
+    this.dark = false,
   });
   final double value;
   final ValueChanged<double> onChanged;
   final ValueChanged<double>? onStart;
   final ValueChanged<double>? onEnd;
   final bool rtl;
+
+  /// Pin the dark interface style (reader/player sheets are dark in
+  /// both app themes).
+  final bool dark;
   @override
   State<NativeGlassSlider> createState() => _NativeGlassSliderState();
 }
@@ -782,7 +793,7 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _dark = Theme.of(context).brightness == Brightness.dark;
+    _dark = widget.dark || Theme.of(context).brightness == Brightness.dark;
     // Theme flip: re-scheme the mounted slider (track included).
     _channel?.invokeMethod('setDark', _dark).catchError((_) {});
   }
@@ -820,7 +831,7 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
             creationParams: <String, Object?>{
               'value': widget.value,
               'rtl': widget.rtl,
-              'dark': Theme.of(context).brightness == Brightness.dark,
+              'dark': widget.dark || Theme.of(context).brightness == Brightness.dark,
             },
             creationParamsCodec: const StandardMessageCodec(),
             gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
@@ -997,7 +1008,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _dark = Theme.of(context).brightness == Brightness.dark;
+    _dark = widget.dark || Theme.of(context).brightness == Brightness.dark;
     // Theme flip: re-scheme the mounted field, keep its text/focus.
     _channel?.invokeMethod('setDark', _dark).catchError((_) {});
   }
@@ -1040,7 +1051,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
             creationParams: <String, Object?>{
               'text': widget.controller.text,
               'hint': widget.hint,
-              'dark': Theme.of(context).brightness == Brightness.dark,
+              'dark': widget.dark || Theme.of(context).brightness == Brightness.dark,
             },
             creationParamsCodec: const StandardMessageCodec(),
             gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{

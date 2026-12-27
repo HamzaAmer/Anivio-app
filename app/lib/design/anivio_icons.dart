@@ -43,6 +43,9 @@ abstract final class AnivioLucide {
     'unlock': '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
     'type': '<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>',
     'square': '<rect width="18" height="18" x="3" y="3" rx="2"/>',
+    // Reader side padding: page edges with the margin arrows between
+    // them (the old plain 'square' said nothing about the setting).
+    'side-margins': '<path d="M4 4v16"/><path d="M20 4v16"/><path d="m9 9-3 3 3 3"/><path d="m15 9 3 3-3 3"/><path d="M6 12h12"/>',
     'captions': '<rect width="18" height="14" x="3" y="5" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/>',
     'book-open': '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
     'flame': '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
@@ -266,6 +269,7 @@ abstract final class AnivioSfSymbols {
     'search-x': 'magnifyingglass',
     'send': 'paperplane.fill',
     'settings': 'gearshape.fill',
+    'side-margins': 'arrow.left.and.right',
     'share-2': 'square.and.arrow.up.fill',
     'skip-forward': 'forward.end.fill',
     'sliders-horizontal': 'slider.horizontal.3',

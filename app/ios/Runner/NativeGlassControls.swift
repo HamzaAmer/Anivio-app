@@ -132,6 +132,11 @@ final class NativeGlassSliderPlatformView: NSObject, FlutterPlatformView {
     slider.maximumValue = 1
     slider.minimumTrackTintColor =
       UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
+    // The unfilled track must stay visible on the dark reader/player
+    // sheets: the system default maximum track is near-invisible
+    // there, so the slider read as a thumb floating on nothing.
+    // White at 0.38 (>= 0.35, same floor as the drawn track).
+    slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.38)
     slider.addTarget(self, action: #selector(changed), for: .valueChanged)
     slider.addTarget(self, action: #selector(down), for: .touchDown)
     slider.addTarget(

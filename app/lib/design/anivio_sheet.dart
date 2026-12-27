@@ -34,12 +34,17 @@ class AnivioSheetGlass extends StatelessWidget {
     super.key,
     required this.child,
     this.borderRadius = const BorderRadius.vertical(top: Radius.circular(28)),
+    this.forceDark = false,
   });
   final Widget child;
   final BorderRadius borderRadius;
+
+  /// Always-dark sheet bodies (reader) pin the dark glass whatever
+  /// the app theme is.
+  final bool forceDark;
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final dark = forceDark || Theme.of(context).brightness == Brightness.dark;
     return ValueListenableBuilder<bool>(
       valueListenable: liquidGlassN,
       builder: (context, glassOn, child) => glassOn && !nativeGlassActive
@@ -87,7 +92,12 @@ class AnivioSheetGlass extends StatelessWidget {
               ],
             )
           : glassOn && nativeGlassActive
-          ? NativeGlassBackground(radius: 28, fallback: child!, child: child)
+          ? NativeGlassBackground(
+              radius: 28,
+              forceDark: forceDark,
+              fallback: child!,
+              child: child,
+            )
           : child!,
       child: child,
     );
@@ -314,11 +324,15 @@ class AnivioSheetDrag extends StatefulWidget {
     required this.child,
     this.confirmDismiss,
     this.onOffsetChanged,
+    this.forceDark = false,
   });
 
   final VoidCallback onDismiss;
   final Future<bool> Function()? confirmDismiss;
   final Widget child;
+
+  /// Forwarded to [AnivioSheetGlass] (always-dark sheet bodies).
+  final bool forceDark;
 
   /// Reports how visible the sheet is, 0 (fully below the edge) to
   /// 1 (at rest), through entrance, drag and exit alike, so a
@@ -599,7 +613,10 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
               // so the blur shows through. Off: untouched.
               child: AnivioSheetScope(
                 close: dismissAnimated,
-                child: AnivioSheetGlass(child: widget.child),
+                child: AnivioSheetGlass(
+                  forceDark: widget.forceDark,
+                  child: widget.child,
+                ),
               ),
             ),
           ),
@@ -704,6 +721,7 @@ class AnivioSheetLayer extends StatefulWidget {
     this.scrimColor = const Color(0x9E000000),
     this.scrimBlur = false,
     this.confirmDismiss,
+    this.forceDark = false,
   });
 
   final VoidCallback onDismiss;
@@ -716,6 +734,10 @@ class AnivioSheetLayer extends StatefulWidget {
   /// The reference's 3px backdrop blur over the scrim, where the
   /// screen's sheet already had it.
   final bool scrimBlur;
+
+  /// Always-dark sheet bodies (reader) pin the dark glass whatever
+  /// the app theme is.
+  final bool forceDark;
 
   @override
   State<AnivioSheetLayer> createState() => _AnivioSheetLayerState();
@@ -799,6 +821,7 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer> {
                 bottom: keyboard,
                 child: AnivioSheetDrag(
                   key: _dragKey,
+                  forceDark: widget.forceDark,
                   onDismiss: widget.onDismiss,
                   confirmDismiss: widget.confirmDismiss,
                   onOffsetChanged: (v) => _visibilityN.value = v,
