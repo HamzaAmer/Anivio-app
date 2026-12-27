@@ -59,7 +59,57 @@ void nativeViewsShow() {
   if (nativeViewsHiddenN.value > 0) nativeViewsHiddenN.value--;
 }
 
-/// Same-size drawn stand-in shown only during transitions.
+/// Registry of every mounted native view's channel. Gates hide the
+/// REAL UIView (`isHidden`) instead of unmounting the platform view:
+/// unmount/remount is asynchronous on iOS — the old view painted a
+/// frame over the new content and the remounted lens duplicated
+/// (details tabs, Hamza 2026-12-27, after three gating rounds).
+/// Mounted-but-hidden views move with Flutter exactly, return the
+/// same frame the gate releases, and never re-create.
+class _NativeViewEntry {
+  _NativeViewEntry(this.channel, {required this.exemptFromTabHold});
+  final MethodChannel channel;
+  final bool exemptFromTabHold;
+  bool? sentHidden;
+}
+
+final Set<_NativeViewEntry> _nativeViewEntries = {};
+bool _nativeGateListening = false;
+
+bool _nativeEntryHidden(_NativeViewEntry e) =>
+    nativeViewsHiddenN.value > 0 ||
+    (nativeViewsTabHoldN.value && !e.exemptFromTabHold);
+
+void _pushNativeGate() {
+  for (final e in _nativeViewEntries) {
+    final hidden = _nativeEntryHidden(e);
+    if (e.sentHidden == hidden) continue;
+    e.sentHidden = hidden;
+    e.channel.invokeMethod('setHidden', hidden).catchError((_) {});
+  }
+}
+
+/// Called by every native control when its platform view is created;
+/// returns the unregister callback for dispose. The current gate
+/// state is pushed immediately, so a view created mid-transition or
+/// mid-scroll starts hidden under its placeholder, never ghosting.
+VoidCallback registerNativeViewChannel(
+  MethodChannel channel, {
+  bool exemptFromTabHold = false,
+}) {
+  if (!_nativeGateListening) {
+    _nativeGateListening = true;
+    nativeViewsHiddenN.addListener(_pushNativeGate);
+    nativeViewsTabHoldN.addListener(_pushNativeGate);
+  }
+  final entry = _NativeViewEntry(channel, exemptFromTabHold: exemptFromTabHold);
+  _nativeViewEntries.add(entry);
+  _pushNativeGate();
+  return () => _nativeViewEntries.remove(entry);
+}
+
+/// Same-size drawn stand-in painted UNDER the (mounted, hidden)
+/// native view while a gate is up. The child never unmounts.
 class NativeViewGate extends StatelessWidget {
   const NativeViewGate({
     super.key,
@@ -73,17 +123,28 @@ class NativeViewGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([nativeViewsHiddenN, nativeViewsTabHoldN]),
-    builder: (context, child) =>
-        nativeViewsHiddenN.value > 0 ||
-            (nativeViewsTabHoldN.value && !exemptFromTabHold)
-        ? (placeholder ??
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color(0x1FFFFFFF),
-                  borderRadius: BorderRadius.all(Radius.circular(22)),
-                ),
-              ))
-        : child!,
+    builder: (context, child) {
+      final hidden =
+          nativeViewsHiddenN.value > 0 ||
+          (nativeViewsTabHoldN.value && !exemptFromTabHold);
+      return Stack(
+        fit: StackFit.passthrough,
+        children: [
+          if (hidden)
+            Positioned.fill(
+              child:
+                  placeholder ??
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Color(0x1FFFFFFF),
+                      borderRadius: BorderRadius.all(Radius.circular(22)),
+                    ),
+                  ),
+            ),
+          child!,
+        ],
+      );
+    },
     child: child,
   );
 }
@@ -306,6 +367,14 @@ class NativeAppleSwitch extends StatefulWidget {
 
 class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
   MethodChannel? _channel;
+  VoidCallback? _unregister;
+  @override
+  void dispose() {
+    _unregister?.call();
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(NativeAppleSwitch old) {
     super.didUpdateWidget(old);
@@ -358,6 +427,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
                   widget.onChanged?.call(call.arguments == true);
                 }
               });
+            _unregister = registerNativeViewChannel(_channel!);
           },
         ),
       ),
@@ -441,6 +511,7 @@ class NativeSegmentedControl extends StatefulWidget {
 
 class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
   MethodChannel? _channel;
+  VoidCallback? _unregister;
   String? _lastPushed;
 
   Map<String, Object?> _params(BuildContext context) => nativeSegmentedParams(
@@ -481,6 +552,7 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
 
   @override
   void dispose() {
+    _unregister?.call();
     _channel?.setMethodCallHandler(null);
     _channel = null;
     super.dispose();
@@ -572,6 +644,10 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
                   }
                 }
               });
+            _unregister = registerNativeViewChannel(
+              _channel!,
+              exemptFromTabHold: true,
+            );
             // Sync anything that changed while the view was creating.
             _push();
           },
@@ -613,6 +689,7 @@ class NativeGlassButton extends StatefulWidget {
 
 class _NativeGlassButtonState extends State<NativeGlassButton> {
   MethodChannel? _channel;
+  VoidCallback? _unregister;
   String? _lastPushed;
   Map<String, Object?> _params(BuildContext context) => <String, Object?>{
     'title': widget.title,
@@ -648,6 +725,7 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
 
   @override
   void dispose() {
+    _unregister?.call();
     _channel?.setMethodCallHandler(null);
     super.dispose();
   }
@@ -713,6 +791,7 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
                   ..setMethodCallHandler((call) async {
                     if (call.method == 'onTap') widget.onTap?.call();
                   });
+                _unregister = registerNativeViewChannel(_channel!);
                 _push();
               },
             ),
@@ -744,6 +823,7 @@ class NativeGlassSlider extends StatefulWidget {
 
 class _NativeGlassSliderState extends State<NativeGlassSlider> {
   MethodChannel? _channel;
+  VoidCallback? _unregister;
   @override
   void didUpdateWidget(NativeGlassSlider old) {
     super.didUpdateWidget(old);
@@ -752,6 +832,7 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
 
   @override
   void dispose() {
+    _unregister?.call();
     _channel?.setMethodCallHandler(null);
     super.dispose();
   }
@@ -801,6 +882,7 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
                       widget.onEnd?.call(v);
                   }
                 });
+              _unregister = registerNativeViewChannel(_channel!);
             },
           ),
         ),
@@ -922,6 +1004,7 @@ class NativeGlassSearchField extends StatefulWidget {
 
 class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
   MethodChannel? _channel;
+  VoidCallback? _unregister;
   bool _fromNative = false;
   void _sync() {
     if (_fromNative) return;
@@ -939,6 +1022,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
   @override
   void dispose() {
     widget.controller.removeListener(_sync);
+    _unregister?.call();
     _channel?.setMethodCallHandler(null);
     super.dispose();
   }
@@ -986,6 +1070,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
                     widget.onSubmitted(v);
                   }
                 });
+              _unregister = registerNativeViewChannel(_channel!);
             },
           ),
         ),

@@ -123,6 +123,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       anivioLightMode ? const Color(0x1A171216) : const Color(0x17FFFFFF);
 
   int _tab = 0;
+  final Set<int> _visitedTabs = {0};
   bool _synOpen = false;
   bool _newestFirst = false;
   int _epFilter = 0; // 0 all, 1 seen, 2 unseen
@@ -1105,27 +1106,53 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                             ),
                           ),
                         ),
-                        // Keyed by tab: content fully replaces on
-                        // switch, no element reuse/crossfade ghost
-                        // of the previous tab (Hamza 2026-12-27).
-                        if (_tab == 0)
-                          SliverPadding(
+                        // Keep-alive visited tabs: switching never
+                        // disposes/remounts a tab's native views
+                        // (async disposal painted the previous tab
+                        // over the new one). Inactive visited tabs
+                        // stay mounted, hidden, state intact.
+                        if (_visitedTabs.contains(0))
+                          SliverVisibility(
                             key: const ValueKey('details-tab-0'),
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            sliver: SliverToBoxAdapter(child: _infoPanel()),
+                            visible: _tab == 0,
+                            maintainState: true,
+                            sliver: SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                              ),
+                              sliver: SliverToBoxAdapter(child: _infoPanel()),
+                            ),
                           ),
-                        if (_tab == 1) ..._epsSlivers(),
-                        if (_tab == 2)
-                          SliverPadding(
+                        if (_visitedTabs.contains(1))
+                          SliverVisibility(
+                            key: const ValueKey('details-tab-1'),
+                            visible: _tab == 1,
+                            maintainState: true,
+                            sliver: SliverMainAxisGroup(slivers: _epsSlivers()),
+                          ),
+                        if (_visitedTabs.contains(2))
+                          SliverVisibility(
                             key: const ValueKey('details-tab-2'),
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            sliver: SliverToBoxAdapter(child: _statsPanel()),
+                            visible: _tab == 2,
+                            maintainState: true,
+                            sliver: SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                              ),
+                              sliver: SliverToBoxAdapter(child: _statsPanel()),
+                            ),
                           ),
-                        if (_tab == 3)
-                          SliverPadding(
+                        if (_visitedTabs.contains(3))
+                          SliverVisibility(
                             key: const ValueKey('details-tab-3'),
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            sliver: SliverToBoxAdapter(child: _charsPanel()),
+                            visible: _tab == 3,
+                            maintainState: true,
+                            sliver: SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                              ),
+                              sliver: SliverToBoxAdapter(child: _charsPanel()),
+                            ),
                           ),
                       ],
                       SliverToBoxAdapter(
@@ -2309,7 +2336,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         selected: _tab,
         onPick: (i) {
           nativeViewsHoldBriefly();
-          setState(() => _tab = i);
+          setState(() {
+            _tab = i;
+            _visitedTabs.add(i);
+          });
         },
         height: 52,
         fontSize: 14.5,
@@ -2558,7 +2588,6 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final d = _detail!;
     return [
       SliverPadding(
-        key: const ValueKey('details-tab-1'),
         padding: const EdgeInsets.symmetric(horizontal: 18),
         sliver: SliverToBoxAdapter(
           child: Column(

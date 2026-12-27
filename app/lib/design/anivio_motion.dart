@@ -114,14 +114,14 @@ class _AnivioTransitionNativeGateState
     final want = _animating;
     if (want == _held) return;
     _held = want;
-    // Post-frame: status listeners fire during build/animation ticks.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (want) {
-        nativeViewsHide();
-      } else {
-        nativeViewsShow();
-      }
-    });
+    // Synchronous: post-frame application painted one ghost frame
+    // of native views over the incoming page. Hiding is now a
+    // native isHidden push, safe in the same frame.
+    if (want) {
+      nativeViewsHide();
+    } else {
+      nativeViewsShow();
+    }
   }
 
   @override
@@ -168,15 +168,13 @@ class _AnivioScrollNativeGateState extends State<AnivioScrollNativeGate> {
   void _set(bool want) {
     if (want == _held) return;
     _held = want;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_held && !_applied) {
-        _applied = true;
-        nativeViewsHide();
-      } else if (!_held && _applied) {
-        _applied = false;
-        nativeViewsShow();
-      }
-    });
+    if (_held && !_applied) {
+      _applied = true;
+      nativeViewsHide();
+    } else if (!_held && _applied) {
+      _applied = false;
+      nativeViewsShow();
+    }
   }
 
   @override
@@ -246,12 +244,10 @@ class _AnivioTabTransitionState extends State<AnivioTabTransition> {
         !MediaQuery.disableAnimationsOf(context)) {
       // Crossfade would ghost native views over the new tab.
       _held = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_held && !_applied) {
-          _applied = true;
-          nativeViewsHide();
-        }
-      });
+      if (!_applied) {
+        _applied = true;
+        nativeViewsHide();
+      }
     }
   }
 

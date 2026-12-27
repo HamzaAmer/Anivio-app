@@ -64,8 +64,10 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
 
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
-      if call.method == "setState", let p = call.arguments as? [String: Any] {
-        DispatchQueue.main.async { self.apply(p) }
+      if call.method == "setHidden" {
+        self.container.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setState", let p = call.arguments as? [String: Any] {
+        self.apply(p)
       }
       result(nil)
     }

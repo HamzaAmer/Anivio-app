@@ -10,8 +10,11 @@ import 'package:anivio/glass/app_glass.dart' show liquidGlassN;
 import 'package:anivio/glass/glass_segmented.dart';
 import 'package:anivio/glass/native_glass.dart'
     show
+        NativeViewGate,
         nativeGlassSupportedN,
         nativeSegmentedParams,
+        nativeViewsHide,
+        nativeViewsShow,
         nativeViewsTabHoldN;
 import 'package:anivio/theme/thmanyah_fonts.dart';
 
@@ -153,5 +156,27 @@ void main() {
     nativeViewsTabHoldN.value = false;
     await tester.pump();
     expect(find.byType(UiKitView), findsOneWidget);
+  });
+
+  // Gate keep-mounted regression (2026-12-27): native views hide
+  // via isHidden, never unmount — unmount/remount painted ghosts.
+  testWidgets('gate keeps child mounted while hidden', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: NativeViewGate(
+          placeholder: SizedBox(key: ValueKey('ph')),
+          child: SizedBox(key: ValueKey('native')),
+        ),
+      ),
+    );
+    expect(find.byKey(const ValueKey('native')), findsOneWidget);
+    nativeViewsHide();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('native')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ph')), findsOneWidget);
+    nativeViewsShow();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('native')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ph')), findsNothing);
   });
 }

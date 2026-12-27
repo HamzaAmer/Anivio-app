@@ -18,8 +18,13 @@ final class NativeGlassButtonPlatformView: NSObject, FlutterPlatformView {
     button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     button.addTarget(self, action: #selector(tapped), for: .touchUpInside)
     channel.setMethodCallHandler { [weak self] call, result in
-      if call.method == "setState", let p = call.arguments as? [String: Any] {
-        DispatchQueue.main.async { self?.apply(p) }
+      // Synchronous: method handlers already run on the main
+      // thread; async here painted one stale frame over new
+      // Flutter content (the overlap ghost).
+      if call.method == "setHidden" {
+        self?.button.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setState", let p = call.arguments as? [String: Any] {
+        self?.apply(p)
       }
       result(nil)
     }
@@ -120,11 +125,11 @@ final class NativeGlassSliderPlatformView: NSObject, FlutterPlatformView {
       self, action: #selector(up),
       for: [.touchUpInside, .touchUpOutside, .touchCancel])
     channel.setMethodCallHandler { [weak self] call, result in
-      if call.method == "setValue", let v = call.arguments as? Double {
-        DispatchQueue.main.async {
-          guard let self, !self.dragging else { return }
-          self.slider.value = Float(min(max(v, 0), 1))
-        }
+      if call.method == "setHidden" {
+        self?.slider.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setValue", let v = call.arguments as? Double {
+        guard let self, !self.dragging else { result(nil); return }
+        self.slider.value = Float(min(max(v, 0), 1))
       }
       result(nil)
     }
@@ -198,11 +203,11 @@ final class NativeSearchFieldPlatformView: NSObject, FlutterPlatformView,
     field.font = .systemFont(ofSize: 15.5, weight: .medium)
     field.addTarget(self, action: #selector(changed), for: .editingChanged)
     channel.setMethodCallHandler { [weak self] call, result in
-      if call.method == "setText", let v = call.arguments as? String {
-        DispatchQueue.main.async {
-          guard let self, self.field.text != v else { return }
-          self.field.text = v
-        }
+      if call.method == "setHidden" {
+        self?.field.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setText", let v = call.arguments as? String {
+        guard let self, self.field.text != v else { result(nil); return }
+        self.field.text = v
       }
       result(nil)
     }

@@ -66,18 +66,18 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
     }
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
-      if call.method == "setValue", let p = call.arguments as? [String: Any] {
-        DispatchQueue.main.async {
-          if let v = p["value"] as? Bool, v != self.model.isOn {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-              self.model.isOn = v
-            }
-            self.toggle?.setOn(v, animated: true)
+      if call.method == "setHidden" {
+        self.container.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setValue", let p = call.arguments as? [String: Any] {
+        if let v = p["value"] as? Bool, v != self.model.isOn {
+          withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            self.model.isOn = v
           }
-          if let e = p["enabled"] as? Bool {
-            self.model.enabled = e
-            self.toggle?.isEnabled = e
-          }
+          self.toggle?.setOn(v, animated: true)
+        }
+        if let e = p["enabled"] as? Bool {
+          self.model.enabled = e
+          self.toggle?.isEnabled = e
         }
       }
       result(nil)
