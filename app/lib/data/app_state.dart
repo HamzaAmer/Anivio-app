@@ -27,6 +27,7 @@ import 'mia_repository.dart';
 import 'reading_progress.dart';
 import 'skip_intro.dart';
 import 'repositories/comments_repository.dart';
+import 'same_page.dart';
 import 'repositories/community_repository.dart';
 import 'repositories/news_repository.dart';
 import 'repositories/profile_repository.dart';
@@ -252,6 +253,7 @@ String miaGreetingLine({DateTime? now}) {
 final SyncRepository syncRepo = SyncRepository(supabase);
 final CommunityRepository communityRepo = CommunityRepository(supabase);
 final CommentsRepository commentsRepo = CommentsRepository(supabase);
+final SamePageRepository samePageRepo = SamePageRepository(supabase);
 final RoomsRepository roomsRepo = RoomsRepository(supabase);
 
 /// Arabic-subtitled episode/chapter lists from the own backend.

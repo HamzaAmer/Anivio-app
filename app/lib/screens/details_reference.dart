@@ -50,6 +50,8 @@ import 'continue_manga_card.dart';
 import '../player/trailer_player.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
+import '../data/same_page.dart';
+import 'same_page_reference.dart';
 
 /// One slice of the user-list donut (AniList status distribution).
 class _Slice {
@@ -1602,6 +1604,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_mediaId != null)
+          SamePageEntryRow(onTap: _openSamePage),
         _h('ملخص القصة'),
         if (synopsis.isEmpty && _synopsisFailed)
           StatePanel.error(onRetry: () => _loadSynopsisAr(d))
@@ -3976,6 +3980,31 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   }
 
   // --- Sheets (rating, status, comments), design-system radius 28 ---
+
+
+  /// «على نفس الصفحة» entry (placement map: details, with the units).
+  /// Opens on the next unit after recorded progress; the server
+  /// re-checks the spoiler boundary on every read and write.
+  void _openSamePage() {
+    final id = _mediaId;
+    if (id == null) return;
+    final Set<num> seen =
+        _manga ? historyStore.readOf(id) : historyStore.watchedOf(id);
+    final next =
+        seen.isEmpty ? 1 : (seen.reduce((a, b) => a > b ? a : b) + 1).toInt();
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        pageBuilder: (_, _, _) => SamePageScreen(
+          source: samePageRepo,
+          mediaId: id,
+          title: _title,
+          kind: _manga ? SamePageKind.chapter : SamePageKind.episode,
+          number: '$next',
+          completed: false,
+        ),
+      ),
+    );
+  }
 
   void _openComments(String unit) {
     _commentGen++;
