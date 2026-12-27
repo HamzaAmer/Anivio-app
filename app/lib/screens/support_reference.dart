@@ -5,6 +5,8 @@
 // his four crypto wallets with QR/copy/wrong-network warning.
 import 'dart:async' show Timer;
 
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material, SelectableText;
@@ -67,7 +69,7 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
       child: Material(
         color: const Color(0x00000000),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 122),
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 168),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [_head(), _supportCard()],
@@ -83,17 +85,22 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: 44,
-              height: 44,
-              alignment: Alignment.center,
-              child: AnivioIcon(
-                'chevron-right',
-                size: 21,
-                color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                child: AnivioIcon(
+                  'chevron-right',
+                  size: 21,
+                  color: AnivioColour.ink,
+                ),
               ),
             ),
           ),
@@ -230,99 +237,109 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
           ],
         ),
         const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.fromLTRB(0, 18, 0, 16),
-          child: Column(
-            children: [
-              // White in both appearances: a QR needs its quiet zone
-              // and full contrast to scan off the screen.
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFFFFF),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: CustomPaint(
-                  size: const Size.square(176),
-                  painter: _QrPainter(wallet.qrRows),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  '${wallet.symbol} · ${wallet.network}',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: _rowInk,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                // Bidi isolates keep «Tron (TRC20)» together, in
-                // order, inside the Arabic sentence.
-                'الشبكة: \u2066${wallet.network}\u2069 بس',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: AnivioColour.accent2,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: SelectableText(
-                  wallet.address,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: AnivioType.latinFace,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    height: 1.55,
-                    color: AnivioColour.muted,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              AnivioPressable(
-                onTap: () => _copyAddress(wallet),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  height: 50,
-                  alignment: Alignment.center,
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          // Fade-in only, never stack old+new: stacked wallets
+          // overlapped chips/QR/text while switching (device video).
+          layoutBuilder: (current, previous) =>
+              current ?? const SizedBox.shrink(),
+          child: Container(
+            key: ValueKey<int>(_wallet),
+            padding: const EdgeInsets.fromLTRB(0, 18, 0, 16),
+            child: Column(
+              children: [
+                // White in both appearances: a QR needs its quiet zone
+                // and full contrast to scan off the screen.
+                Container(
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: _copied ? AnivioColour.ok : AnivioColour.accent,
-                    borderRadius: BorderRadius.circular(AnivioShape.r_btn),
+                    color: const Color(0xFFFFFFFF),
+                    borderRadius: BorderRadius.circular(18),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnivioIcon(
-                        _copied ? 'check' : 'copy',
-                        size: 18,
-                        color: const Color(0xFFFFFFFF),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _copied ? 'اننسخ العنوان' : 'انسخ العنوان',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
+                  child: CustomPaint(
+                    size: const Size.square(176),
+                    painter: _QrPainter(wallet.qrRows),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    '${wallet.symbol} · ${wallet.network}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AnivioType.latinFace,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      color: _rowInk,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  // Bidi isolates keep «Tron (TRC20)» together, in
+                  // order, inside the Arabic sentence.
+                  'الشبكة: \u2066${wallet.network}\u2069 بس',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AnivioColour.accent2,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: SelectableText(
+                    wallet.address,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: AnivioType.latinFace,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      height: 1.55,
+                      color: AnivioColour.muted,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                AnivioPressable(
+                  onTap: () => _copyAddress(wallet),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    height: 50,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _copied ? AnivioColour.ok : AnivioColour.accent,
+                      borderRadius: BorderRadius.circular(AnivioShape.r_btn),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnivioIcon(
+                          _copied ? 'check' : 'copy',
+                          size: 18,
                           color: const Color(0xFFFFFFFF),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Text(
+                          _copied ? 'اننسخ العنوان' : 'انسخ العنوان',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            color: const Color(0xFFFFFFFF),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),

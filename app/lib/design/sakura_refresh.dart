@@ -9,6 +9,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'anivio_palette.dart' show anivioLightMode;
 import 'anivio_tokens.dart';
 import 'sakura_loading.dart';
 
@@ -159,8 +160,12 @@ class _SakuraRefreshState extends State<SakuraRefresh>
               child: IgnorePointer(
                 child: AnimatedBuilder(
                   animation: _spin,
-                  builder: (_, _) =>
-                      CustomPaint(painter: SakuraPetalsPainter(_spin.value)),
+                  builder: (_, _) => CustomPaint(
+                    painter: SakuraPetalsPainter(
+                      _spin.value,
+                      light: anivioLightMode,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -186,9 +191,11 @@ class _SakuraRefreshState extends State<SakuraRefresh>
                           angle: turn * 2 * math.pi,
                           child: Transform.scale(
                             scale: scale,
-                            child: const CustomPaint(
-                              size: Size(76, 76),
-                              painter: SakuraFlowerPainter(),
+                            child: CustomPaint(
+                              size: const Size(76, 76),
+                              painter: SakuraFlowerPainter(
+                                light: anivioLightMode,
+                              ),
                             ),
                           ),
                         );

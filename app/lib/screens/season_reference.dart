@@ -15,6 +15,8 @@
 // simple fades only.
 import 'dart:async';
 
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
@@ -646,22 +648,28 @@ class _ReferenceSeasonScreenState extends State<ReferenceSeasonScreen> {
   }
 
   Widget _stepButton(String icon, VoidCallback? onTap, String label) {
-    return AnivioPressable(
+    return GlassCircleButton(
       onTap: onTap,
-      semanticLabel: label,
-      expandHitTarget: true,
-      child: Opacity(
-        opacity: onTap == null ? 0.35 : 1,
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: _surface,
-            shape: BoxShape.circle,
-            border: Border.all(color: _surfaceBorder),
-          ),
-          child: Center(
-            child: AnivioIcon(icon, size: 18, color: AnivioColour.ink),
+      symbol: AnivioSfSymbols.names[icon] ?? icon,
+      label: label,
+      size: 36,
+      fallback: AnivioPressable(
+        onTap: onTap,
+        semanticLabel: label,
+        expandHitTarget: true,
+        child: Opacity(
+          opacity: onTap == null ? 0.35 : 1,
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: _surface,
+              shape: BoxShape.circle,
+              border: Border.all(color: _surfaceBorder),
+            ),
+            child: Center(
+              child: AnivioIcon(icon, size: 18, color: AnivioColour.ink),
+            ),
           ),
         ),
       ),

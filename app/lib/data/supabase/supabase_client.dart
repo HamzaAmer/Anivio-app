@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data' show Uint8List;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -887,4 +888,30 @@ class SupabaseClient {
       headers: _headers(),
     ),
   );
+
+  /// Uploads the cropped avatar PNG to the public `avatars` bucket
+  /// (migration 0018: owner writes own folder, anyone reads) and
+  /// returns its public https URL for profiles.avatar_url. Throws
+  /// ApiException when the bucket/policies are not applied yet —
+  /// the caller keeps the local copy and says so honestly.
+  Future<String> uploadAvatarPng(Uint8List bytes) async {
+    final userId = session?.userId;
+    if (!signedIn || userId == null || userId.isEmpty) {
+      throw ApiException('not signed in');
+    }
+    final path = '$userId/avatar.png';
+    await _send(
+      () => _http.post(
+        Uri.parse('$url/storage/v1/object/avatars/$path'),
+        headers: {
+          ..._headers(),
+          'Content-Type': 'image/png',
+          'x-upsert': 'true',
+        },
+        body: bytes,
+      ),
+    );
+    final v = DateTime.now().millisecondsSinceEpoch;
+    return '$url/storage/v1/object/public/avatars/$path?v=$v';
+  }
 }

@@ -23,6 +23,8 @@
 // page is a retry footer — never a silent end.
 import 'dart:async';
 
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
@@ -497,23 +499,28 @@ class _ReferenceCategoryScreenState extends State<ReferenceCategoryScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          AnivioPressable(
-            key: const ValueKey('category-back'),
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: rdSurface,
-                shape: BoxShape.circle,
-                border: Border.all(color: rdSurfaceBorder),
-              ),
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 20,
-                  color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              key: const ValueKey('category-back'),
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: rdSurface,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: rdSurfaceBorder),
+                ),
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 20,
+                    color: AnivioColour.ink,
+                  ),
                 ),
               ),
             ),

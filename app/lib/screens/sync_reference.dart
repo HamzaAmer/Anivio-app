@@ -13,7 +13,9 @@
 //
 // The cards open and close; the first one is open the way the reference opens
 // it. Connect/fetch/match/review/apply run through the real import service;
+import '../glass/native_glass.dart' show GlassCircleButton;
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
+
 // a service whose build define is absent shows an honest not-configured
 // state instead of a form that cannot work.
 //
@@ -438,17 +440,22 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
       ),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Center(
-                child: AnivioIcon(
-                  'chevron-right',
-                  size: 20,
-                  color: anivioWhiteInDark,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: AnivioIcon(
+                    'chevron-right',
+                    size: 20,
+                    color: anivioWhiteInDark,
+                  ),
                 ),
               ),
             ),
@@ -1085,7 +1092,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
         child: Container(
           height: sheetHeight,
           decoration: BoxDecoration(
-            color: anivioTone(0xF018181E),
+            color: anivioSheetFill(anivioTone(0xF018181E)),
             border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
@@ -1183,7 +1190,7 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
               Container(
                 padding: EdgeInsets.fromLTRB(20, 12, 20, capsuleClearance),
                 decoration: BoxDecoration(
-                  color: anivioTone(0xF018181E),
+                  color: anivioSheetFill(anivioTone(0xF018181E)),
                   border: Border(
                     top: BorderSide(color: anivioTone(0x1AFFFFFF)),
                   ),
@@ -1324,7 +1331,12 @@ class _ReferenceSyncScreenState extends State<ReferenceSyncScreen> {
               onTap: applicable
                   ? () => _toggleReviewItem(index, !item.confirmed)
                   : null,
-              child: IgnorePointer(child: AnivioAppleSwitch(value: item.confirmed, onChanged: (_) {})),
+              child: AnivioAppleSwitch(
+                value: item.confirmed,
+                onChanged: applicable
+                    ? (v) => _toggleReviewItem(index, v)
+                    : null,
+              ),
             ),
           ),
         ],

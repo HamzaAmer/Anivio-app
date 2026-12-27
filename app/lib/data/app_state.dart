@@ -222,31 +222,190 @@ Future<List<MiaProgress>> miaProgressSnapshot() async {
   return out;
 }
 
-/// Mia's home greeting line (decision §22.13): time + real context
-/// only — a work to continue, otherwise the evening question. No
-/// weather source exists in the app yet, so no weather is invented;
-/// the line falls back to time/context until one is wired.
-String miaGreetingLine({DateTime? now}) {
-  final hour = (now ?? DateTime.now()).hour;
-  for (final e in myList.entries) {
-    if (e.status == 'watching' && !e.manga) {
-      final ep = lastEpisode.value[e.id];
-      if (ep != null && ep > 0) {
-        // lastEpisode is the resume pointer: the episode to continue
-        // from (the half-watched one, or the next after a completed
-        // one). It is not "last watched", so no +1 here.
-        return 'كمّل ${e.title} من الحلقة $ep؟';
-      }
-    }
-    if (e.status == 'reading' && e.manga) {
-      return 'كمّل قراءة ${e.title}؟';
+/// Mia's home greeting: warm, context-aware and different every
+/// entry (Hamza: she must feel alive, never the same line twice in
+/// a row). Candidates come only from real context — continue
+/// watching/reading with varied phrasing, planned works, library
+/// size, time of day, weekday/season, return after absence, daily
+/// streak — plus playful lines. No spoilers: titles and the resume
+/// episode only, never story content. The pick is stable for the
+/// process (rebuilds don't shuffle it) and persisted, so the next
+/// entry never repeats the last line.
+String? _miaGreetingPick;
+String? _miaGreetingLastShown;
+DateTime? _miaLastSeen;
+int _miaStreak = 0;
+bool _miaGreetingLoaded = false;
+
+Future<void> _loadMiaGreetingState() async {
+  if (_miaGreetingLoaded) return;
+  _miaGreetingLoaded = true;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    _miaGreetingLastShown = prefs.getString('mia_greeting_last');
+    final seen = prefs.getInt('mia_greeting_seen_ms');
+    _miaLastSeen = seen == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(seen);
+    _miaStreak = prefs.getInt('mia_greeting_streak') ?? 0;
+  } catch (_) {}
+  // A pick made before the store loaded may repeat the last line;
+  // drop it so the next build re-picks with full context.
+  _miaGreetingPick = null;
+}
+
+/// A work title inside an Arabic greeting sentence: bidi-isolated
+/// (FSI…PDI) so an English title with numbers/punctuation cannot
+/// reorder the Arabic around it, and truncated on its own — the
+/// header line ellipsizes as one line, and a long title used to
+/// eat the sentence's tail («…تستنى فيك») instead of itself.
+String _miaGreetingTitle(String title) {
+  final t = title.trim();
+  final runes = t.runes.toList();
+  final short = runes.length > 30
+      ? '${String.fromCharCodes(runes.take(29)).trimRight()}…'
+      : t;
+  return '\u2066$short\u2069';
+}
+
+List<String> _miaGreetingCandidates(DateTime now) {
+  final hour = now.hour;
+  final out = <String>[];
+  final watching = [
+    for (final e in myList.entries)
+      if (e.status == 'watching' && !e.manga) e,
+  ];
+  final reading = [
+    for (final e in myList.entries)
+      if (e.status == 'reading' && e.manga) e,
+  ];
+  for (final e in watching.take(3)) {
+    final ep = lastEpisode.value[e.id];
+    if (ep != null && ep > 0) {
+      out.addAll([
+        'كمّل ${_miaGreetingTitle(e.title)} من الحلقة $ep؟',
+        'الحلقة $ep من ${_miaGreetingTitle(e.title)} تستنى فيك 🌸',
+        'وين وصلنا في ${_miaGreetingTitle(e.title)}؟ الحلقة $ep',
+        'جاهز للحلقة $ep من ${_miaGreetingTitle(e.title)}؟',
+      ]);
+    } else {
+      out.add('شن رأيك نكمّلوا ${_miaGreetingTitle(e.title)}؟');
     }
   }
-  return switch (hour) {
-    >= 5 && < 12 => 'شن بنشاهدوا اليوم؟',
-    >= 12 && < 18 => 'عندك وقت لحلقة؟',
-    _ => 'شن بنشاهدوا الليلة؟',
-  };
+  for (final e in reading.take(3)) {
+    out.addAll([
+      'كمّل قراءة ${_miaGreetingTitle(e.title)}؟',
+      '${_miaGreetingTitle(e.title)} يناديك، نكمّلوا القراءة؟',
+      'وقفت في ${_miaGreetingTitle(e.title)}… نرجعولها؟',
+      'فصل جديد من ${_miaGreetingTitle(e.title)} قبل النوم؟',
+    ]);
+  }
+  final planned = [
+    for (final e in myList.entries)
+      if (e.status == 'planned') e,
+  ];
+  if (planned.isNotEmpty) {
+    out.add(
+      'عندك ${_miaGreetingTitle(planned.first.title)} في الانتظار، نبدوه؟',
+    );
+    out.add('قائمتك فيها كنوز، نختاروا واحد؟');
+  }
+  final total = myList.entries.length;
+  if (total >= 10) out.add('مكتبتك فيها $total عمل، ذوقك يعجبني 🌸');
+  if (total >= 50) out.add('$total عمل في مكتبتك! أنت أسطورة');
+  // Return after absence / streak, from the persisted last visit.
+  final last = _miaLastSeen;
+  if (last != null) {
+    final days = now.difference(last).inDays;
+    if (days >= 7) {
+      out.addAll(['وحشتني! وين كنت هالأيام؟ 🌸', 'رجعت أخيراً! شن بنشاهدوا؟']);
+    } else if (days >= 2) {
+      out.addAll(['أهلاً برجعتك 🌸', 'غيبت عليّا، كمّلنا من وين وقفنا؟']);
+    }
+  }
+  if (_miaStreak >= 3) out.add('$_miaStreak أيام ورا بعض، استمر يا بطل 🌸');
+  if (_miaStreak >= 7) out.add('أسبوع كامل مع بعضنا، نحب هالعادة');
+  // Time of day.
+  out.addAll(switch (hour) {
+    >= 5 && < 12 => [
+      'صباح الأنمي 🌸 شن بنشاهدوا؟',
+      'قهوتك جاهزة؟ وحلقة معاها؟',
+      'يوم جديد، عمل جديد؟',
+    ],
+    >= 12 && < 18 => [
+      'عندك وقت لحلقة؟',
+      'استراحة قصيرة مع فصل؟',
+      'شن خطتك لليوم؟ عندي اقتراحات',
+    ],
+    >= 18 && < 23 => [
+      'شن بنشاهدوا الليلة؟',
+      'ليلة أنمي؟ أنا جاهزة 🌸',
+      'حلقة قبل ما يخلص اليوم؟',
+    ],
+    _ => [
+      'سهرة أنمي؟ أنا معاك 🌸',
+      'ما جاكش النوم؟ عندي حلقة',
+      'الليل للأنمي، صح؟',
+    ],
+  });
+  // Weekday / season flavour.
+  if (now.weekday == DateTime.friday) {
+    out.addAll(['جمعة مباركة 🌸 شن بنشاهدوا؟', 'عطلة! ماراثون أنمي؟']);
+  }
+  if (now.weekday == DateTime.saturday) out.add('سبت هادي، فصل وحلقة؟');
+  out.add(switch (now.month) {
+    12 || 1 || 2 => 'برد برا، ودفا الأنمي جوا 🌸',
+    6 || 7 || 8 => 'حر الصيف يبي حلقة باردة',
+    _ => 'جو حلو لعمل جديد، صح؟',
+  });
+  // Playful, always in scope.
+  out.addAll(const [
+    'اسألني على أي عمل، بلا حرق وعد 🌸',
+    'عندي ذوق، جرّب تسألني',
+    'شن مزاجك اليوم؟ نلقولك عمل',
+    'أنا ميا، رفيقتك في الأنمي 🌸',
+    'تبي عمل يبكّيك ولا يضحّكك؟',
+    'حاسّة إن اليوم يوم عمل عظيم',
+  ]);
+  return out;
+}
+
+String miaGreetingLine({DateTime? now}) {
+  final at = now ?? DateTime.now();
+  if (_miaGreetingPick != null && now == null) return _miaGreetingPick!;
+  _loadMiaGreetingState();
+  final candidates = _miaGreetingCandidates(at)
+      .where((c) => c != _miaGreetingLastShown)
+      .toList();
+  // Rotate by day + entry count so consecutive entries walk the
+  // pool instead of landing on the same context line every time.
+  final seed = at.millisecondsSinceEpoch ~/ 1000 + candidates.length * 7;
+  final pick = candidates[seed.abs() % candidates.length];
+  if (now == null) {
+    _miaGreetingPick = pick;
+    _miaGreetingLastShown = pick;
+    final last = _miaLastSeen;
+    final sameDay =
+        last != null &&
+        last.year == at.year &&
+        last.month == at.month &&
+        last.day == at.day;
+    if (!sameDay) {
+      final yesterday =
+          last != null &&
+          at.difference(DateTime(last.year, last.month, last.day)).inDays == 1;
+      _miaStreak = yesterday ? _miaStreak + 1 : 1;
+    }
+    _miaLastSeen = at;
+    SharedPreferences.getInstance()
+        .then((prefs) {
+          prefs.setString('mia_greeting_last', pick);
+          prefs.setInt('mia_greeting_seen_ms', at.millisecondsSinceEpoch);
+          prefs.setInt('mia_greeting_streak', _miaStreak);
+        })
+        .catchError((_) {});
+  }
+  return pick;
 }
 
 final SyncRepository syncRepo = SyncRepository(supabase);
@@ -963,9 +1122,12 @@ Future<void> _loadCatalog() async {
     final more = snap.source == CatalogSource.anilist;
     trendingFeed.seed(snap.trending, more: more);
     popularFeed.seed(snap.popular, more: more);
-    for (final f in [topRatedFeed, animeFeed, mangaFeed, manhwaFeed]) {
-      f.reset();
-    }
+    // The other feeds own their lifecycle (home starts them, pull-to-
+    // refresh resets them). Resetting them here wiped rows that had
+    // already loaded while the catalog was in flight — manga/manhwa
+    // on «الكل» then sat on the sakura forever, because nothing
+    // re-asked for them (Hamza 2026-12-27; «المزيد» worked because
+    // the category page fetches fresh).
   } catch (e) {
     // Keep showing the cached titles if there are any; otherwise show the real error.
     if (catalog.value.snapshot == null) {

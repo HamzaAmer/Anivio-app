@@ -12,6 +12,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'anivio_palette.dart' show anivioLightMode;
 import 'anivio_tokens.dart';
 
 /// Indeterminate loading: rotating sakura + falling petals, with an
@@ -109,7 +110,7 @@ class _SakuraLoadingState extends State<SakuraLoading>
   Widget _flower() {
     final flower = CustomPaint(
       size: Size.square(widget.size),
-      painter: const SakuraFlowerPainter(),
+      painter: SakuraFlowerPainter(light: anivioLightMode),
     );
     if (_reduceMotion) return flower;
     return RotationTransition(turns: _c, child: flower);
@@ -170,6 +171,7 @@ class _SakuraLoadingState extends State<SakuraLoading>
                       _c.value,
                       count: widget.petalCount,
                       fallExtent: 1.0,
+                      light: anivioLightMode,
                     ),
                   ),
                 ),
@@ -209,7 +211,11 @@ class _SakuraLoadingState extends State<SakuraLoading>
 /// gold stamens, crimson heart. No ring, no arrow (approved).
 /// Shared by [SakuraLoading] and the pull-to-refresh mark.
 class SakuraFlowerPainter extends CustomPainter {
-  const SakuraFlowerPainter();
+  const SakuraFlowerPainter({this.light = false});
+
+  /// Light appearance: deeper petal gradient + softer glow — the
+  /// dark flower's near-white petal hearts vanish on the pale bg.
+  final bool light;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -222,7 +228,7 @@ class SakuraFlowerPainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: [
-            AnivioColour.accent.withValues(alpha: 0.32),
+            AnivioColour.accent.withValues(alpha: light ? 0.16 : 0.32),
             AnivioColour.accent.withValues(alpha: 0),
           ],
         ).createShader(Rect.fromCircle(center: c, radius: r)),
@@ -241,11 +247,13 @@ class SakuraFlowerPainter extends CustomPainter {
     }
 
     final gradient = Paint()
-      ..shader = const RadialGradient(
-        center: Alignment(0, -0.24),
+      ..shader = RadialGradient(
+        center: const Alignment(0, -0.24),
         radius: 0.65,
-        colors: [Color(0xFFFFE4E6), Color(0xFFFDA4AF), Color(0xFFE11D48)],
-        stops: [0, 0.55, 1],
+        colors: light
+            ? const [Color(0xFFFDA4AF), Color(0xFFFB7185), Color(0xFFE11D48)]
+            : const [Color(0xFFFFE4E6), Color(0xFFFDA4AF), Color(0xFFE11D48)],
+        stops: const [0, 0.55, 1],
       ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
 
     for (var i = 0; i < 5; i++) {
@@ -283,7 +291,7 @@ class SakuraFlowerPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(SakuraFlowerPainter old) => false;
+  bool shouldRepaint(SakuraFlowerPainter old) => old.light != light;
 }
 
 /// Falling petals on one canvas: a fixed pool, each petal a
@@ -292,10 +300,16 @@ class SakuraFlowerPainter extends CustomPainter {
 /// [fallExtent] of the canvas height (the refresh mark stops at
 /// 0.72 of the screen, a loading block uses its whole height).
 class SakuraPetalsPainter extends CustomPainter {
-  const SakuraPetalsPainter(this.t, {this.count = 26, this.fallExtent = 0.72});
+  const SakuraPetalsPainter(
+    this.t, {
+    this.count = 26,
+    this.fallExtent = 0.72,
+    this.light = false,
+  });
   final double t;
   final int count;
   final double fallExtent;
+  final bool light;
 
   static final Path _petal = Path()
     ..moveTo(0, -9)
@@ -325,7 +339,7 @@ class SakuraPetalsPainter extends CustomPainter {
         const Color(0xFFFDA4AF),
         AnivioColour.accent,
         seed2,
-      )!.withValues(alpha: 0.75 * alpha);
+      )!.withValues(alpha: (light ? 0.5 : 0.75) * alpha);
       canvas.save();
       canvas.translate(x, y);
       canvas.rotate(seed * 6.28 + fall * 5.2);
@@ -341,5 +355,8 @@ class SakuraPetalsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(SakuraPetalsPainter old) =>
-      old.t != t || old.count != count || old.fallExtent != fallExtent;
+      old.t != t ||
+      old.count != count ||
+      old.fallExtent != fallExtent ||
+      old.light != light;
 }

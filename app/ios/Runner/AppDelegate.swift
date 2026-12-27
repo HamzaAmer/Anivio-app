@@ -106,7 +106,8 @@ import UIKit
       result(FlutterStandardTypedData(bytes: png))
     }
     engineBridge.applicationRegistrar.register(
-      NativeGlassSurfaceFactory(),
+      NativeGlassSurfaceFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
       withId: "anivio/native-glass-surface"
     )
     engineBridge.applicationRegistrar.register(
@@ -121,6 +122,23 @@ import UIKit
       NativeSegmentedControlFactory(
         messenger: engineBridge.applicationRegistrar.messenger()),
       withId: "anivio/native-segmented-control"
+    )
+    // Apple's own glass UIButton/UISlider (iOS 26) for chips, buttons
+    // and sliders. Dart mounts them only with Liquid Glass on.
+    engineBridge.applicationRegistrar.register(
+      NativeGlassButtonFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-glass-button"
+    )
+    engineBridge.applicationRegistrar.register(
+      NativeGlassSliderFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-glass-slider"
+    )
+    engineBridge.applicationRegistrar.register(
+      NativeSearchFieldFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
+      withId: "anivio/native-search-field"
     )
 
     // The storage screen's usage card. attributesOfFileSystem on the home

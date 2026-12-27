@@ -9,7 +9,7 @@ class AppProfile {
 }
 
 final avatarKeys = [
-  for (var i = 1; i <= 22; i++) 'p${i.toString().padLeft(2, '0')}',
+  for (var i = 1; i <= 24; i++) 'p${i.toString().padLeft(2, '0')}',
 ];
 
 class ProfileRepository {

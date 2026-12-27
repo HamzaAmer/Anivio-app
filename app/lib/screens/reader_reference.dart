@@ -75,6 +75,7 @@ import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
 import '../glass/native_glass.dart';
+import '../glass/glass_segmented.dart' show GlassSegmented;
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
@@ -154,11 +155,18 @@ class ReaderChromeScrollTracker {
   void reset() => _accumulated = 0;
 }
 
+/// Header clearance: the top chrome sits 10px under the safe-area
+/// top and is ~54px tall, so page 1 (and the chapter dropdown)
+/// start at safeTop + 64 — one constant for the layout header, the
+/// vertical list's first spacer and the dropdown position, instead
+/// of the old fixed 58 that slid page 1 under the chrome on
+/// notched phones.
+const double _readerHeaderClearance = 64;
+
 abstract final class _C {
   static const crimson = Color(0xFFE11D48);
   static const crimson2 = Color(0xFFFB2C5D);
   static const stage = Color(0xFF050505);
-  static const glass = Color(0xC70C0C10);
   static const glassLine = Color(0x17FFFFFF);
   static const txt = Color(0xFFF5F5F7);
   static const muted = Color(0xFFA1A1AA);
@@ -201,7 +209,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   bool _failed = false;
   bool _unavailable = false;
 
-  int _page = 1;
+  /// Current page (1-based) as a notifier, not setState state:
+  /// turning/scrolling a page used to rebuild the whole reader
+  /// (stage, every visible page image, chrome) just to move the
+  /// slider thumb and counter. Now only the bottom bar / page pill
+  /// listen; everything else reads [_page] imperatively.
+  final ValueNotifier<int> _pageN = ValueNotifier<int>(1);
+  int get _page => _pageN.value;
+  set _page(int v) => _pageN.value = v;
   bool _vertical = true;
   bool _rtl = true;
   bool _chrome = true;
@@ -229,6 +244,24 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   /// across chapters and sessions (reserved aspects, no jumps).
   PageDimensionCache _dims = PageDimensionCache();
   final Set<String> _learning = <String>{};
+
+  /// Bumped whenever learned dimensions change, so the reserved-
+  /// aspect / layout caches below know to recompute (and only then).
+  int _dimsVersion = 0;
+
+  /// Chapter median aspect, frozen once enough pages are known
+  /// (>= 3, or all of them): unknown pages borrow it, and a median
+  /// that kept shifting as pages learned resized every unknown
+  /// page mid-scroll. Reset per chapter and on border-crop toggle.
+  double? _frozenMedianAspect;
+
+  /// Cached reserved aspects + layout: _onScroll asked for the
+  /// layout on every scroll event and every build recomputed the
+  /// aspects O(pages) several times over.
+  List<double>? _cachedAspects;
+  Object? _cachedAspectsKey;
+  ReaderLayout? _cachedLayout;
+  Object? _cachedLayoutKey;
   Timer? _dimsSaveTimer;
   Timer? _positionSaveTimer;
 
@@ -239,7 +272,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   /// Floating dropdown under the top chrome: '' | 'chapters'.
   /// (Chapter actions live in the ⋯ bottom sheet, not a dropdown.)
   String _dropdown = '';
-  String? _pressedChapter;
+
+  /// Pressed chapter row, as a notifier: tap-down/up used to
+  /// setState the whole reader behind the dropdown.
+  final ValueNotifier<String?> _pressedChapterN = ValueNotifier<String?>(null);
   final ReaderChromeScrollTracker _chromeTracker = ReaderChromeScrollTracker();
 
   /// The user actually dragged this chapter (gates the seamless
@@ -336,7 +372,11 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   Timer? _undoToastTimer;
   Timer? _autoTimer;
   final ScrollController _scroll = ScrollController();
-  ScrollController _chaptersScroll = ScrollController();
+
+  /// Chapter-dropdown scroll controller, created only while the
+  /// dropdown is open (parked at the current chapter) and released
+  /// on close — never a standing controller for a closed list.
+  ScrollController? _chaptersScroll;
   final PageController _paged = PageController();
   SharedPreferences? _prefs;
 
@@ -382,7 +422,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     _positionSaveTimer?.cancel();
     _flushDims();
     _scroll.dispose();
-    _chaptersScroll.dispose();
+    _chaptersScroll?.dispose();
+    _pageN.dispose();
+    _pressedChapterN.dispose();
     _paged.dispose();
     _zoomAnim.dispose();
     _zoomHold?.cancel();
@@ -632,6 +674,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       _gapPaged = (p.getDouble('reader_gap_paged') ?? 0).clamp(0, 32);
       _quality = p.getString('reader_quality') ?? readerQualityHigh;
       _dims = PageDimensionCache.decode(p.getString('reader_page_dims'));
+      _dimsVersion++;
       // Per-title settings override the global defaults. Mode: a
       // pinned per-title mode wins; otherwise auto mode decides from
       // the work's origin (manhwa strip vertical, manga paged RTL)
@@ -708,6 +751,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     if (index < 0 || index >= _chapters.length) return;
     // Rapid chapter switches: only the last open may land.
     final generation = ++_openGeneration;
+    // New chapter: its median freezes afresh, cached layout goes.
+    _frozenMedianAspect = null;
+    _cachedAspects = null;
+    _cachedAspectsKey = null;
+    _cachedLayout = null;
+    _cachedLayoutKey = null;
     setState(() {
       _chapterIndex = index;
       _pages = null;
@@ -716,7 +765,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       _unavailable = false;
       _page = 1;
       _sheet = '';
-      _dropdown = '';
+      _closeDropdownState();
       _selectSheet = '';
       _chapterSelection.exit();
       _userScrolled = false;
@@ -760,8 +809,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         return;
       }
       // Backend-provided dimensions seed the learned cache at once.
+      var seededDims = false;
       for (final page in pages) {
         if (page.width != null && page.height != null) {
+          seededDims = true;
           _dims.learn(
             page.url,
             LearnedPage(
@@ -772,6 +823,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           );
         }
       }
+      if (seededDims) _dimsVersion++;
       _maybeAutoModeByShape(pages);
       var startPage = 1;
       var startOffset = 0.0;
@@ -865,25 +917,56 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
 
   /// Reserved aspects for the open chapter: each page's own true
   /// aspect, unknown pages borrowing the chapter median so the
-  /// layout is strip-shaped (or manga-shaped) from the start.
+  /// layout is strip-shaped (or manga-shaped) from the start. The
+  /// median freezes once >= 3 pages (or all) are known — a live
+  /// median resized every unknown page as pages learned, mid-scroll.
+  /// Cached until pages/dimensions/crop actually change.
   List<double> _reservedAspects() {
     final pages = _pages ?? const <ChapterPage>[];
+    final key = (pages, _dims, _dimsVersion, _borderCrop);
+    final cached = _cachedAspects;
+    if (cached != null && _cachedAspectsKey == key) return cached;
     final known = [
       for (final p in pages)
         if (_visibleAspect(p) != null) _visibleAspect(p)!,
     ];
-    return [
+    var median = _frozenMedianAspect;
+    if (median == null) {
+      median = medianAspect(known);
+      if (median != null &&
+          (known.length >= 3 || known.length >= pages.length)) {
+        _frozenMedianAspect = median;
+      }
+    }
+    final aspects = [
       for (final p in pages)
-        reservedAspect(own: _visibleAspect(p), chapterAspects: known),
+        _visibleAspect(p) ?? median ?? readerFallbackAspect,
     ];
+    _cachedAspects = aspects;
+    _cachedAspectsKey = key;
+    return aspects;
   }
 
-  ReaderLayout _layout() => ReaderLayout(
-    aspects: _reservedAspects(),
-    contentWidth: MediaQuery.of(context).size.width - 2 * _sidePaddingPx,
-    gap: _gapVertical,
-    header: 58,
-  );
+  /// Cached layout (scroll events ask for it constantly): recomputed
+  /// only when aspects, width, gap or the header clearance change.
+  ReaderLayout _layout() {
+    final media = MediaQuery.of(context);
+    final aspects = _reservedAspects();
+    final header = media.padding.top + _readerHeaderClearance;
+    final contentWidth = media.size.width - 2 * _sidePaddingPx;
+    final key = (aspects, contentWidth, _gapVertical, header);
+    final cached = _cachedLayout;
+    if (cached != null && _cachedLayoutKey == key) return cached;
+    final layout = ReaderLayout(
+      aspects: aspects,
+      contentWidth: contentWidth,
+      gap: _gapVertical,
+      header: header,
+    );
+    _cachedLayout = layout;
+    _cachedLayoutKey = key;
+    return layout;
+  }
 
   /// Auto mode from page shape when the origin is unknown and the
   /// user has not pinned a mode for this title: a strip-shaped
@@ -964,6 +1047,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             crop: crop,
           ),
         );
+        _dimsVersion++;
         _scheduleDimsSave();
         // A page above the viewport changing height must not shove
         // what is being read: compensate the scroll offset by the
@@ -984,7 +1068,14 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           );
         }
-        setState(() {});
+        // Only rebuild when the reserved box actually changes: a
+        // page whose backend aspect already matched (the common
+        // case) used to setState the whole reader per page learned.
+        final aspectChanged =
+            oldAspect == null ||
+            newAspect == null ||
+            (newAspect - oldAspect).abs() > 0.001;
+        if (aspectChanged) setState(() {});
         final current = _pages;
         if (current != null) _maybeAutoModeByShape(current);
       },
@@ -1086,7 +1177,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
   void _setPage(int page) {
     final clamped = page.clamp(1, _pageCount == 0 ? 1 : _pageCount);
     if (clamped == _page) return;
-    setState(() => _page = clamped);
+    // Notifier only — the bottom bar/page pill listen, the stage
+    // and page images never rebuild for a page turn.
+    _page = clamped;
     _savePosition();
     _maybeMarkRead();
     _prefetch(clamped - 1);
@@ -1105,7 +1198,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     final moved = (at.fraction - _offsetFraction).abs() > 0.02;
     _offsetFraction = at.fraction;
     if (page != _page) {
-      setState(() => _page = page);
+      _page = page; // notifier only, no whole-reader rebuild
       _savePosition();
       _prefetch(page - 1);
       _learnWindow(page - 1);
@@ -1157,8 +1250,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
               ],
             ),
           ),
-          if (_sheet.isNotEmpty) _backdrop(),
-          if (_sheet.isNotEmpty) _sheetView(),
+          if (_sheet.isNotEmpty) Positioned.fill(child: _sheetView()),
           if (_toast != null) _toastView(_toast!),
           if (_undoToast != null) _undoToastView(),
           if (_selectSheet.isNotEmpty) _selectSheetView(),
@@ -1495,6 +1587,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
 
   Widget _verticalView() {
     final aspects = _reservedAspects();
+    final headerHeight =
+        MediaQuery.paddingOf(context).top + _readerHeaderClearance;
     return Listener(
       onPointerDown: _zoomPointerDown,
       onPointerMove: _zoomPointerMove,
@@ -1542,7 +1636,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
               scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
               itemCount: _pageCount + 3,
               itemBuilder: (context, i) {
-                if (i == 0) return const SizedBox(height: 58);
+                if (i == 0) return SizedBox(height: headerHeight);
                 if (i <= _pageCount) {
                   final index = i - 1;
                   // Double-tap zooms THIS page in place, around the
@@ -1808,7 +1902,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           Text(
             next == null
                 ? 'هذا آخر فصل عربي متاح حتى الآن'
-                : 'التالي: الفصل ${next.number}${next.title.trim().isNotEmpty ? ' — ${next.title.trim()}' : ''}',
+                : 'التالي: الفصل ${next.number}${next.displayTitle.isNotEmpty ? ' — ${next.displayTitle}' : ''}',
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontFamily: AnivioType.arabicFace,
@@ -1862,24 +1956,30 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     required bool primary,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return GlassPillButton(
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 52),
-        decoration: BoxDecoration(
-          color: primary ? _C.crimson : const Color(0x12FFFFFF),
-          borderRadius: BorderRadius.circular(16),
-          border: primary ? null : Border.all(color: _C.glassLine),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 15.5,
-              fontWeight: FontWeight.w800,
-              color: Color(0xFFFFFFFF),
+      title: label,
+      prominent: primary,
+      height: 52,
+      fallback: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          decoration: BoxDecoration(
+            color: primary ? _C.crimson : const Color(0x12FFFFFF),
+            borderRadius: BorderRadius.circular(16),
+            border: primary ? null : Border.all(color: _C.glassLine),
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFFFFFFFF),
+              ),
             ),
           ),
         ),
@@ -1913,9 +2013,13 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         ),
       ),
     );
-    // iOS 26+ Liquid Glass on: Apple's material, content unchanged.
+    // iOS 26+ Liquid Glass on: Apple's own surface (dark-tinted,
+    // pinned dark — reader chrome is white-on-dark in both themes),
+    // drawn icons/text inside it. No native buttons nested in the
+    // surface: glass-in-glass is what doubled/muddied the chrome.
     return NativeGlassBackground(
       radius: radius,
+      forceDark: true,
       fallback: drawn,
       child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
     );
@@ -1928,6 +2032,19 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     required bool top,
     required Widget child,
   }) {
+    if (nativeGlassActive) {
+      return IgnorePointer(
+        key: key,
+        ignoring: !_chrome,
+        child: Visibility(
+          visible: _chrome,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: child,
+        ),
+      );
+    }
     return IgnorePointer(
       key: key,
       ignoring: !_chrome,
@@ -1951,7 +2068,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     setState(() {
       _chrome = !_chrome;
       _pagePill = !_chrome;
-      if (_chrome) _dropdown = '';
+      if (_chrome) _closeDropdownState();
     });
   }
 
@@ -1964,7 +2081,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       _chrome = show;
       if (!show) {
         _pagePill = false;
-        _dropdown = '';
+        _closeDropdownState();
       }
     });
   }
@@ -1999,21 +2116,38 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     return false;
   }
 
+  /// Close the dropdown and release its scroll controller. Safe to
+  /// call inside setState; the controller itself disposes after the
+  /// frame, once the list has unmounted.
+  void _closeDropdownState() {
+    _dropdown = '';
+    _pressedChapterN.value = null;
+    final controller = _chaptersScroll;
+    _chaptersScroll = null;
+    if (controller != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+    }
+  }
+
   void _openDropdown(String name) {
+    _chromeTracker.reset();
+    if (_dropdown == name) {
+      setState(_closeDropdownState);
+      return;
+    }
     if (name == 'chapters') {
-      // Park the list at the current chapter (newest first, so its
-      // row sits at length-1-index; 46px rows, current row 120px
-      // below the list top — approved preview openChapPop).
-      _chaptersScroll.dispose();
+      // Controller exists only while the dropdown is open. Park the
+      // list at the current chapter (newest first, so its row sits
+      // at length-1-index; 46px rows, current row 120px below the
+      // list top — approved preview openChapPop).
       final row = _chapters.length - 1 - _chapterIndex;
       _chaptersScroll = ScrollController(
         initialScrollOffset: math.max(0.0, row * 46.0 + 8 - 120),
       );
     }
-    _chromeTracker.reset();
     setState(() {
-      _dropdown = _dropdown == name ? '' : name;
-      if (_dropdown.isNotEmpty) _chrome = true;
+      _dropdown = name;
+      _chrome = true;
     });
   }
 
@@ -2022,7 +2156,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => setState(() {
-          _dropdown = '';
+          _closeDropdownState();
           _chapterSelection.exit();
         }),
         child: const ColoredBox(color: Color(0x00000000)),
@@ -2049,7 +2183,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     final selecting = _chapterSelection.active;
     final width = math.min(330.0, media.size.width * 0.88);
     return Positioned(
-      top: media.padding.top + 64,
+      top: media.padding.top + _readerHeaderClearance,
       left: (media.size.width - width) / 2,
       width: width,
       child: TweenAnimationBuilder<double>(
@@ -2057,17 +2191,21 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
-        builder: (context, t, child) => Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(0, -8 * (1 - t)),
-            child: child,
-          ),
-        ),
+        // No opacity/transform over native views (duplication).
+        builder: (context, t, child) => nativeGlassActive
+            ? child!
+            : Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset(0, -8 * (1 - t)),
+                  child: child,
+                ),
+              ),
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: media.size.height * (selecting ? 0.8 : 0.6),
-          ),
+          // One panel height cap, selecting or not: the panel used
+          // to jump 0.6 -> 0.8 of the screen when multi-select
+          // entered, shoving the list under the finger.
+          constraints: BoxConstraints(maxHeight: media.size.height * 0.72),
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(24),
@@ -2087,13 +2225,18 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                   final panel = Container(
                     key: const ValueKey('readerChapterPopPanel'),
                     decoration: BoxDecoration(
+                      // Native glass: the Apple surface behind IS the
+                      // panel — no second near-opaque fill/border
+                      // painted over it (that killed the material).
                       color: !glassOn
                           ? const Color(0xFF1A1A20)
                           : nativeGlassActive
-                          ? const Color(0x331A1A20)
+                          ? const Color(0x00000000)
                           : const Color(0xAD1A1A20),
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: const Color(0x29FFFFFF)),
+                      border: nativeGlassActive && glassOn
+                          ? null
+                          : Border.all(color: const Color(0x29FFFFFF)),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -2168,6 +2311,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                   if (nativeGlassActive) {
                     return NativeGlassBackground(
                       radius: 24,
+                      forceDark: true,
                       fallback: panel,
                       child: panel,
                     );
@@ -2195,7 +2339,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
 
   Future<void> _shareChapter() async {
     setState(() => _sheet = '');
-    final chapterTitle = _chapter?.title.trim() ?? '';
+    final chapterTitle = _chapter?.displayTitle ?? '';
     final text =
         '$_title — الفصل $_chapterNumber${chapterTitle.isNotEmpty ? ' — $chapterTitle' : ''}';
     try {
@@ -2215,89 +2359,91 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       child: _chromeWrap(
         key: const ValueKey('readerTopChrome'),
         top: true,
-        child: Row(
-          children: [
-            _glass(
-              radius: 24,
-              child: _iconButton(
+        // ONE glass surface for the whole top chrome, drawn icons
+        // inside it — was three surfaces with native glass buttons
+        // nested in two of them (glass-in-glass).
+        child: _glass(
+          radius: 27,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Row(
+            children: [
+              _iconButton(
                 'chevron-right',
+                label: 'رجوع',
                 key: const ValueKey('readerBack'),
                 onTap: widget.onBack,
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: GestureDetector(
-                key: const ValueKey('readerChapterPill'),
-                onTap: _chapters.isEmpty
-                    ? null
-                    : () => _openDropdown('chapters'),
-                behavior: HitTestBehavior.opaque,
-                child: _glass(
-                  radius: 24,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 7,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Flexible(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _title,
-                              textDirection: TextDirection.ltr,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: AnivioType.latinFace,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                height: 1.2,
-                                letterSpacing: 0.3,
-                                color: _C.muted,
+              Expanded(
+                child: GestureDetector(
+                  key: const ValueKey('readerChapterPill'),
+                  onTap: _chapters.isEmpty
+                      ? null
+                      : () => _openDropdown('chapters'),
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _title,
+                                textDirection: TextDirection.ltr,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: AnivioType.latinFace,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
+                                  letterSpacing: 0.3,
+                                  color: _C.muted,
+                                ),
                               ),
-                            ),
-                            Text(
-                              'الفصل $_chapterNumber${(_chapter?.title.trim().isNotEmpty ?? false) ? ' • ${_chapter!.title.trim()}' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: AnivioType.arabicFace,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900,
-                                height: 1.25,
-                                color: _C.txt,
+                              Text(
+                                'الفصل $_chapterNumber${(_chapter?.displayTitle.isNotEmpty ?? false) ? ' • ${_chapter!.displayTitle}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: AnivioType.arabicFace,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  height: 1.25,
+                                  color: _C.txt,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      AnivioIcon(
-                        'chevron-down',
-                        size: 18,
-                        color: _dropdown == 'chapters' ? _C.crimson2 : _C.muted,
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        AnivioIcon(
+                          'chevron-down',
+                          size: 18,
+                          color: _dropdown == 'chapters'
+                              ? _C.crimson2
+                              : _C.muted,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            _glass(
-              radius: 24,
-              child: _iconButton(
+              _iconButton(
                 'ellipsis',
+                label: 'إجراءات الفصل',
                 key: const ValueKey('readerMoreMenu'),
                 on: _sheet == 'actions',
                 onTap: () => _openSheet('actions'),
                 onSwipeDown: () => _openSheet('actions'),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2329,88 +2475,31 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     }
   }
 
+  /// One chrome icon button: a drawn icon (SF Symbol on iOS) inside
+  /// the chrome's single glass surface — never a native glass button
+  /// nested in that surface. [label] is the meaningful accessibility
+  /// name («رجوع», «إعدادات القارئ»…), not the icon's file name.
   Widget _iconButton(
     String icon, {
     Key? key,
+    required String label,
     VoidCallback? onTap,
     bool on = false,
     bool dimmed = false,
     int badge = 0,
     VoidCallback? onSwipeDown,
     VoidCallback? onSwipeUp,
-  }) {
-    var dragDy = 0.0;
-    return GestureDetector(
-      key: key,
-      onTap: onTap,
-      // Swipe-open from the button's own side (approved preview):
-      // drag/fling down on ⋯ opens chapter actions, up on the gear
-      // opens reading settings. Tap still opens the same sheet.
-      onVerticalDragStart: (onSwipeDown == null && onSwipeUp == null)
-          ? null
-          : (_) => dragDy = 0,
-      onVerticalDragUpdate: (onSwipeDown == null && onSwipeUp == null)
-          ? null
-          : (d) => dragDy += d.delta.dy,
-      onVerticalDragEnd: (onSwipeDown == null && onSwipeUp == null)
-          ? null
-          : (d) {
-              final v = d.primaryVelocity ?? 0;
-              if ((dragDy > 24 || v > 300) && onSwipeDown != null) {
-                onSwipeDown();
-              } else if ((dragDy < -24 || v < -300) && onSwipeUp != null) {
-                onSwipeUp();
-              }
-            },
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 46,
-        height: 46,
-        child: Stack(
-          children: [
-            Center(
-              child: AnivioIcon(
-                icon,
-                size: 22,
-                color: dimmed
-                    ? _C.faint
-                    : on
-                    ? _C.crimson2
-                    : _C.iconBtn,
-                filled: on && icon == 'bookmark',
-              ),
-            ),
-            if (badge > 0)
-              PositionedDirectional(
-                top: 4,
-                end: 4,
-                child: Container(
-                  constraints: const BoxConstraints(minWidth: 16),
-                  height: 16,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  decoration: BoxDecoration(
-                    color: _C.crimson,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Center(
-                    child: Text(
-                      '$badge',
-                      textDirection: TextDirection.ltr,
-                      style: const TextStyle(
-                        fontFamily: AnivioType.latinFace,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFFFFFFFF),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  }) => _ReaderChromeIconButton(
+    key: key,
+    icon: icon,
+    label: label,
+    onTap: onTap,
+    on: on,
+    dimmed: dimmed,
+    badge: badge,
+    onSwipeDown: onSwipeDown,
+    onSwipeUp: onSwipeUp,
+  );
 
   void _prevChapterTap() {
     if (_chapterIndex <= 0) {
@@ -2437,61 +2526,71 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       child: _chromeWrap(
         key: const ValueKey('readerBottomChrome'),
         top: false,
-        child: _glass(
-          radius: 28,
-          padding: const EdgeInsets.all(6),
-          child: Row(
-            children: [
-              _iconButton(
-                'settings',
-                key: const ValueKey('readerSettingsGear'),
-                onTap: () => _openSheet('settings'),
-                onSwipeUp: () => _openSheet('settings'),
-              ),
-              _iconButton(
-                'bookmark',
-                key: const ValueKey('readerBookmark'),
-                on: _bookmarks.contains(_page),
-                badge: _bookmarks.length,
-                onTap: _toggleBookmark,
-              ),
-              // RTL: previous chapter points right (backwards),
-              // next chapter points left (forwards).
-              _iconButton(
-                'chevron-right',
-                key: const ValueKey('readerPrevChapter'),
-                dimmed: _chapterIndex <= 0,
-                onTap: _prevChapterTap,
-              ),
-              Expanded(child: _sliderPill()),
-              _iconButton(
-                'chevron-left',
-                key: const ValueKey('readerNextChapter'),
-                dimmed: _nextChapter == null,
-                onTap: _nextChapterTap,
-              ),
-            ],
+        // One glass surface, drawn icons inside; only this bar
+        // rebuilds when the page changes (page notifier).
+        child: ValueListenableBuilder<int>(
+          valueListenable: _pageN,
+          builder: (context, page, _) => _glass(
+            radius: 28,
+            padding: const EdgeInsets.all(6),
+            child: Row(
+              children: [
+                _iconButton(
+                  'settings',
+                  label: 'إعدادات القارئ',
+                  key: const ValueKey('readerSettingsGear'),
+                  onTap: () => _openSheet('settings'),
+                  onSwipeUp: () => _openSheet('settings'),
+                ),
+                _iconButton(
+                  'bookmark',
+                  label: 'علامة مرجعية',
+                  key: const ValueKey('readerBookmark'),
+                  on: _bookmarks.contains(page),
+                  badge: _bookmarks.length,
+                  onTap: _toggleBookmark,
+                ),
+                // RTL: previous chapter points right (backwards),
+                // next chapter points left (forwards).
+                _iconButton(
+                  'chevron-right',
+                  label: 'الفصل السابق',
+                  key: const ValueKey('readerPrevChapter'),
+                  dimmed: _chapterIndex <= 0,
+                  onTap: _prevChapterTap,
+                ),
+                Expanded(child: _sliderPill(page)),
+                _iconButton(
+                  'chevron-left',
+                  label: 'الفصل التالي',
+                  key: const ValueKey('readerNextChapter'),
+                  dimmed: _nextChapter == null,
+                  onTap: _nextChapterTap,
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// Wide page-slider pill: slider + current/total inside one glass
-  /// pill. Fill grows from the reading-start edge (right in RTL).
-  Widget _sliderPill() {
+  /// Wide page-slider pill: slider + current/total inside the
+  /// bottom bar's one glass surface. Fill grows from the
+  /// reading-start edge (right in RTL).
+  Widget _sliderPill(int page) {
     return Container(
       key: const ValueKey('readerSliderPill'),
       height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         children: [
-          Expanded(child: _slider()),
+          Expanded(child: _slider(page)),
           const SizedBox(width: 10),
           Text.rich(
             TextSpan(
               children: [
-                TextSpan(text: '$_page'),
+                TextSpan(text: '$page'),
                 TextSpan(
                   text: ' / $_pageCount',
                   style: const TextStyle(
@@ -2525,18 +2624,21 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       left: 0,
       right: 0,
       child: Center(
-        child: _glass(
-          radius: 999,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          child: Text(
-            '$_page / $_pageCount',
-            key: const ValueKey('readerPagePill'),
-            textDirection: TextDirection.ltr,
-            style: const TextStyle(
-              fontFamily: AnivioType.latinFace,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: _C.txt,
+        child: ValueListenableBuilder<int>(
+          valueListenable: _pageN,
+          builder: (context, page, _) => _glass(
+            radius: 999,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            child: Text(
+              '$page / $_pageCount',
+              key: const ValueKey('readerPagePill'),
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(
+                fontFamily: AnivioType.latinFace,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: _C.txt,
+              ),
             ),
           ),
         ),
@@ -2544,67 +2646,18 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     );
   }
 
-  Widget _slider() {
+  Widget _slider(int page) {
     // Fill/thumb grow from the reading-start edge: right in RTL
     // reading, left in LTR — matching readerPageForBarTap's ratio.
-    final startAlign = _rtl ? Alignment.centerRight : Alignment.centerLeft;
-    final endAlign = _rtl ? Alignment.centerLeft : Alignment.centerRight;
+    final t = _pageCount <= 1 ? 0.0 : (page - 1) / (_pageCount - 1);
     return LayoutBuilder(
-      builder: (context, box) {
-        final t = _pageCount <= 1 ? 0.0 : (_page - 1) / (_pageCount - 1);
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragUpdate: (d) =>
-              _seekTo(d.localPosition.dx, box.maxWidth),
-          onTapDown: (d) => _seekTo(d.localPosition.dx, box.maxWidth),
-          child: SizedBox(
-            height: 36,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: const Color(0x29FFFFFF),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-                Align(
-                  alignment: startAlign,
-                  child: FractionallySizedBox(
-                    widthFactor: t.clamp(0.0, 1.0),
-                    child: Container(
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: _C.crimson,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                ),
-                Align(
-                  alignment: startAlign,
-                  child: FractionallySizedBox(
-                    widthFactor: t.clamp(0.0, 1.0),
-                    child: Align(
-                      alignment: endAlign,
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFFFFF),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: _C.crimson, width: 3),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      builder: (context, box) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: (d) =>
+            _seekTo(d.localPosition.dx, box.maxWidth),
+        onTapDown: (d) => _seekTo(d.localPosition.dx, box.maxWidth),
+        child: _ReaderSliderTrack(t: t, rtl: _rtl),
+      ),
     );
   }
 
@@ -2637,16 +2690,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         key: const ValueKey('readerAutoPill'),
         onTap: _toggleAuto,
         behavior: HitTestBehavior.opaque,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 46),
+        child: _glass(
+          radius: 26,
           padding: const EdgeInsets.fromLTRB(11, 9, 15, 9),
-          decoration: BoxDecoration(
-            color: _C.glass,
-            borderRadius: BorderRadius.circular(26),
-            border: Border.all(
-              color: _auto ? const Color(0x8CE11D48) : _C.glassLine,
-            ),
-          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2790,7 +2836,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     _chromeTracker.reset();
     setState(() {
       _sheet = name;
-      if (name.isNotEmpty) _dropdown = '';
+      if (name.isNotEmpty) _closeDropdownState();
     });
   }
 
@@ -3286,9 +3332,18 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
               ),
             ),
             Positioned(
-              top: MediaQuery.of(context).padding.top + 18,
+              top: MediaQuery.of(context).padding.top + 10,
               left: 14,
-              child: _iconButton('x', onTap: _closeZoom),
+              // Its own glass surface with a drawn icon inside, like
+              // the rest of the chrome.
+              child: _glass(
+                radius: 23,
+                child: _iconButton(
+                  'x',
+                  label: 'إغلاق التكبير',
+                  onTap: _closeZoom,
+                ),
+              ),
             ),
           ],
         ),
@@ -3298,7 +3353,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
 
   Widget _toastView(String text) {
     return Positioned(
-      top: 118,
+      top: MediaQuery.paddingOf(context).top + _readerHeaderClearance + 8,
       left: 0,
       right: 0,
       child: IgnorePointer(
@@ -3325,15 +3380,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     );
   }
 
-  Widget _backdrop() {
-    return Positioned.fill(
-      child: GestureDetector(
-        onTap: () => _openSheet(''),
-        child: Container(color: const Color(0x8C000000)),
-      ),
-    );
-  }
-
+  /// Reader sheets ride the shared [AnivioSheetLayer] (scrim, drag,
+  /// keyboard lift, chrome gate, glass) instead of a hand-rolled
+  /// backdrop + drag + keyboard stack. The body paints no second
+  /// surface over Apple's glass: native glass active = transparent
+  /// body on the layer's dark-tinted surface; drawn glass / glass
+  /// off keep the sheet fill exactly as before.
   Widget _sheetView() {
     final title = switch (_sheet) {
       'bookmarks' => 'العلامات المرجعية',
@@ -3345,110 +3397,114 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       _ => '',
     };
     final media = MediaQuery.of(context);
-    final keyboard = media.viewInsets.bottom;
-    final available =
-        media.size.height -
-        keyboard -
-        (keyboard > 0 ? media.viewPadding.top + 12 : 0);
-    return Positioned(
-      left: 0,
-      right: 0,
-      // Built outside AnivioSheetLayer, so lift it above the
-      // keyboard the same way the layer does.
-      bottom: keyboard,
-      child: AnivioSheetChromeGate(
-        onDismiss: () => _openSheet(''),
-        child: AnivioSheetDrag(
-          onDismiss: () => _openSheet(''),
-          child: AnivioSheetKeyboardReveal(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: (media.size.height * 0.86).clamp(
-                  0.0,
-                  available < 0 ? 0.0 : available,
+    return AnivioSheetLayer(
+      onDismiss: () => _openSheet(''),
+      scrimColor: const Color(0x8C000000),
+      forceDark: true,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: media.size.height * 0.86),
+        child: ValueListenableBuilder<bool>(
+          valueListenable: liquidGlassN,
+          builder: (context, glassOn, child) => Container(
+            decoration: BoxDecoration(
+              color: glassOn && nativeGlassActive
+                  ? const Color(0x00000000)
+                  : anivioSheetFill(_C.sheetBg),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(30),
+              ),
+              border: glassOn && nativeGlassActive
+                  ? null
+                  : const Border(top: BorderSide(color: Color(0x1FFFFFFF))),
+            ),
+            child: child,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(0, 10, 0, 2),
+                child: SizedBox(
+                  width: 42,
+                  height: 5,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Color(0x47FFFFFF),
+                      borderRadius: BorderRadius.all(Radius.circular(3)),
+                    ),
+                  ),
                 ),
               ),
-              child: Container(
-                decoration: const BoxDecoration(
-                  color: _C.sheetBg,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-                  border: Border(top: BorderSide(color: Color(0x1FFFFFFF))),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+                child: Row(
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(0, 10, 0, 2),
-                      child: SizedBox(
-                        width: 42,
-                        height: 5,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Color(0x47FFFFFF),
-                            borderRadius: BorderRadius.all(Radius.circular(3)),
-                          ),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: title),
+                            if (sub.isNotEmpty)
+                              TextSpan(
+                                text: '  $sub',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: _C.muted,
+                                ),
+                              ),
+                          ],
+                        ),
+                        style: const TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w900,
+                          color: _C.txt,
                         ),
                       ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text.rich(
-                              TextSpan(
-                                children: [
-                                  TextSpan(text: title),
-                                  if (sub.isNotEmpty)
-                                    TextSpan(
-                                      text: '  $sub',
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: _C.muted,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              style: const TextStyle(
-                                fontFamily: AnivioType.arabicFace,
-                                fontSize: 19,
-                                fontWeight: FontWeight.w900,
-                                color: _C.txt,
-                              ),
-                            ),
-                          ),
-                          _iconButton('x', onTap: () => _openSheet('')),
-                        ],
+                    // Animated dismissal through the layer, like a
+                    // scrim tap or a drag — not an instant vanish.
+                    Builder(
+                      builder: (sheetContext) => _iconButton(
+                        'x',
+                        label: 'إغلاق',
+                        onTap: () async {
+                          if (!await anivioCloseSheet(sheetContext)) {
+                            _openSheet('');
+                          }
+                        },
                       ),
                     ),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
-                        child: TweenAnimationBuilder<double>(
-                          key: ValueKey(_sheet),
-                          tween: Tween(begin: 0, end: 1),
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, t, child) => Opacity(
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey(_sheet),
+                    tween: Tween(begin: 0, end: 1),
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, t, child) => nativeGlassActive
+                        ? child!
+                        : Opacity(
                             opacity: t,
                             child: Transform.translate(
                               offset: Offset(0, (1 - t) * 14),
                               child: child,
                             ),
                           ),
-                          child: switch (_sheet) {
-                            'bookmarks' => _bookmarksBody(),
-                            'actions' => _actionsBody(),
-                            _ => _settingsBody(),
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
+                    child: switch (_sheet) {
+                      'bookmarks' => _bookmarksBody(),
+                      'actions' => _actionsBody(),
+                      _ => _settingsBody(),
+                    },
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),
@@ -3492,26 +3548,18 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
       );
     }
 
-    // Long lists build lazily (ListView.builder) instead of every
-    // chapter row at once. Past 20 rows the list already fills
-    // the sheet's max height, so the list view taking that full
-    // height changes nothing on screen; shorter lists keep the
-    // exact shrink-wrapped column and sheet sizing.
-    if (_chapters.length > 20) {
-      return ListView.builder(
-        controller: _chaptersScroll,
-        padding: const EdgeInsets.all(8),
-        itemCount: _chapters.length,
-        itemBuilder: (context, i) => rowAt(i),
-      );
-    }
-    return SingleChildScrollView(
+    // One lazy list at every length, fixed 46px rows (itemExtent:
+    // no per-row measuring, exact initial offset, cheap flings on
+    // 1000-chapter lists). Short lists shrink-wrap so the panel
+    // keeps its preview sizing; the controller exists only while
+    // the dropdown is open (see _openDropdown).
+    return ListView.builder(
       controller: _chaptersScroll,
       padding: const EdgeInsets.all(8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [for (var i = 0; i < _chapters.length; i++) rowAt(i)],
-      ),
+      itemExtent: 46,
+      shrinkWrap: _chapters.length <= 20,
+      itemCount: _chapters.length,
+      itemBuilder: (context, i) => rowAt(i),
     );
   }
 
@@ -3541,7 +3589,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     final selected = selecting && _chapterSelection.contains(c);
     final bookmarked =
         n != null && chapterBookmarks.isBookmarked(_chapterWorkKey, n);
-    final title = c.title.trim();
+    final title = c.displayTitle;
     // Preview label form; a bare «Chapter N» title would only
     // repeat the number, so it is not appended.
     final label =
@@ -3549,7 +3597,6 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             title.toLowerCase() == 'chapter ${c.number}'.toLowerCase()
         ? 'الفصل ${c.number}'
         : 'الفصل ${c.number} - $title';
-    final pressed = _pressedChapter == c.id;
     return GestureDetector(
       key: ValueKey('chapter${c.number}'),
       onLongPress: () => setState(() {
@@ -3559,13 +3606,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           _chapterSelection.start(c);
         }
       }),
-      onTapDown: (_) => setState(() => _pressedChapter = c.id),
-      onTapUp: (_) => setState(() => _pressedChapter = null),
-      onTapCancel: () => setState(() => _pressedChapter = null),
+      // Pressed highlight via notifier: only rows repaint, never
+      // the whole reader behind the dropdown.
+      onTapDown: (_) => _pressedChapterN.value = c.id,
+      onTapUp: (_) => _pressedChapterN.value = null,
+      onTapCancel: () => _pressedChapterN.value = null,
       onTap: selecting
           ? () => setState(() => _chapterSelection.toggle(c))
           : () {
-              setState(() => _dropdown = '');
+              setState(_closeDropdownState);
               unawaited(_openChapter(index));
             },
       behavior: HitTestBehavior.opaque,
@@ -3578,18 +3627,22 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                   : 'تحديد الفصل ${c.number}')
             : 'الفصل ${c.number}${current ? '، الحالي' : ''}'
                   '${read ? '، مقروء' : ''}',
-        child: Container(
-          height: 46,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: pressed
-                ? const Color(0x1AFFFFFF)
-                : current
-                ? const Color(0x33E11D48)
-                : selected
-                ? const Color(0x24E11D48)
-                : null,
-            borderRadius: BorderRadius.circular(14),
+        child: ValueListenableBuilder<String?>(
+          valueListenable: _pressedChapterN,
+          builder: (context, pressedId, child) => Container(
+            height: 46,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: pressedId == c.id
+                  ? const Color(0x1AFFFFFF)
+                  : current
+                  ? const Color(0x33E11D48)
+                  : selected
+                  ? const Color(0x24E11D48)
+                  : null,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: child,
           ),
           child: Row(
             children: [
@@ -4141,7 +4194,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         ),
         _group('sun', 'خلفية القارئ', _swatches()),
         _group(
-          'square',
+          'side-margins',
           'الحشو الجانبي',
           Row(
             children: [
@@ -4223,6 +4276,8 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           'crop',
           'قص حدود الصورة',
           _toggleRow('يزيل الإطارات حول الصفحة تلقائيًا', _borderCrop, (v) {
+            // Cropped aspects differ: the frozen median refreezes.
+            _frozenMedianAspect = null;
             setState(() => _borderCrop = v);
             _prefs?.setBool('reader_border_crop', v);
             _pinTitleSettings(_titleSettings.copyWith(borderCrop: v));
@@ -4371,6 +4426,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         _tapZonesPaged = p.getString('reader_tap_zones_paged') ?? legacyZones;
         _sidePadding = (p.getDouble('reader_side_padding') ?? 0).clamp(0, 20);
         _borderCrop = p.getBool('reader_border_crop') ?? false;
+        _frozenMedianAspect = null;
         _gapVertical = (p.getDouble('reader_gap_vertical') ?? 0).clamp(0, 32);
         _gapPaged = (p.getDouble('reader_gap_paged') ?? 0).clamp(0, 32);
       });
@@ -4388,6 +4444,19 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     ValueChanged<double> onChanged, {
     Key? sliderKey,
   }) {
+    if (nativeGlassActive) {
+      return SizedBox(
+        key: sliderKey,
+        height: 44,
+        child: NativeGlassSlider(
+          value: t.clamp(0.0, 1.0),
+          // Reader sheet is always dark; pin the slider's style and
+          // its visible maximum track (see NativeGlassControls).
+          dark: true,
+          onChanged: onChanged,
+        ),
+      );
+    }
     return LayoutBuilder(
       builder: (context, box) {
         void pick(double dx) {
@@ -4400,56 +4469,10 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => pick(d.localPosition.dx),
           onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
-          child: SizedBox(
-            height: 36,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: const Color(0x29FFFFFF),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: FractionallySizedBox(
-                    widthFactor: t.clamp(0.0, 1.0),
-                    child: Container(
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: _C.crimson,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                ),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: FractionallySizedBox(
-                    widthFactor: t.clamp(0.0, 1.0),
-                    child: const Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Color(0xFFFFFFFF),
-                            shape: BoxShape.circle,
-                            border: Border.fromBorderSide(
-                              BorderSide(color: _C.crimson, width: 3),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          // Fill from the reading-start edge (right in RTL sheet).
+          // Same 44px reserve as the native slider, so the row
+          // height never shifts with Liquid Glass on/off.
+          child: _ReaderSliderTrack(t: t, rtl: true, height: 44),
         );
       },
     );
@@ -4488,72 +4511,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     String value,
     ValueChanged<String> onPick,
   ) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: _C.glassLine)),
-      ),
-      child: Row(
-        children: [
-          for (final it in items) ...[
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onPick(it.$1),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  decoration: BoxDecoration(
-                    gradient: it.$1 == value
-                        ? const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
-                          )
-                        : null,
-                    border: it.$1 == value
-                        ? Border.all(color: const Color(0x66FFFFFF))
-                        : null,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Center(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (it.$3 != null) ...[
-                          AnivioIcon(
-                            it.$3!,
-                            size: 17,
-                            color: it.$1 == value
-                                ? const Color(0xFFFFFFFF)
-                                : _C.muted,
-                          ),
-                          const SizedBox(width: 7),
-                        ],
-                        Flexible(
-                          child: Text(
-                            it.$2,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: it.$1 == value
-                                  ? const Color(0xFFFFFFFF)
-                                  : _C.muted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (it != items.last) const SizedBox(width: 2),
-          ],
-        ],
-      ),
+    // Apple's native segmented lens when glass is on (was drawn).
+    return GlassSegmented(
+      labels: [for (final it in items) it.$2],
+      selected: items.indexWhere((it) => it.$1 == value).clamp(0, items.length - 1),
+      onPick: (i) => onPick(items[i].$1),
+      height: 44,
     );
   }
 
@@ -4636,8 +4599,17 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           ),
           const SizedBox(width: 12),
-          IgnorePointer(
-            child: AnivioAppleSwitch(value: on, onChanged: onPick),
+          // One reserved size (Apple's 51x44) in every state —
+          // native, drawn, placeholder — so the row never shifts
+          // when the platform switch mounts.
+          SizedBox(
+            width: 51,
+            height: 44,
+            child: AnivioAppleSwitch(
+              value: on,
+              onChanged: onPick,
+              semanticLabel: title,
+            ),
           ),
         ],
       ),
@@ -4767,6 +4739,226 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           ),
       ],
+    );
+  }
+}
+
+/// One reader-chrome icon button: a drawn icon (Apple SF Symbol on
+/// iOS) inside the chrome's single glass surface. Press feedback is
+/// local state, so a tap never rebuilds the reader. Swipe-open from
+/// the button's own side (approved preview): drag/fling down on ⋯
+/// opens chapter actions, up on the gear opens reading settings;
+/// tap still opens the same sheet.
+class _ReaderChromeIconButton extends StatefulWidget {
+  const _ReaderChromeIconButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.on = false,
+    this.dimmed = false,
+    this.badge = 0,
+    this.onSwipeDown,
+    this.onSwipeUp,
+  });
+
+  final String icon;
+
+  /// Meaningful accessibility name, never the icon's file name.
+  final String label;
+  final VoidCallback? onTap;
+  final bool on;
+  final bool dimmed;
+  final int badge;
+  final VoidCallback? onSwipeDown;
+  final VoidCallback? onSwipeUp;
+
+  @override
+  State<_ReaderChromeIconButton> createState() =>
+      _ReaderChromeIconButtonState();
+}
+
+class _ReaderChromeIconButtonState extends State<_ReaderChromeIconButton> {
+  bool _pressed = false;
+  double _dragDy = 0;
+
+  bool get _hasSwipe => widget.onSwipeDown != null || widget.onSwipeUp != null;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: widget.label,
+      selected: widget.on ? true : null,
+      child: GestureDetector(
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onVerticalDragStart: _hasSwipe ? (_) => _dragDy = 0 : null,
+        onVerticalDragUpdate: _hasSwipe ? (d) => _dragDy += d.delta.dy : null,
+        onVerticalDragEnd: _hasSwipe
+            ? (d) {
+                final v = d.primaryVelocity ?? 0;
+                if ((_dragDy > 24 || v > 300) && widget.onSwipeDown != null) {
+                  widget.onSwipeDown!();
+                } else if ((_dragDy < -24 || v < -300) &&
+                    widget.onSwipeUp != null) {
+                  widget.onSwipeUp!();
+                }
+              }
+            : null,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 46,
+          height: 46,
+          child: Stack(
+            children: [
+              Center(
+                child: AnimatedScale(
+                  scale: _pressed ? 0.88 : 1,
+                  duration: const Duration(milliseconds: 120),
+                  curve: Curves.easeOutCubic,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      // Selected state stays readable inside the one
+                      // surface (was the native button's crimson
+                      // glass); unselected is bare icon on glass.
+                      color: widget.on
+                          ? const Color(0x40E11D48)
+                          : const Color(0x00000000),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: AnivioIcon(
+                        widget.icon,
+                        size: 22,
+                        color: widget.dimmed
+                            ? _C.faint
+                            : widget.on
+                            ? _C.crimson2
+                            : _C.iconBtn,
+                        filled: widget.on && widget.icon == 'bookmark',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (widget.badge > 0)
+                PositionedDirectional(
+                  top: 4,
+                  end: 4,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 16),
+                    height: 16,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: _C.crimson,
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Center(
+                      child: Text(
+                        '${widget.badge}',
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(
+                          fontFamily: AnivioType.latinFace,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Drawn slider track shared by the page slider and the settings
+/// value sliders: unfilled track white at 0.35 alpha (was 0.16 —
+/// invisible on the dark chrome), crimson fill from the
+/// reading-start edge, and the 22px thumb clamped inside the track
+/// at both ends (was half-clipped past the edge at t=0/t=1).
+class _ReaderSliderTrack extends StatelessWidget {
+  const _ReaderSliderTrack({
+    required this.t,
+    required this.rtl,
+    this.height = 36,
+  });
+
+  /// 0..1 from the reading-start edge.
+  final double t;
+
+  /// Reading-start edge is the right in RTL, the left in LTR.
+  final bool rtl;
+  final double height;
+
+  static const double _thumb = 22;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = box.maxWidth.isFinite ? box.maxWidth : 0.0;
+        final clampedT = math.min(math.max(t, 0.0), 1.0);
+        // Thumb centre travels between the two inset ends, so the
+        // whole thumb always stays inside the track.
+        final travel = math.max(0.0, width - _thumb);
+        final centre = rtl
+            ? width - _thumb / 2 - clampedT * travel
+            : _thumb / 2 + clampedT * travel;
+        final thumbLeft = math.min(
+          math.max(centre - _thumb / 2, 0.0),
+          math.max(0.0, width - _thumb),
+        );
+        final fillWidth = rtl ? width - centre : centre;
+        return SizedBox(
+          height: height,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                height: 6,
+                decoration: BoxDecoration(
+                  // 0x59 = 0.35 alpha, the visibility floor.
+                  color: const Color(0x59FFFFFF),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              Positioned(
+                left: rtl ? null : 0,
+                right: rtl ? 0 : null,
+                width: math.min(math.max(fillWidth, 0.0), width),
+                child: Container(
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: _C.crimson,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: thumbLeft,
+                child: Container(
+                  width: _thumb,
+                  height: _thumb,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFFFF),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: _C.crimson, width: 3),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

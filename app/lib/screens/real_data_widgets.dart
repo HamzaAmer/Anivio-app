@@ -9,6 +9,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/widgets.dart';
@@ -98,8 +99,11 @@ class _CoverImageState extends State<CoverImage> {
         alignment: widget.alignment,
         filterQuality: FilterQuality.medium,
         memCacheWidth: memWidth,
-        fadeInDuration: const Duration(milliseconds: 150),
-        placeholder: (_, _) => const _CoverFallback(),
+        fadeInDuration: const Duration(milliseconds: 280),
+        useOldImageOnUrlChange: true,
+        // Tone-aware: the hard-coded near-black placeholder read as
+        // a black hole in every light-mode grid while covers loaded.
+        placeholder: (_, _) => ColoredBox(color: rdPanel2),
         errorWidget: (_, _, _) {
           _scheduleAutoRetry();
           // No tap target of its own: a failed cover inside a card
@@ -247,7 +251,7 @@ class AvatarImage extends StatelessWidget {
   final int revision;
 
   static String presetAsset(int i) =>
-      'assets/avatar/a${i.clamp(0, 21).toString().padLeft(2, '0')}.png';
+      'assets/avatar/a${i.clamp(0, 23).toString().padLeft(2, '0')}.webp';
 
   Widget _preset() => Image.asset(
     presetAsset(index ?? 0),
@@ -263,6 +267,16 @@ class AvatarImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Local cropped avatar (gallery / cropped link) kept on this
+    // device until its bucket upload succeeds.
+    if (url != null && url!.startsWith('file:')) {
+      return Image.file(
+        File(url!.substring(5)),
+        key: ValueKey('$url#$revision'),
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _preset(),
+      );
+    }
     // Custom avatar URLs are https-only (a legacy http value
     // falls back to the preset instead of loading cleartext).
     if (url != null && url!.startsWith('https://')) {
@@ -271,7 +285,8 @@ class AvatarImage extends StatelessWidget {
         cacheKey: '$url#avatar$revision',
         fit: BoxFit.cover,
         memCacheWidth: 192,
-        fadeInDuration: const Duration(milliseconds: 150),
+        fadeInDuration: const Duration(milliseconds: 280),
+        useOldImageOnUrlChange: true,
         placeholder: (_, _) => _preset(),
         errorWidget: (_, _, _) => _preset(),
       );
@@ -622,18 +637,22 @@ String statusAr(String status, {required bool manga}) => switch (status) {
 Future<void> showPosterStatusSheet(BuildContext context, Media media) {
   final id = media.id;
   if (id == null) return Future.value();
+  // The dialog route is only a host: AnivioSheetLayer inside it
+  // owns scrim, entrance, drag and exit, exactly like every
+  // in-screen sheet. The old route fade made this sheet fade in
+  // place on exit while its barrier lingered (Hamza, 2026-12-27),
+  // and opacity over native glass tears. No barrier, no route
+  // transition: the layer's scrim tap and slide are the motion.
   return showGeneralDialog<void>(
     context: context,
-    barrierDismissible: true,
+    barrierDismissible: false,
     barrierLabel: 'إغلاق',
-    barrierColor: anivioTone(0x99000000),
-    transitionDuration: const Duration(milliseconds: 180),
-    transitionBuilder: (_, animation, _, child) =>
-        FadeTransition(opacity: animation, child: child),
+    barrierColor: const Color(0x00000000),
+    transitionDuration: Duration.zero,
+    transitionBuilder: (_, _, _, child) => child,
     pageBuilder: (sheetContext, _, _) {
       final current = myList.of(id)?.status;
-      // A dialog route on the shell Navigator still renders under the
-      // capsule and Mia; the gate hides that chrome while it is open.
+      var closing = false;
       // The transparent Material is load-bearing: a dialog route has no
       // Material ancestor, so text fell back to the framework default
       // style — the yellow underline under every label in this sheet.
@@ -641,198 +660,186 @@ Future<void> showPosterStatusSheet(BuildContext context, Media media) {
         type: MaterialType.transparency,
         child: DefaultTextStyle.merge(
           style: const TextStyle(decoration: TextDecoration.none),
-          child: AnivioSheetChromeGate(
-            child: Directionality(
-              textDirection: TextDirection.rtl,
-              child: Padding(
-                // Dialog-route sheet, outside AnivioSheetLayer: lift
-                // it above the keyboard the same way the layer does.
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-                ),
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: AnivioSheetDrag(
-                    onDismiss: () => Navigator.of(sheetContext).pop(),
-                    child: AnivioSheetKeyboardReveal(
-                      child: Container(
-                        margin: EdgeInsets.fromLTRB(
-                          14,
-                          0,
-                          14,
-                          14 + MediaQuery.paddingOf(sheetContext).bottom,
-                        ),
-                        constraints: BoxConstraints(
-                          maxHeight:
-                              (MediaQuery.sizeOf(sheetContext).height -
-                                      MediaQuery.viewInsetsOf(sheetContext)
-                                          .bottom -
-                                      (MediaQuery.viewInsetsOf(sheetContext)
-                                                  .bottom >
-                                              0
-                                          ? MediaQuery.viewPaddingOf(
-                                                  sheetContext,
-                                                ).top +
-                                                12
-                                          : 0))
-                                  .clamp(0.0, 640.0),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
-                        decoration: BoxDecoration(
-                          color: rdSurface,
-                          borderRadius: BorderRadius.circular(
-                            AnivioRadius.sheet,
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: AnivioSheetLayer(
+              onDismiss: () => Navigator.of(sheetContext).pop(),
+              scrimColor: anivioTone(0x99000000),
+              child: Builder(
+                builder: (sheetInner) => PopScope(
+                  canPop: false,
+                  onPopInvokedWithResult: (didPop, _) {
+                    if (!didPop) anivioCloseSheet(sheetInner);
+                  },
+                  child: Container(
+                    margin: EdgeInsets.fromLTRB(
+                      14,
+                      0,
+                      14,
+                      14 + MediaQuery.paddingOf(sheetContext).bottom,
+                    ),
+                    constraints: BoxConstraints(
+                      maxHeight:
+                          (MediaQuery.sizeOf(sheetContext).height -
+                                  MediaQuery.viewInsetsOf(sheetContext).bottom -
+                                  (MediaQuery.viewInsetsOf(sheetContext)
+                                              .bottom >
+                                          0
+                                      ? MediaQuery.viewPaddingOf(sheetContext)
+                                                .top +
+                                            12
+                                      : 0))
+                              .clamp(0.0, 640.0),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+                    decoration: BoxDecoration(
+                      color: anivioSheetFill(rdSurface),
+                      borderRadius: BorderRadius.circular(AnivioRadius.sheet),
+                      border: Border.all(color: rdSurfaceBorder),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            media.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textDirection: TextDirection.ltr,
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontFamily: AnivioType.latinFace,
+                              fontSize: AnivioType.s16,
+                              fontWeight: FontWeight.w800,
+                              color: AnivioColour.ink,
+                            ),
                           ),
-                          border: Border.all(color: rdSurfaceBorder),
-                        ),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                media.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textDirection: TextDirection.ltr,
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontFamily: AnivioType.latinFace,
-                                  fontSize: AnivioType.s16,
-                                  fontWeight: FontWeight.w800,
-                                  color: AnivioColour.ink,
+                          const SizedBox(height: 4),
+                          Text(
+                            'حالة العمل في مكتبتك',
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: AnivioType.s13,
+                              fontWeight: FontWeight.w700,
+                              color: AnivioColour.muted,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          for (final status in MyList.statusesFor(
+                            manga: media.manga,
+                          )) ...[
+                            AnivioPressable(
+                              onTap: () async {
+                                if (closing) return;
+                                closing = true;
+                                final existing = myList.of(id);
+                                await myList.set(
+                                  ListEntry(
+                                    id: id,
+                                    manga: media.manga,
+                                    manhwa: media.medium == 'manhwa',
+                                    title: existing?.title ?? media.name,
+                                    cover: existing?.cover.isNotEmpty == true
+                                        ? existing!.cover
+                                        : media.cover,
+                                    status: status,
+                                    genres: existing?.genres.isNotEmpty == true
+                                        ? existing!.genres
+                                        : media.genres,
+                                    totalUnits:
+                                        existing?.totalUnits ??
+                                        (media.manga
+                                            ? media.chapters
+                                            : media.episodes),
+                                  ),
+                                );
+                                if (sheetInner.mounted) {
+                                  await anivioCloseSheet(sheetInner);
+                                }
+                              },
+                              behavior: HitTestBehavior.opaque,
+                              child: Container(
+                                constraints: const BoxConstraints(
+                                  minHeight: 52,
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'حالة العمل في مكتبتك',
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: AnivioType.s13,
-                                  fontWeight: FontWeight.w700,
-                                  color: AnivioColour.muted,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
                                 ),
-                              ),
-                              const SizedBox(height: 14),
-                              for (final status in MyList.statusesFor(
-                                manga: media.manga,
-                              )) ...[
-                                AnivioPressable(
-                                  onTap: () async {
-                                    final existing = myList.of(id);
-                                    await myList.set(
-                                      ListEntry(
-                                        id: id,
-                                        manga: media.manga,
-                                        manhwa: media.medium == 'manhwa',
-                                        title: existing?.title ?? media.name,
-                                        cover:
-                                            existing?.cover.isNotEmpty == true
-                                            ? existing!.cover
-                                            : media.cover,
-                                        status: status,
-                                        genres:
-                                            existing?.genres.isNotEmpty == true
-                                            ? existing!.genres
-                                            : media.genres,
-                                        totalUnits:
-                                            existing?.totalUnits ??
-                                            (media.manga
-                                                ? media.chapters
-                                                : media.episodes),
-                                      ),
-                                    );
-                                    if (sheetContext.mounted) {
-                                      Navigator.of(sheetContext).pop();
-                                    }
-                                  },
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Container(
-                                    constraints: const BoxConstraints(
-                                      minHeight: 52,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: current == status
-                                          ? anivioTone(0x24E11D48)
-                                          : rdPanel2,
-                                      borderRadius: BorderRadius.circular(
-                                        AnivioRadius.button,
-                                      ),
-                                      border: Border.all(
-                                        color: current == status
-                                            ? anivioTone(0x80E11D48)
-                                            : rdSurfaceBorder,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            statusAr(
-                                              status,
-                                              manga: media.manga,
-                                            ),
-                                            style: TextStyle(
-                                              fontFamily: AnivioType.arabicFace,
-                                              fontSize: AnivioType.s15,
-                                              fontWeight: FontWeight.w900,
-                                              color: AnivioColour.ink,
-                                            ),
-                                          ),
-                                        ),
-                                        if (current == status)
-                                          AnivioIcon(
-                                            'check',
-                                            size: 19,
-                                            color: AnivioColour.accent2,
-                                          ),
-                                      ],
-                                    ),
+                                decoration: BoxDecoration(
+                                  color: current == status
+                                      ? anivioTone(0x24E11D48)
+                                      : rdPanel2,
+                                  borderRadius: BorderRadius.circular(
+                                    AnivioRadius.button,
+                                  ),
+                                  border: Border.all(
+                                    color: current == status
+                                        ? anivioTone(0x80E11D48)
+                                        : rdSurfaceBorder,
                                   ),
                                 ),
-                                const SizedBox(height: 9),
-                              ],
-                              if (current != null)
-                                AnivioPressable(
-                                  onTap: () async {
-                                    await myList.remove(id);
-                                    if (sheetContext.mounted) {
-                                      Navigator.of(sheetContext).pop();
-                                    }
-                                  },
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Container(
-                                    constraints: const BoxConstraints(
-                                      minHeight: 52,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: rdPanel2,
-                                      borderRadius: BorderRadius.circular(
-                                        AnivioRadius.button,
-                                      ),
-                                      border: Border.all(
-                                        color: rdSurfaceBorder,
-                                      ),
-                                    ),
-                                    child: Center(
+                                child: Row(
+                                  children: [
+                                    Expanded(
                                       child: Text(
-                                        'إزالة من مكتبتي',
+                                        statusAr(status, manga: media.manga),
                                         style: TextStyle(
                                           fontFamily: AnivioType.arabicFace,
                                           fontSize: AnivioType.s15,
                                           fontWeight: FontWeight.w900,
-                                          color: AnivioColour.accent2,
+                                          color: AnivioColour.ink,
                                         ),
                                       ),
                                     ),
+                                    if (current == status)
+                                      AnivioIcon(
+                                        'check',
+                                        size: 19,
+                                        color: AnivioColour.accent2,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 9),
+                          ],
+                          if (current != null)
+                            AnivioPressable(
+                              onTap: () async {
+                                if (closing) return;
+                                closing = true;
+                                await myList.remove(id);
+                                if (sheetInner.mounted) {
+                                  await anivioCloseSheet(sheetInner);
+                                }
+                              },
+                              behavior: HitTestBehavior.opaque,
+                              child: Container(
+                                constraints: const BoxConstraints(
+                                  minHeight: 52,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: rdPanel2,
+                                  borderRadius: BorderRadius.circular(
+                                    AnivioRadius.button,
+                                  ),
+                                  border: Border.all(color: rdSurfaceBorder),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'إزالة من مكتبتي',
+                                    style: TextStyle(
+                                      fontFamily: AnivioType.arabicFace,
+                                      fontSize: AnivioType.s15,
+                                      fontWeight: FontWeight.w900,
+                                      color: AnivioColour.accent2,
+                                    ),
                                   ),
                                 ),
-                            ],
-                          ),
-                        ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),

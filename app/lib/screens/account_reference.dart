@@ -2378,7 +2378,7 @@ class _ReferenceAccountScreenState extends State<ReferenceAccountScreen>
         child: Container(
           padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
           decoration: BoxDecoration(
-            color: _cardFill,
+            color: anivioSheetFill(_cardFill),
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(AnivioRadius.sheet),
             ),

@@ -26,6 +26,7 @@ import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../glass/glass_segmented.dart';
+import '../glass/native_glass.dart';
 import '../design/anivio_motion.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
@@ -470,7 +471,7 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
             ),
             if (canContinue) ...[
               const SizedBox(width: 9),
-              AnivioPressable(
+              GlassCircleButton(
                 onTap: item.manga
                     ? (widget.onOpenReader == null
                           ? null
@@ -494,20 +495,50 @@ class _ReferenceLibraryScreenState extends State<ReferenceLibraryScreen> {
                                 cover: item.cover,
                               ),
                             )),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: const BoxDecoration(
-                    color: AnivioColour.accent,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Center(
-                    child: AnivioIcon(
-                      item.manga ? 'book-open' : 'play',
-                      size: 17,
-                      color: anivioTone(0xFFFFFFFF),
-                      filled: true,
+                symbol: item.manga ? 'book.fill' : 'play.fill',
+                label: item.manga ? 'قراءة' : 'تشغيل',
+                size: 40,
+                prominent: true,
+                fallback: AnivioPressable(
+                  onTap: item.manga
+                      ? (widget.onOpenReader == null
+                            ? null
+                            : () => widget.onOpenReader!(
+                                ReaderArgs(
+                                  mediaId: item.id,
+                                  title: item.title,
+                                  cover: item.cover,
+                                  chapter:
+                                      num.tryParse(pos?.chapterNumber ?? '') ??
+                                      1,
+                                  chapterId: pos?.chapterId,
+                                ),
+                              ))
+                      : (widget.onOpenPlayer == null
+                            ? null
+                            : () => widget.onOpenPlayer!(
+                                PlayerArgs(
+                                  mediaId: item.id,
+                                  title: item.title,
+                                  episode: ep ?? 1,
+                                  cover: item.cover,
+                                ),
+                              )),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      color: AnivioColour.accent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: AnivioIcon(
+                        item.manga ? 'book-open' : 'play',
+                        size: 17,
+                        color: anivioTone(0xFFFFFFFF),
+                        filled: true,
+                      ),
                     ),
                   ),
                 ),

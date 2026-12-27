@@ -32,6 +32,8 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
   private var tintAlpha: CGFloat = 0.45
   private var lastWidth: CGFloat = 0
   private var applyingWidths = false
+  private var lastStyleKey: String?
+  private var lastEnabledKey: String?
 
   init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
     let params = args as? [String: Any] ?? [:]
@@ -62,8 +64,10 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
 
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
-      if call.method == "setState", let p = call.arguments as? [String: Any] {
-        DispatchQueue.main.async { self.apply(p) }
+      if call.method == "setHidden" {
+        self.container.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setState", let p = call.arguments as? [String: Any] {
+        self.apply(p)
       }
       result(nil)
     }
@@ -92,41 +96,83 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
     if let size = params["fontSize"] as? Double { fontSize = CGFloat(size) }
     if let value = params["dark"] as? Bool { dark = value }
     if let alpha = params["tintAlpha"] as? Double { tintAlpha = CGFloat(alpha) }
-    weights = (params["weights"] as? [Double])?.map { max($0, 0.01) }
-
-    let rtl = params["rtl"] as? Bool ?? true
-    let semantic: UISemanticContentAttribute =
-      rtl ? .forceRightToLeft : .forceLeftToRight
-    container.semanticContentAttribute = semantic
-    control.semanticContentAttribute = semantic
-    let style: UIUserInterfaceStyle = dark ? .dark : .light
-    container.overrideUserInterfaceStyle = style
-    control.overrideUserInterfaceStyle = style
-
-    // Crimson lens, matching the preview's rgba(225,29,72,.38) top
-    // stop for the details tabs; the glass itself is Apple's.
-    let crimson = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
-    control.tintColor = crimson
-    control.selectedSegmentTintColor = crimson.withAlphaComponent(tintAlpha)
-
-    let newTitles = params["titles"] as? [String] ?? []
-    if newTitles != titles {
-      titles = newTitles
-      control.removeAllSegments()
-      for (index, title) in titles.enumerated() {
-        control.insertSegment(withTitle: title, at: index, animated: false)
-      }
+    let newWeights = (params["weights"] as? [Double])?.map { max($0, 0.01) }
+    if newWeights != weights {
+      weights = newWeights
       lastWidth = 0
     }
 
-    let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
-    let resting = dark
-      ? UIColor(red: 0.788, green: 0.773, blue: 0.800, alpha: 1) // #c9c5cc
-      : UIColor(white: 0, alpha: 0.6)
-    control.setTitleTextAttributes(
-      [.font: font, .foregroundColor: resting], for: .normal)
-    control.setTitleTextAttributes(
-      [.font: font, .foregroundColor: UIColor.white], for: .selected)
+    // Style only when it actually changed: Dart pushes the full state
+    // on every selection (including the echo of a native tap), and
+    // re-applying attributes/tints mid-lens-animation made the pill
+    // jump and briefly duplicate.
+    let rtl = params["rtl"] as? Bool ?? true
+    let styleKey = "\(rtl)|\(dark)|\(fontSize)|\(tintAlpha)"
+    let styleChanged = styleKey != lastStyleKey
+    if styleChanged {
+      lastStyleKey = styleKey
+      let semantic: UISemanticContentAttribute =
+        rtl ? .forceRightToLeft : .forceLeftToRight
+      container.semanticContentAttribute = semantic
+      control.semanticContentAttribute = semantic
+      let style: UIUserInterfaceStyle = dark ? .dark : .light
+      container.overrideUserInterfaceStyle = style
+      control.overrideUserInterfaceStyle = style
+
+      // Crimson lens, matching the preview's rgba(225,29,72,.38) top
+      // stop for the details tabs; the glass itself is Apple's.
+      let crimson = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
+      control.tintColor = crimson
+      // No selectedSegmentTintColor: it paints a flat fill over
+      // Apple's glass lens (details tabs flat dark, Hamza video).
+      control.selectedSegmentTintColor = nil
+    }
+
+    let newTitles = params["titles"] as? [String] ?? []
+    if newTitles != titles {
+      // Update titles in place when the count is unchanged (counts
+      // ticking 2->3): removeAllSegments rebuilt the control and the
+      // lens jumped/duplicated mid-animation.
+      if newTitles.count == titles.count, control.numberOfSegments == newTitles.count {
+        for (index, title) in newTitles.enumerated() where title != titles[index] {
+          control.setTitle(title, forSegmentAt: index)
+        }
+      } else {
+        control.removeAllSegments()
+        for (index, title) in newTitles.enumerated() {
+          control.insertSegment(withTitle: title, at: index, animated: false)
+        }
+        lastWidth = 0
+      }
+      titles = newTitles
+    }
+
+    if styleChanged {
+      let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
+      let resting = dark
+        ? UIColor(red: 0.788, green: 0.773, blue: 0.800, alpha: 1) // #c9c5cc
+        : UIColor(white: 0, alpha: 0.78)
+      control.setTitleTextAttributes(
+        [.font: font, .foregroundColor: resting], for: .normal)
+      // Selected label: white on the dark lens, ink in light
+      // mode, where Apple's lens is pale and white washes out.
+      let selected = dark
+        ? UIColor.white
+        : UIColor(red: 0.082, green: 0.082, blue: 0.106, alpha: 1) // #15151B
+      control.setTitleTextAttributes(
+        [.font: font, .foregroundColor: selected], for: .selected)
+    }
+
+    let enabled = params["enabled"] as? Bool ?? true
+    let disabled = Set(params["disabled"] as? [Int] ?? [])
+    let enabledKey = "\(enabled)|\(disabled.sorted())|\(titles.count)"
+    if enabledKey != lastEnabledKey {
+      lastEnabledKey = enabledKey
+      control.isEnabled = enabled
+      for index in titles.indices {
+        control.setEnabled(enabled && !disabled.contains(index), forSegmentAt: index)
+      }
+    }
 
     if let selected = params["selected"] as? Int,
       titles.indices.contains(selected),
@@ -134,7 +180,7 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
     {
       control.selectedSegmentIndex = selected
     }
-    applyWidths(force: true)
+    applyWidths()
   }
 
   /// Segment widths follow the preview's flex row: each tab's base is

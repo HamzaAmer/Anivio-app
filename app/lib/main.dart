@@ -24,6 +24,7 @@ import 'data/prefs.dart';
 import 'data/streak_reminder.dart';
 import 'design/anivio_palette.dart' show anivioLightMode;
 import 'glass/app_glass.dart' show LiquidGlassSetting, liquidGlassN;
+import 'glass/native_glass.dart' show NativeScrollGate;
 import 'screens/launch_splash.dart';
 import 'screens/new_shell.dart';
 import 'theme/app_theme.dart';
@@ -197,6 +198,15 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) unawaited(refreshUser());
   }
 
+  @override
+  void didChangePlatformBrightness() {
+    // System theme mode: MaterialApp re-resolves its own theme, but
+    // anivioLightMode is published from build() — without this
+    // rebuild the reference screens kept the old appearance's
+    // colours until some unrelated setState.
+    if (themeModeN.value == ThemeMode.system && mounted) setState(() {});
+  }
+
   void _onTheme() => setState(() {});
 
   void _onProfile() {
@@ -324,7 +334,7 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
               textDirection: _locale.languageCode == 'ar'
                   ? TextDirection.rtl
                   : TextDirection.ltr,
-              child: child!,
+              child: NativeScrollGate(child: child!),
             ),
           ),
         ),
@@ -394,7 +404,10 @@ Future<void> _restoreSession() async {
     // The account's saved avatar wins over the device copy once signed in.
     try {
       final saved = await profileRepo.avatar();
-      if (saved != null && saved.isNotEmpty) {
+      // A local cropped avatar whose upload has not succeeded yet
+      // must not be overwritten by the account's older value.
+      final localPending = historyStore.avatarUrl?.startsWith('file:') ?? false;
+      if (!localPending && saved != null && saved.isNotEmpty) {
         if (saved.startsWith('anivio-avatar:')) {
           final index = int.tryParse(saved.substring('anivio-avatar:'.length));
           if (index != null) await historyStore.setAvatar(index: index);

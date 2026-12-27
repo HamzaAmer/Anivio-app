@@ -56,7 +56,7 @@ const Map<int, int> _lightRgb = {
   0x1E1E24: 0xECE4E9, // row divider
   0x232329: 0xE3D8DE, // line
   0x26262E: 0xE3D8DE, // border
-  0x2A2A31: 0xDCD2D9, // progress track
+  0x2A2A31: 0xCFC3CB, // progress track (must read on white/bg)
   0x2E2E37: 0xD8CCD3, // pill border
   0x3A3A44: 0xCFC3CB, // control border
   0x3C3C45: 0xC9BFC6, // grab handle
@@ -86,6 +86,8 @@ const Map<int, int> _lightRgb = {
   // better too.
   0xFBBF24: 0xB45309, // warn amber text -> deep amber
   0x34D399: 0x047857, // ok green text -> deep green
+  0x4ADE80: 0x047857, // classification green -> deep green
+  0xF87171: 0xB91C1C, // classification red -> deep red
 };
 
 /// Foreground that is pure white in the approved dark appearance
@@ -120,11 +122,20 @@ Color anivioTone(int argb) {
 
   // Translucent white is a border/fill/highlight on dark surfaces:
   // on light it becomes translucent ink, softer than the original
-  // alpha so hairlines stay hairlines. Near-opaque white (the
-  // Google button, text on crimson/posters) stays white.
+  // alpha so hairlines stay hairlines — but never below ~14% ink:
+  // the weakest dark hairlines/tracks (8–12% white) scaled by 0.6
+  // landed at 5–7% ink and vanished on the light background.
+  // Near-opaque white (the Google button, text on crimson/posters)
+  // stays white.
   if (rgb == 0xFFFFFF) {
     if (a >= 0xF0) return Color(argb);
-    return AnivioLight.ink.withValues(alpha: (a / 255) * 0.6);
+    final scaled = (a / 255) * 0.6;
+    // The floor covers border/track-strength whites (>= ~7%); the
+    // faintest gradient fade stops below that keep fading out
+    // instead of ending on a visible ink edge.
+    return AnivioLight.ink.withValues(
+      alpha: a >= 0x12 && scaled < 0.14 ? 0.14 : scaled,
+    );
   }
   // Translucent black: strong alpha is a scrim or poster shade and
   // stays; weak alpha is a track/fill and softens on light.

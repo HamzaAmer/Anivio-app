@@ -904,7 +904,7 @@ class _ReferenceAccountSettingsScreenState
         30 + MediaQuery.paddingOf(context).bottom,
       ),
       decoration: BoxDecoration(
-        color: _sheetFill,
+        color: anivioSheetFill(_sheetFill),
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(AnivioRadius.sheet),
         ),

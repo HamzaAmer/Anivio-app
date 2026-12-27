@@ -44,6 +44,10 @@ Duration _dur(String h, String m, String s, String ms) => Duration(
 /// content that is not a subtitle file (HTML error pages, JSON, …) so
 /// callers fail honestly instead of attaching garbage.
 List<SubtitleCue> parseSubtitleFile(String content) {
+  if (content.contains('[Events]') &&
+      RegExp(r'^Dialogue:', multiLine: true).hasMatch(content)) {
+    return _finishCues(_parseAss(content));
+  }
   var text = content;
   if (text.startsWith('\uFEFF')) text = text.substring(1);
   text = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
@@ -97,7 +101,81 @@ List<SubtitleCue> parseSubtitleFile(String content) {
       ),
     );
   }
+  return _finishCues(cues);
+}
+
+/// Sorts, drops exact duplicates (same start + text, common when an
+/// addon file repeats sign/title cues) and clamps over-long cues:
+/// a title card held for 30s+ reads as stuck subtitles (Hamza's
+/// trailer: «مذكرات الصيدلانية» frozen, then nothing). Dialogue
+/// cues are a few seconds; 10s is a generous ceiling.
+List<SubtitleCue> _finishCues(List<SubtitleCue> cues) {
   cues.sort((a, b) => a.start.compareTo(b.start));
+  final out = <SubtitleCue>[];
+  final seen = <String>{};
+  for (final c in cues) {
+    if (!seen.add('${c.start.inMilliseconds}|${c.text}')) continue;
+    final maxEnd = c.start + const Duration(seconds: 10);
+    out.add(
+      c.end > maxEnd
+          ? SubtitleCue(start: c.start, end: maxEnd, text: c.text)
+          : c,
+    );
+    if (out.length >= maxSubtitleCues) break;
+  }
+  return out;
+}
+
+Duration? _assTime(String raw) {
+  final m = RegExp(r'^(\d+):(\d{2}):(\d{2})\.(\d{1,2})$')
+      .firstMatch(raw.trim());
+  if (m == null) return null;
+  return Duration(
+    hours: int.parse(m[1]!),
+    minutes: int.parse(m[2]!),
+    seconds: int.parse(m[3]!),
+    milliseconds: int.parse(m[4]!.padRight(3, '0')),
+  );
+}
+
+/// ASS/SSA dialogue lines (addons serve these often; the SRT/VTT
+/// parser returned zero cues, so the file failed as "no cues").
+List<SubtitleCue> _parseAss(String content) {
+  final cues = <SubtitleCue>[];
+  var startIdx = 1, endIdx = 2, textIdx = 9;
+  for (final raw in content.split('\n')) {
+    final line = raw.trim();
+    if (line.startsWith('Format:')) {
+      final fields = [
+        for (final f in line.substring(7).split(',')) f.trim().toLowerCase(),
+      ];
+      final s = fields.indexOf('start');
+      final e = fields.indexOf('end');
+      final t = fields.indexOf('text');
+      if (s >= 0 && e >= 0 && t >= 0) {
+        startIdx = s;
+        endIdx = e;
+        textIdx = t;
+      }
+      continue;
+    }
+    if (!line.startsWith('Dialogue:')) continue;
+    final parts = line.substring(9).split(',');
+    if (parts.length <= textIdx) continue;
+    final start = _assTime(parts[startIdx]);
+    final end = _assTime(parts[endIdx]);
+    if (start == null || end == null || end <= start) continue;
+    final text = parts
+        .sublist(textIdx)
+        .join(',')
+        .replaceAll(RegExp(r'\{\\[^}]*\}'), '')
+        .replaceAll(r'\N', '\n')
+        .replaceAll(r'\n', '\n')
+        .replaceAll(r'\h', ' ')
+        .trim();
+    if (text.isEmpty) continue;
+    cues.add(SubtitleCue(start: start, end: end, text: text));
+  }
   return cues;
 }
 

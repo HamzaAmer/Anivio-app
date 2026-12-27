@@ -4,15 +4,18 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
 
+import '../design/anivio_palette.dart' show AnivioLight;
 import '../design/anivio_tokens.dart';
 import 'app_glass.dart' show liquidGlassN;
 import 'native_glass.dart'
     show
         NativeGlassBackground,
+        NativeGlassButton,
         NativeSegmentedControl,
         ensureNativeGlassSupport,
         nativeGlassActive,
-        nativeGlassSupportedN;
+        nativeGlassSupportedN,
+        nativeViewsHoldBriefly;
 
 /// Liquid Glass segmented menu with a sliding lens — the same language as
 /// the bottom bar, for every menu/list selector in the app: details tabs,
@@ -35,6 +38,8 @@ class GlassSegmented extends StatefulWidget {
     this.counts,
     this.weights,
     this.previewCapsule = false,
+    this.enabled = true,
+    this.disabledIndices = const {},
   });
 
   final List<String> labels;
@@ -58,6 +63,12 @@ class GlassSegmented extends StatefulWidget {
   /// look in both glass states; the native control gets the matching
   /// crimson tint alpha.
   final bool previewCapsule;
+
+  /// Whole control / individual segments off (data-saver quality cap,
+  /// subtitle size while subtitles are hidden): native dims them via
+  /// UISegmentedControl, the drawn capsule dims and refuses the pick.
+  final bool enabled;
+  final Set<int> disabledIndices;
 
   @override
   State<GlassSegmented> createState() => _GlassSegmentedState();
@@ -178,7 +189,11 @@ class _GlassSegmentedState extends State<GlassSegmented>
     }
     setState(() => _dragFraction = f);
     final i = f.round();
-    if (i != widget.selected) widget.onPick(i);
+    if (widget.enabled &&
+        !widget.disabledIndices.contains(i) &&
+        i != widget.selected) {
+      _pick(i);
+    }
   }
 
   void _end() {
@@ -194,6 +209,16 @@ class _GlassSegmentedState extends State<GlassSegmented>
     }
   }
 
+  /// Every segmented switch app-wide holds other native views as
+  /// drawn placeholders until the switch settles (details tabs,
+  /// appearance, notifications, Mia, quality/speed...). Same-tab
+  /// picks are dropped so content never rebuilds under itself.
+  void _pick(int i) {
+    if (i == widget.selected) return;
+    nativeViewsHoldBriefly();
+    widget.onPick(i);
+  }
+
   @override
   Widget build(BuildContext context) {
     ensureNativeGlassSupport();
@@ -204,12 +229,14 @@ class _GlassSegmentedState extends State<GlassSegmented>
           return NativeSegmentedControl(
             labels: widget.labels,
             selected: widget.selected,
-            onPick: widget.onPick,
+            onPick: _pick,
             height: widget.height,
             fontSize: _fontSize,
             counts: widget.counts,
             weights: widget.weights,
             tintAlpha: widget.previewCapsule ? 0.38 : 0.45,
+            enabled: widget.enabled,
+            disabledIndices: widget.disabledIndices,
           );
         }
         return _drawn(context);
@@ -221,6 +248,11 @@ class _GlassSegmentedState extends State<GlassSegmented>
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final preview = widget.previewCapsule;
+    // Selected label: white on the dark crimson lens; ink in
+    // light preview mode, where the lens is pale (see _lens).
+    final selectedLabel = preview && !dark
+        ? AnivioLight.ink
+        : const Color(0xFFFFFFFF);
     return LayoutBuilder(
       builder: (context, c) {
         final w = c.maxWidth;
@@ -249,19 +281,24 @@ class _GlassSegmentedState extends State<GlassSegmented>
         final lensInsetY = preview ? 5.0 : 3.0;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (d) {
-            _press.animateTo(1, curve: Curves.easeOutBack);
-            _touch(d.localPosition.dx, slots, w, rtl);
-          },
+          onTapDown: widget.enabled
+              ? (d) {
+                  _press.animateTo(1, curve: Curves.easeOutBack);
+                  _touch(d.localPosition.dx, slots, w, rtl);
+                }
+              : null,
           onTapUp: (_) => _end(),
           onTapCancel: _end,
-          onHorizontalDragStart: (d) {
-            _dragging = true;
-            _press.animateTo(1, curve: Curves.easeOutBack);
-            _touch(d.localPosition.dx, slots, w, rtl);
-          },
-          onHorizontalDragUpdate: (d) =>
-              _touch(d.localPosition.dx, slots, w, rtl),
+          onHorizontalDragStart: widget.enabled
+              ? (d) {
+                  _dragging = true;
+                  _press.animateTo(1, curve: Curves.easeOutBack);
+                  _touch(d.localPosition.dx, slots, w, rtl);
+                }
+              : null,
+          onHorizontalDragUpdate: widget.enabled
+              ? (d) => _touch(d.localPosition.dx, slots, w, rtl)
+              : null,
           onHorizontalDragEnd: (_) => _end(),
           onHorizontalDragCancel: _end,
           child: SizedBox(
@@ -299,63 +336,75 @@ class _GlassSegmentedState extends State<GlassSegmented>
                       button: true,
                       selected: i == widget.selected,
                       label: widget.labels[i],
-                      onTap: () => widget.onPick(i),
+                      onTap:
+                          widget.enabled && !widget.disabledIndices.contains(i)
+                          ? () => _pick(i)
+                          : null,
                       child: ExcludeSemantics(
                         // Label colour follows the lens as it springs,
                         // not only the settled selection.
                         child: AnimatedBuilder(
                           animation: _pos,
-                          builder: (context, _) => Center(
-                            child: Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: preview ? 4 : 2,
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      widget.labels[i],
-                                      textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: TextStyle(
-                                        fontFamily: AnivioType.arabicFace,
-                                        fontSize: _fontSize,
-                                        fontWeight: preview
-                                            ? FontWeight.w700
-                                            : FontWeight.w800,
-                                        height: preview ? 1.517 : 1.3,
-                                        color: (_fraction - i).abs() < 0.5
-                                            ? const Color(0xFFFFFFFF)
-                                            : preview
-                                            ? (dark
-                                                  ? const Color(0xFFC9C5CC)
-                                                  : const Color(0x99000000))
-                                            : (dark
-                                                  ? const Color(0xB3FFFFFF)
-                                                  : const Color(0x99000000)),
-                                        decoration: TextDecoration.none,
-                                      ),
-                                    ),
-                                    if (widget.counts != null) ...[
-                                      const SizedBox(width: 5),
+                          builder: (context, _) => Opacity(
+                            opacity:
+                                widget.enabled &&
+                                    !widget.disabledIndices.contains(i)
+                                ? 1
+                                : 0.36,
+                            child: Center(
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: preview ? 4 : 2,
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
                                       Text(
-                                        widget.counts![i],
+                                        widget.labels[i],
+                                        textAlign: TextAlign.center,
+                                        maxLines: 1,
+                                        softWrap: false,
                                         style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
+                                          fontFamily: AnivioType.arabicFace,
+                                          fontSize: _fontSize,
+                                          fontWeight: preview
+                                              ? FontWeight.w700
+                                              : FontWeight.w800,
+                                          height: preview ? 1.517 : 1.3,
                                           color: (_fraction - i).abs() < 0.5
-                                              ? const Color(0xFFFFFFFF)
+                                              ? selectedLabel
+                                              : preview
+                                              ? (dark
+                                                    ? const Color(0xFFC9C5CC)
+                                                    : const Color(0x99000000))
                                               : (dark
                                                     ? const Color(0xB3FFFFFF)
                                                     : const Color(0x99000000)),
                                           decoration: TextDecoration.none,
                                         ),
                                       ),
+                                      if (widget.counts != null) ...[
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          widget.counts![i],
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: (_fraction - i).abs() < 0.5
+                                                ? selectedLabel
+                                                : (dark
+                                                      ? const Color(0xB3FFFFFF)
+                                                      : const Color(
+                                                          0x99000000,
+                                                        )),
+                                            decoration: TextDecoration.none,
+                                          ),
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -463,22 +512,28 @@ class _GlassSegmentedState extends State<GlassSegmented>
   Widget _lens(bool dark) {
     final radius = (widget.height - (widget.previewCapsule ? 10 : 6)) / 2;
     if (widget.previewCapsule) {
-      // Preview .lens verbatim: crimson .38→.20, border #fb7185 .45,
-      // shadow 0 4 18 crimson .35.
+      // Preview .lens verbatim (dark): crimson .38→.20, border
+      // #fb7185 .45, shadow 0 4 18 crimson .35. Light mode: a pale
+      // crimson wash (selectedFill → deeper wash) carrying the ink
+      // selected label, with a softer border/shadow.
       return DecoratedBox(
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
+          gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x61E11D48), Color(0x33E11D48)],
+            colors: dark
+                ? const [Color(0x61E11D48), Color(0x33E11D48)]
+                : const [AnivioLight.selectedFill, Color(0xFFF6DCE2)],
           ),
           borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: const Color(0x73FB7185)),
-          boxShadow: const [
+          border: Border.all(
+            color: dark ? const Color(0x73FB7185) : const Color(0x59E11D48),
+          ),
+          boxShadow: [
             BoxShadow(
-              color: Color(0x59E11D48),
+              color: dark ? const Color(0x59E11D48) : const Color(0x2EE11D48),
               blurRadius: 18,
-              offset: Offset(0, 4),
+              offset: const Offset(0, 4),
             ),
           ],
         ),
@@ -493,10 +548,12 @@ class _GlassSegmentedState extends State<GlassSegmented>
         builder: (context, glassOn, _) => DecoratedBox(
           decoration: BoxDecoration(
             gradient: glassOn
-                ? const LinearGradient(
+                ? LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0x8CFB7185), Color(0x59E11D48)],
+                    colors: dark
+                        ? [Color(0x8CFB7185), Color(0x59E11D48)]
+                        : [Color(0xF2E11D48), Color(0xE6C8103E)],
                   )
                 : null,
             color: glassOn ? null : const Color(0xFFE11D48),
@@ -527,12 +584,14 @@ class GlassChip extends StatefulWidget {
     required this.on,
     required this.onTap,
     this.height = 44,
+    this.circle = false,
   });
 
   final String label;
   final bool on;
   final VoidCallback onTap;
   final double height;
+  final bool circle;
   @override
   State<GlassChip> createState() => _GlassChipState();
 }
@@ -546,6 +605,42 @@ class _GlassChipState extends State<GlassChip> {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    // Genuine Apple glass button when Liquid Glass is on (Hamza:
+    // كله بزجاج ابل); drawn chip remains everywhere else.
+    return AnimatedBuilder(
+      animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+      builder: (context, _) {
+        if (nativeGlassActive) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: label,
+              style: const TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            textDirection: TextDirection.rtl,
+          )..layout();
+          return SizedBox(
+            width: widget.circle ? height : tp.width + 36,
+            height: height,
+            child: NativeGlassButton(
+              title: label,
+              selected: on,
+              fontSize: 13.5,
+              radius: height / 2,
+              label: label,
+              onTap: onTap,
+            ),
+          );
+        }
+        return _drawn(context, dark);
+      },
+    );
+  }
+
+  Widget _drawn(BuildContext context, bool dark) {
     return Semantics(
       button: true,
       selected: on,
@@ -582,10 +677,15 @@ class _GlassChipState extends State<GlassChip> {
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: on
-                                    ? const [
-                                        Color(0x8CFB7185),
-                                        Color(0x59E11D48),
-                                      ]
+                                    ? (dark
+                                          ? const [
+                                              Color(0x8CFB7185),
+                                              Color(0x59E11D48),
+                                            ]
+                                          : const [
+                                              Color(0xF2E11D48),
+                                              Color(0xE6C8103E),
+                                            ])
                                     : (dark
                                           ? const [
                                               Color(0x33FFFFFF),

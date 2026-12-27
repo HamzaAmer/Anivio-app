@@ -36,6 +36,7 @@ import '../design/anivio_tokens.dart';
 import '../design/anivio_palette.dart';
 import '../data/prefs.dart' show Prefs;
 import '../data/subtitle_addons/subtitle_addons.dart' show SubtitleAddonEngine;
+import '../glass/glass_segmented.dart' show GlassSegmented;
 import 'subtitle_addons_section.dart';
 
 // From the reference CSS.
@@ -43,8 +44,6 @@ Color get _rowRule => anivioTone(0x14FFFFFF); // rgba(255,255,255,.08)
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 const Color _accent = AnivioColour.accent;
 Color get _accent2 => AnivioColour.accent2;
-Color get _segTrack => anivioTone(0x57000000); // rgba(0,0,0,.34)
-Color get _segLine => anivioTone(0x1FFFFFFF); // rgba(255,255,255,.12)
 Color get _previewTop => anivioTone(0xFF17171C); // the preview's own gradient
 Color get _previewBottom => anivioTone(0xFF0A0A0D);
 Color get _playDisc => anivioTone(0x1AFFFFFF); // rgba(255,255,255,.10)
@@ -193,21 +192,14 @@ class _ReferencePlaybackQualityScreenState
               val: _qualityValue(),
             ),
             _seg(
-              children: [
-                for (final q in _qualities)
-                  _segButton(
-                    label: q.$2,
-                    num: q.$1 != 'auto',
-                    on: _quality == q.$1,
-                    // Data saver caps the quality at 480p.
-                    enabled:
-                        !(_dataSaver && (q.$1 == '720p' || q.$1 == '1080p')),
-                    onTap: () => setState(() {
-                      _quality = q.$1;
-                      Prefs.setDefaultQuality(q.$1);
-                    }),
-                  ),
-              ],
+              labels: [for (final q in _qualities) q.$2],
+              selected: _qualities.indexWhere((q) => q.$1 == _quality),
+              // Data saver caps the quality at 480p.
+              disabledIndices: _dataSaver ? const {2, 3} : const {},
+              onPick: (i) => setState(() {
+                _quality = _qualities[i].$1;
+                Prefs.setDefaultQuality(_quality);
+              }),
             ),
             if (_dataSaver)
               _note(
@@ -226,19 +218,12 @@ class _ReferencePlaybackQualityScreenState
               val: _val('$_speed×'),
             ),
             _seg(
-              children: [
-                for (final s in _speeds)
-                  _segButton(
-                    label: '$s×',
-                    num: true,
-                    on: _speed == s,
-                    enabled: true,
-                    onTap: () => setState(() {
-                      _speed = s;
-                      Prefs.setDefaultSpeed(double.parse(s));
-                    }),
-                  ),
-              ],
+              labels: [for (final s in _speeds) '$s×'],
+              selected: _speeds.indexOf(_speed),
+              onPick: (i) => setState(() {
+                _speed = _speeds[i];
+                Prefs.setDefaultSpeed(double.parse(_speed));
+              }),
             ),
             const SizedBox(height: 12),
           ],
@@ -264,20 +249,13 @@ class _ReferencePlaybackQualityScreenState
               val: _val(_subs ? _subSizeLabel(_subSize) : 'الترجمة مخفية'),
             ),
             _seg(
-              off: !_subs,
-              children: [
-                for (final s in _subSizes)
-                  _segButton(
-                    label: s.$2,
-                    num: false,
-                    on: _subSize == s.$1,
-                    enabled: _subs,
-                    onTap: () => setState(() {
-                      _subSize = s.$1;
-                      Prefs.setSubtitleSize(s.$3);
-                    }),
-                  ),
-              ],
+              labels: [for (final s in _subSizes) s.$2],
+              selected: _subSizes.indexWhere((s) => s.$1 == _subSize),
+              enabled: _subs,
+              onPick: (i) => setState(() {
+                _subSize = _subSizes[i].$1;
+                Prefs.setSubtitleSize(_subSizes[i].$3);
+              }),
             ),
             _subPreview(),
           ],
@@ -504,71 +482,28 @@ class _ReferencePlaybackQualityScreenState
         onChanged: (_) => onTap(),
       );
 
-  /// .seg: the choices in their own track, which dims as a whole when the
-  /// thing it controls is switched off.
-  Widget _seg({required List<Widget> children, bool off = false}) {
-    return Opacity(
-      opacity: off ? 0.36 : 1,
-      child: IgnorePointer(
-        ignoring: off,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(0, 8, 0, 4),
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: _segTrack,
-            borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-            border: Border.all(color: _segLine),
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < children.length; i++) ...[
-                if (i > 0) const SizedBox(width: 4),
-                Expanded(child: children[i]),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// .seg button
-  Widget _segButton({
-    required String label,
-    required bool num,
-    required bool on,
-    required bool enabled,
-    required VoidCallback onTap,
+  /// .seg: the shared segmented lens (Apple's UISegmentedControl
+  /// with Liquid Glass on, drawn capsule otherwise) in the
+  /// reference track's box: same margins and 50px height. The old
+  /// hand-drawn pill jumped between choices with no lens, and its
+  /// light-mode selected label washed out.
+  Widget _seg({
+    required List<String> labels,
+    required int selected,
+    required ValueChanged<int> onPick,
+    bool enabled = true,
+    Set<int> disabledIndices = const {},
   }) {
-    return Opacity(
-      opacity: enabled ? 1 : 0.32,
-      child: GestureDetector(
-        onTap: enabled ? onTap : null,
-        behavior: HitTestBehavior.opaque,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 42),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            gradient: on
-                ? const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x59FB7185), Color(0x40E11D48)],
-                  )
-                : null,
-            border: on ? Border.all(color: const Color(0x66FFFFFF)) : null,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontFamily: num ? AnivioType.latinFace : AnivioType.arabicFace,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: on ? _white : _muted,
-            ),
-          ),
-        ),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+      child: GlassSegmented(
+        labels: labels,
+        selected: selected < 0 ? 0 : selected,
+        onPick: onPick,
+        height: 50,
+        fontSize: 13.5,
+        enabled: enabled,
+        disabledIndices: disabledIndices,
       ),
     );
   }

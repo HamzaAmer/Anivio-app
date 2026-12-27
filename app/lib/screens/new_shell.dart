@@ -28,6 +28,7 @@
 // clock. Screens with their own SafeArea are unaffected (the outer one
 // consumes the inset). Player and reader stay full-bleed.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart'
@@ -457,6 +458,13 @@ class _NewShellState extends State<NewShell> {
   /// is fully visible and every option reachable.
   bool _sheetOpen = false;
 
+  /// Multi-select active: Mia + bar hide (Hamza), panel owns bottom.
+  bool _selectionMode = false;
+
+  /// Set while floating Mia is being dragged past the jump
+  /// threshold, so the release does not also count as her tap.
+  bool _miaDragged = false;
+
   /// The state the login route opens in; a recovery link sets it to the
   /// new-password step through openPage ('newpass' from main).
   AccountScreenState _accountInitial = AccountScreenState.login;
@@ -547,6 +555,7 @@ class _NewShellState extends State<NewShell> {
     openPage.addListener(_onOpenPage);
     userTick.addListener(_onUserTickGate);
     anivioOpenSheetCount.addListener(_onSheetCount);
+    anivioSelectionMode.addListener(_onSelectionMode);
     ensureNativeGlassSupport();
     nativeGlassSupportedN.addListener(_onNativeShellChanged);
     liquidGlassN.addListener(_onNativeShellChanged);
@@ -611,6 +620,7 @@ class _NewShellState extends State<NewShell> {
     openPage.removeListener(_onOpenPage);
     userTick.removeListener(_onUserTickGate);
     anivioOpenSheetCount.removeListener(_onSheetCount);
+    anivioSelectionMode.removeListener(_onSelectionMode);
     nativeGlassSupportedN.removeListener(_onNativeShellChanged);
     liquidGlassN.removeListener(_onNativeShellChanged);
     super.dispose();
@@ -625,6 +635,16 @@ class _NewShellState extends State<NewShell> {
       // Closing a sheet brings the chrome back even if the page
       // behind it was scrolled down when the sheet opened.
       if (!open) _chromeVisible = true;
+    });
+  }
+
+  void _onSelectionMode() {
+    if (!mounted) return;
+    final active = anivioSelectionMode.value;
+    if (active == _selectionMode) return;
+    setState(() {
+      _selectionMode = active;
+      if (!active) _chromeVisible = true;
     });
   }
 
@@ -913,7 +933,7 @@ class _NewShellState extends State<NewShell> {
 
   /// Scroll-hide wrapper: a simple 300ms slide + fade, no pulse or grow.
   Widget _chrome(Widget child) {
-    final hidden = !_chromeVisible || _sheetOpen;
+    final hidden = !_chromeVisible || _sheetOpen || _selectionMode;
     return IgnorePointer(
       ignoring: hidden,
       child: AnimatedSlide(
@@ -977,9 +997,7 @@ class _NewShellState extends State<NewShell> {
     // Sync after this frame so route/scroll/sheet/theme changes reach
     // it without a side effect inside build.
     final nativeShell = nativeGlassActive;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _syncNativeShell(
+    _syncNativeShell(
         visible:
             nativeShell &&
             _launchChromeReady &&
@@ -987,11 +1005,11 @@ class _NewShellState extends State<NewShell> {
             FirstRun.done &&
             showChrome &&
             _chromeVisible &&
-            !_sheetOpen,
+            !_sheetOpen &&
+            !_selectionMode,
         index: lens,
         dark: dark,
       );
-    });
 
     return PopScope(
       // The shell handles every system back itself, stepwise (see
@@ -1042,35 +1060,33 @@ class _NewShellState extends State<NewShell> {
                     // first run) both are simply there.
                     ValueListenableBuilder<double>(
                       valueListenable: anivioMiaLift,
-                      builder: (context, lift, child) =>
-                          AnimatedPositionedDirectional(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeOut,
-                            end: 18,
-                            bottom: (nativeShell ? 96 : barBottom + 82) + lift,
-                            child: child!,
-                          ),
+                      builder: (context, lift, child) => _FloatingMia(
+                        bottom: (nativeShell ? 96 : barBottom + 82) + lift,
+                        onDragged: () => _miaDragged = true,
+                        child: child!,
+                      ),
                       child: LaunchEntranceReveal(
                         delay: const Duration(milliseconds: 680),
                         dy: 16,
                         child: _chrome(
+                          // No glass circle behind floating Mia (Hamza
+                          // 2026-12-26): she floats as herself, same
+                          // position, size and overlap as before.
                           AnivioBob(
-                            child: NativeGlassBackground(
-                              radius: AnivioSizes.miaFloating / 2,
-                              crimsonTint: true,
-                              interactive: true,
-                              fallback: MiaAssistantIcon(
-                                key: const ValueKey('ai-fab'),
-                                state: MiaState.idle,
-                                size: AnivioSizes.miaFloating,
-                                onTap: () => _open('ai'),
-                              ),
-                              child: MiaAssistantIcon(
-                                key: const ValueKey('ai-fab'),
-                                state: MiaState.idle,
-                                size: AnivioSizes.miaFloating,
-                                onTap: () => _open('ai'),
-                              ),
+                            child: MiaAssistantIcon(
+                              key: const ValueKey('ai-fab'),
+                              state: MiaState.idle,
+                              size: AnivioSizes.miaFloating,
+                              onTap: () {
+                                // A drag that jumped her must not also
+                                // open her: the tap recognizer can
+                                // still fire on release (device/test).
+                                if (_miaDragged) {
+                                  _miaDragged = false;
+                                  return;
+                                }
+                                _open('ai');
+                              },
                             ),
                           ),
                         ),
@@ -1086,14 +1102,16 @@ class _NewShellState extends State<NewShell> {
                         curve: Curves.easeOutCubic,
                         start: AnivioCapsule.inlineInset,
                         end: AnivioCapsule.inlineInset,
-                        bottom: (_chromeVisible && !_sheetOpen)
+                        bottom:
+                            (_chromeVisible && !_sheetOpen && !_selectionMode)
                             ? barBottom
                             : -(70 + barBottom + 24),
                         child: LaunchEntranceReveal(
                           delay: const Duration(milliseconds: 500),
                           dy: 26,
                           child: IgnorePointer(
-                            ignoring: !_chromeVisible || _sheetOpen,
+                            ignoring:
+                                !_chromeVisible || _sheetOpen || _selectionMode,
                             child: RepaintBoundary(
                               child: GlassTabBar(
                                 index: lens,
@@ -1111,6 +1129,164 @@ class _NewShellState extends State<NewShell> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Floating Mia's approved dodge (option 3, Hamza 2026-12-27):
+/// she covers bottom actions (details episode eye/comment first
+/// reported) on every screen the shell chrome floats over, so the
+/// dodge lives here in the shell and covers them all — home,
+/// season, community, library, more, details, category, search,
+/// notifications, settings and every pushed route. Player, reader,
+/// AI, auth, sheets and multi-select already hide her.
+///
+/// Tap still opens Mia (her own tap recognizer inside [child]).
+/// A horizontal drag/flick past a short threshold makes her jump
+/// in an arc to the other side; a shorter drag springs back. She
+/// follows the finger while dragging so the gesture reads as
+/// pushing her aside. Long-press jumps too, as the accessible
+/// alternative to dragging. Reduced motion: instant side switch,
+/// no arc. Her resting spot, size and overlap are unchanged
+/// (end inset 18, above the capsule) until Hamza moves her.
+class _FloatingMia extends StatefulWidget {
+  const _FloatingMia({
+    required this.bottom,
+    required this.onDragged,
+    required this.child,
+  });
+
+  /// Resting bottom offset (capsule clearance + any Mia lift).
+  final double bottom;
+
+  /// Called once a drag passes the jump threshold, before release,
+  /// so the shell can swallow the tap that release may still fire.
+  final VoidCallback onDragged;
+  final Widget child;
+
+  @override
+  State<_FloatingMia> createState() => _FloatingMiaState();
+}
+
+class _FloatingMiaState extends State<_FloatingMia>
+    with SingleTickerProviderStateMixin {
+  static const _inset = 18.0;
+  static const _dragThreshold = 36.0;
+  static const _flickVelocity = 350.0;
+  static const _arcHeight = 72.0;
+
+  late final AnimationController _jump = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
+  );
+
+  /// 0 = her approved resting side (end), 1 = the other side.
+  double _side = 0;
+  double _from = 0;
+  double _to = 0;
+
+  /// Finger-follow offset while dragging; 0 at rest.
+  double _dragDx = 0;
+  bool _dragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _jump.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() {
+          _side = _to;
+          _jump.value = 0;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _jump.dispose();
+    super.dispose();
+  }
+
+  bool get _reduced => MediaQuery.disableAnimationsOf(context);
+
+  void _jumpToOtherSide() {
+    _from = _side;
+    _to = _side < 0.5 ? 1 : 0;
+    _dragDx = 0;
+    _dragging = false;
+    if (_reduced) {
+      setState(() => _side = _to);
+      return;
+    }
+    _jump.forward(from: 0);
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    if (_jump.isAnimating) return;
+    setState(() {
+      _dragging = true;
+      _dragDx += d.delta.dx;
+    });
+    if (_dragDx.abs() >= _dragThreshold) widget.onDragged();
+  }
+
+  void _onDragEnd(DragEndDetails d) {
+    if (_jump.isAnimating) return;
+    final velocity = d.primaryVelocity ?? 0;
+    if (_dragDx.abs() >= _dragThreshold || velocity.abs() >= _flickVelocity) {
+      widget.onDragged();
+      _jumpToOtherSide();
+    } else {
+      setState(() {
+        _dragging = false;
+        _dragDx = 0;
+      });
+    }
+  }
+
+  void _onDragCancel() {
+    if (_jump.isAnimating) return;
+    setState(() {
+      _dragging = false;
+      _dragDx = 0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    // Physical x of her resting (end) and dodged (start) spots.
+    final endX = rtl ? _inset : width - _inset - AnivioSizes.miaFloating;
+    final startX = rtl ? width - _inset - AnivioSizes.miaFloating : _inset;
+    return AnimatedBuilder(
+      animation: _jump,
+      builder: (context, child) {
+        final t = Curves.easeInOutCubic.transform(_jump.value);
+        final side = _jump.isAnimating || _jump.value > 0
+            ? _from + (_to - _from) * t
+            : _side;
+        final arc = _jump.isAnimating
+            ? math.sin(math.pi * _jump.value) * _arcHeight
+            : 0.0;
+        final x = (endX + (startX - endX) * side + _dragDx)
+            .clamp(8.0, math.max(8.0, width - AnivioSizes.miaFloating - 8))
+            .toDouble();
+        return Positioned(
+          left: x,
+          bottom: widget.bottom + arc + (_dragging ? 6 : 0),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragUpdate: _onDragUpdate,
+            onHorizontalDragEnd: _onDragEnd,
+            onHorizontalDragCancel: _onDragCancel,
+            onLongPress: _jumpToOtherSide,
+            child: child,
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

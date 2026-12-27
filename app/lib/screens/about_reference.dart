@@ -5,6 +5,9 @@
 // «الإبلاغ عن خطأ» deliberately lives OUTSIDE About, as its own row
 // in المزيد (and account settings), per the owner's direction.
 import 'package:flutter/widgets.dart';
+
+import '../glass/native_glass.dart' show GlassCircleButton;
+
 import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/bug_report.dart' show anivioAppVersion, anivioBuildNumber;
@@ -72,17 +75,22 @@ class _ReferenceAboutScreenState extends State<ReferenceAboutScreen> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          AnivioPressable(
+          GlassCircleButton(
             onTap: widget.onBack,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: 44,
-              height: 44,
-              alignment: Alignment.center,
-              child: AnivioIcon(
-                'chevron-right',
-                size: 21,
-                color: AnivioColour.ink,
+            symbol: 'chevron.right',
+            label: 'رجوع',
+            fallback: AnivioPressable(
+              onTap: widget.onBack,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                child: AnivioIcon(
+                  'chevron-right',
+                  size: 21,
+                  color: AnivioColour.ink,
+                ),
               ),
             ),
           ),

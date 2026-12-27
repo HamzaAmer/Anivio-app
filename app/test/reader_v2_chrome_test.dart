@@ -81,6 +81,16 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
     }
 
+    /// Sheet entrance/exit are real animations: a mounting frame
+    /// first, then time for the rise/spring to finish. A single
+    /// pump(350) mounts the sheet at t=0 and it is still off-screen.
+    Future<void> settleSheet(WidgetTester t) async {
+      await t.pump();
+      for (var i = 0; i < 7; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
     bool chromeHidden(WidgetTester t) => t
         .widget<IgnorePointer>(find.byKey(const ValueKey('readerTopChrome')))
         .ignoring;
@@ -186,7 +196,7 @@ void main() {
       );
       await pumpReader(t, mediaId: 9103);
       await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
-      await t.pump(const Duration(milliseconds: 350));
+      await settleSheet(t);
       expect(find.text('إجراءات الفصل'), findsWidgets);
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
       expect(find.text('تنزيل الفصل'), findsOneWidget);
@@ -243,7 +253,7 @@ void main() {
     testWidgets('settings rows are real and persisted', (t) async {
       await pumpReader(t, mediaId: 9106);
       await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
-      await t.pump(const Duration(milliseconds: 300));
+      await settleSheet(t);
       expect(find.text('وضع القراءة'), findsOneWidget);
       expect(find.text('الدوران'), findsOneWidget);
       // PR2: tap zones are per mode (vertical / paged separately).
@@ -295,7 +305,7 @@ void main() {
     testWidgets('settings and actions sheets are fully separate', (t) async {
       await pumpReader(t, mediaId: 9110);
       await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
-      await t.pump(const Duration(milliseconds: 350));
+      await settleSheet(t);
       expect(find.text('إعدادات القارئ'), findsOneWidget);
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsNothing);
       expect(find.text('تنزيل الفصل'), findsNothing);
@@ -304,9 +314,9 @@ void main() {
         findsNothing,
       );
       await t.tapAt(const Offset(200, 60));
-      await t.pump(const Duration(milliseconds: 350));
+      await settleSheet(t);
       await t.tap(find.byKey(const ValueKey('readerMoreMenu')));
-      await t.pump(const Duration(milliseconds: 350));
+      await settleSheet(t);
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('readerSheetSwitch-settings')),
@@ -321,7 +331,7 @@ void main() {
         find.byKey(const ValueKey('readerMoreMenu')),
         const Offset(0, 90),
       );
-      await t.pump(const Duration(milliseconds: 350));
+      await settleSheet(t);
       expect(find.byKey(const ValueKey('readerDownloadRow')), findsOneWidget);
       // Drag the sheet down past the dismiss distance: it closes.
       final gesture = await t.startGesture(
@@ -340,7 +350,7 @@ void main() {
         find.byKey(const ValueKey('readerSettingsGear')),
         const Offset(0, -90),
       );
-      await t.pump(const Duration(milliseconds: 350));
+      await settleSheet(t);
       expect(find.text('وضع القراءة'), findsOneWidget);
     });
 
@@ -350,7 +360,7 @@ void main() {
       await pumpReader(t, mediaId: 9112);
       expect(find.byKey(const ValueKey('readerAutoPill')), findsNothing);
       await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
-      await t.pump(const Duration(milliseconds: 350));
+      await settleSheet(t);
       await t.scrollUntilVisible(
         find.text('تشغيل التمرير التلقائي'),
         200,
@@ -360,7 +370,7 @@ void main() {
       await t.drag(find.byType(Scrollable).last, const Offset(0, -260));
       await t.pump(const Duration(milliseconds: 400));
       await t.tap(find.text('تشغيل التمرير التلقائي'));
-      await t.pump(const Duration(milliseconds: 300));
+      await settleSheet(t);
       // Close the sheet: the pill is now there.
       await t.tapAt(const Offset(200, 70));
       await t.pump(const Duration(milliseconds: 400));

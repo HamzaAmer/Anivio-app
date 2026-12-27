@@ -3,9 +3,106 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/physics.dart'
     show SpringDescription, SpringSimulation, Tolerance;
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material, MaterialType;
+import 'package:material_ui/material_ui.dart'
+    show Material, MaterialType, Theme;
 
 import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/native_glass.dart'
+    show NativeGlassBackground, nativeGlassActive;
+
+/// A sheet body's fill, glass-aware: Liquid Glass on, the approved
+/// opaque fill goes translucent so [AnivioSheetGlass]'s backdrop blur
+/// shows through it (the sheet reads as glass, its text stays full
+/// strength — fading the whole sheet with Opacity washed the labels
+/// and native controls inside ignored it anyway). Glass off: the
+/// fill is returned untouched, the approved opaque sheet.
+Color anivioSheetFill(Color opaque) {
+  if (!liquidGlassN.value) return opaque;
+  final light = opaque.computeLuminance() > 0.5;
+  // 0.60 let buttons/tabs behind read through the rating sheet
+  // (Hamza); glass sheen stays, content behind no longer legible.
+  return opaque.withValues(alpha: light ? 0.94 : 0.96);
+}
+
+/// The glass material behind one sheet body: backdrop blur of the app
+/// behind the sheet, a translucent tint, top sheen and rim. Pair with
+/// [anivioSheetFill] on the body's own decoration — blur behind an
+/// opaque fill is invisible, which is why sheets read as slabs.
+/// Glass off: [child] untouched.
+class AnivioSheetGlass extends StatelessWidget {
+  const AnivioSheetGlass({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.vertical(top: Radius.circular(28)),
+    this.forceDark = false,
+  });
+  final Widget child;
+  final BorderRadius borderRadius;
+
+  /// Always-dark sheet bodies (reader) pin the dark glass whatever
+  /// the app theme is.
+  final bool forceDark;
+  @override
+  Widget build(BuildContext context) {
+    final dark = forceDark || Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<bool>(
+      valueListenable: liquidGlassN,
+      builder: (context, glassOn, child) => glassOn && !nativeGlassActive
+          ? Stack(
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: borderRadius,
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 42, sigmaY: 42),
+                      child: ColoredBox(
+                        color: dark
+                            ? const Color(0x14FFFFFF)
+                            : const Color(0x33FFFFFF),
+                      ),
+                    ),
+                  ),
+                ),
+                child!,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: borderRadius,
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: dark
+                              ? const [Color(0x1FFFFFFF), Color(0x00FFFFFF)]
+                              : const [Color(0x40FFFFFF), Color(0x00FFFFFF)],
+                          stops: const [0, 0.35],
+                        ),
+                        border: Border(
+                          top: BorderSide(
+                            color: dark
+                                ? const Color(0x59FFFFFF)
+                                : const Color(0x2E000000),
+                            width: 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : glassOn && nativeGlassActive
+          ? NativeGlassBackground(
+              radius: 28,
+              forceDark: forceDark,
+              fallback: child!,
+              child: child,
+            )
+          : child!,
+      child: child,
+    );
+  }
+}
 
 /// How many modal bottom sheets are open right now, app-wide.
 ///
@@ -17,6 +114,42 @@ import '../glass/app_glass.dart' show liquidGlassN;
 /// count and slides the chrome away while any sheet is open, so the
 /// sheet is the topmost thing on screen and every option is reachable.
 final ValueNotifier<int> anivioOpenSheetCount = ValueNotifier<int>(0);
+
+/// True while episode/chapter multi-select is active: Mia and the
+/// bottom bar hide (Hamza), the selection panel sits at the bottom
+/// edge instead of floating over rows/Mia.
+final ValueNotifier<bool> anivioSelectionMode = ValueNotifier<bool>(false);
+
+/// Reports selection mode to the shell while mounted.
+class AnivioSelectionGate extends StatefulWidget {
+  const AnivioSelectionGate({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AnivioSelectionGate> createState() => _AnivioSelectionGateState();
+}
+
+class _AnivioSelectionGateState extends State<AnivioSelectionGate> {
+  bool _disposed = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) anivioSelectionMode.value = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      anivioSelectionMode.value = false;
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
 
 /// Extra bottom lift for floating Mia while a compact bar sits above
 /// the capsule (chapter multi-select, approved preview): Mia rises
@@ -67,6 +200,35 @@ final List<void Function()> _sheetDismissStack = [];
 bool anivioDismissTopSheet() {
   if (_sheetDismissStack.isEmpty) return false;
   _sheetDismissStack.last();
+  return true;
+}
+
+/// Animated close for the sheet a descendant sits in: option taps
+/// inside a sheet call this instead of removing the sheet / popping
+/// its route directly, so the sheet slides away (scrim fading with
+/// it) and only then is [AnivioSheetDrag.onDismiss] called. Removing
+/// a sheet in the same frame as the tap was the weird exit Hamza
+/// filmed on the library-status sheet (2026-12-27): the sheet
+/// vanished or faded in place while the scrim lingered behind it.
+class AnivioSheetScope extends InheritedWidget {
+  const AnivioSheetScope({
+    super.key,
+    required this.close,
+    required super.child,
+  });
+
+  final Future<void> Function() close;
+
+  @override
+  bool updateShouldNotify(AnivioSheetScope old) => close != old.close;
+}
+
+/// Slides the enclosing sheet away, then dismisses it. False when
+/// [context] is not inside a sheet (nothing was closed).
+Future<bool> anivioCloseSheet(BuildContext context) async {
+  final scope = context.getInheritedWidgetOfExactType<AnivioSheetScope>();
+  if (scope == null) return false;
+  await scope.close();
   return true;
 }
 
@@ -162,14 +324,20 @@ class AnivioSheetDrag extends StatefulWidget {
     required this.child,
     this.confirmDismiss,
     this.onOffsetChanged,
+    this.forceDark = false,
   });
 
   final VoidCallback onDismiss;
   final Future<bool> Function()? confirmDismiss;
   final Widget child;
 
-  /// Reports the current drag offset so a surrounding scrim can fade
-  /// with the sheet.
+  /// Forwarded to [AnivioSheetGlass] (always-dark sheet bodies).
+  final bool forceDark;
+
+  /// Reports how visible the sheet is, 0 (fully below the edge) to
+  /// 1 (at rest), through entrance, drag and exit alike, so a
+  /// surrounding scrim fades exactly with the sheet — never snapping
+  /// off after it, never lingering behind it.
   final ValueChanged<double>? onOffsetChanged;
 
   @override
@@ -178,47 +346,78 @@ class AnivioSheetDrag extends StatefulWidget {
 
 class _AnivioSheetDragState extends State<AnivioSheetDrag>
     with TickerProviderStateMixin {
-  double _offset = 0;
+  /// Drag/spring offset in px. A notifier, not setState: every drag
+  /// frame used to rebuild the whole sheet subtree (and, through
+  /// onOffsetChanged, the layer + scrim too) — the rise/drag
+  /// stutter Hamza reported on Mia settings (2026-12-27). Now only
+  /// the transform and the scrim colour listen.
+  final ValueNotifier<double> _offsetN = ValueNotifier<double>(0);
+  double get _offset => _offsetN.value;
   bool _settling = false;
   final GlobalKey _bodyKey = GlobalKey();
   late final AnimationController _anim = AnimationController.unbounded(
     vsync: this,
   );
 
-  /// Entrance: the sheet rises from below its own height over the app's
-  /// standard 300ms ease instead of appearing instantly.
-  late final AnimationController _enter = AnimationController(
+  /// Entrance: fraction of the sheet's own height still below the
+  /// edge, 1 -> 0 over 340ms easeOutCubic (no bounce, exact
+  /// landing — a spring's asymptotic tail kept drifting pixels
+  /// past 350ms).
+  /// A fraction, never a measured pixel distance: the measured
+  /// height changed mid-flight (480 fallback, then the real height)
+  /// and the rise distance jumped between frames, tearing the sheet
+  /// as it rose; and the fixed 180px start that replaced it popped
+  /// a tall sheet in already 60% visible (Hamza, 2026-12-27). The
+  /// fraction always starts exactly one sheet-height down, whatever
+  /// the sheet measures, with no measurement at all.
+  late final AnimationController _enter = AnimationController.unbounded(
     vsync: this,
-    duration: const Duration(milliseconds: 300),
+    value: 1,
   );
+
+  bool get _animationsOff => WidgetsBinding
+      .instance
+      .platformDispatcher
+      .accessibilityFeatures
+      .disableAnimations;
 
   @override
   void initState() {
     super.initState();
-    if (WidgetsBinding
-        .instance
-        .platformDispatcher
-        .accessibilityFeatures
-        .disableAnimations) {
-      _enter.value = 1;
+    _enter.addListener(_reportVisibility);
+    if (_animationsOff) {
+      _enter.value = 0;
     } else {
-      _enter.forward();
+      _enter.animateTo(
+        0,
+        duration: const Duration(milliseconds: 340),
+        curve: Curves.easeOutCubic,
+      );
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reportVisibility();
+    });
   }
 
   @override
   void dispose() {
     _anim.dispose();
     _enter.dispose();
+    _offsetN.dispose();
     super.dispose();
   }
 
   void _setOffset(double value) {
     final next = value < 0 ? 0.0 : value;
     if (next == _offset) return;
-    _offset = next;
-    widget.onOffsetChanged?.call(next);
-    if (mounted) setState(() {});
+    _offsetN.value = next;
+    _reportVisibility();
+  }
+
+  void _reportVisibility() {
+    final height = _sheetHeight;
+    final hidden = _offset + _enter.value * height;
+    widget.onOffsetChanged?.call((1 - hidden / height).clamp(0.0, 1.0));
   }
 
   double get _sheetHeight {
@@ -233,11 +432,14 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
   /// against the app's smoothness). Near-critically damped — no bounce.
   Future<void> _springTo(double target, double velocity) async {
     final sim = SpringSimulation(
-      const SpringDescription(mass: 1, stiffness: 220, damping: 30),
+      const SpringDescription(mass: 1, stiffness: 700, damping: 53),
       _offset,
       target,
       velocity,
-      tolerance: const Tolerance(distance: 0.5, velocity: 5),
+      // 1.5px is invisible; a tighter tolerance kept the sheet
+      // (and its scrim, blocking taps) alive ~0.7s in the spring's
+      // asymptotic tail long after it had left the screen.
+      tolerance: const Tolerance(distance: 1.5, velocity: 15),
     );
     void tick() => _setOffset(_anim.value);
     _anim.addListener(tick);
@@ -259,8 +461,23 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
       return;
     }
     if (!mounted) return;
-    // A slow drag past the threshold still leaves gently, never snaps.
-    await _springTo(_sheetHeight, velocity < 320 ? 320 : velocity);
+    if (_animationsOff) {
+      widget.onDismiss();
+      return;
+    }
+    // Dismissed mid-entrance: fold the rise still remaining into
+    // the drag offset so the sheet leaves from exactly where it is,
+    // with no jump when the entrance stops.
+    if (_enter.value > 0) {
+      final remaining = _enter.value * _sheetHeight;
+      _enter.stop();
+      _enter.value = 0;
+      _setOffset(_offset + remaining);
+    }
+    // A slow drag past the threshold still leaves gently, never
+    // snaps; the extra 16px clears the sheet's shadow/margin so
+    // nothing of it is left peeking when onDismiss removes it.
+    await _springTo(_sheetHeight + 16, velocity < 700 ? 700 : velocity);
     if (mounted) widget.onDismiss();
   }
 
@@ -368,62 +585,39 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
         onPointerUp: _pointerUp,
         onPointerCancel: _pointerUp,
         child: AnimatedBuilder(
-          animation: _enter,
+          animation: Listenable.merge([_enter, _offsetN]),
           builder: (context, child) {
-            final t = Curves.easeOutCubic.transform(_enter.value);
-            final rise = _sheetHeight * 0.35 > 180
-                ? 180.0
-                : _sheetHeight * 0.35;
-            return Opacity(
-              opacity: 0.4 + 0.6 * t,
-              child: Transform.translate(
-                offset: Offset(0, _offset + (1 - t) * rise),
+            // Translate only, NO opacity: opacity over the sheet's
+            // BackdropFilter + native platform views painted a lagging
+            // rectangular band / duplicated content while dragging
+            // (remove + library-status sheets, Hamza 2026-12-27).
+            // Hybrid composition moves native views with the
+            // transform exactly; nothing is hidden or swapped.
+            return Transform.translate(
+              offset: Offset(0, _offsetN.value),
+              child: FractionalTranslation(
+                translation: Offset(0, _enter.value),
                 child: child,
               ),
             );
           },
-          child: KeyedSubtree(
-            key: _bodyKey,
-            // Liquid Glass on: every sheet (layer and dialog-route
-            // alike, they all pass through here) gets the glass rim
-            // and top sheen over its own near-opaque fill, which
-            // otherwise hid any glass behind it. Off: untouched.
-            child: ValueListenableBuilder<bool>(
-              valueListenable: liquidGlassN,
-              builder: (context, glassOn, child) => glassOn
-                  ? Stack(
-                      children: [
-                        child!,
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(28),
-                                ),
-                                gradient: const LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Color(0x1FFFFFFF),
-                                    Color(0x00FFFFFF),
-                                  ],
-                                  stops: [0, 0.35],
-                                ),
-                                border: const Border(
-                                  top: BorderSide(
-                                    color: Color(0x59FFFFFF),
-                                    width: 1.2,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : child!,
-              child: widget.child,
+          // The sheet body paints once into its own layer; rising /
+          // dragging then moves the layer instead of repainting the
+          // whole body (native glass controls included) per frame.
+          child: RepaintBoundary(
+            child: KeyedSubtree(
+              key: _bodyKey,
+              // Liquid Glass on: every sheet (layer and dialog-route
+              // alike, they all pass through here) gets the glass
+              // material behind its body; bodies paint anivioSheetFill
+              // so the blur shows through. Off: untouched.
+              child: AnivioSheetScope(
+                close: dismissAnimated,
+                child: AnivioSheetGlass(
+                  forceDark: widget.forceDark,
+                  child: widget.child,
+                ),
+              ),
             ),
           ),
         ),
@@ -527,6 +721,7 @@ class AnivioSheetLayer extends StatefulWidget {
     this.scrimColor = const Color(0x9E000000),
     this.scrimBlur = false,
     this.confirmDismiss,
+    this.forceDark = false,
   });
 
   final VoidCallback onDismiss;
@@ -540,38 +735,28 @@ class AnivioSheetLayer extends StatefulWidget {
   /// screen's sheet already had it.
   final bool scrimBlur;
 
+  /// Always-dark sheet bodies (reader) pin the dark glass whatever
+  /// the app theme is.
+  final bool forceDark;
+
   @override
   State<AnivioSheetLayer> createState() => _AnivioSheetLayerState();
 }
 
-class _AnivioSheetLayerState extends State<AnivioSheetLayer>
-    with SingleTickerProviderStateMixin {
-  double _offset = 0;
+class _AnivioSheetLayerState extends State<AnivioSheetLayer> {
+  /// Sheet visibility (0..1) for the scrim fade, reported by the
+  /// drag through entrance, drag and exit. A notifier so a frame
+  /// repaints only the scrim colour, never the sheet subtree. The
+  /// scrim has no animation of its own: it is a pure function of
+  /// where the sheet is, so the two can never drift apart — the
+  /// old fixed-480px fade left the scrim lingering after a short
+  /// sheet was gone and cut it early under a tall one.
+  final ValueNotifier<double> _visibilityN = ValueNotifier<double>(0);
   final GlobalKey<_AnivioSheetDragState> _dragKey = GlobalKey();
-
-  /// Scrim fades in with the sheet's entrance instead of snapping on.
-  late final AnimationController _enter = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 300),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    if (WidgetsBinding
-        .instance
-        .platformDispatcher
-        .accessibilityFeatures
-        .disableAnimations) {
-      _enter.value = 1;
-    } else {
-      _enter.forward();
-    }
-  }
 
   @override
   void dispose() {
-    _enter.dispose();
+    _visibilityN.dispose();
     super.dispose();
   }
 
@@ -591,12 +776,12 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
         media.size.height -
         keyboard -
         (keyboard > 0 ? media.viewPadding.top + 12 : 0);
-    final fade = (1 - _offset / 480).clamp(0.0, 1.0);
-    final scrim = AnimatedBuilder(
-      animation: _enter,
-      builder: (context, _) => ColoredBox(
+    final scrim = ValueListenableBuilder<double>(
+      valueListenable: _visibilityN,
+      builder: (context, visibility, _) => ColoredBox(
         color: widget.scrimColor.withValues(
-          alpha: widget.scrimColor.a * fade * _enter.value,
+          alpha:
+              widget.scrimColor.a * Curves.easeOutCubic.transform(visibility),
         ),
       ),
     );
@@ -619,7 +804,7 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: _scrimTap,
-                    child: widget.scrimBlur
+                    child: widget.scrimBlur && !nativeGlassActive
                         ? ClipRect(
                             child: BackdropFilter(
                               filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
@@ -636,11 +821,10 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
                 bottom: keyboard,
                 child: AnivioSheetDrag(
                   key: _dragKey,
+                  forceDark: widget.forceDark,
                   onDismiss: widget.onDismiss,
                   confirmDismiss: widget.confirmDismiss,
-                  onOffsetChanged: (v) {
-                    if (mounted) setState(() => _offset = v);
-                  },
+                  onOffsetChanged: (v) => _visibilityN.value = v,
                   child: AnivioSheetKeyboardReveal(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(

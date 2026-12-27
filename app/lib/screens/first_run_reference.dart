@@ -23,7 +23,10 @@
 // saved on the device, and the notification step asks the OS for
 // permission — there is no drawn fake system alert.
 import 'package:flutter/widgets.dart';
+
+import '../glass/native_glass.dart' show GlassCircleButton;
 import '../glass/glass_segmented.dart';
+
 import 'package:material_ui/material_ui.dart' show Material;
 
 import '../design/anivio_icons.dart';
@@ -223,16 +226,21 @@ class _ReferenceFirstRunScreenState extends State<ReferenceFirstRunScreen>
       child: Row(
         children: [
           if (index > 0)
-            AnivioPressable(
+            GlassCircleButton(
               onTap: _back,
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: Center(
-                  child: AnivioIcon(
-                    'chevron-right',
-                    size: 21,
-                    color: AnivioColour.ink,
+              symbol: 'chevron.right',
+              label: 'رجوع',
+              fallback: AnivioPressable(
+                onTap: _back,
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: AnivioIcon(
+                      'chevron-right',
+                      size: 21,
+                      color: AnivioColour.ink,
+                    ),
                   ),
                 ),
               ),

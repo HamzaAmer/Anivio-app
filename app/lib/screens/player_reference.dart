@@ -87,6 +87,7 @@ import '../data/title_match.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_design_system.dart';
 import '../glass/native_glass.dart';
+import '../glass/glass_segmented.dart' show GlassSegmented;
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -1094,6 +1095,24 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         await _b.setSubtitle(addon);
         return;
       } catch (_) {}
+    }
+    // No Arabic file anywhere: speech-to-text the episode audio
+    // into timed Arabic (server-side Whisper, cached). Direct
+    // files only — an HLS playlist is not an audio file.
+    final audioUrl = s.externalAudioUrl ?? (s.isM3u8 ? null : s.url);
+    if (audioUrl != null && backendClient.isConfigured) {
+      final srt = await backendClient.transcribeArabicSrt(
+        audioUrl: audioUrl,
+        anilistId: (_mediaId != null && _mediaId! > 0) ? _mediaId : null,
+      );
+      if (srt != null) {
+        try {
+          await _b.setSubtitle(
+            SubtitleTrack(lang: 'ar', label: 'العربية', loadSrt: () async => srt),
+          );
+          return;
+        } catch (_) {}
+      }
     }
     throw const _SubtitleLoadException();
   }
@@ -3922,15 +3941,20 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
   }
 
   Widget _topButton(String name, {Key? key, VoidCallback? onTap}) {
-    return GestureDetector(
+    return GlassCircleButton(
       key: key,
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: Center(
-          child: AnivioIcon(name, size: 23, color: const Color(0xFFFFFFFF)),
+      symbol: AnivioSfSymbols.names[name] ?? name,
+      label: name,
+      fallback: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: AnivioIcon(name, size: 23, color: const Color(0xFFFFFFFF)),
+          ),
         ),
       ),
     );
@@ -4141,25 +4165,32 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     required bool primary,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return GlassPillButton(
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 46),
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
-        decoration: BoxDecoration(
-          color: primary ? AnivioColour.accent : const Color(0x26FFFFFF),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Center(
-          widthFactor: 1,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontFamily: AnivioType.arabicFace,
-              fontSize: 14,
-              fontWeight: FontWeight.w900,
-              color: Color(0xFFFFFFFF),
+      title: label,
+      prominent: primary,
+      height: 46,
+      fontSize: 14,
+      fallback: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
+          decoration: BoxDecoration(
+            color: primary ? AnivioColour.accent : const Color(0x26FFFFFF),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFFFFFFFF),
+              ),
             ),
           ),
         ),
@@ -4819,125 +4850,117 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       left: inset,
       right: inset,
       bottom: (landscape ? 10 : 0) + keyboard,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 300),
-        curve: const Cubic(0.2, 0.9, 0.3, 1),
-        builder: (context, t, child) => Transform.translate(
-          offset: Offset(0, 60 * (1 - t)),
-          child: Opacity(opacity: t, child: child),
-        ),
-        child: AnivioSheetDrag(
-          onDismiss: () {
-            setState(() => _sheet = null);
-            _armChromeTimer();
-          },
-          child: AnivioSheetKeyboardReveal(
-            child: Builder(
-              builder: (context) {
-                final sheet = Container(
-                  constraints: BoxConstraints(
-                    maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
-                        .clamp(0.0, available < 0 ? 0.0 : available),
-                  ),
-                  decoration: BoxDecoration(
-                    color: nativeGlassActive
-                        ? const Color(0x4018181E)
-                        : const Color(0xF018181E),
-                    borderRadius: landscape
-                        ? BorderRadius.circular(28)
-                        : const BorderRadius.vertical(top: Radius.circular(28)),
-                    border: Border.all(color: const Color(0x1AFFFFFF)),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
-                        child: SizedBox(
-                          width: 44,
-                          height: 5,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Color(0xFF3C3C45),
-                              borderRadius: BorderRadius.all(
-                                Radius.circular(99),
-                              ),
-                            ),
+      // No entrance wrapper here: AnivioSheetDrag's own full-height
+      // slide is the one motion (this Tween used to stack a second
+      // fade+rise over it with glass off).
+      child: AnivioSheetDrag(
+        onDismiss: () {
+          setState(() => _sheet = null);
+          _armChromeTimer();
+        },
+        child: AnivioSheetKeyboardReveal(
+          child: Builder(
+            builder: (context) {
+              final sheet = Container(
+                constraints: BoxConstraints(
+                  maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
+                      .clamp(0.0, available < 0 ? 0.0 : available),
+                ),
+                decoration: BoxDecoration(
+                  color: nativeGlassActive
+                      ? const Color(0xF218181E)
+                      : const Color(0xF018181E),
+                  borderRadius: landscape
+                      ? BorderRadius.circular(28)
+                      : const BorderRadius.vertical(top: Radius.circular(28)),
+                  border: Border.all(color: const Color(0x1AFFFFFF)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
+                      child: SizedBox(
+                        width: 44,
+                        height: 5,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0xFF3C3C45),
+                            borderRadius: BorderRadius.all(Radius.circular(99)),
                           ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                title,
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w900,
-                                  color: AnivioColour.ink,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                color: AnivioColour.ink,
+                              ),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              setState(() => _sheet = null);
+                              _armChromeTimer();
+                            },
+                            behavior: HitTestBehavior.opaque,
+                            child: SizedBox(
+                              width: 36,
+                              height: 36,
+                              child: Center(
+                                child: AnivioIcon(
+                                  'x',
+                                  size: 16,
+                                  color: AnivioColour.muted,
                                 ),
                               ),
                             ),
-                            GestureDetector(
-                              onTap: () {
-                                setState(() => _sheet = null);
-                                _armChromeTimer();
+                          ),
+                        ],
+                      ),
+                    ),
+                    Flexible(
+                      // Episodes is a lazy ListView.builder of its own
+                      // (a long series must not build every row to open
+                      // the sheet); the small sheets keep the scroll view.
+                      child: _sheet == _Sheet.episodes
+                          ? _episodesBody(landscape: landscape)
+                          : SingleChildScrollView(
+                              padding: EdgeInsets.fromLTRB(
+                                20,
+                                0,
+                                20,
+                                landscape ? 20 : 30,
+                              ),
+                              child: switch (_sheet) {
+                                _Sheet.gear => _gearBody(),
+                                _Sheet.quality => _qualityBody(),
+                                _Sheet.speed => _speedBody(),
+                                _Sheet.episodes => const SizedBox.shrink(),
+                                _Sheet.captions => _captionsBody(),
+                                _Sheet.tracking => _trackingBody(),
+                                _Sheet.together => const SizedBox.shrink(),
+                                null => const SizedBox.shrink(),
                               },
-                              behavior: HitTestBehavior.opaque,
-                              child: SizedBox(
-                                width: 36,
-                                height: 36,
-                                child: Center(
-                                  child: AnivioIcon(
-                                    'x',
-                                    size: 16,
-                                    color: AnivioColour.muted,
-                                  ),
-                                ),
-                              ),
                             ),
-                          ],
-                        ),
-                      ),
-                      Flexible(
-                        // Episodes is a lazy ListView.builder of its own
-                        // (a long series must not build every row to open
-                        // the sheet); the small sheets keep the scroll view.
-                        child: _sheet == _Sheet.episodes
-                            ? _episodesBody(landscape: landscape)
-                            : SingleChildScrollView(
-                                padding: EdgeInsets.fromLTRB(
-                                  20,
-                                  0,
-                                  20,
-                                  landscape ? 20 : 30,
-                                ),
-                                child: switch (_sheet) {
-                                  _Sheet.gear => _gearBody(),
-                                  _Sheet.quality => _qualityBody(),
-                                  _Sheet.speed => _speedBody(),
-                                  _Sheet.episodes => const SizedBox.shrink(),
-                                  _Sheet.captions => _captionsBody(),
-                                  _Sheet.tracking => _trackingBody(),
-                                  _Sheet.together => const SizedBox.shrink(),
-                                  null => const SizedBox.shrink(),
-                                },
-                              ),
-                      ),
-                    ],
-                  ),
-                );
-                return NativeGlassBackground(
-                  radius: 28,
-                  fallback: sheet,
-                  child: sheet,
-                );
-              },
-            ),
+                    ),
+                  ],
+                ),
+              );
+              return NativeGlassBackground(
+                radius: 28,
+                fallback: sheet,
+                child: sheet,
+              );
+            },
           ),
         ),
       ),
@@ -5094,7 +5117,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     );
   }
 
-  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) => AnivioAppleSwitch(value: value, onChanged: onChanged);
+  Widget _appleToggle(bool value, ValueChanged<bool> onChanged) =>
+      AnivioAppleSwitch(value: value, onChanged: onChanged);
 
   Widget _menuRow({
     required String icon,
@@ -5146,7 +5170,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                 ],
               ),
             ),
-            _appleToggle(value, onChanged),
+            SizedBox(height: 44, child: Center(child: _appleToggle(value, onChanged))),
           ],
         ),
       ),
@@ -5251,12 +5275,21 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                 trackHeight: 5,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 12),
               ),
-              child: Slider(
-                value: v,
-                min: min,
-                max: max,
-                onChanged: hardsub ? null : onChanged,
-              ),
+              child: nativeGlassActive && !hardsub
+                  ? SizedBox(
+                      height: 44,
+                      child: NativeGlassSlider(
+                        value: ((v - min) / (max - min)).clamp(0.0, 1.0),
+                        rtl: false,
+                        onChanged: (t) => onChanged(min + t * (max - min)),
+                      ),
+                    )
+                  : Slider(
+                      value: v,
+                      min: min,
+                      max: max,
+                      onChanged: hardsub ? null : onChanged,
+                    ),
             ),
           ],
         ),
@@ -5321,53 +5354,15 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
           }),
         ),
         const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < 3; i++)
-                Expanded(
-                  child: GestureDetector(
-                    onTap: hardsub
-                        ? null
-                        : () => setState(() {
-                            _subPos = i;
-                            _b.setSubtitleStyle(
-                              size: _subSize,
-                              bg: _subBg,
-                              pos: _subPos,
-                            );
-                          }),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: _subPos == i
-                            ? AnivioColors.accent
-                            : const Color(0x00000000),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Center(
-                        child: Text(
-                          ['أسفل', 'الوسط', 'أعلى'][i],
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                            color: _subPos == i
-                                ? const Color(0xFFFFFFFF)
-                                : AnivioColors.muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        GlassSegmented(
+          labels: const ['أسفل', 'الوسط', 'أعلى'],
+          selected: _subPos,
+          enabled: !hardsub,
+          height: 44,
+          onPick: (i) => setState(() {
+            _subPos = i;
+            _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+          }),
         ),
       ],
     );
@@ -5802,6 +5797,51 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     bool primary = false,
     bool busy = false,
   }) {
+    if (!busy) {
+      return GlassPillButton(
+        onTap: onTap,
+        title: label,
+        prominent: primary,
+        height: 50,
+        fallback: GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 50),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        decoration: BoxDecoration(
+          color: primary ? AnivioColour.accent : AnivioColors.surfaceRaised,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: const Color(0x1FFFFFFF)),
+        ),
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy) ...[
+                const SakuraLoading.inline(size: 24),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: AnivioColors.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+      );
+    }
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -6112,8 +6152,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 320),
         curve: const Cubic(0.2, 0.9, 0.3, 1),
-        builder: (context, t, child) =>
-            Transform.translate(offset: Offset(70 * (1 - t), 0), child: child),
+        builder: (context, t, child) => nativeGlassActive
+            ? child!
+            : Transform.translate(
+                offset: Offset(70 * (1 - t), 0),
+                child: child,
+              ),
         child: Container(
           padding: EdgeInsets.fromLTRB(21, landscape ? 28 : 54, 21, 30),
           decoration: const BoxDecoration(

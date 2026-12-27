@@ -14,6 +14,8 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>اختيار صورة من معرضك لصورة ملفك الشخصي.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>البحث الصوتي يستخدم المايك عشان تحدد اسم العمل بصوتك.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
