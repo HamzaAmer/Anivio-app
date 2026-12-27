@@ -48,6 +48,60 @@ int samePageStreak(List<DateTime> days, DateTime today) {
   return n;
 }
 
+
+/// Approved generated companion art (exact sheets, individually cut).
+const samePageCompanions = <(String, String, String)>[
+  ('kai', 'كاي', 'السياف الصامت'),
+  ('yuna', 'يونا', 'رامية الساكورا'),
+  ('ren', 'رين', 'حارس الظل'),
+  ('saki', 'ساكي', 'المعالجة'),
+  ('taro', 'تارو', 'المستكشف'),
+  ('mika', 'ميكا', 'المخترعة'),
+  ('haru', 'هارو', 'عازف الريح'),
+  ('noa', 'نوا', 'قارئ النجوم'),
+  ('layla', 'ليلى', 'فارسة الفجر'),
+  ('jin', 'جين', 'صياد الوحوش'),
+  ('aya', 'آيا', 'ساحرة الحبر'),
+  ('kuro', 'كورو', 'القط الأسود'),
+];
+
+/// Companion roster: unified baseline/scale, no cards.
+class SamePageCompanionRoster extends StatelessWidget {
+  const SamePageCompanionRoster({super.key});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 132,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      itemCount: samePageCompanions.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 10),
+      itemBuilder: (_, i) {
+        final (id, name, role) = samePageCompanions[i];
+        return SizedBox(
+          width: 76,
+          child: Column(
+            children: [
+              Image.asset(
+                'assets/companions/$id.png',
+                height: 92,
+                fit: BoxFit.contain,
+                alignment: Alignment.bottomCenter,
+              ),
+              Text(name, style: _t(12, FontWeight.w800, AnivioColour.ink)),
+              Text(
+                role,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _t(10, FontWeight.w500, AnivioColour.muted),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
 /// Home: one Mia line only, opens Community's same-page section.
 class SamePageHomeLine extends StatelessWidget {
   const SamePageHomeLine({super.key, this.onTap});
@@ -154,6 +208,7 @@ class _SamePageCommunitySectionState extends State<SamePageCommunitySection> {
           'رفاق بنفس تقدّمك، مبارزة توقّعات، ودوري الأسبوع — بلا حرق.',
           style: _t(12.5, FontWeight.w500, AnivioColour.muted),
         ),
+        const SamePageCompanionRoster(),
         if (_failed)
           _row('المجلس مش متاح توا', 'جرّب بعد شوية، تقدّمك محفوظ.')
         else ...[
@@ -235,6 +290,7 @@ class _SamePageProfileSectionState extends State<SamePageProfileSection> {
             style: _t(17, FontWeight.w900, AnivioColour.ink),
           ),
         ),
+        const SamePageCompanionRoster(),
         for (final (label, value) in [
           ('لقبك', samePageTitle(_points)),
           ('سلسلة الأيام', '$_streak'),
