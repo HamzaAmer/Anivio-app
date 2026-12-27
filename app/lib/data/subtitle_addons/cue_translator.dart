@@ -12,6 +12,7 @@ abstract class CueTranslator {
     List<String> englishCues, {
     int? anilistId,
     int? episode,
+    String sourceLang = 'en',
   });
 }
 
@@ -23,6 +24,7 @@ class UnavailableCueTranslator implements CueTranslator {
     List<String> englishCues, {
     int? anilistId,
     int? episode,
+    String sourceLang = 'en',
   }) async => null;
 }
 
@@ -45,6 +47,7 @@ class BackendCueTranslator implements CueTranslator {
     List<String> englishCues, {
     int? anilistId,
     int? episode,
+    String sourceLang = 'en',
   }) async {
     if (englishCues.isEmpty) return const [];
     if (!_backend.isConfigured) return null;
@@ -60,6 +63,7 @@ class BackendCueTranslator implements CueTranslator {
           slice,
           anilistId: anilistId,
           episode: episode,
+          sourceLang: sourceLang,
         );
         final raw = res['lines_ar'];
         if (raw is! List) return null;
@@ -72,7 +76,7 @@ class BackendCueTranslator implements CueTranslator {
         final line = linesAr[k];
         if (line is! String) return null;
         // A cue that had words must come back with words.
-        if (slice[k].contains(RegExp(r'[A-Za-z]{2,}')) && line.trim().isEmpty) {
+        if (slice[k].contains(RegExp(r'[^\W\d_]', unicode: true)) && line.trim().isEmpty) {
           return null;
         }
         out.add(line.trim().isEmpty ? slice[k] : line);

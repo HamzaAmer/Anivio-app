@@ -277,11 +277,61 @@ class BackendClient {
     List<String> lines, {
     int? anilistId,
     int? episode,
+    String sourceLang = 'en',
   }) async => (await _api.postJson(_url('/subtitles/translate'), {
     'lines': lines,
     'anilist_id': ?anilistId,
     'episode': ?episode,
+    'source_lang': sourceLang,
   }, timeout: _backendTimeout)) as Map<String, dynamic>;
+
+  /// Speech-to-text Arabic subtitles (Groq Whisper server-side,
+  /// cached per trailer): timed Arabic SRT for a trailer with no
+  /// captions ([youtubeId]) or an episode stream with no subtitle
+  /// file ([audioUrl]). Null on honest failure — never non-Arabic.
+  Future<String?> transcribeArabicSrt({
+    String? youtubeId,
+    String? audioUrl,
+    int? anilistId,
+  }) async {
+    try {
+      final res = await _api.postJson(_url('/subtitles/transcribe'), {
+        'youtube_id': ?youtubeId,
+        'audio_url': ?audioUrl,
+        'anilist_id': ?anilistId,
+      }, timeout: const Duration(seconds: 180)) as Map<String, dynamic>;
+      final cues = res['cues'];
+      if (cues is! List || cues.isEmpty) return null;
+      String stamp(num seconds) {
+        final ms = (seconds * 1000).round();
+        final d = Duration(milliseconds: ms);
+        String two(int v) => v.toString().padLeft(2, '0');
+        return '${two(d.inHours)}:${two(d.inMinutes % 60)}:'
+            '${two(d.inSeconds % 60)},${(ms % 1000).toString().padLeft(3, '0')}';
+      }
+
+      final out = StringBuffer();
+      var i = 0;
+      for (final cue in cues) {
+        if (cue is! Map) continue;
+        final text = '${cue['text'] ?? ''}'.trim();
+        if (text.isEmpty) continue;
+        final start = (cue['start'] as num?) ?? 0;
+        var end = (cue['end'] as num?) ?? start + 2;
+        if (end <= start) end = start + 2;
+        i++;
+        out
+          ..writeln(i)
+          ..writeln('${stamp(start)} --> ${stamp(end)}')
+          ..writeln(text)
+          ..writeln();
+      }
+      final srt = out.toString();
+      return srt.contains(RegExp(r'[\u0600-\u06FF]')) ? srt : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<Map<String, dynamic>> animeStatus() async =>
       (await _get(_url('/anime/status'))) as Map<String, dynamic>;

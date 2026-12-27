@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
+import '../data/app_state.dart';
 import '../data/subtitle_addons/subtitle_addons.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
@@ -478,11 +479,48 @@ List<SubtitleTrack> arabicCaptionTracks(
           (b['kind'] == 'asr') ? 1 : 0,
         ),
       );
-  // Arabic first; English rides along ONLY as auto-translate input
-  // (its timing is the trailer's own, unlike addon episode files).
+  // Arabic first; otherwise the trailer's own caption in ANY
+  // language rides along ONLY as auto-translate input (its timing
+  // is the trailer's own, unlike addon episode files). Most
+  // Japanese PVs carry Japanese ASR captions only — no English,
+  // no Arabic (Black Clover S2 teaser, verified 2026-12-27) — so
+  // English-only input meant no subtitles at all there.
+  final anyLang = <Map>[
+    for (final t in tracks)
+      if (t is Map &&
+          t['baseUrl'] is String &&
+          (t['baseUrl'] as String).isNotEmpty)
+        t,
+  ]..sort(
+    (a, b) => ((a['kind'] == 'asr') ? 1 : 0).compareTo(
+      (b['kind'] == 'asr') ? 1 : 0,
+    ),
+  );
+  Map? source;
+  for (final prefix in ['en', 'ja']) {
+    final hit = byLang(prefix);
+    if (hit.isNotEmpty) {
+      source = hit.first;
+      break;
+    }
+  }
+  source ??= anyLang
+      .where(
+        (t) => !(t['languageCode'] as String? ?? '')
+            .toLowerCase()
+            .startsWith('ar'),
+      )
+      .firstOrNull;
   final picked = <(Map, String)>[
     for (final t in byLang('ar').take(1)) (t, 'ar'),
-    for (final t in byLang('en').take(1)) (t, 'en'),
+    if (source != null && byLang('ar').isEmpty)
+      (
+        source,
+        (source['languageCode'] as String? ?? 'en')
+            .toLowerCase()
+            .split('-')
+            .first,
+      ),
   ];
   return [
     for (final (t, lang) in picked)
@@ -490,15 +528,30 @@ List<SubtitleTrack> arabicCaptionTracks(
         lang: lang,
         label: lang == 'ar' ? 'العربية' : 'English',
         loadSrt: () async {
-          final uri = Uri.parse('${t['baseUrl']}&fmt=json3');
-          final response =
-              await (client?.get(uri, headers: {'User-Agent': userAgent}) ??
-                      http.get(uri, headers: {'User-Agent': userAgent}))
-                  .timeout(const Duration(seconds: 10));
-          if (response.statusCode != 200) {
-            throw StateError('caption ${response.statusCode}');
+          Future<String> fetch(String suffix) async {
+            final uri = Uri.parse('${t['baseUrl']}&fmt=json3$suffix');
+            final response =
+                await (client?.get(uri, headers: {'User-Agent': userAgent}) ??
+                        http.get(uri, headers: {'User-Agent': userAgent}))
+                    .timeout(const Duration(seconds: 10));
+            if (response.statusCode != 200) {
+              throw StateError('caption ${response.statusCode}');
+            }
+            return timedtextJson3ToSrt(response.body);
           }
-          return timedtextJson3ToSrt(response.body);
+
+          if (lang != 'ar') {
+            // YouTube auto-translates its own captions server-side
+            // (tlang=ar, verified on the Black Clover S2 teaser:
+            // Japanese ASR in, Arabic dialogue out, same timing).
+            // Arabic result is used as-is; anything else falls
+            // through to the raw cues for backend translation.
+            try {
+              final translated = await fetch('&tlang=ar');
+              if (containsArabic(translated)) return translated;
+            } catch (_) {}
+          }
+          return fetch('');
         },
       ),
   ];
@@ -726,11 +779,7 @@ PlayableStream? invidiousTrailerStream(
       if (caption is! Map) continue;
       final code = (caption['language_code'] as String? ?? '').toLowerCase();
       final url = caption['url'];
-      final lang = code.startsWith('ar')
-          ? 'ar'
-          : code.startsWith('en')
-          ? 'en'
-          : null;
+      final lang = code.isEmpty ? null : code.split('-').first;
       if (lang == null || url is! String || url.isEmpty) continue;
       if (subtitles.any((t) => t.lang == lang)) continue;
       final captionUri = Uri.parse(base).resolve(url);
@@ -756,7 +805,7 @@ PlayableStream? invidiousTrailerStream(
           },
         ),
       );
-      if (subtitles.length >= 2) break;
+      if (subtitles.length >= 3) break;
     }
   }
 
@@ -1191,7 +1240,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
             .where((t) => t.lang == 'ar')
             .firstOrNull;
         final english = stream.subtitles
-            .where((t) => t.lang == 'en')
+            .where((t) => t.lang != 'ar')
             .firstOrNull;
         if (_ccSelectedUrl == null && arabic != null) {
           try {
@@ -1201,6 +1250,11 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
             if (mounted && gen == _generation) _ccAutoAr = true;
           } catch (_) {}
           if (!mounted || gen != _generation) return;
+        } else if (_ccSelectedUrl == null && english == null) {
+          // No captions in any language: speech-to-text the
+          // trailer's own audio into timed Arabic (cached server
+          // side per trailer).
+          unawaited(_applySttCaptions(gen));
         } else if (_ccSelectedUrl == null &&
             english != null &&
             widget.subtitleEngine != null) {
@@ -1208,6 +1262,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
           // auto-translated (when the user enabled it) — timing is
           // the trailer's, so dialogue actually appears. English
           // text itself is never shown.
+          _ccCaptionSource = english;
           unawaited(_applyTranslatedCaptions(english, gen));
         }
         _attemptInFlight = false;
@@ -1322,16 +1377,53 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     return '$m:$s';
   }
 
+  Future<void> _applySttCaptions(int gen) async {
+    try {
+      if (widget.trailerSite == 'dailymotion') return;
+      final srt = await backendClient
+          .transcribeArabicSrt(
+            youtubeId: widget.trailerId,
+            anilistId: widget.anilistId,
+          )
+          .timeout(const Duration(seconds: 190));
+      if (srt == null || !mounted || gen != _generation) return;
+      if (_ccSelectedUrl != null || _ccAutoAr) return;
+      await _backend
+          .setSubtitle(
+            SubtitleTrack(lang: 'ar', label: 'العربية', loadSrt: () async => srt),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (mounted && gen == _generation) {
+        setState(() {
+          _ccAutoAr = true;
+          _ccAutoTranslated = true;
+        });
+      }
+    } catch (_) {
+      // Honest silence: trailer plays without subtitles.
+    }
+  }
+
   Future<void> _applyTranslatedCaptions(SubtitleTrack english, int gen) async {
     try {
       final engine = widget.subtitleEngine;
       if (engine == null) return;
-      if (!await engine.store.autoTranslateEnabled()) return;
+      // Trailers: auto-translate is always on, regardless of the
+      // addon setting — Arabic is the only language ever shown,
+      // and a trailer without it is exactly Hamza's complaint.
       final srt = await english.loadSrt().timeout(const Duration(seconds: 15));
       final arabicSrt = await engine
-          .translateSrtToArabic(srt, anilistId: widget.anilistId)
+          .translateSrtToArabic(
+            srt,
+            anilistId: widget.anilistId,
+            sourceLang: english.lang,
+          )
           .timeout(const Duration(seconds: 45));
-      if (arabicSrt == null || !mounted || gen != _generation) return;
+      if (arabicSrt == null) {
+        await _applySttCaptions(gen);
+        return;
+      }
+      if (!mounted || gen != _generation) return;
       if (_ccSelectedUrl != null || _ccAutoAr) return;
       await _backend
           .setSubtitle(
@@ -1349,11 +1441,12 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
         });
       }
     } catch (_) {
-      // Honest silence: trailer plays without subtitles.
+      await _applySttCaptions(gen);
     }
   }
 
   bool _ccAutoTranslated = false;
+  SubtitleTrack? _ccCaptionSource;
 
   // ---------------------------------------------------------- CC sheet
 
@@ -1375,6 +1468,9 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
       _ccMessage = null;
     });
     _hideTimer?.cancel();
+    if (!_ccAutoAr && _ccSelectedUrl == null && _ccCaptionSource != null) {
+      unawaited(_applyTranslatedCaptions(_ccCaptionSource!, _generation));
+    }
     if (!_ccSearched && !_ccSearching) await _searchAddonSubtitles();
   }
 

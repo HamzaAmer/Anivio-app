@@ -1095,6 +1095,24 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         return;
       } catch (_) {}
     }
+    // No Arabic file anywhere: speech-to-text the episode audio
+    // into timed Arabic (server-side Whisper, cached). Direct
+    // files only — an HLS playlist is not an audio file.
+    final audioUrl = s.externalAudioUrl ?? (s.isM3u8 ? null : s.url);
+    if (audioUrl != null && backendClient.isConfigured) {
+      final srt = await backendClient.transcribeArabicSrt(
+        audioUrl: audioUrl,
+        anilistId: (_mediaId != null && _mediaId! > 0) ? _mediaId : null,
+      );
+      if (srt != null) {
+        try {
+          await _b.setSubtitle(
+            SubtitleTrack(lang: 'ar', label: 'العربية', loadSrt: () async => srt),
+          );
+          return;
+        } catch (_) {}
+      }
+    }
     throw const _SubtitleLoadException();
   }
 

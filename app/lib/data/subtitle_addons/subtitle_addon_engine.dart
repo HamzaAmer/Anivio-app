@@ -238,12 +238,16 @@ class SubtitleAddonEngine {
   /// captions, whose timing actually matches the trailer) to
   /// Arabic. Null when translation is unavailable or unverifiable;
   /// English text itself never reaches the player.
-  Future<String?> translateSrtToArabic(String srt, {int? anilistId}) async {
+  Future<String?> translateSrtToArabic(String srt, {int? anilistId, String sourceLang = 'en'}) async {
     final cues = parseSubtitleFile(srt);
     if (cues.isEmpty) return null;
-    final translated = await translator.translateCues([
-      for (final c in cues) c.text,
-    ], anilistId: anilistId);
+    // Already Arabic (YouTube tlang=ar): use as-is, never re-translate.
+    if (cues.any((c) => containsArabic(c.text))) return cuesToSrt(cues);
+    final translated = await translator.translateCues(
+      [for (final c in cues) c.text],
+      anilistId: anilistId,
+      sourceLang: sourceLang,
+    );
     if (translated == null || translated.length != cues.length) return null;
     if (!translated.any(containsArabic)) return null;
     return cuesToSrt([

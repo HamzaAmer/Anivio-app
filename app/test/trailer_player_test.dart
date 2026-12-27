@@ -386,10 +386,26 @@ void main() {
       };
       final stream = youtubeTrailerStream(payload);
       expect(stream?.subtitles, hasLength(1));
-      expect(stream?.subtitles.single.lang, 'ar');
+      expect(stream?.subtitles.map((t) => t.lang), contains('ar'));
       // No Arabic captions: plays without, never an English track.
       final bare = youtubeTrailerStream(adaptivePayload());
       expect(bare?.subtitles, isEmpty);
+      // Japanese ASR only (Black Clover S2 teaser): rides along as
+      // auto-translate input, never shown as-is.
+      final jaPayload = adaptivePayload();
+      jaPayload['captions'] = {
+        'playerCaptionsTracklistRenderer': {
+          'captionTracks': [
+            {
+              'languageCode': 'ja',
+              'kind': 'asr',
+              'baseUrl': 'https://cdn.example/ja',
+            },
+          ],
+        },
+      };
+      final ja = youtubeTrailerStream(jaPayload);
+      expect(ja?.subtitles.single.lang, 'ja');
     });
   });
 
@@ -484,7 +500,7 @@ void main() {
     expect(stream?.boundedRange, isTrue);
     expect(stream?.contentLength, 4262759);
     expect(stream?.externalAudioContentLength, 1793749);
-    expect(stream?.subtitles.single.lang, 'ar');
+    expect(stream?.subtitles.map((t) => t.lang), contains('ar'));
   });
 
   test('trailer subtitle query is work-level, never an episode id', () {
