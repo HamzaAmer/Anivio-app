@@ -1,5 +1,4 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
-import 'dart:async' show Timer;
 
 import 'package:flutter/widgets.dart';
 
@@ -151,65 +150,15 @@ class _AnivioTransitionNativeGateState
   Widget build(BuildContext context) => widget.child;
 }
 
-/// Holds native platform views as drawn placeholders while the
-/// wrapped scrollable is actively scrolling: platform views lag
-/// Flutter scroll transforms by a frame and ghost/duplicate the
-/// header (Hamza's details scroll). Released on scroll end, so
-/// native controls are real at rest.
-class AnivioScrollNativeGate extends StatefulWidget {
+/// Pass-through (2026-12-27): scroll gates swapped native controls
+/// for drawn stand-ins that look different (icons lost, tabs split),
+/// so every scroll read as duplication in ALL lists. Native views
+/// scroll with the content; exactly one rendering at any frame.
+class AnivioScrollNativeGate extends StatelessWidget {
   const AnivioScrollNativeGate({super.key, required this.child});
   final Widget child;
   @override
-  State<AnivioScrollNativeGate> createState() => _AnivioScrollNativeGateState();
-}
-
-class _AnivioScrollNativeGateState extends State<AnivioScrollNativeGate> {
-  bool _held = false;
-  bool _applied = false;
-  Timer? _idle;
-
-  void _set(bool want) {
-    if (want == _held) return;
-    _held = want;
-    if (_held && !_applied) {
-      _applied = true;
-      nativeViewsHide();
-    } else if (!_held && _applied) {
-      _applied = false;
-      nativeViewsShow();
-    }
-  }
-
-  @override
-  void dispose() {
-    _idle?.cancel();
-    if (_held && _applied) {
-      _held = false;
-      _applied = false;
-      nativeViewsShow();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return NotificationListener<ScrollNotification>(
-      onNotification: (n) {
-        // Hold through momentum: every update (incl. ballistic)
-        // cancels the idle release; release only 300ms after the
-        // last update AND scroll end, synchronously, no post-frame.
-        if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
-          _idle?.cancel();
-          _set(true);
-        } else if (n is ScrollEndNotification) {
-          _idle?.cancel();
-          _idle = Timer(const Duration(milliseconds: 300), () => _set(false));
-        }
-        return false;
-      },
-      child: widget.child,
-    );
-  }
+  Widget build(BuildContext context) => child;
 }
 
 /// Approved animation easing cubic-bezier(.22,1,.36,1), shared by
@@ -251,16 +200,8 @@ class _AnivioTabTransitionState extends State<AnivioTabTransition> {
   @override
   void didUpdateWidget(AnivioTabTransition old) {
     super.didUpdateWidget(old);
-    if (old.tab != widget.tab &&
-        !_held &&
-        !MediaQuery.disableAnimationsOf(context)) {
-      // Crossfade would ghost native views over the new tab.
-      _held = true;
-      if (!_applied) {
-        _applied = true;
-        nativeViewsHide();
-      }
-    }
+    // No native hide on tab switch: with native glass the build
+    // below is instant, and hiding painted one stand-in frame.
   }
 
   @override

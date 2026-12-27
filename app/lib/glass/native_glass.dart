@@ -1,4 +1,4 @@
-import 'dart:async' show Timer;
+
 import 'dart:io' show Platform;
 import 'dart:ui' show ImageFilter;
 
@@ -52,7 +52,7 @@ final ValueNotifier<int> nativeViewsHiddenN = ValueNotifier<int>(0);
 /// Hamza 2026-12-27). Every other native view swaps to its drawn
 /// placeholder until the switch settles.
 final ValueNotifier<bool> nativeViewsTabHoldN = ValueNotifier<bool>(false);
-Timer? _tabHoldTimer;
+
 
 void nativeViewsHide() => nativeViewsHiddenN.value++;
 void nativeViewsShow() {
@@ -149,75 +149,26 @@ class NativeViewGate extends StatelessWidget {
   );
 }
 
-/// Root scroll gate: native platform views lag a frame behind
-/// Flutter scroll, duplicating titles/buttons/tabs/rows while
-/// scrolling (Hamza's details video). Any scroll anywhere swaps
-/// every native control to its same-size drawn placeholder;
-/// release only 300ms after scrolling fully rests incl. momentum.
-class NativeScrollGate extends StatefulWidget {
+/// Scroll/tab gates REMOVED (Hamza's One Piece video, 2026-12-27,
+/// frame-checked): the drawn stand-ins do not look like the native
+/// controls — buttons lost their icons, the details tabs became
+/// separate pills instead of one capsule — so every scroll visibly
+/// swapped native→stand-in→native, which reads as duplication.
+/// Exactly one rendering must exist at any frame: the native view
+/// itself, scrolling with the content (hybrid composition moves
+/// platform views with Flutter's layer tree). The hide registry
+/// stays only for route/sheet transitions, where Flutter opacity
+/// would otherwise leave native views at full strength.
+class NativeScrollGate extends StatelessWidget {
   const NativeScrollGate({super.key, required this.child});
   final Widget child;
   @override
-  State<NativeScrollGate> createState() => _NativeScrollGateState();
+  Widget build(BuildContext context) => child;
 }
 
-class _NativeScrollGateState extends State<NativeScrollGate> {
-  bool _held = false;
-  Timer? _release;
-  void _hold() {
-    _release?.cancel();
-    if (!_held && nativeGlassActive) {
-      _held = true;
-      nativeViewsHide();
-    }
-  }
-
-  void _scheduleRelease() {
-    _release?.cancel();
-    _release = Timer(const Duration(milliseconds: 300), () {
-      if (_held) {
-        _held = false;
-        nativeViewsShow();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _release?.cancel();
-    if (_held) nativeViewsShow();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
-            _hold();
-          } else if (n is ScrollEndNotification) {
-            _scheduleRelease();
-          }
-          return false;
-        },
-        child: widget.child,
-      );
-}
-
-/// Hold native views as drawn placeholders through a tab/segmented
-/// switch until it fully settles. Extendable: rapid picks reset the
-/// one timer instead of stacking counts whose early timers released
-/// the hold mid-switch. 700ms covers the content swap, the scroll
-/// correction when the new tab is shorter, and platform-view
-/// disposal of the previous tab's controls.
-void nativeViewsHoldBriefly([int ms = 700]) {
-  if (!nativeGlassActive) return;
-  nativeViewsTabHoldN.value = true;
-  _tabHoldTimer?.cancel();
-  _tabHoldTimer = Timer(Duration(milliseconds: ms), () {
-    nativeViewsTabHoldN.value = false;
-  });
-}
+/// No-op: tab/segmented switches keep native views mounted and
+/// visible; keep-alive tab content prevents remount ghosts.
+void nativeViewsHoldBriefly([int ms = 700]) {}
 
 /// Translucent glass background behind [child].
 ///
