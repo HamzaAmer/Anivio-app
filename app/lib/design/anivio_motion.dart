@@ -42,7 +42,14 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
       child: super.buildTransitions(
         context,
         animation,
-        secondaryAnimation,
+        // No parallax: Cupertino's secondary slide moved the page
+        // underneath (home) at 1/3 speed while the top page slid,
+        // so BOTH pages' native glass views were transforming at
+        // once and hybrid composition tore/duplicated them on the
+        // back swipe (details -> home, Hamza 2026-12-27). The page
+        // underneath now stays exactly still; only the top page
+        // slides, one moving rendering, native glass kept.
+        kAlwaysDismissedAnimation,
         Stack(
           fit: StackFit.expand,
           children: [
@@ -51,7 +58,14 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
                   ? const Color(0xFFF6F3EE)
                   : const Color(0xFF050505),
             ),
-            const AnivioAmbient(),
+            // Ambient petals freeze while a transition runs: both
+            // pages repainting their living background every frame
+            // under the slide starved the compositor and tore.
+            _TransitionTickerFreeze(
+              animation: animation,
+              secondaryAnimation: secondaryAnimation,
+              child: const AnivioAmbient(),
+            ),
             // Native platform views (Apple glass buttons/segmented)
             // do not composite under Flutter opacity: fading the
             // page left them at full strength over the outgoing
@@ -66,15 +80,19 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
             AnivioTransitionNativeGate(
               animation: animation,
               secondaryAnimation: secondaryAnimation,
-              child: nativeGlassActive
-                  ? child
-                  : FadeTransition(
-                      opacity: CurvedAnimation(
-                        parent: animation,
-                        curve: Curves.easeOut,
+              // Own layer: the slide moves the cached page instead
+              // of repainting it per frame.
+              child: RepaintBoundary(
+                child: nativeGlassActive
+                    ? child
+                    : FadeTransition(
+                        opacity: CurvedAnimation(
+                          parent: animation,
+                          curve: Curves.easeOut,
+                        ),
+                        child: child,
                       ),
-                      child: child,
-                    ),
+              ),
             ),
           ],
         ),
@@ -419,6 +437,34 @@ class _AnivioBobState extends State<AnivioBob>
         child: child,
       ),
       child: widget.child,
+    );
+  }
+}
+
+/// Freezes tickers (ambient petals) while a route transition runs,
+/// so the slide gets the whole frame budget; they resume the frame
+/// it settles. The child is passed through cached — only the
+/// TickerMode flag flips, nothing rebuilds per frame.
+class _TransitionTickerFreeze extends StatelessWidget {
+  const _TransitionTickerFreeze({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([animation, secondaryAnimation]),
+      builder: (context, child) => TickerMode(
+        enabled:
+            animation.status == AnimationStatus.completed &&
+            secondaryAnimation.status == AnimationStatus.dismissed,
+        child: child!,
+      ),
+      child: child,
     );
   }
 }

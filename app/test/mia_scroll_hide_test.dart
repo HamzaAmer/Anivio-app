@@ -163,4 +163,40 @@ void main() {
     await t.pump();
     _expectChrome(t, hidden: false);
   });
+
+  // Approved option 3 (Hamza 2026-12-27): dragging/flicking Mia
+  // jumps her in an arc to the other side so bottom actions she
+  // covers (details eye/comment) are reachable; tap still opens
+  // her. RTL resting side is the left (end inset 18).
+  testWidgets('drag Mia jumps her to the other side and back', (t) async {
+    await _pumpShell(t);
+    final mia = find.byKey(const ValueKey('ai-fab'));
+    expect(t.getCenter(mia).dx, lessThan(100));
+    await t.drag(mia, const Offset(220, 0));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pump();
+    expect(t.getCenter(mia).dx, greaterThan(300));
+    // A short drag springs back instead of jumping.
+    await t.drag(mia, const Offset(-12, 0));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 700));
+    expect(t.getCenter(mia).dx, greaterThan(300));
+    // Dragging again jumps her back to her resting side.
+    await t.drag(mia, const Offset(-220, 0));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pump();
+    expect(t.getCenter(mia).dx, lessThan(100));
+  });
+
+  testWidgets('tap Mia still opens her after the jump gesture', (t) async {
+    await _pumpShell(t);
+    final mia = find.byKey(const ValueKey('ai-fab'));
+    await t.tap(mia);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    // AI route hides the shell chrome, Mia included.
+    expect(mia, findsNothing);
+  });
 }

@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart'
     show Material, MaterialType, Theme;
 
 import '../glass/app_glass.dart' show liquidGlassN;
-import '../glass/native_glass.dart' show NativeGlassBackground, nativeGlassActive;
+import '../glass/native_glass.dart'
+    show NativeGlassBackground, nativeGlassActive;
 
 /// A sheet body's fill, glass-aware: Liquid Glass on, the approved
 /// opaque fill goes translucent so [AnivioSheetGlass]'s backdrop blur
@@ -86,11 +87,7 @@ class AnivioSheetGlass extends StatelessWidget {
               ],
             )
           : glassOn && nativeGlassActive
-          ? NativeGlassBackground(
-              radius: 28,
-              fallback: child!,
-              child: child,
-            )
+          ? NativeGlassBackground(radius: 28, fallback: child!, child: child)
           : child!,
       child: child,
     );
@@ -304,18 +301,28 @@ class AnivioSheetDrag extends StatefulWidget {
 
 class _AnivioSheetDragState extends State<AnivioSheetDrag>
     with TickerProviderStateMixin {
-  double _offset = 0;
+  /// Drag/spring offset in px. A notifier, not setState: every drag
+  /// frame used to rebuild the whole sheet subtree (and, through
+  /// onOffsetChanged, the layer + scrim too) — the rise/drag
+  /// stutter Hamza reported on Mia settings (2026-12-27). Now only
+  /// the transform and the scrim colour listen.
+  final ValueNotifier<double> _offsetN = ValueNotifier<double>(0);
+  double get _offset => _offsetN.value;
   bool _settling = false;
   final GlobalKey _bodyKey = GlobalKey();
   late final AnimationController _anim = AnimationController.unbounded(
     vsync: this,
   );
 
-  /// Entrance: the sheet rises from below its own height over the app's
-  /// standard 300ms ease instead of appearing instantly.
-  late final AnimationController _enter = AnimationController(
+  /// Entrance rise in px, spring-driven (near-critically damped, no
+  /// bounce): a fixed 180px start instead of a fraction of the
+  /// measured height — the measured height changed mid-flight
+  /// (480 fallback, then the real height), so the rise distance
+  /// itself jumped between frames and the sheet tore as it rose.
+  static const double _rise = 180;
+  late final AnimationController _enter = AnimationController.unbounded(
     vsync: this,
-    duration: const Duration(milliseconds: 300),
+    value: _rise,
   );
 
   @override
@@ -326,9 +333,22 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
         .platformDispatcher
         .accessibilityFeatures
         .disableAnimations) {
-      _enter.value = 1;
+      _enter.value = 0;
     } else {
-      _enter.forward();
+      _enter
+          .animateWith(
+            SpringSimulation(
+              const SpringDescription(mass: 1, stiffness: 700, damping: 53),
+              _rise,
+              0,
+              0,
+              tolerance: const Tolerance(distance: 0.5, velocity: 5),
+            ),
+          )
+          .whenComplete(() {
+            // Land exactly on 0; the spring stops inside tolerance.
+            if (mounted) _enter.value = 0;
+          });
     }
   }
 
@@ -336,15 +356,15 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
   void dispose() {
     _anim.dispose();
     _enter.dispose();
+    _offsetN.dispose();
     super.dispose();
   }
 
   void _setOffset(double value) {
     final next = value < 0 ? 0.0 : value;
     if (next == _offset) return;
-    _offset = next;
+    _offsetN.value = next;
     widget.onOffsetChanged?.call(next);
-    if (mounted) setState(() {});
   }
 
   double get _sheetHeight {
@@ -494,12 +514,8 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
         onPointerUp: _pointerUp,
         onPointerCancel: _pointerUp,
         child: AnimatedBuilder(
-          animation: _enter,
+          animation: Listenable.merge([_enter, _offsetN]),
           builder: (context, child) {
-            final t = Curves.easeOutCubic.transform(_enter.value);
-            final rise = _sheetHeight * 0.35 > 180
-                ? 180.0
-                : _sheetHeight * 0.35;
             // Translate only, NO opacity: opacity over the sheet's
             // BackdropFilter + native platform views painted a lagging
             // rectangular band / duplicated content while dragging
@@ -507,17 +523,22 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
             // Hybrid composition moves native views with the
             // transform exactly; nothing is hidden or swapped.
             return Transform.translate(
-              offset: Offset(0, _offset + (1 - t) * rise),
+              offset: Offset(0, _offsetN.value + _enter.value),
               child: child,
             );
           },
-          child: KeyedSubtree(
-            key: _bodyKey,
-            // Liquid Glass on: every sheet (layer and dialog-route
-            // alike, they all pass through here) gets the glass
-            // material behind its body; bodies paint anivioSheetFill
-            // so the blur shows through. Off: untouched.
-            child: AnivioSheetGlass(child: widget.child),
+          // The sheet body paints once into its own layer; rising /
+          // dragging then moves the layer instead of repainting the
+          // whole body (native glass controls included) per frame.
+          child: RepaintBoundary(
+            child: KeyedSubtree(
+              key: _bodyKey,
+              // Liquid Glass on: every sheet (layer and dialog-route
+              // alike, they all pass through here) gets the glass
+              // material behind its body; bodies paint anivioSheetFill
+              // so the blur shows through. Off: untouched.
+              child: AnivioSheetGlass(child: widget.child),
+            ),
           ),
         ),
       ),
@@ -639,7 +660,9 @@ class AnivioSheetLayer extends StatefulWidget {
 
 class _AnivioSheetLayerState extends State<AnivioSheetLayer>
     with SingleTickerProviderStateMixin {
-  double _offset = 0;
+  /// Sheet drag offset for the scrim fade. A notifier so a drag
+  /// frame repaints only the scrim colour, never the sheet subtree.
+  final ValueNotifier<double> _offsetN = ValueNotifier<double>(0);
   final GlobalKey<_AnivioSheetDragState> _dragKey = GlobalKey();
 
   /// Scrim fades in with the sheet's entrance instead of snapping on.
@@ -665,6 +688,7 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
   @override
   void dispose() {
     _enter.dispose();
+    _offsetN.dispose();
     super.dispose();
   }
 
@@ -684,14 +708,19 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
         media.size.height -
         keyboard -
         (keyboard > 0 ? media.viewPadding.top + 12 : 0);
-    final fade = (1 - _offset / 480).clamp(0.0, 1.0);
     final scrim = AnimatedBuilder(
-      animation: _enter,
-      builder: (context, _) => ColoredBox(
-        color: widget.scrimColor.withValues(
-          alpha: widget.scrimColor.a * fade * _enter.value,
-        ),
-      ),
+      animation: Listenable.merge([_enter, _offsetN]),
+      builder: (context, _) {
+        final fade = (1 - _offsetN.value / 480).clamp(0.0, 1.0);
+        // Same ease as the sheet's spring settle, not a linear fade
+        // fighting it.
+        final enter = Curves.easeOutCubic.transform(_enter.value);
+        return ColoredBox(
+          color: widget.scrimColor.withValues(
+            alpha: widget.scrimColor.a * fade * enter,
+          ),
+        );
+      },
     );
     // Transparent Material + decoration-free default text style: a
     // sheet mounted outside a Material (a dialog route on the root
@@ -731,9 +760,7 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
                   key: _dragKey,
                   onDismiss: widget.onDismiss,
                   confirmDismiss: widget.confirmDismiss,
-                  onOffsetChanged: (v) {
-                    if (mounted) setState(() => _offset = v);
-                  },
+                  onOffsetChanged: (v) => _offsetN.value = v,
                   child: AnivioSheetKeyboardReveal(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(

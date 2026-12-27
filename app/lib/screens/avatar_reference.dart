@@ -12,20 +12,31 @@
 // rather than the reference's 3px spread shadow, which is the same shape without
 // a shadow.
 //
-// The 22 tiles are the reference's own avatar artwork, pulled out of its
-// rendered grid and stored under assets/avatar. The screen opens on the
+// 24 generated avatars approved by Hamza 2026-12-27 ('نعتمد'), square
+// face crops of four sheets under assets/avatar, plus custom image
+// by URL (Pinterest
+// pin links resolve to their image) and from the gallery, both
+// with preview + circular crop before saving. The screen opens on the
 // saved choice and persists locally plus to the account when signed in.
 //
 // Scope: the avatar section only. It has no bottom navigation in the reference
 // (`no-nav`), so none is built; the section keeps its own bottom padding.
+import 'dart:io' show File;
+import 'dart:typed_data' show Uint8List;
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../glass/native_glass.dart' show GlassCircleButton;
 
 import 'package:material_ui/material_ui.dart'
     show InputDecoration, Material, TextField;
 
-import '../data/app_state.dart' show authGateway, profileRepo;
+import '../data/app_state.dart' show authGateway, profileRepo, supabase;
+import '../data/avatar_image_source.dart';
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart';
 import '../design/anivio_icons.dart';
@@ -41,28 +52,30 @@ Color get _tileRing => anivioTone(0x29FFFFFF);
 
 /// The reference's own avatar set, in its own order.
 const List<String> _faces = [
-  'assets/avatar/a00.png',
-  'assets/avatar/a01.png',
-  'assets/avatar/a02.png',
-  'assets/avatar/a03.png',
-  'assets/avatar/a04.png',
-  'assets/avatar/a05.png',
-  'assets/avatar/a06.png',
-  'assets/avatar/a07.png',
-  'assets/avatar/a08.png',
-  'assets/avatar/a09.png',
-  'assets/avatar/a10.png',
-  'assets/avatar/a11.png',
-  'assets/avatar/a12.png',
-  'assets/avatar/a13.png',
-  'assets/avatar/a14.png',
-  'assets/avatar/a15.png',
-  'assets/avatar/a16.png',
-  'assets/avatar/a17.png',
-  'assets/avatar/a18.png',
-  'assets/avatar/a19.png',
-  'assets/avatar/a20.png',
-  'assets/avatar/a21.png',
+  'assets/avatar/a00.webp',
+  'assets/avatar/a01.webp',
+  'assets/avatar/a02.webp',
+  'assets/avatar/a03.webp',
+  'assets/avatar/a04.webp',
+  'assets/avatar/a05.webp',
+  'assets/avatar/a06.webp',
+  'assets/avatar/a07.webp',
+  'assets/avatar/a08.webp',
+  'assets/avatar/a09.webp',
+  'assets/avatar/a10.webp',
+  'assets/avatar/a11.webp',
+  'assets/avatar/a12.webp',
+  'assets/avatar/a13.webp',
+  'assets/avatar/a14.webp',
+  'assets/avatar/a15.webp',
+  'assets/avatar/a16.webp',
+  'assets/avatar/a17.webp',
+  'assets/avatar/a18.webp',
+  'assets/avatar/a19.webp',
+  'assets/avatar/a20.webp',
+  'assets/avatar/a21.webp',
+  'assets/avatar/a22.webp',
+  'assets/avatar/a23.webp',
 ];
 
 class ReferenceAvatarScreen extends StatefulWidget {
@@ -72,6 +85,9 @@ class ReferenceAvatarScreen extends StatefulWidget {
     this.onSave,
     this.auth,
     this.onSyncAvatar,
+    this.onPickGallery,
+    this.onResolveUrl,
+    this.onUploadAvatar,
   });
 
   final VoidCallback? onBack;
@@ -85,6 +101,16 @@ class ReferenceAvatarScreen extends StatefulWidget {
   /// in; tests inject a fake.
   final Future<void> Function(String? value)? onSyncAvatar;
 
+  /// Gallery pick returning image bytes; null uses image_picker.
+  final Future<Uint8List?> Function()? onPickGallery;
+
+  /// URL resolver; null uses [resolveAvatarUrl].
+  final Future<ResolvedAvatarImage> Function(String url)? onResolveUrl;
+
+  /// Cropped-PNG upload returning its public URL; null uploads to
+  /// the Supabase avatars bucket when signed in.
+  final Future<String> Function(Uint8List png)? onUploadAvatar;
+
   @override
   State<ReferenceAvatarScreen> createState() => _ReferenceAvatarScreenState();
 }
@@ -94,13 +120,25 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
 
   /// Opens on the saved choice: the stored preset, or the first face
   /// when nothing was ever chosen.
-  late int _selected = (historyStore.avatarIndex ?? 0).clamp(0, 21);
+  late int _selected = (historyStore.avatarIndex ?? 0).clamp(0, 23);
   late final TextEditingController _url = TextEditingController(
-    text: historyStore.avatarUrl ?? '',
+    text: (historyStore.avatarUrl?.startsWith('https://') ?? false)
+        ? historyStore.avatarUrl!
+        : '',
   );
   String? _name;
   String? _error;
   bool _saving = false;
+  bool _resolving = false;
+
+  /// Bytes awaiting crop (gallery pick or resolved URL image) and
+  /// the direct URL they came from, when they came from a link.
+  Uint8List? _pickedBytes;
+  String? _directUrl;
+
+  /// The approved circular crop, PNG bytes; wins on save.
+  Uint8List? _croppedBytes;
+  final GlobalKey _cropKey = GlobalKey();
 
   @override
   void initState() {
@@ -146,23 +184,172 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
     return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
   }
 
-  Future<void> _save() async {
-    if (_saving) return;
-    if (_hasCustom && !_customValid) {
-      setState(() => _error = 'الرابط مش صحيح — حط رابط صورة يبدأ بـ https://');
+  /// Paste a link -> resolve it (direct image, or a Pinterest pin /
+  /// page link to its declared image) -> crop preview. Honest
+  /// Arabic error when the link gives no readable image.
+  Future<void> _previewUrl() async {
+    if (_resolving || _saving) return;
+    if (!_customValid) {
+      setState(() => _error = 'الرابط مش صحيح — حط رابط يبدأ بـ https://');
       return;
+    }
+    setState(() {
+      _resolving = true;
+      _error = null;
+    });
+    try {
+      final resolved = widget.onResolveUrl != null
+          ? await widget.onResolveUrl!(_customUrl)
+          : await resolveAvatarUrl(_customUrl);
+      if (!mounted) return;
+      setState(() {
+        _pickedBytes = resolved.bytes;
+        _directUrl = resolved.directUrl;
+        _croppedBytes = null;
+      });
+    } on AvatarResolveException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'ما قدرناش نجيب الصورة من الرابط — حاول مرة ثانية.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
+  }
+
+  Future<void> _pickGallery() async {
+    if (_resolving || _saving) return;
+    setState(() => _error = null);
+    try {
+      Uint8List? bytes;
+      if (widget.onPickGallery != null) {
+        bytes = await widget.onPickGallery!();
+      } else {
+        final picked = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 2048,
+          maxHeight: 2048,
+        );
+        bytes = await picked?.readAsBytes();
+      }
+      if (bytes == null || !mounted) return; // cancelled: no error
+      if (bytes.length > avatarMaxBytes) {
+        setState(
+          () => _error = 'الصورة كبيرة هلبا (أكثر من 12MB) — اختر صورة أصغر.',
+        );
+        return;
+      }
+      setState(() {
+        _pickedBytes = bytes;
+        _directUrl = null;
+        _croppedBytes = null;
+        _url.clear();
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error =
+              'ما قدرناش نفتح المعرض — تأكد من إذن الصور وحاول مرة ثانية.',
+        );
+      }
+    }
+  }
+
+  /// Captures the circular crop exactly as previewed, 512px PNG.
+  Future<void> _approveCrop() async {
+    final boundary =
+        _cropKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    if (boundary == null) return;
+    try {
+      final image = await boundary.toImage(
+        pixelRatio: 512 / boundary.size.width,
+      );
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (data == null) throw StateError('no png');
+      if (mounted) {
+        setState(() {
+          _croppedBytes = data.buffer.asUint8List();
+          _error = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'ما قدرناش نقص الصورة — حاول مرة ثانية.');
+      }
+    }
+  }
+
+  Future<String> _writeLocalCrop(Uint8List png) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File('${dir.path}/avatar_custom.png');
+    await file.writeAsBytes(png, flush: true);
+    return 'file:${file.path}';
+  }
+
+  Future<void> _syncValue(String value) async {
+    if (widget.onSyncAvatar != null) {
+      await widget.onSyncAvatar!(value);
+    } else if (_auth.signedIn) {
+      await profileRepo.setAvatar(value);
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving || _resolving) return;
+    // A pasted link that was never previewed resolves first, so a
+    // Pinterest pin link never saves as the page URL itself.
+    if (_croppedBytes == null &&
+        _pickedBytes == null &&
+        _hasCustom &&
+        _directUrl == null) {
+      await _previewUrl();
+      if (!mounted || _pickedBytes == null) return;
     }
     setState(() {
       _saving = true;
       _error = null;
     });
-    final url = _hasCustom ? _customUrl : null;
-    await historyStore.setAvatar(index: _selected, url: url);
     try {
-      if (widget.onSyncAvatar != null) {
-        await widget.onSyncAvatar!(url ?? 'anivio-avatar:$_selected');
-      } else if (_auth.signedIn) {
-        await profileRepo.setAvatar(url ?? 'anivio-avatar:$_selected');
+      if (_croppedBytes != null) {
+        // Local first: the avatar shows everywhere on this device
+        // even if the upload cannot complete yet.
+        final local = await _writeLocalCrop(_croppedBytes!);
+        await historyStore.setAvatar(index: _selected, url: local);
+        if (_auth.signedIn || widget.onUploadAvatar != null) {
+          try {
+            final publicUrl = widget.onUploadAvatar != null
+                ? await widget.onUploadAvatar!(_croppedBytes!)
+                : await supabase.uploadAvatarPng(_croppedBytes!);
+            await historyStore.setAvatar(index: _selected, url: publicUrl);
+            await _syncValue(publicUrl);
+          } catch (_) {
+            if (mounted) {
+              setState(() {
+                _saving = false;
+                _error = 'اتحفظت الصورة على جهازك، لكن رفعها لحسابك ما كملش — حاول مرة ثانية.';
+              });
+            }
+            return;
+          }
+        }
+      } else if (_directUrl != null) {
+        await historyStore.setAvatar(index: _selected, url: _directUrl);
+        await _syncValue(_directUrl!);
+      } else if (_pickedBytes != null) {
+        // Picked/resolved but crop not approved: save needs the crop
+        // so what he previewed is exactly what is stored.
+        setState(() {
+          _saving = false;
+          _error = 'اعتمد القص أولاً باش تتحفظ الصورة كيف ما شفتها.';
+        });
+        return;
+      } else {
+        await historyStore.setAvatar(index: _selected, url: null);
+        await _syncValue('anivio-avatar:$_selected');
       }
     } catch (_) {
       if (mounted) {
@@ -191,8 +378,27 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
             children: [
               _head(),
               _preview(),
-              _label('رابط صورة مخصصة ', 'اختياري — يبدأ بـ https://'),
+              _label(
+                'رابط صورة مخصصة ',
+                'رابط صورة أو منشور Pinterest — https://',
+              ),
               _urlField(),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _actionButton(
+                      _resolving ? 'جارٍ جلب الصورة…' : 'معاينة الرابط',
+                      _resolving ? null : _previewUrl,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _actionButton('اختر من المعرض', _pickGallery),
+                  ),
+                ],
+              ),
+              if (_pickedBytes != null) _cropSection(),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
@@ -290,10 +496,9 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
               border: Border.all(color: AnivioColour.accent, width: 2),
             ),
             child: ClipOval(
-              child: AvatarImage(
-                index: _selected,
-                url: _hasCustom && _customValid ? _customUrl : null,
-              ),
+              child: _croppedBytes != null
+                  ? Image.memory(_croppedBytes!, fit: BoxFit.cover)
+                  : AvatarImage(index: _selected, url: _directUrl),
             ),
           ),
           const SizedBox(height: 11),
@@ -399,11 +604,15 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
   }
 
   Widget _tile(int index) {
-    final sel = index == _selected && !_hasCustom;
+    final sel =
+        index == _selected && _pickedBytes == null && _directUrl == null;
     return GestureDetector(
       onTap: () => setState(() {
         _selected = index;
         _url.clear();
+        _pickedBytes = null;
+        _directUrl = null;
+        _croppedBytes = null;
         _error = null;
       }),
       behavior: HitTestBehavior.opaque,
@@ -478,6 +687,102 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _actionButton(String label, VoidCallback? onTap) {
+    return AnivioPressable(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _surfaceBorder),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w900,
+              color: AnivioColour.ink,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Circular crop preview: drag to position, pinch to zoom, then
+  /// approve — the capture is exactly the circle he sees.
+  Widget _cropSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _label('قص الصورة ', 'اسحب وكبّر لين الوجه في الدائرة'),
+        Center(
+          child: SizedBox(
+            width: 280,
+            height: 280,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: RepaintBoundary(
+                    key: _cropKey,
+                    child: ClipOval(
+                      child: InteractiveViewer(
+                        minScale: 1,
+                        maxScale: 4,
+                        child: Image.memory(
+                          _pickedBytes!,
+                          width: 280,
+                          height: 280,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AnivioColour.accent,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _actionButton(
+          _croppedBytes == null ? 'اعتماد القص' : 'اعتماد قص جديد',
+          _approveCrop,
+        ),
+        if (_croppedBytes != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'القص جاهز — اضغط حفظ الصورة تحت.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AnivioColour.muted,
+              ),
+            ),
+          ),
+      ],
     );
   }
 

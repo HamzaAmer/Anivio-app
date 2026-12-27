@@ -9,6 +9,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/widgets.dart';
@@ -248,7 +249,7 @@ class AvatarImage extends StatelessWidget {
   final int revision;
 
   static String presetAsset(int i) =>
-      'assets/avatar/a${i.clamp(0, 21).toString().padLeft(2, '0')}.png';
+      'assets/avatar/a${i.clamp(0, 23).toString().padLeft(2, '0')}.webp';
 
   Widget _preset() => Image.asset(
     presetAsset(index ?? 0),
@@ -264,6 +265,16 @@ class AvatarImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Local cropped avatar (gallery / cropped link) kept on this
+    // device until its bucket upload succeeds.
+    if (url != null && url!.startsWith('file:')) {
+      return Image.file(
+        File(url!.substring(5)),
+        key: ValueKey('$url#$revision'),
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _preset(),
+      );
+    }
     // Custom avatar URLs are https-only (a legacy http value
     // falls back to the preset instead of loading cleartext).
     if (url != null && url!.startsWith('https://')) {

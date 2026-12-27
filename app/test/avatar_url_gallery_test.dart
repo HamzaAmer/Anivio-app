@@ -1,0 +1,154 @@
+// Avatar by URL (incl. Pinterest pin links) and from the gallery:
+// resolve -> preview -> circular crop -> save, honest Arabic errors.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:anivio/data/avatar_image_source.dart';
+import 'package:anivio/data/history_store.dart';
+import 'package:anivio/screens/avatar_reference.dart';
+
+import 'fake_auth.dart';
+
+/// 64x64 solid PNG.
+final Uint8List _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAZElEQVR4nO3PQQ3AIADAQEAISvAfZE0Ej8uSnoJ23n3Gny0d8KoBrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0B7QPq5gGiBg7MuAAAAABJRU5ErkJggg==',
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('resolveAvatarUrl', () {
+    test('direct https image resolves to its bytes', () async {
+      final client = MockClient(
+        (req) async => http.Response.bytes(
+          _png,
+          200,
+          headers: {'content-type': 'image/png'},
+        ),
+      );
+      final r = await resolveAvatarUrl(
+        'https://example.com/a.png',
+        client: client,
+      );
+      expect(r.directUrl, 'https://example.com/a.png');
+      expect(r.bytes, _png);
+    });
+
+    test('Pinterest pin link resolves og:image, saves direct URL', () async {
+      final client = MockClient((req) async {
+        if (req.url.host.contains('pinterest')) {
+          return http.Response(
+            '<html><head><meta property="og:image" '
+            'content="https://i.pinimg.com/originals/ab/cd.jpg?x=1&amp;y=2">'
+            '</head></html>',
+            200,
+            headers: {'content-type': 'text/html'},
+          );
+        }
+        return http.Response.bytes(
+          _png,
+          200,
+          headers: {'content-type': 'image/jpeg'},
+        );
+      });
+      final r = await resolveAvatarUrl(
+        'https://www.pinterest.com/pin/123456/',
+        client: client,
+      );
+      expect(r.directUrl, 'https://i.pinimg.com/originals/ab/cd.jpg?x=1&y=2');
+    });
+
+    test('page without an image is an honest Arabic error', () async {
+      final client = MockClient(
+        (req) async => http.Response(
+          '<html><head><title>pin</title></head></html>',
+          200,
+          headers: {'content-type': 'text/html'},
+        ),
+      );
+      await expectLater(
+        resolveAvatarUrl('https://pin.it/abc', client: client),
+        throwsA(
+          isA<AvatarResolveException>().having(
+            (e) => e.message,
+            'message',
+            contains('Pinterest'),
+          ),
+        ),
+      );
+    });
+
+    test('non-https and 404 are honest errors', () async {
+      await expectLater(
+        resolveAvatarUrl('http://example.com/a.png'),
+        throwsA(isA<AvatarResolveException>()),
+      );
+      final client = MockClient((req) async => http.Response('no', 404));
+      await expectLater(
+        resolveAvatarUrl('https://example.com/gone.png', client: client),
+        throwsA(
+          isA<AvatarResolveException>().having(
+            (e) => e.message,
+            'message',
+            contains('404'),
+          ),
+        ),
+      );
+    });
+  });
+
+  testWidgets('gallery pick -> crop -> save uploads and syncs', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await historyStore.load();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => '/tmp',
+        );
+    String? synced;
+    Uint8List? uploaded;
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReferenceAvatarScreen(
+          auth: FakeAuthGateway()..signedIn = true,
+          onPickGallery: () async => _png,
+          onUploadAvatar: (png) async {
+            uploaded = png;
+            return 'https://cdn.example.com/avatars/me.png?v=1';
+          },
+          onSyncAvatar: (v) async => synced = v,
+        ),
+      ),
+    );
+    await t.pump();
+    await t.tap(find.text('اختر من المعرض'));
+    await t.pump();
+    expect(find.text('اعتماد القص'), findsOneWidget);
+    await t.ensureVisible(find.text('اعتماد القص'));
+    await t.runAsync(() async {
+      await t.tap(find.text('اعتماد القص'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await t.pump();
+    expect(find.textContaining('القص جاهز'), findsOneWidget);
+    await t.ensureVisible(find.text('حفظ الصورة'));
+    await t.runAsync(() async {
+      await t.tap(find.text('حفظ الصورة'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await t.pump();
+    expect(uploaded, isNotNull);
+    expect(synced, 'https://cdn.example.com/avatars/me.png?v=1');
+    expect(
+      historyStore.avatarUrl,
+      'https://cdn.example.com/avatars/me.png?v=1',
+    );
+  });
+}

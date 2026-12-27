@@ -395,7 +395,10 @@ Future<void> _restoreSession() async {
     // The account's saved avatar wins over the device copy once signed in.
     try {
       final saved = await profileRepo.avatar();
-      if (saved != null && saved.isNotEmpty) {
+      // A local cropped avatar whose upload has not succeeded yet
+      // must not be overwritten by the account's older value.
+      final localPending = historyStore.avatarUrl?.startsWith('file:') ?? false;
+      if (!localPending && saved != null && saved.isNotEmpty) {
         if (saved.startsWith('anivio-avatar:')) {
           final index = int.tryParse(saved.substring('anivio-avatar:'.length));
           if (index != null) await historyStore.setAvatar(index: index);

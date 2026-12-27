@@ -584,9 +584,14 @@ class HistoryStore extends ChangeNotifier {
     avatarIndex = index;
     // https-only: a cleartext custom avatar is never stored/loaded.
     avatarRevision++;
-    avatarUrl = (url == null || !url.trim().startsWith('https://'))
+    // https URL, or a local cropped file ('file:/path') kept on
+    // this device until its upload to the avatars bucket succeeds.
+    final trimmed = url?.trim();
+    avatarUrl =
+        (trimmed == null ||
+            !(trimmed.startsWith('https://') || trimmed.startsWith('file:')))
         ? null
-        : url.trim();
+        : trimmed;
     notifyListeners();
     try {
       final revision = AccountScope.revision;
