@@ -640,5 +640,6 @@ class _FakeTranslator implements CueTranslator {
     List<String> englishCues, {
     int? anilistId,
     int? episode,
+    String sourceLang = 'en',
   }) async => [for (final c in englishCues) 'ترجمة: $c'];
 }

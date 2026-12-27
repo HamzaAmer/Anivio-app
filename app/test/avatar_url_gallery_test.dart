@@ -1,7 +1,6 @@
 // Avatar by URL (incl. Pinterest pin links) and from the gallery:
 // resolve -> preview -> circular crop -> save, honest Arabic errors.
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
