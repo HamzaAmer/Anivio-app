@@ -49,7 +49,7 @@ int samePageStreak(List<DateTime> days, DateTime today) {
 }
 
 
-/// Approved generated companion art (exact sheets, individually cut).
+/// Approved generated companion art (individually generated, transparent).
 const samePageCompanions = <(String, String, String)>[
   ('kai', 'كاي', 'السياف الصامت'),
   ('yuna', 'يونا', 'رامية الساكورا'),
