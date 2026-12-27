@@ -24,6 +24,7 @@ import 'data/prefs.dart';
 import 'data/streak_reminder.dart';
 import 'design/anivio_palette.dart' show anivioLightMode;
 import 'glass/app_glass.dart' show LiquidGlassSetting, liquidGlassN;
+import 'glass/native_glass.dart' show NativeScrollGate;
 import 'screens/launch_splash.dart';
 import 'screens/new_shell.dart';
 import 'theme/app_theme.dart';
@@ -324,7 +325,7 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
               textDirection: _locale.languageCode == 'ar'
                   ? TextDirection.rtl
                   : TextDirection.ltr,
-              child: child!,
+              child: NativeScrollGate(child: child!),
             ),
           ),
         ),

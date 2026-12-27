@@ -561,12 +561,14 @@ class GlassChip extends StatefulWidget {
     required this.on,
     required this.onTap,
     this.height = 44,
+    this.circle = false,
   });
 
   final String label;
   final bool on;
   final VoidCallback onTap;
   final double height;
+  final bool circle;
   @override
   State<GlassChip> createState() => _GlassChipState();
 }
@@ -598,7 +600,7 @@ class _GlassChipState extends State<GlassChip> {
             textDirection: TextDirection.rtl,
           )..layout();
           return SizedBox(
-            width: tp.width + 36,
+            width: widget.circle ? height : tp.width + 36,
             height: height,
             child: NativeGlassButton(
               title: label,

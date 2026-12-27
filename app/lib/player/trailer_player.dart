@@ -1236,6 +1236,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
         }
         // Arabic captions that came with the stream apply
         // automatically; failure never blocks the trailer.
+        _streamAudioUrl = stream.externalAudioUrl;
         final arabic = stream.subtitles
             .where((t) => t.lang == 'ar')
             .firstOrNull;
@@ -1383,6 +1384,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
       final srt = await backendClient
           .transcribeArabicSrt(
             youtubeId: widget.trailerId,
+            audioUrl: _streamAudioUrl,
             anilistId: widget.anilistId,
           )
           .timeout(const Duration(seconds: 190));
@@ -1447,6 +1449,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
 
   bool _ccAutoTranslated = false;
   SubtitleTrack? _ccCaptionSource;
+  String? _streamAudioUrl;
 
   // ---------------------------------------------------------- CC sheet
 

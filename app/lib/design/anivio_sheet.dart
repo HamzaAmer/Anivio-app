@@ -20,7 +20,7 @@ Color anivioSheetFill(Color opaque) {
   final light = opaque.computeLuminance() > 0.5;
   // 0.60 let buttons/tabs behind read through the rating sheet
   // (Hamza); glass sheen stays, content behind no longer legible.
-  return opaque.withValues(alpha: light ? 0.90 : 0.88);
+  return opaque.withValues(alpha: light ? 0.94 : 0.96);
 }
 
 /// The glass material behind one sheet body: backdrop blur of the app

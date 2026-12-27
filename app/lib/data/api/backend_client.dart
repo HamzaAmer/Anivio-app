@@ -333,6 +333,32 @@ class BackendClient {
     }
   }
 
+  /// Real episode/chapter titles (Arabic) by unit number, cached
+  /// server-side. Empty map = truly unknown; app shows «الحلقة N».
+  Future<Map<String, String>> unitTitles({
+    required bool chapters,
+    required int anilistId,
+    String title = '',
+  }) async {
+    try {
+      final path = chapters
+          ? '/subtitles/titles/chapters/$anilistId'
+                '?title=${Uri.encodeQueryComponent(title)}'
+          : '/subtitles/titles/episodes/$anilistId';
+      final res = await _api.getJson(_url(path),
+          timeout: const Duration(seconds: 120)) as Map<String, dynamic>;
+      final titles = res['titles'];
+      if (titles is! Map) return const {};
+      return {
+        for (final e in titles.entries)
+          if (e.value is String && (e.value as String).isNotEmpty)
+            '${e.key}': e.value as String,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
   Future<Map<String, dynamic>> animeStatus() async =>
       (await _get(_url('/anime/status'))) as Map<String, dynamic>;
 

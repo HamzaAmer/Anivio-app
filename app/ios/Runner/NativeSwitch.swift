@@ -31,7 +31,7 @@ struct NativeGlassSwitchView: View {
     ))
     .labelsHidden()
     .toggleStyle(.switch)
-    .controlSize(.small)
+    .controlSize(.mini)
     .fixedSize()
     .tint(Color(red: 0.882, green: 0.114, blue: 0.282))
     .disabled(!model.enabled)
@@ -59,6 +59,7 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
     container = UIView(frame: frame)
     container.backgroundColor = .clear
     container.isOpaque = false
+    container.clipsToBounds = true
     super.init()
     model.onChanged = { [weak self] v in
       self?.channel.invokeMethod("onChanged", arguments: v)
@@ -86,6 +87,7 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
       let host = UIHostingController(rootView: NativeGlassSwitchView(model: model))
       host.view.backgroundColor = .clear
       host.view.isOpaque = false
+      host.view.clipsToBounds = true
       host.view.translatesAutoresizingMaskIntoConstraints = false
       container.addSubview(host.view)
       NSLayoutConstraint.activate([

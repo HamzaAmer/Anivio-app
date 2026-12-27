@@ -1,3 +1,4 @@
+import 'dart:async' show Timer;
 import 'dart:io' show Platform;
 import 'dart:ui' show ImageFilter;
 
@@ -68,6 +69,70 @@ class NativeViewGate extends StatelessWidget {
         : child!,
     child: child,
   );
+}
+
+/// Root scroll gate: native platform views lag a frame behind
+/// Flutter scroll, duplicating titles/buttons/tabs/rows while
+/// scrolling (Hamza's details video). Any scroll anywhere swaps
+/// every native control to its same-size drawn placeholder;
+/// release only 150ms after scrolling fully rests.
+class NativeScrollGate extends StatefulWidget {
+  const NativeScrollGate({super.key, required this.child});
+  final Widget child;
+  @override
+  State<NativeScrollGate> createState() => _NativeScrollGateState();
+}
+
+class _NativeScrollGateState extends State<NativeScrollGate> {
+  bool _held = false;
+  Timer? _release;
+  void _hold() {
+    _release?.cancel();
+    if (!_held && nativeGlassActive) {
+      _held = true;
+      nativeViewsHide();
+    }
+  }
+
+  void _scheduleRelease() {
+    _release?.cancel();
+    _release = Timer(const Duration(milliseconds: 150), () {
+      if (_held) {
+        _held = false;
+        nativeViewsShow();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _release?.cancel();
+    if (_held) nativeViewsShow();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
+            _hold();
+          } else if (n is ScrollEndNotification) {
+            _scheduleRelease();
+          }
+          return false;
+        },
+        child: widget.child,
+      );
+}
+
+/// Hold native views as drawn placeholders for [ms] (tab switches:
+/// previous tab content overlapped the new tab while native views
+/// caught up).
+void nativeViewsHoldBriefly([int ms = 400]) {
+  if (!nativeGlassActive) return;
+  nativeViewsHide();
+  Timer(Duration(milliseconds: ms), nativeViewsShow);
 }
 
 /// Translucent glass background behind [child].

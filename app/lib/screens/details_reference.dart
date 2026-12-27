@@ -45,7 +45,8 @@ import '../glass/native_glass.dart'
         GlassPillButton,
         NativeGlassBackground,
         NativeGlassButton,
-        nativeGlassActive;
+        nativeGlassActive,
+        nativeViewsHoldBriefly;
 import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
@@ -173,6 +174,26 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
   /// it does not repeat the search + listing this screen paid.
   EpisodeListing? _listing;
   List<Chapter> _chapters = const [];
+
+  /// Real Arabic episode/chapter titles by unit number (backend,
+  /// cached). Missing number = honest «الحلقة N» / «الفصل N».
+  Map<String, String> _unitTitles = const {};
+  bool _titlesFetched = false;
+
+  void _fetchUnitTitles(RichDetail detail) {
+    if (_titlesFetched) return;
+    final id = _mediaId;
+    if (id == null || id <= 0 || !backendClient.isConfigured) return;
+    _titlesFetched = true;
+    backendClient
+        .unitTitles(chapters: _manga, anilistId: id, title: detail.title)
+        .then((titles) {
+          if (mounted && titles.isNotEmpty) {
+            setState(() => _unitTitles = titles);
+          }
+        })
+        .ignore();
+  }
 
   /// Unit number that appeared on the last sakura pull-to-refresh;
   /// its row wears the «جديد» badge from the approved preview.
@@ -672,6 +693,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
         if (!mounted || gen != _unitsGen) return;
         setState(() {
           _chapters = chapters;
+          _fetchUnitTitles(detail);
           _unitsState = chapters.isEmpty ? _Units.unavailable : _Units.ready;
         });
         // Progressive: first source shows now, slower sources
@@ -715,6 +737,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           _episodes = _mergeEpisodes(_episodes, numbers);
           if (listing != null && listing.hits.isNotEmpty) _listing = listing;
           _episodesArabic = listing?.arabic ?? false;
+        });
+        _fetchUnitTitles(detail);
+        setState(() {
           _unitsState = numbers.isEmpty ? _Units.unavailable : _Units.ready;
         });
         if (listing != null && !listing.complete) {
@@ -2276,7 +2301,10 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       child: GlassSegmented(
         labels: _tabs,
         selected: _tab,
-        onPick: (i) => setState(() => _tab = i),
+        onPick: (i) {
+          nativeViewsHoldBriefly();
+          setState(() => _tab = i);
+        },
         height: 52,
         fontSize: 14.5,
         weights: const [1, 1, 1, 1.55],
@@ -2924,7 +2952,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return _unitRow(
       tile: '$n',
       isFresh: _freshUnit == '$n',
-      title: last ? 'الحلقة $n والأخيرة' : 'الحلقة $n',
+      title: _unitTitles['$n'] != null
+          ? 'الحلقة $n · ${_unitTitles['$n']}'
+          : last
+          ? 'الحلقة $n والأخيرة'
+          : 'الحلقة $n',
       line: [
         if (d.duration != null) '${d.duration} دقيقة',
         if (_episodesArabic == true) 'ترجمة عربية',
@@ -3006,9 +3038,11 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     return _unitRow(
       tile: c.number,
       isFresh: _freshUnit == c.number,
-      title: c.displayTitle.isEmpty
-          ? 'الفصل ${c.number}'
-          : 'الفصل ${c.number} · ${c.displayTitle}',
+      title: c.displayTitle.isNotEmpty
+          ? 'الفصل ${c.number} · ${c.displayTitle}'
+          : _unitTitles[c.number] != null
+          ? 'الفصل ${c.number} · ${_unitTitles[c.number]}'
+          : 'الفصل ${c.number}',
       line: [
         'ترجمة عربية',
         if (seen) 'مقروء',
@@ -4361,10 +4395,12 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             for (var score = 1; score <= 10; score++)
               SizedBox(
                 width: 52,
+                height: 52,
                 child: GlassChip(
                   label: '$score',
                   on: rating == score,
                   height: 52,
+                  circle: true,
                   onTap: () {
                     if (_mediaId == null) return;
                     _markNegativeKeyTouched();
