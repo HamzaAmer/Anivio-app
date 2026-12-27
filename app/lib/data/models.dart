@@ -167,8 +167,13 @@ class Chapter {
       caseSensitive: false,
     );
     if (bare.hasMatch(t)) return '';
+    // «1194 - كل شيء يتغير» / «الفصل 1194 - ...» (Hamza): the row
+    // already says «الفصل N», so a leading number prefix duplicates it.
     return t.replaceFirst(
-      RegExp('^(chapter|chap|ch\\.?)\\s*$n\\s*[-:.]\\s*', caseSensitive: false),
+      RegExp(
+        '^(chapter|chap|ch\\.?|الفصل)?\\s*[-:.#]?\\s*$n\\s*[-:.–—]\\s*',
+        caseSensitive: false,
+      ),
       '',
     );
   }

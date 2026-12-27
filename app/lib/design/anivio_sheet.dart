@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart'
     show Material, MaterialType, Theme;
 
 import '../glass/app_glass.dart' show liquidGlassN;
+import '../glass/native_glass.dart' show nativeGlassActive;
 
 /// A sheet body's fill, glass-aware: Liquid Glass on, the approved
 /// opaque fill goes translucent so [AnivioSheetGlass]'s backdrop blur
@@ -40,7 +41,7 @@ class AnivioSheetGlass extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return ValueListenableBuilder<bool>(
       valueListenable: liquidGlassN,
-      builder: (context, glassOn, child) => glassOn
+      builder: (context, glassOn, child) => glassOn && !nativeGlassActive
           ? Stack(
               children: [
                 Positioned.fill(

@@ -75,6 +75,7 @@ import '../design/hold_confirm.dart';
 import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
 import '../glass/native_glass.dart';
+import '../glass/glass_segmented.dart' show GlassSegmented;
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
@@ -1862,7 +1863,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     required bool primary,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return GlassPillButton(
+      onTap: onTap,
+      title: label,
+      prominent: primary,
+      height: 52,
+      fallback: GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
@@ -1884,6 +1890,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -1928,6 +1935,19 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     required bool top,
     required Widget child,
   }) {
+    if (nativeGlassActive) {
+      return IgnorePointer(
+        key: key,
+        ignoring: !_chrome,
+        child: Visibility(
+          visible: _chrome,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: child,
+        ),
+      );
+    }
     return IgnorePointer(
       key: key,
       ignoring: !_chrome,
@@ -2057,13 +2077,16 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
-        builder: (context, t, child) => Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(0, -8 * (1 - t)),
-            child: child,
-          ),
-        ),
+        // No opacity/transform over native views (duplication).
+        builder: (context, t, child) => nativeGlassActive
+            ? child!
+            : Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset(0, -8 * (1 - t)),
+                  child: child,
+                ),
+              ),
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: media.size.height * (selecting ? 0.8 : 0.6),
@@ -2090,7 +2113,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                       color: !glassOn
                           ? const Color(0xFF1A1A20)
                           : nativeGlassActive
-                          ? const Color(0x331A1A20)
+                          ? const Color(0xF21A1A20)
                           : const Color(0xAD1A1A20),
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: const Color(0x29FFFFFF)),
@@ -3439,13 +3462,15 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                           tween: Tween(begin: 0, end: 1),
                           duration: const Duration(milliseconds: 260),
                           curve: Curves.easeOutCubic,
-                          builder: (context, t, child) => Opacity(
-                            opacity: t,
-                            child: Transform.translate(
-                              offset: Offset(0, (1 - t) * 14),
-                              child: child,
-                            ),
-                          ),
+                          builder: (context, t, child) => nativeGlassActive
+                              ? child!
+                              : Opacity(
+                                  opacity: t,
+                                  child: Transform.translate(
+                                    offset: Offset(0, (1 - t) * 14),
+                                    child: child,
+                                  ),
+                                ),
                           child: switch (_sheet) {
                             'bookmarks' => _bookmarksBody(),
                             'actions' => _actionsBody(),
@@ -4400,7 +4425,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     if (nativeGlassActive) {
       return SizedBox(
         key: sliderKey,
-        height: 36,
+        height: 44,
         child: NativeGlassSlider(
           value: t.clamp(0.0, 1.0),
           onChanged: onChanged,
@@ -4507,72 +4532,12 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     String value,
     ValueChanged<String> onPick,
   ) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: _C.glassLine)),
-      ),
-      child: Row(
-        children: [
-          for (final it in items) ...[
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onPick(it.$1),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  decoration: BoxDecoration(
-                    gradient: it.$1 == value
-                        ? const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0x59FB7185), Color(0x40E11D48)],
-                          )
-                        : null,
-                    border: it.$1 == value
-                        ? Border.all(color: const Color(0x66FFFFFF))
-                        : null,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Center(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (it.$3 != null) ...[
-                          AnivioIcon(
-                            it.$3!,
-                            size: 17,
-                            color: it.$1 == value
-                                ? const Color(0xFFFFFFFF)
-                                : _C.muted,
-                          ),
-                          const SizedBox(width: 7),
-                        ],
-                        Flexible(
-                          child: Text(
-                            it.$2,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: AnivioType.arabicFace,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: it.$1 == value
-                                  ? const Color(0xFFFFFFFF)
-                                  : _C.muted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (it != items.last) const SizedBox(width: 2),
-          ],
-        ],
-      ),
+    // Apple's native segmented lens when glass is on (was drawn).
+    return GlassSegmented(
+      labels: [for (final it in items) it.$2],
+      selected: items.indexWhere((it) => it.$1 == value).clamp(0, items.length - 1),
+      onPick: (i) => onPick(items[i].$1),
+      height: 44,
     );
   }
 
@@ -4655,7 +4620,7 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
             ),
           ),
           const SizedBox(width: 12),
-          AnivioAppleSwitch(value: on, onChanged: onPick),
+          SizedBox(height: 44, child: Center(child: AnivioAppleSwitch(value: on, onChanged: onPick))),
         ],
       ),
     );

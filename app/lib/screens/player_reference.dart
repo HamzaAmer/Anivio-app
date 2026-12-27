@@ -87,6 +87,7 @@ import '../data/title_match.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_design_system.dart';
 import '../glass/native_glass.dart';
+import '../glass/glass_segmented.dart' show GlassSegmented;
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -4853,10 +4854,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 300),
         curve: const Cubic(0.2, 0.9, 0.3, 1),
-        builder: (context, t, child) => Transform.translate(
-          offset: Offset(0, 60 * (1 - t)),
-          child: Opacity(opacity: t, child: child),
-        ),
+        builder: (context, t, child) => nativeGlassActive
+            ? child!
+            : Transform.translate(
+                offset: Offset(0, 60 * (1 - t)),
+                child: Opacity(opacity: t, child: child),
+              ),
         child: AnivioSheetDrag(
           onDismiss: () {
             setState(() => _sheet = null);
@@ -4872,7 +4875,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                   ),
                   decoration: BoxDecoration(
                     color: nativeGlassActive
-                        ? const Color(0x4018181E)
+                        ? const Color(0xF218181E)
                         : const Color(0xF018181E),
                     borderRadius: landscape
                         ? BorderRadius.circular(28)
@@ -5177,7 +5180,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                 ],
               ),
             ),
-            _appleToggle(value, onChanged),
+            SizedBox(height: 44, child: Center(child: _appleToggle(value, onChanged))),
           ],
         ),
       ),
@@ -5284,7 +5287,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               ),
               child: nativeGlassActive && !hardsub
                   ? SizedBox(
-                      height: 36,
+                      height: 44,
                       child: NativeGlassSlider(
                         value: ((v - min) / (max - min)).clamp(0.0, 1.0),
                         rtl: false,
@@ -5361,53 +5364,15 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
           }),
         ),
         const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF))),
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < 3; i++)
-                Expanded(
-                  child: GestureDetector(
-                    onTap: hardsub
-                        ? null
-                        : () => setState(() {
-                            _subPos = i;
-                            _b.setSubtitleStyle(
-                              size: _subSize,
-                              bg: _subBg,
-                              pos: _subPos,
-                            );
-                          }),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: _subPos == i
-                            ? AnivioColors.accent
-                            : const Color(0x00000000),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Center(
-                        child: Text(
-                          ['أسفل', 'الوسط', 'أعلى'][i],
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                            color: _subPos == i
-                                ? const Color(0xFFFFFFFF)
-                                : AnivioColors.muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        GlassSegmented(
+          labels: const ['أسفل', 'الوسط', 'أعلى'],
+          selected: _subPos,
+          enabled: !hardsub,
+          height: 44,
+          onPick: (i) => setState(() {
+            _subPos = i;
+            _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+          }),
         ),
       ],
     );
@@ -5842,6 +5807,51 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     bool primary = false,
     bool busy = false,
   }) {
+    if (!busy) {
+      return GlassPillButton(
+        onTap: onTap,
+        title: label,
+        prominent: primary,
+        height: 50,
+        fallback: GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 50),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        decoration: BoxDecoration(
+          color: primary ? AnivioColour.accent : AnivioColors.surfaceRaised,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: const Color(0x1FFFFFFF)),
+        ),
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy) ...[
+                const SakuraLoading.inline(size: 24),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: AnivioColors.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+      );
+    }
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -6152,8 +6162,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 320),
         curve: const Cubic(0.2, 0.9, 0.3, 1),
-        builder: (context, t, child) =>
-            Transform.translate(offset: Offset(70 * (1 - t), 0), child: child),
+        builder: (context, t, child) => nativeGlassActive
+            ? child!
+            : Transform.translate(
+                offset: Offset(70 * (1 - t), 0),
+                child: child,
+              ),
         child: Container(
           padding: EdgeInsets.fromLTRB(21, landscape ? 28 : 54, 21, 30),
           decoration: const BoxDecoration(
