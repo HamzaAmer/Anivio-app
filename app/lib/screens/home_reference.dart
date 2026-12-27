@@ -222,6 +222,9 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// scroll-driven or feed-driven rebuild never re-sorts/re-scans.
   void _onCatalogChanged() {
     _heroPoolCache = null;
+    // A catalog (re)load must never leave a feed row empty with
+    // nobody asking for it: re-ensure the visible chip's feeds.
+    _ensureFeeds();
     _rebuild();
   }
 
@@ -625,6 +628,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     await loadCatalog();
     topRatedFeed.reset();
     airedFeed.reset();
+    mangaFeed.reset();
+    manhwaFeed.reset();
     _ensureFeeds();
     await Future.wait([
       topRatedFeed.more(),

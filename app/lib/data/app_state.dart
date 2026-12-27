@@ -1106,9 +1106,12 @@ Future<void> _loadCatalog() async {
     final more = snap.source == CatalogSource.anilist;
     trendingFeed.seed(snap.trending, more: more);
     popularFeed.seed(snap.popular, more: more);
-    for (final f in [topRatedFeed, animeFeed, mangaFeed, manhwaFeed]) {
-      f.reset();
-    }
+    // The other feeds own their lifecycle (home starts them, pull-to-
+    // refresh resets them). Resetting them here wiped rows that had
+    // already loaded while the catalog was in flight — manga/manhwa
+    // on «الكل» then sat on the sakura forever, because nothing
+    // re-asked for them (Hamza 2026-12-27; «المزيد» worked because
+    // the category page fetches fresh).
   } catch (e) {
     // Keep showing the cached titles if there are any; otherwise show the real error.
     if (catalog.value.snapshot == null) {
