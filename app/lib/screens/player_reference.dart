@@ -4850,127 +4850,117 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       left: inset,
       right: inset,
       bottom: (landscape ? 10 : 0) + keyboard,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 300),
-        curve: const Cubic(0.2, 0.9, 0.3, 1),
-        builder: (context, t, child) => nativeGlassActive
-            ? child!
-            : Transform.translate(
-                offset: Offset(0, 60 * (1 - t)),
-                child: Opacity(opacity: t, child: child),
-              ),
-        child: AnivioSheetDrag(
-          onDismiss: () {
-            setState(() => _sheet = null);
-            _armChromeTimer();
-          },
-          child: AnivioSheetKeyboardReveal(
-            child: Builder(
-              builder: (context) {
-                final sheet = Container(
-                  constraints: BoxConstraints(
-                    maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
-                        .clamp(0.0, available < 0 ? 0.0 : available),
-                  ),
-                  decoration: BoxDecoration(
-                    color: nativeGlassActive
-                        ? const Color(0xF218181E)
-                        : const Color(0xF018181E),
-                    borderRadius: landscape
-                        ? BorderRadius.circular(28)
-                        : const BorderRadius.vertical(top: Radius.circular(28)),
-                    border: Border.all(color: const Color(0x1AFFFFFF)),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
-                        child: SizedBox(
-                          width: 44,
-                          height: 5,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Color(0xFF3C3C45),
-                              borderRadius: BorderRadius.all(
-                                Radius.circular(99),
-                              ),
-                            ),
+      // No entrance wrapper here: AnivioSheetDrag's own full-height
+      // slide is the one motion (this Tween used to stack a second
+      // fade+rise over it with glass off).
+      child: AnivioSheetDrag(
+        onDismiss: () {
+          setState(() => _sheet = null);
+          _armChromeTimer();
+        },
+        child: AnivioSheetKeyboardReveal(
+          child: Builder(
+            builder: (context) {
+              final sheet = Container(
+                constraints: BoxConstraints(
+                  maxHeight: (media.size.height * (landscape ? 0.94 : 0.78))
+                      .clamp(0.0, available < 0 ? 0.0 : available),
+                ),
+                decoration: BoxDecoration(
+                  color: nativeGlassActive
+                      ? const Color(0xF218181E)
+                      : const Color(0xF018181E),
+                  borderRadius: landscape
+                      ? BorderRadius.circular(28)
+                      : const BorderRadius.vertical(top: Radius.circular(28)),
+                  border: Border.all(color: const Color(0x1AFFFFFF)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(0, 12, 0, 14),
+                      child: SizedBox(
+                        width: 44,
+                        height: 5,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0xFF3C3C45),
+                            borderRadius: BorderRadius.all(Radius.circular(99)),
                           ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                title,
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w900,
-                                  color: AnivioColour.ink,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                color: AnivioColour.ink,
+                              ),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              setState(() => _sheet = null);
+                              _armChromeTimer();
+                            },
+                            behavior: HitTestBehavior.opaque,
+                            child: SizedBox(
+                              width: 36,
+                              height: 36,
+                              child: Center(
+                                child: AnivioIcon(
+                                  'x',
+                                  size: 16,
+                                  color: AnivioColour.muted,
                                 ),
                               ),
                             ),
-                            GestureDetector(
-                              onTap: () {
-                                setState(() => _sheet = null);
-                                _armChromeTimer();
+                          ),
+                        ],
+                      ),
+                    ),
+                    Flexible(
+                      // Episodes is a lazy ListView.builder of its own
+                      // (a long series must not build every row to open
+                      // the sheet); the small sheets keep the scroll view.
+                      child: _sheet == _Sheet.episodes
+                          ? _episodesBody(landscape: landscape)
+                          : SingleChildScrollView(
+                              padding: EdgeInsets.fromLTRB(
+                                20,
+                                0,
+                                20,
+                                landscape ? 20 : 30,
+                              ),
+                              child: switch (_sheet) {
+                                _Sheet.gear => _gearBody(),
+                                _Sheet.quality => _qualityBody(),
+                                _Sheet.speed => _speedBody(),
+                                _Sheet.episodes => const SizedBox.shrink(),
+                                _Sheet.captions => _captionsBody(),
+                                _Sheet.tracking => _trackingBody(),
+                                _Sheet.together => const SizedBox.shrink(),
+                                null => const SizedBox.shrink(),
                               },
-                              behavior: HitTestBehavior.opaque,
-                              child: SizedBox(
-                                width: 36,
-                                height: 36,
-                                child: Center(
-                                  child: AnivioIcon(
-                                    'x',
-                                    size: 16,
-                                    color: AnivioColour.muted,
-                                  ),
-                                ),
-                              ),
                             ),
-                          ],
-                        ),
-                      ),
-                      Flexible(
-                        // Episodes is a lazy ListView.builder of its own
-                        // (a long series must not build every row to open
-                        // the sheet); the small sheets keep the scroll view.
-                        child: _sheet == _Sheet.episodes
-                            ? _episodesBody(landscape: landscape)
-                            : SingleChildScrollView(
-                                padding: EdgeInsets.fromLTRB(
-                                  20,
-                                  0,
-                                  20,
-                                  landscape ? 20 : 30,
-                                ),
-                                child: switch (_sheet) {
-                                  _Sheet.gear => _gearBody(),
-                                  _Sheet.quality => _qualityBody(),
-                                  _Sheet.speed => _speedBody(),
-                                  _Sheet.episodes => const SizedBox.shrink(),
-                                  _Sheet.captions => _captionsBody(),
-                                  _Sheet.tracking => _trackingBody(),
-                                  _Sheet.together => const SizedBox.shrink(),
-                                  null => const SizedBox.shrink(),
-                                },
-                              ),
-                      ),
-                    ],
-                  ),
-                );
-                return NativeGlassBackground(
-                  radius: 28,
-                  fallback: sheet,
-                  child: sheet,
-                );
-              },
-            ),
+                    ),
+                  ],
+                ),
+              );
+              return NativeGlassBackground(
+                radius: 28,
+                fallback: sheet,
+                child: sheet,
+              );
+            },
           ),
         ),
       ),

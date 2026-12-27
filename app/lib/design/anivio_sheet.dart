@@ -193,6 +193,35 @@ bool anivioDismissTopSheet() {
   return true;
 }
 
+/// Animated close for the sheet a descendant sits in: option taps
+/// inside a sheet call this instead of removing the sheet / popping
+/// its route directly, so the sheet slides away (scrim fading with
+/// it) and only then is [AnivioSheetDrag.onDismiss] called. Removing
+/// a sheet in the same frame as the tap was the weird exit Hamza
+/// filmed on the library-status sheet (2026-12-27): the sheet
+/// vanished or faded in place while the scrim lingered behind it.
+class AnivioSheetScope extends InheritedWidget {
+  const AnivioSheetScope({
+    super.key,
+    required this.close,
+    required super.child,
+  });
+
+  final Future<void> Function() close;
+
+  @override
+  bool updateShouldNotify(AnivioSheetScope old) => close != old.close;
+}
+
+/// Slides the enclosing sheet away, then dismisses it. False when
+/// [context] is not inside a sheet (nothing was closed).
+Future<bool> anivioCloseSheet(BuildContext context) async {
+  final scope = context.getInheritedWidgetOfExactType<AnivioSheetScope>();
+  if (scope == null) return false;
+  await scope.close();
+  return true;
+}
+
 /// Wraps one open bottom sheet (or the search voice overlay, which has
 /// the same bottom-anchored cancel control) and reports it to
 /// [anivioOpenSheetCount] for as long as it is mounted. Mounting is
@@ -291,8 +320,10 @@ class AnivioSheetDrag extends StatefulWidget {
   final Future<bool> Function()? confirmDismiss;
   final Widget child;
 
-  /// Reports the current drag offset so a surrounding scrim can fade
-  /// with the sheet.
+  /// Reports how visible the sheet is, 0 (fully below the edge) to
+  /// 1 (at rest), through entrance, drag and exit alike, so a
+  /// surrounding scrim fades exactly with the sheet — never snapping
+  /// off after it, never lingering behind it.
   final ValueChanged<double>? onOffsetChanged;
 
   @override
@@ -314,42 +345,44 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     vsync: this,
   );
 
-  /// Entrance rise in px, spring-driven (near-critically damped, no
-  /// bounce): a fixed 180px start instead of a fraction of the
-  /// measured height — the measured height changed mid-flight
-  /// (480 fallback, then the real height), so the rise distance
-  /// itself jumped between frames and the sheet tore as it rose.
-  static const double _rise = 180;
+  /// Entrance: fraction of the sheet's own height still below the
+  /// edge, 1 -> 0 over 340ms easeOutCubic (no bounce, exact
+  /// landing — a spring's asymptotic tail kept drifting pixels
+  /// past 350ms).
+  /// A fraction, never a measured pixel distance: the measured
+  /// height changed mid-flight (480 fallback, then the real height)
+  /// and the rise distance jumped between frames, tearing the sheet
+  /// as it rose; and the fixed 180px start that replaced it popped
+  /// a tall sheet in already 60% visible (Hamza, 2026-12-27). The
+  /// fraction always starts exactly one sheet-height down, whatever
+  /// the sheet measures, with no measurement at all.
   late final AnimationController _enter = AnimationController.unbounded(
     vsync: this,
-    value: _rise,
+    value: 1,
   );
+
+  bool get _animationsOff => WidgetsBinding
+      .instance
+      .platformDispatcher
+      .accessibilityFeatures
+      .disableAnimations;
 
   @override
   void initState() {
     super.initState();
-    if (WidgetsBinding
-        .instance
-        .platformDispatcher
-        .accessibilityFeatures
-        .disableAnimations) {
+    _enter.addListener(_reportVisibility);
+    if (_animationsOff) {
       _enter.value = 0;
     } else {
-      _enter
-          .animateWith(
-            SpringSimulation(
-              const SpringDescription(mass: 1, stiffness: 700, damping: 53),
-              _rise,
-              0,
-              0,
-              tolerance: const Tolerance(distance: 0.5, velocity: 5),
-            ),
-          )
-          .whenComplete(() {
-            // Land exactly on 0; the spring stops inside tolerance.
-            if (mounted) _enter.value = 0;
-          });
+      _enter.animateTo(
+        0,
+        duration: const Duration(milliseconds: 340),
+        curve: Curves.easeOutCubic,
+      );
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reportVisibility();
+    });
   }
 
   @override
@@ -364,7 +397,13 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     final next = value < 0 ? 0.0 : value;
     if (next == _offset) return;
     _offsetN.value = next;
-    widget.onOffsetChanged?.call(next);
+    _reportVisibility();
+  }
+
+  void _reportVisibility() {
+    final height = _sheetHeight;
+    final hidden = _offset + _enter.value * height;
+    widget.onOffsetChanged?.call((1 - hidden / height).clamp(0.0, 1.0));
   }
 
   double get _sheetHeight {
@@ -379,11 +418,14 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
   /// against the app's smoothness). Near-critically damped — no bounce.
   Future<void> _springTo(double target, double velocity) async {
     final sim = SpringSimulation(
-      const SpringDescription(mass: 1, stiffness: 220, damping: 30),
+      const SpringDescription(mass: 1, stiffness: 700, damping: 53),
       _offset,
       target,
       velocity,
-      tolerance: const Tolerance(distance: 0.5, velocity: 5),
+      // 1.5px is invisible; a tighter tolerance kept the sheet
+      // (and its scrim, blocking taps) alive ~0.7s in the spring's
+      // asymptotic tail long after it had left the screen.
+      tolerance: const Tolerance(distance: 1.5, velocity: 15),
     );
     void tick() => _setOffset(_anim.value);
     _anim.addListener(tick);
@@ -405,8 +447,23 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
       return;
     }
     if (!mounted) return;
-    // A slow drag past the threshold still leaves gently, never snaps.
-    await _springTo(_sheetHeight, velocity < 320 ? 320 : velocity);
+    if (_animationsOff) {
+      widget.onDismiss();
+      return;
+    }
+    // Dismissed mid-entrance: fold the rise still remaining into
+    // the drag offset so the sheet leaves from exactly where it is,
+    // with no jump when the entrance stops.
+    if (_enter.value > 0) {
+      final remaining = _enter.value * _sheetHeight;
+      _enter.stop();
+      _enter.value = 0;
+      _setOffset(_offset + remaining);
+    }
+    // A slow drag past the threshold still leaves gently, never
+    // snaps; the extra 16px clears the sheet's shadow/margin so
+    // nothing of it is left peeking when onDismiss removes it.
+    await _springTo(_sheetHeight + 16, velocity < 700 ? 700 : velocity);
     if (mounted) widget.onDismiss();
   }
 
@@ -523,8 +580,11 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
             // Hybrid composition moves native views with the
             // transform exactly; nothing is hidden or swapped.
             return Transform.translate(
-              offset: Offset(0, _offsetN.value + _enter.value),
-              child: child,
+              offset: Offset(0, _offsetN.value),
+              child: FractionalTranslation(
+                translation: Offset(0, _enter.value),
+                child: child,
+              ),
             );
           },
           // The sheet body paints once into its own layer; rising /
@@ -537,7 +597,10 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
               // alike, they all pass through here) gets the glass
               // material behind its body; bodies paint anivioSheetFill
               // so the blur shows through. Off: untouched.
-              child: AnivioSheetGlass(child: widget.child),
+              child: AnivioSheetScope(
+                close: dismissAnimated,
+                child: AnivioSheetGlass(child: widget.child),
+              ),
             ),
           ),
         ),
@@ -658,37 +721,20 @@ class AnivioSheetLayer extends StatefulWidget {
   State<AnivioSheetLayer> createState() => _AnivioSheetLayerState();
 }
 
-class _AnivioSheetLayerState extends State<AnivioSheetLayer>
-    with SingleTickerProviderStateMixin {
-  /// Sheet drag offset for the scrim fade. A notifier so a drag
-  /// frame repaints only the scrim colour, never the sheet subtree.
-  final ValueNotifier<double> _offsetN = ValueNotifier<double>(0);
+class _AnivioSheetLayerState extends State<AnivioSheetLayer> {
+  /// Sheet visibility (0..1) for the scrim fade, reported by the
+  /// drag through entrance, drag and exit. A notifier so a frame
+  /// repaints only the scrim colour, never the sheet subtree. The
+  /// scrim has no animation of its own: it is a pure function of
+  /// where the sheet is, so the two can never drift apart — the
+  /// old fixed-480px fade left the scrim lingering after a short
+  /// sheet was gone and cut it early under a tall one.
+  final ValueNotifier<double> _visibilityN = ValueNotifier<double>(0);
   final GlobalKey<_AnivioSheetDragState> _dragKey = GlobalKey();
-
-  /// Scrim fades in with the sheet's entrance instead of snapping on.
-  late final AnimationController _enter = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 300),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    if (WidgetsBinding
-        .instance
-        .platformDispatcher
-        .accessibilityFeatures
-        .disableAnimations) {
-      _enter.value = 1;
-    } else {
-      _enter.forward();
-    }
-  }
 
   @override
   void dispose() {
-    _enter.dispose();
-    _offsetN.dispose();
+    _visibilityN.dispose();
     super.dispose();
   }
 
@@ -708,19 +754,14 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
         media.size.height -
         keyboard -
         (keyboard > 0 ? media.viewPadding.top + 12 : 0);
-    final scrim = AnimatedBuilder(
-      animation: Listenable.merge([_enter, _offsetN]),
-      builder: (context, _) {
-        final fade = (1 - _offsetN.value / 480).clamp(0.0, 1.0);
-        // Same ease as the sheet's spring settle, not a linear fade
-        // fighting it.
-        final enter = Curves.easeOutCubic.transform(_enter.value);
-        return ColoredBox(
-          color: widget.scrimColor.withValues(
-            alpha: widget.scrimColor.a * fade * enter,
-          ),
-        );
-      },
+    final scrim = ValueListenableBuilder<double>(
+      valueListenable: _visibilityN,
+      builder: (context, visibility, _) => ColoredBox(
+        color: widget.scrimColor.withValues(
+          alpha:
+              widget.scrimColor.a * Curves.easeOutCubic.transform(visibility),
+        ),
+      ),
     );
     // Transparent Material + decoration-free default text style: a
     // sheet mounted outside a Material (a dialog route on the root
@@ -760,7 +801,7 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
                   key: _dragKey,
                   onDismiss: widget.onDismiss,
                   confirmDismiss: widget.confirmDismiss,
-                  onOffsetChanged: (v) => _offsetN.value = v,
+                  onOffsetChanged: (v) => _visibilityN.value = v,
                   child: AnivioSheetKeyboardReveal(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(

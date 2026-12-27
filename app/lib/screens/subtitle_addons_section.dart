@@ -25,7 +25,6 @@ import 'package:material_ui/material_ui.dart'
 
 import '../data/app_state.dart' show subtitleAddonEngine;
 import '../data/subtitle_addons/subtitle_addons.dart';
-import '../design/anivio_motion.dart' show AnivioTransitionNativeGate;
 import '../design/anivio_palette.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
@@ -257,213 +256,198 @@ class _SubtitleAddonsSectionState extends State<SubtitleAddonsSection> {
     RecommendedSubtitleAddon rec,
     InstalledSubtitleAddon preview,
   ) {
+    // Dialog route as host only; AnivioSheetLayer owns scrim and
+    // slide in/out (see showPosterStatusSheet). The result rides a
+    // local so install/cancel animate out before the pop.
+    bool? result;
     return showGeneralDialog<bool>(
       context: context,
-      barrierDismissible: true,
+      barrierDismissible: false,
       barrierLabel: 'إغلاق',
-      barrierColor: const Color(0x9E000000),
-      transitionDuration: const Duration(milliseconds: 250),
-      transitionBuilder: (_, animation, _, child) => AnivioTransitionNativeGate(
-        animation: animation,
-        child: FadeTransition(opacity: animation, child: child),
-      ),
+      barrierColor: const Color(0x00000000),
+      transitionDuration: Duration.zero,
+      transitionBuilder: (_, _, _, child) => child,
       pageBuilder: (sheetContext, _, _) => Material(
         type: MaterialType.transparency,
         child: DefaultTextStyle.merge(
           style: const TextStyle(decoration: TextDecoration.none),
-          child: AnivioSheetChromeGate(
-            child: Directionality(
-              textDirection: TextDirection.rtl,
-              child: Padding(
-                // Dialog-route sheet, outside AnivioSheetLayer: lift
-                // it above the keyboard the same way the layer does.
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-                ),
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: AnivioSheetDrag(
-                    onDismiss: () => Navigator.of(sheetContext).pop(false),
-                    child: AnivioSheetKeyboardReveal(
-                      child: Container(
-                        width: double.infinity,
-                        constraints: BoxConstraints(
-                          maxHeight:
-                              (MediaQuery.sizeOf(sheetContext).height -
-                                      MediaQuery.viewInsetsOf(sheetContext)
-                                          .bottom -
-                                      (MediaQuery.viewInsetsOf(sheetContext)
-                                                  .bottom >
-                                              0
-                                          ? MediaQuery.viewPaddingOf(
-                                                  sheetContext,
-                                                ).top +
-                                                12
-                                          : 0))
-                                  .clamp(0.0, double.infinity),
-                        ),
-                        padding: EdgeInsets.fromLTRB(
-                          18,
-                          12,
-                          18,
-                          20 + MediaQuery.paddingOf(sheetContext).bottom,
-                        ),
-                        decoration: BoxDecoration(
-                          color: anivioSheetFill(anivioTone(0xFF141418)),
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(28),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: AnivioSheetLayer(
+              onDismiss: () => Navigator.of(sheetContext).pop(result),
+              scrimColor: const Color(0x9E000000),
+              child: Builder(
+                builder: (sheetInner) => PopScope(
+                  canPop: false,
+                  onPopInvokedWithResult: (didPop, _) {
+                    if (!didPop) anivioCloseSheet(sheetInner);
+                  },
+                  child: Container(
+                    width: double.infinity,
+                    constraints: BoxConstraints(
+                      maxHeight:
+                          (MediaQuery.sizeOf(sheetContext).height -
+                                  MediaQuery.viewInsetsOf(sheetContext).bottom -
+                                  (MediaQuery.viewInsetsOf(sheetContext)
+                                              .bottom >
+                                          0
+                                      ? MediaQuery.viewPaddingOf(sheetContext)
+                                                .top +
+                                            12
+                                      : 0))
+                              .clamp(0.0, double.infinity),
+                    ),
+                    padding: EdgeInsets.fromLTRB(
+                      18,
+                      12,
+                      18,
+                      20 + MediaQuery.paddingOf(sheetContext).bottom,
+                    ),
+                    decoration: BoxDecoration(
+                      color: anivioSheetFill(anivioTone(0xFF141418)),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(28),
+                      ),
+                      border: Border(
+                        top: BorderSide(color: anivioTone(0xFF2A2A31)),
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: Container(
+                              width: 40,
+                              height: 5,
+                              margin: const EdgeInsets.only(bottom: 16),
+                              decoration: BoxDecoration(
+                                color: anivioTone(0xFF3A3A42),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                            ),
                           ),
-                          border: Border(
-                            top: BorderSide(color: anivioTone(0xFF2A2A31)),
+                          Text(
+                            preview.name,
+                            textDirection: TextDirection.ltr,
+                            textAlign: TextAlign.right,
+                            style: _t(19, FontWeight.w800, _ink),
                           ),
-                        ),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Center(
-                                child: Container(
-                                  width: 40,
-                                  height: 5,
-                                  margin: const EdgeInsets.only(bottom: 16),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(0, 5, 0, 16),
+                            child: Text(
+                              '${rec.descriptionAr}. راجع الإعدادات قبل التثبيت:',
+                              style: _t(
+                                13,
+                                FontWeight.w400,
+                                _muted,
+                                height: 1.7,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                top: BorderSide(color: _line),
+                                bottom: BorderSide(color: _line),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'لغة الترجمة',
+                                        style: _t(14.5, FontWeight.w700, _ink),
+                                      ),
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        'الإضافة تجيب ترجمة عربية بس',
+                                        style: _t(
+                                          12,
+                                          FontWeight.w400,
+                                          _muted,
+                                          height: 1.55,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 13,
+                                    vertical: 6,
+                                  ),
                                   decoration: BoxDecoration(
-                                    color: anivioTone(0xFF3A3A42),
+                                    color: _accent,
                                     borderRadius: BorderRadius.circular(999),
                                   ),
-                                ),
-                              ),
-                              Text(
-                                preview.name,
-                                textDirection: TextDirection.ltr,
-                                textAlign: TextAlign.right,
-                                style: _t(19, FontWeight.w800, _ink),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(0, 5, 0, 16),
-                                child: Text(
-                                  '${rec.descriptionAr}. راجع الإعدادات قبل التثبيت:',
-                                  style: _t(
-                                    13,
-                                    FontWeight.w400,
-                                    _muted,
-                                    height: 1.7,
+                                  child: Text(
+                                    'العربية فقط',
+                                    style: _t(13, FontWeight.w800, _white),
                                   ),
                                 ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 13,
-                                ),
-                                decoration: BoxDecoration(
-                                  border: Border(
-                                    top: BorderSide(color: _line),
-                                    bottom: BorderSide(color: _line),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'لغة الترجمة',
-                                            style: _t(
-                                              14.5,
-                                              FontWeight.w700,
-                                              _ink,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 1),
-                                          Text(
-                                            'الإضافة تجيب ترجمة عربية بس',
-                                            style: _t(
-                                              12,
-                                              FontWeight.w400,
-                                              _muted,
-                                              height: 1.55,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 13,
-                                        vertical: 6,
-                                      ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 17),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: GlassPillButton(
+                                  title: 'تثبيت الإضافة',
+                                  prominent: true,
+                                  height: 52,
+                                  fontSize: 16,
+                                  onTap: () {
+                                    result = true;
+                                    anivioCloseSheet(sheetInner);
+                                  },
+                                  fallback: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      result = true;
+                                      anivioCloseSheet(sheetInner);
+                                    },
+                                    child: Container(
+                                      height: 52,
+                                      alignment: Alignment.center,
                                       decoration: BoxDecoration(
                                         color: _accent,
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
+                                        borderRadius: BorderRadius.circular(16),
                                       ),
                                       child: Text(
-                                        'العربية فقط',
-                                        style: _t(13, FontWeight.w800, _white),
+                                        'تثبيت الإضافة',
+                                        style: _t(16, FontWeight.w800, _white),
                                       ),
                                     ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 17),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: GlassPillButton(
-                                      title: 'تثبيت الإضافة',
-                                      prominent: true,
-                                      height: 52,
-                                      fontSize: 16,
-                                      onTap: () =>
-                                          Navigator.of(sheetContext).pop(true),
-                                      fallback: GestureDetector(
-                                        behavior: HitTestBehavior.opaque,
-                                        onTap: () =>
-                                            Navigator.of(sheetContext)
-                                                .pop(true),
-                                        child: Container(
-                                          height: 52,
-                                          alignment: Alignment.center,
-                                          decoration: BoxDecoration(
-                                            color: _accent,
-                                            borderRadius: BorderRadius.circular(
-                                              16,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            'تثبيت الإضافة',
-                                            style: _t(
-                                              16,
-                                              FontWeight.w800,
-                                              _white,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () =>
-                                    Navigator.of(sheetContext).pop(false),
-                                child: Container(
-                                  height: 46,
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    'إلغاء',
-                                    style: _t(15, FontWeight.w700, _muted),
                                   ),
                                 ),
                               ),
                             ],
                           ),
-                        ),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              result = false;
+                              anivioCloseSheet(sheetInner);
+                            },
+                            child: Container(
+                              height: 46,
+                              alignment: Alignment.center,
+                              child: Text(
+                                'إلغاء',
+                                style: _t(15, FontWeight.w700, _muted),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
