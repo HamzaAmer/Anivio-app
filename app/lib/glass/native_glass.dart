@@ -324,7 +324,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _dark = widget.dark || Theme.of(context).brightness == Brightness.dark;
+    _dark = Theme.of(context).brightness == Brightness.dark;
     // Theme flip: re-scheme the mounted switch, never remount it.
     _push();
   }
@@ -356,7 +356,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
             'value': widget.value,
             'enabled': widget.onChanged != null,
             'label': widget.label,
-            'dark': widget.dark || Theme.of(context).brightness == Brightness.dark,
+            'dark': Theme.of(context).brightness == Brightness.dark,
           },
           creationParamsCodec: const StandardMessageCodec(),
           // Claim tap+horizontal drag so Flutter's arena does not steal
@@ -648,7 +648,7 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
     'selected': widget.selected,
     'prominent': widget.prominent,
     'enabled': widget.enabled && widget.onTap != null,
-    'dark': widget.dark || Theme.of(context).brightness == Brightness.dark,
+    'dark': Theme.of(context).brightness == Brightness.dark,
     'fontSize': widget.fontSize,
     'radius': widget.radius,
     'label': widget.label ?? widget.title,
@@ -1008,7 +1008,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _dark = widget.dark || Theme.of(context).brightness == Brightness.dark;
+    _dark = Theme.of(context).brightness == Brightness.dark;
     // Theme flip: re-scheme the mounted field, keep its text/focus.
     _channel?.invokeMethod('setDark', _dark).catchError((_) {});
   }
@@ -1051,7 +1051,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
             creationParams: <String, Object?>{
               'text': widget.controller.text,
               'hint': widget.hint,
-              'dark': widget.dark || Theme.of(context).brightness == Brightness.dark,
+              'dark': Theme.of(context).brightness == Brightness.dark,
             },
             creationParamsCodec: const StandardMessageCodec(),
             gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
