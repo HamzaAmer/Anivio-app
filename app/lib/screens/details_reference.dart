@@ -1705,21 +1705,27 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
             runSpacing: 8,
             children: [
               for (final g in d.genres)
-                AnivioSurface(
-                  spec: AnivioMaterial.panel,
-                  radius: const BorderRadius.all(Radius.circular(999)),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: SizedBox(
-                    height: 38,
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        genreAr(g),
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: AnivioType.s13_5,
-                          fontWeight: FontWeight.w800,
-                          color: anivioTone(0xFFD9D4DC),
+                GlassPillButton(
+                  onTap: () {},
+                  title: genreAr(g),
+                  height: 38,
+                  fontSize: AnivioType.s13_5,
+                  fallback: AnivioSurface(
+                    spec: AnivioMaterial.panel,
+                    radius: const BorderRadius.all(Radius.circular(999)),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: SizedBox(
+                      height: 38,
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          genreAr(g),
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s13_5,
+                            fontWeight: FontWeight.w800,
+                            color: anivioTone(0xFFD9D4DC),
+                          ),
                         ),
                       ),
                     ),

@@ -992,9 +992,7 @@ class _NewShellState extends State<NewShell> {
     // Sync after this frame so route/scroll/sheet/theme changes reach
     // it without a side effect inside build.
     final nativeShell = nativeGlassActive;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _syncNativeShell(
+    _syncNativeShell(
         visible:
             nativeShell &&
             _launchChromeReady &&
@@ -1007,7 +1005,6 @@ class _NewShellState extends State<NewShell> {
         index: lens,
         dark: dark,
       );
-    });
 
     return PopScope(
       // The shell handles every system back itself, stepwise (see

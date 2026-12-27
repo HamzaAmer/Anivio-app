@@ -1,6 +1,5 @@
 
 import 'dart:io' show Platform;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show Factory, kIsWeb;
 import 'package:flutter/gestures.dart'
@@ -191,13 +190,11 @@ class NativeGlassBackground extends StatelessWidget {
     this.crimsonTint = false,
     this.interactive = false,
   });
-
   final double radius;
   final Widget child;
   final Widget fallback;
   final bool crimsonTint;
   final bool interactive;
-
   @override
   Widget build(BuildContext context) {
     ensureNativeGlassSupport();
@@ -205,94 +202,27 @@ class NativeGlassBackground extends StatelessWidget {
       animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
       builder: (context, _) {
         if (!nativeGlassActive) return fallback;
-        final dark = Theme.of(context).brightness == Brightness.dark;
-        final r = BorderRadius.circular(radius);
+        // Original Apple glassEffect surface (Hamza 2026-12-27:
+        // remove filter/backdrop glass). No BackdropFilter, no
+        // drawn sheen/border over it.
         return Stack(
           fit: StackFit.passthrough,
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: ClipRRect(
-                  borderRadius: r,
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        // Translucent only: content behind must show
-                        // through; selected crimson stays a tint, never
-                        // a solid fill over icons/labels.
-                        // Visible over the near-black app: a top-light
-                        // sheen gradient, not a flat 8% wash — over
-                        // #050505 the old fill read as opaque dark,
-                        // so details tabs looked un-glassed on device.
-                        gradient: crimsonTint
-                            ? LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: dark
-                                    ? [Color(0x8CFB7185), Color(0x59E11D48)]
-                                    : [Color(0xF2E11D48), Color(0xE6C8103E)],
-                              )
-                            : LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: dark
-                                    ? const [
-                                        Color(0x33FFFFFF),
-                                        Color(0x14FFFFFF),
-                                        Color(0x0AFFFFFF),
-                                      ]
-                                    : const [
-                                        Color(0x59FFFFFF),
-                                        Color(0x26FFFFFF),
-                                        Color(0x14FFFFFF),
-                                      ],
-                                stops: const [0, 0.45, 1],
-                              ),
-                        borderRadius: r,
-                        border: Border.all(
-                          color: crimsonTint
-                              ? const Color(0x80FFFFFF)
-                              : (dark
-                                    ? const Color(0x59FFFFFF)
-                                    : const Color(0x40000000)),
-                          width: 1.2,
-                        ),
-                      ),
-                    ),
-                  ),
+                child: UiKitView(
+                  viewType: 'anivio/native-glass-surface',
+                  creationParams: <String, Object?>{
+                    'radius': radius,
+                    'dark': Theme.of(context).brightness == Brightness.dark,
+                    'crimson': crimsonTint,
+                    'interactive': interactive,
+                  },
+                  creationParamsCodec: const StandardMessageCodec(),
                 ),
               ),
             ),
             child,
-            // Rim + top sheen ABOVE the child: several callers hand in
-            // a child with its own near-opaque decoration (player
-            // sheet, reader panel, search bar), which hid the glass
-            // painted behind it. The overlay is what makes those
-            // surfaces read as glass; it never takes pointers.
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: r,
-                    gradient: const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0x24FFFFFF), Color(0x00FFFFFF)],
-                      stops: [0, 0.5],
-                    ),
-                    border: radius > 0
-                        ? Border.all(
-                            color: dark
-                                ? const Color(0x40FFFFFF)
-                                : const Color(0x2E000000),
-                            width: 1,
-                          )
-                        : null,
-                  ),
-                ),
-              ),
-            ),
           ],
         );
       },
@@ -624,6 +554,7 @@ class NativeGlassButton extends StatefulWidget {
     this.fontSize = 13.5,
     this.radius = 22,
     this.label,
+    this.placeholder,
   });
   final VoidCallback? onTap;
   final String? title;
@@ -634,6 +565,7 @@ class NativeGlassButton extends StatefulWidget {
   final double fontSize;
   final double radius;
   final String? label;
+  final Widget? placeholder;
   @override
   State<NativeGlassButton> createState() => _NativeGlassButtonState();
 }
@@ -703,7 +635,7 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
               : estWidth,
           height: constraints.maxHeight.isFinite ? constraints.maxHeight : 44,
           child: NativeViewGate(
-            placeholder: Container(
+            placeholder: widget.placeholder ?? Container(
               decoration: BoxDecoration(
                 color: widget.prominent || widget.selected
                     ? const Color(0xFFE11D48)
@@ -879,6 +811,7 @@ class GlassCircleButton extends StatelessWidget {
                 selected: selected,
                 fontSize: size * 0.42,
                 radius: size / 2,
+                placeholder: fallback,
               ),
             )
           : fallback,

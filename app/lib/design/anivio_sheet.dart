@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart'
     show Material, MaterialType, Theme;
 
 import '../glass/app_glass.dart' show liquidGlassN;
-import '../glass/native_glass.dart' show nativeGlassActive;
+import '../glass/native_glass.dart' show NativeGlassBackground, nativeGlassActive;
 
 /// A sheet body's fill, glass-aware: Liquid Glass on, the approved
 /// opaque fill goes translucent so [AnivioSheetGlass]'s backdrop blur
@@ -84,6 +84,12 @@ class AnivioSheetGlass extends StatelessWidget {
                   ),
                 ),
               ],
+            )
+          : glassOn && nativeGlassActive
+          ? NativeGlassBackground(
+              radius: 28,
+              fallback: child!,
+              child: child,
             )
           : child!,
       child: child,
@@ -706,7 +712,7 @@ class _AnivioSheetLayerState extends State<AnivioSheetLayer>
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: _scrimTap,
-                    child: widget.scrimBlur
+                    child: widget.scrimBlur && !nativeGlassActive
                         ? ClipRect(
                             child: BackdropFilter(
                               filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),

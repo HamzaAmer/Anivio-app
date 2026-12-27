@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'anivio_ambient.dart';
 import '../glass/native_glass.dart'
-    show nativeGlassActive, nativeViewsHide, nativeViewsShow;
+    show nativeGlassActive, nativeViewsShow;
 import 'anivio_palette.dart' show anivioLightMode;
 
 /// The one page transition: approved whole-app animation overlay
@@ -83,12 +83,14 @@ class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
   }
 }
 
-/// Holds native platform views hidden while a route transition
-/// (push, pop, or being covered by the next route) is animating.
-/// Also wraps the two dialog-route sheets (library status, subtitle
-/// addon review), whose fade would ghost the native controls under
-/// and inside them the same way a page slide did.
-class AnivioTransitionNativeGate extends StatefulWidget {
+/// Pass-through (2026-12-27, Hamza video): route gate hid native
+/// views during push/pop and icon-only placeholders (Home search/
+/// bell) are empty, so they vanished; gate count could also leak
+/// on pop because secondaryAnimation identity changes with no
+/// didUpdateWidget re-subscribe. Native views slide with Flutter's
+/// layer tree (hybrid composition, proven by scroll-gate removal):
+/// exactly one rendering, icons never disappear, no hero ghost.
+class AnivioTransitionNativeGate extends StatelessWidget {
   const AnivioTransitionNativeGate({
     super.key,
     required this.animation,
@@ -99,55 +101,7 @@ class AnivioTransitionNativeGate extends StatefulWidget {
   final Animation<double>? secondaryAnimation;
   final Widget child;
   @override
-  State<AnivioTransitionNativeGate> createState() =>
-      _AnivioTransitionNativeGateState();
-}
-
-class _AnivioTransitionNativeGateState
-    extends State<AnivioTransitionNativeGate> {
-  bool _held = false;
-  bool get _animating =>
-      widget.animation.status == AnimationStatus.forward ||
-      widget.animation.status == AnimationStatus.reverse ||
-      widget.secondaryAnimation?.status == AnimationStatus.forward ||
-      widget.secondaryAnimation?.status == AnimationStatus.reverse;
-  void _sync() {
-    final want = _animating;
-    if (want == _held) return;
-    _held = want;
-    // Synchronous: post-frame application painted one ghost frame
-    // of native views over the incoming page. Hiding is now a
-    // native isHidden push, safe in the same frame.
-    if (want) {
-      nativeViewsHide();
-    } else {
-      nativeViewsShow();
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    widget.animation.addStatusListener(_onStatus);
-    widget.secondaryAnimation?.addStatusListener(_onStatus);
-    _sync();
-  }
-
-  void _onStatus(AnimationStatus _) => _sync();
-
-  @override
-  void dispose() {
-    widget.animation.removeStatusListener(_onStatus);
-    widget.secondaryAnimation?.removeStatusListener(_onStatus);
-    if (_held) {
-      _held = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => child;
 }
 
 /// Pass-through (2026-12-27): scroll gates swapped native controls

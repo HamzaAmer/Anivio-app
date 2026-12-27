@@ -2782,10 +2782,12 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       child: GestureDetector(
         onTap: onTap,
         child: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
-            child: const ColoredBox(color: Color(0x9E000000)),
-          ),
+          child: nativeGlassActive
+              ? const ColoredBox(color: Color(0x9E000000))
+              : BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
+                  child: const ColoredBox(color: Color(0x9E000000)),
+                ),
         ),
       ),
     );

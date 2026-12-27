@@ -123,10 +123,9 @@ final class NativeSegmentedControlPlatformView: NSObject, FlutterPlatformView {
       // stop for the details tabs; the glass itself is Apple's.
       let crimson = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
       control.tintColor = crimson
-      // Light mode: a 45% crimson lens over a pale capsule washed the
-      // white selected title out (Hamza's video). Near-solid in light.
-      control.selectedSegmentTintColor = crimson.withAlphaComponent(
-        dark ? tintAlpha : max(tintAlpha, 0.88))
+      // No selectedSegmentTintColor: it paints a flat fill over
+      // Apple's glass lens (details tabs flat dark, Hamza video).
+      control.selectedSegmentTintColor = nil
     }
 
     let newTitles = params["titles"] as? [String] ?? []
