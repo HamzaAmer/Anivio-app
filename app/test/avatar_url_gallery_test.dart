@@ -151,4 +151,46 @@ void main() {
       'https://cdn.example.com/avatars/me.png?v=1',
     );
   });
+
+  testWidgets('smart framing: save directly, no forced approve or zoom', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await historyStore.load();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => '/tmp',
+        );
+    Uint8List? uploaded;
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReferenceAvatarScreen(
+          auth: FakeAuthGateway()..signedIn = true,
+          onPickGallery: () async => _png,
+          onUploadAvatar: (png) async {
+            uploaded = png;
+            return 'https://cdn.example.com/avatars/smart.png';
+          },
+          onSyncAvatar: (_) async {},
+        ),
+      ),
+    );
+    await t.pump();
+    await t.runAsync(() async {
+      await t.tap(find.text('اختر من المعرض'));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    });
+    await t.pump();
+    expect(find.textContaining('تأطير تلقائي'), findsWidgets);
+    expect(find.text('إعادة التأطير'), findsOneWidget);
+    // No approve tap, no pinch: save captures the auto framing.
+    await t.ensureVisible(find.text('حفظ الصورة'));
+    await t.runAsync(() async {
+      await t.tap(find.text('حفظ الصورة'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    });
+    await t.pump();
+    expect(uploaded, isNotNull);
+  });
 }

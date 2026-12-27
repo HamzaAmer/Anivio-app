@@ -37,6 +37,7 @@ import 'package:material_ui/material_ui.dart'
 
 import '../data/app_state.dart' show authGateway, profileRepo, supabase;
 import '../data/avatar_image_source.dart';
+import '../data/avatar_smart_crop.dart';
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart';
 import '../design/anivio_icons.dart';
@@ -115,7 +116,8 @@ class ReferenceAvatarScreen extends StatefulWidget {
   State<ReferenceAvatarScreen> createState() => _ReferenceAvatarScreenState();
 }
 
-class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
+class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
+    with SingleTickerProviderStateMixin {
   AuthGateway get _auth => widget.auth ?? authGateway;
 
   /// Opens on the saved choice: the stored preset, or the first face
@@ -140,6 +142,22 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
   Uint8List? _croppedBytes;
   final GlobalKey _cropKey = GlobalKey();
 
+  /// Smart framing: the picked image is shown whole first, then
+  /// animated onto the subject automatically — pinch/drag is an
+  /// option afterwards, never forced (Hamza, 2026-12-27).
+  final TransformationController _cropTransform = TransformationController();
+  late final AnimationController _frameAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 450),
+  )..addListener(_applyFrameAnim);
+  Matrix4? _frameFrom;
+  Matrix4? _frameTo;
+  double? _imgW;
+  double? _imgH;
+  SmartCrop? _smart;
+  bool _framing = false;
+  int _pickSeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -151,7 +169,115 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
   void dispose() {
     _url.removeListener(_rebuild);
     _url.dispose();
+    _frameAnim.dispose();
+    _cropTransform.dispose();
     super.dispose();
+  }
+
+  void _applyFrameAnim() {
+    final from = _frameFrom, to = _frameTo;
+    if (from == null || to == null) return;
+    final t = Curves.easeOutCubic.transform(_frameAnim.value);
+    _cropTransform.value = Matrix4Tween(begin: from, end: to).lerp(t);
+  }
+
+  /// A new picked/resolved image: show it whole, analyse it, then
+  /// glide onto the subject.
+  void _onPicked(Uint8List bytes, String? directUrl) {
+    final seq = ++_pickSeq;
+    _frameAnim.stop();
+    _cropTransform.value = Matrix4.identity();
+    setState(() {
+      _pickedBytes = bytes;
+      _directUrl = directUrl;
+      _croppedBytes = null;
+      _imgW = null;
+      _imgH = null;
+      _smart = null;
+      _framing = true;
+    });
+    _analyseForFraming(bytes, seq);
+  }
+
+  Future<void> _analyseForFraming(Uint8List bytes, int seq) async {
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(
+        await ui.ImmutableBuffer.fromUint8List(bytes),
+      );
+      final w = descriptor.width, h = descriptor.height;
+      final scale = 160 / (w > h ? w : h);
+      final tw = (w * scale).round().clamp(8, 160);
+      final th = (h * scale).round().clamp(8, 160);
+      final codec = await descriptor.instantiateCodec(
+        targetWidth: tw,
+        targetHeight: th,
+      );
+      final frame = await codec.getNextFrame();
+      final rgba = await frame.image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      final crop = rgba == null
+          ? SmartCrop.center
+          : smartAvatarCrop(
+              rgba.buffer.asUint8List(),
+              frame.image.width,
+              frame.image.height,
+            );
+      frame.image.dispose();
+      codec.dispose();
+      descriptor.dispose();
+      if (!mounted || seq != _pickSeq) return;
+      setState(() {
+        _imgW = w.toDouble();
+        _imgH = h.toDouble();
+        _smart = crop;
+        _framing = false;
+      });
+      // Fit the whole image first, then glide onto the subject.
+      _cropTransform.value = _fitWholeMatrix();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && seq == _pickSeq) _animateToSmart();
+      });
+    } catch (_) {
+      if (!mounted || seq != _pickSeq) return;
+      setState(() {
+        _smart = SmartCrop.center;
+        _framing = false;
+      });
+    }
+  }
+
+  /// Child size at cover scale: the shorter side fills the 280
+  /// circle, the longer side keeps the full image reachable.
+  (double, double) get _childSize {
+    final w = _imgW, h = _imgH;
+    if (w == null || h == null) return (280, 280);
+    final minSide = w < h ? w : h;
+    return (280 * w / minSide, 280 * h / minSide);
+  }
+
+  Matrix4 _matrix(double k, double cx, double cy) {
+    // Screen = translate(140 - k·centre) · scale(k) · child point.
+    return Matrix4.translationValues(140 - k * cx, 140 - k * cy, 0)
+      ..multiply(Matrix4.diagonal3Values(k, k, 1));
+  }
+
+  Matrix4 _fitWholeMatrix() {
+    final (cw, ch) = _childSize;
+    final k = 280 / (cw > ch ? cw : ch);
+    return _matrix(k, cw / 2, ch / 2);
+  }
+
+  Matrix4 _smartMatrix() {
+    final (cw, ch) = _childSize;
+    final crop = _smart ?? SmartCrop.center;
+    return _matrix(1 / crop.side, crop.centerX * cw, crop.centerY * ch);
+  }
+
+  void _animateToSmart() {
+    _frameFrom = _cropTransform.value.clone();
+    _frameTo = _smartMatrix();
+    _frameAnim.forward(from: 0);
   }
 
   void _rebuild() {
@@ -202,11 +328,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
           ? await widget.onResolveUrl!(_customUrl)
           : await resolveAvatarUrl(_customUrl);
       if (!mounted) return;
-      setState(() {
-        _pickedBytes = resolved.bytes;
-        _directUrl = resolved.directUrl;
-        _croppedBytes = null;
-      });
+      _onPicked(resolved.bytes, resolved.directUrl);
     } on AvatarResolveException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
@@ -242,12 +364,8 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
         );
         return;
       }
-      setState(() {
-        _pickedBytes = bytes;
-        _directUrl = null;
-        _croppedBytes = null;
-        _url.clear();
-      });
+      _url.clear();
+      _onPicked(bytes, null);
     } catch (_) {
       if (mounted) {
         setState(
@@ -260,6 +378,10 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
 
   /// Captures the circular crop exactly as previewed, 512px PNG.
   Future<void> _approveCrop() async {
+    if (_frameAnim.isAnimating && _frameTo != null) {
+      _frameAnim.stop();
+      _cropTransform.value = _frameTo!;
+    }
     final boundary =
         _cropKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null) return;
@@ -309,6 +431,12 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
       await _previewUrl();
       if (!mounted || _pickedBytes == null) return;
     }
+    // The smart framing is already on the subject: saving captures
+    // it directly instead of forcing an approve-then-save dance.
+    if (_croppedBytes == null && _pickedBytes != null) {
+      await _approveCrop();
+      if (!mounted) return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -340,11 +468,9 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
         await historyStore.setAvatar(index: _selected, url: _directUrl);
         await _syncValue(_directUrl!);
       } else if (_pickedBytes != null) {
-        // Picked/resolved but crop not approved: save needs the crop
-        // so what he previewed is exactly what is stored.
         setState(() {
           _saving = false;
-          _error = 'اعتمد القص أولاً باش تتحفظ الصورة كيف ما شفتها.';
+          _error = 'ما قدرناش نقص الصورة — حاول مرة ثانية.';
         });
         return;
       } else {
@@ -613,6 +739,11 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
         _pickedBytes = null;
         _directUrl = null;
         _croppedBytes = null;
+        _imgW = null;
+        _imgH = null;
+        _smart = null;
+        _framing = false;
+        _pickSeq++;
         _error = null;
       }),
       behavior: HitTestBehavior.opaque,
@@ -716,13 +847,14 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
     );
   }
 
-  /// Circular crop preview: drag to position, pinch to zoom, then
-  /// approve — the capture is exactly the circle he sees.
+  /// Circular crop: the whole image first, then it glides onto the
+  /// subject by itself. Drag/pinch afterwards only if he wants.
   Widget _cropSection() {
+    final (cw, ch) = _childSize;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _label('قص الصورة ', 'اسحب وكبّر لين الوجه في الدائرة'),
+        _label('قص الصورة ', 'تأطير تلقائي على الشخص — عدّل بالسحب لو تبي'),
         Center(
           child: SizedBox(
             width: 280,
@@ -734,13 +866,20 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
                     key: _cropKey,
                     child: ClipOval(
                       child: InteractiveViewer(
-                        minScale: 1,
-                        maxScale: 4,
-                        child: Image.memory(
-                          _pickedBytes!,
-                          width: 280,
-                          height: 280,
-                          fit: BoxFit.cover,
+                        transformationController: _cropTransform,
+                        minScale: 0.15,
+                        maxScale: 6,
+                        boundaryMargin: const EdgeInsets.all(400),
+                        onInteractionStart: (_) => _frameAnim.stop(),
+                        child: SizedBox(
+                          width: cw,
+                          height: ch,
+                          child: Image.memory(
+                            _pickedBytes!,
+                            width: cw,
+                            height: ch,
+                            fit: BoxFit.fill,
+                          ),
                         ),
                       ),
                     ),
@@ -763,10 +902,33 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 10),
+        Text(
+          _framing ? 'جارٍ تأطير الصورة على الشخص…' : 'اتأطرت على الشخص تلقائياً — احفظ طول، أو عدّل بالسحب والتكبير.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: AnivioType.arabicFace,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AnivioColour.muted,
+          ),
+        ),
         const SizedBox(height: 12),
-        _actionButton(
-          _croppedBytes == null ? 'اعتماد القص' : 'اعتماد قص جديد',
-          _approveCrop,
+        Row(
+          children: [
+            Expanded(
+              child: _actionButton(
+                _croppedBytes == null ? 'اعتماد القص' : 'اعتماد قص جديد',
+                _approveCrop,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _actionButton('إعادة التأطير', () {
+                if (_smart != null) _animateToSmart();
+              }),
+            ),
+          ],
         ),
         if (_croppedBytes != null)
           Padding(
