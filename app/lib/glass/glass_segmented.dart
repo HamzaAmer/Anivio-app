@@ -469,12 +469,12 @@ class _GlassSegmentedState extends State<GlassSegmented>
         borderRadius: BorderRadius.circular(radius),
         child: ValueListenableBuilder<bool>(
           valueListenable: liquidGlassN,
-          builder: (context, glassOn, _) => BackdropFilter(
-            filter: ImageFilter.blur(
-              sigmaX: glassOn ? 16 : 0.001,
-              sigmaY: glassOn ? 16 : 0.001,
-            ),
-            child: DecoratedBox(
+          // Glass off: no BackdropFilter at all — a sigma-0.001
+          // filter still costs a backdrop saveLayer per chip/track
+          // in scrolling rows, for an invisible blur over the
+          // opaque fill.
+          builder: (context, glassOn, _) {
+            final box = DecoratedBox(
               decoration: BoxDecoration(
                 // Glass off: approved opaque surface.
                 // Glass on (drawn path): sheen gradient
@@ -501,8 +501,14 @@ class _GlassSegmentedState extends State<GlassSegmented>
                   width: 1.2,
                 ),
               ),
-            ),
-          ),
+            );
+            return glassOn
+                ? BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                    child: box,
+                  )
+                : box;
+          },
         ),
       ),
       child: const SizedBox.expand(),
@@ -663,61 +669,65 @@ class _GlassChipState extends State<GlassChip> {
               interactive: true,
               fallback: ValueListenableBuilder<bool>(
                 valueListenable: liquidGlassN,
-                builder: (context, glassOn, _) => ClipRRect(
-                  borderRadius: BorderRadius.circular(height / 2),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(
-                      sigmaX: glassOn ? 16 : 0.001,
-                      sigmaY: glassOn ? 16 : 0.001,
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: glassOn
-                            ? LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: on
-                                    ? (dark
-                                          ? const [
-                                              Color(0x8CFB7185),
-                                              Color(0x59E11D48),
-                                            ]
-                                          : const [
-                                              Color(0xF2E11D48),
-                                              Color(0xE6C8103E),
-                                            ])
-                                    : (dark
-                                          ? const [
-                                              Color(0x33FFFFFF),
-                                              Color(0x14FFFFFF),
-                                            ]
-                                          : const [
-                                              Color(0x59FFFFFF),
-                                              Color(0x26FFFFFF),
-                                            ]),
-                              )
-                            : null,
-                        color: glassOn
-                            ? null
-                            : (on
-                                  ? const Color(0xFFE11D48)
+                // Glass off: no BackdropFilter at all (see the
+                // segmented track above).
+                builder: (context, glassOn, _) {
+                  final box = DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: glassOn
+                          ? LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: on
+                                  ? (dark
+                                        ? const [
+                                            Color(0x8CFB7185),
+                                            Color(0x59E11D48),
+                                          ]
+                                        : const [
+                                            Color(0xF2E11D48),
+                                            Color(0xE6C8103E),
+                                          ])
                                   : (dark
-                                        ? const Color(0xFF141418)
-                                        : const Color(0xFFFFFFFF))),
-                        borderRadius: BorderRadius.circular(height / 2),
-                        border: Border.all(
-                          color: on
-                              ? const Color(0x80FFFFFF)
-                              : (dark
-                                    ? const Color(0x59FFFFFF)
-                                    : const Color(0x40000000)),
-                          width: 1.2,
-                        ),
+                                        ? const [
+                                            Color(0x33FFFFFF),
+                                            Color(0x14FFFFFF),
+                                          ]
+                                        : const [
+                                            Color(0x59FFFFFF),
+                                            Color(0x26FFFFFF),
+                                          ]),
+                            )
+                          : null,
+                      color: glassOn
+                          ? null
+                          : (on
+                                ? const Color(0xFFE11D48)
+                                : (dark
+                                      ? const Color(0xFF141418)
+                                      : const Color(0xFFFFFFFF))),
+                      borderRadius: BorderRadius.circular(height / 2),
+                      border: Border.all(
+                        color: on
+                            ? const Color(0x80FFFFFF)
+                            : (dark
+                                  ? const Color(0x59FFFFFF)
+                                  : const Color(0x40000000)),
+                        width: 1.2,
                       ),
-                      child: _label(dark),
                     ),
-                  ),
-                ),
+                    child: _label(dark),
+                  );
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(height / 2),
+                    child: glassOn
+                        ? BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                            child: box,
+                          )
+                        : box,
+                  );
+                },
               ),
               child: _label(dark),
             ),

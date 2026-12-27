@@ -7,9 +7,10 @@ import '../glass/native_glass.dart'
     show nativeGlassActive, nativeViewsShow;
 import 'anivio_palette.dart' show anivioLightMode;
 
-/// The one page transition: approved whole-app animation overlay
-/// entrance (.6s fade + gentle rise) over the iOS edge swipe-back
-/// gesture (CupertinoPageRoute), used for every pushed screen.
+/// The one page transition: 380ms slide/fade (320ms reverse,
+/// shortened from .6s in the native-glass ghosting fix) over the
+/// iOS edge swipe-back gesture (CupertinoPageRoute), used for
+/// every pushed screen.
 /// Simple motion only: no pulse, no enlargement.
 class AnivioPageRoute<T> extends CupertinoPageRoute<T> {
   AnivioPageRoute({

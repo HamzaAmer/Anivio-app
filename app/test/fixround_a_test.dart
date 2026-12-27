@@ -150,12 +150,15 @@ void main() {
     await _seedHome();
   });
 
-  test('page route transition is approved 600ms overlay fade', () {
+  test('page route transition is 380ms slide, 320ms reverse', () {
+    // Shortened from 600/450 in the native-glass ghosting fix
+    // (2eafb7b): the longer fade kept both pages' native glass
+    // views compositing over each other on device.
     final route = AnivioPageRoute<void>(builder: (_) => const SizedBox());
-    expect(route.transitionDuration, const Duration(milliseconds: 600));
+    expect(route.transitionDuration, const Duration(milliseconds: 380));
     expect(
       route.reverseTransitionDuration,
-      const Duration(milliseconds: 450),
+      const Duration(milliseconds: 320),
     );
   });
 

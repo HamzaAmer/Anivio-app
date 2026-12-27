@@ -68,6 +68,17 @@ void _phone(WidgetTester t) {
   addTearDown(t.view.reset);
 }
 
+/// Sheet entrance/exit are real animations (340ms full-height rise,
+/// spring exit): a mounting frame first, then stepped time for the
+/// rise/spring to finish. One pump() leaves the sheet a full
+/// sheet-height below the edge, so taps on its rows miss.
+Future<void> _settleSheet(WidgetTester t) async {
+  await t.pump();
+  for (var i = 0; i < 7; i++) {
+    await t.pump(const Duration(milliseconds: 100));
+  }
+}
+
 class _RecordingDownloads extends FakeDownloadEngine {
   final List<(String, int, String)> enqueued = [];
   @override
@@ -234,10 +245,11 @@ void main() {
       );
       expect(backend.subtitlesSet.last?.lang, 'ar');
       await t.tap(find.byKey(const ValueKey('subtitleToggle')));
-      await t.pump();
+      await _settleSheet(t);
       expect(find.text('التحكم بالترجمة'), findsOneWidget);
       await t.tap(find.text('إظهار الترجمة'));
       await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
       expect(backend.subtitlesSet.last, isNull);
     });
 
@@ -423,15 +435,17 @@ void main() {
       await pumpReader(t, mediaId: 4302);
       // Mode lives in the settings sheet behind the bottom gear.
       await t.tap(find.byKey(const ValueKey('readerSettingsGear')));
-      await t.pump();
+      await _settleSheet(t);
       await t.tap(find.text('صفحات'));
       await t.pump();
-      // Close the sheet via its backdrop, then switch chapter from
-      // the top chapter-title pill dropdown.
+      // Close the sheet via its backdrop (spring exit: the scrim
+      // blocks the pill until it settles), then switch chapter
+      // from the top chapter-title pill dropdown.
       await t.tapAt(const Offset(200, 120));
-      await t.pump();
+      await _settleSheet(t);
       await t.tap(find.byKey(const ValueKey('readerChapterPill')));
       await t.pump();
+      await t.pump(const Duration(milliseconds: 250));
       await t.tap(find.byKey(const ValueKey('chapter2')));
       await t.pump();
       await t.pump(const Duration(milliseconds: 50));

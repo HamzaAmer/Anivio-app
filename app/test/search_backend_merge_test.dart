@@ -31,6 +31,16 @@ final _backendTbate = backendMangaMedia({
   'alt_titles': ['The Beginning After the End'],
 })!;
 
+/// Sheet entrance is a real 340ms full-height rise: a mounting
+/// frame first, then stepped time. One pump(300) mounts the sheet
+/// at t=0 a full sheet-height below the edge, so option taps miss.
+Future<void> _settleSheet(WidgetTester t) async {
+  await t.pump();
+  for (var i = 0; i < 7; i++) {
+    await t.pump(const Duration(milliseconds: 100));
+  }
+}
+
 Future<void> _resetLocalFor(int id) async {
   SharedPreferences.setMockInitialValues({});
   await myList.remove(id);
@@ -385,7 +395,7 @@ void main() {
     expect(find.text('قصة عربية.'), findsOneWidget);
 
     await t.tap(find.text('أضف لمكتبتي'));
-    await t.pump(const Duration(milliseconds: 300));
+    await _settleSheet(t);
     await t.tap(find.text('أقرأها لاحقاً'));
     await t.pump(const Duration(milliseconds: 300));
     expect(myList.of(id)?.status, 'planned');
@@ -404,7 +414,7 @@ void main() {
     expect(find.text('قيّمته 9'), findsOneWidget);
 
     await t.tap(find.bySemanticsLabel('التعليقات'));
-    await t.pump(const Duration(milliseconds: 300));
+    await _settleSheet(t);
     expect(find.text('تعليقات الفصل 1'), findsOneWidget);
     expect(comments.calls, contains('list:$id:chapter:1:0'));
     await t.enterText(find.byType(TextField), 'تعليق تجريبي');
@@ -426,7 +436,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 100));
     expect(historyStore.isRead(id, 260), isTrue);
     await t.tap(find.bySemanticsLabel('تعليقات الفصل 260'));
-    await t.pump(const Duration(milliseconds: 300));
+    await _settleSheet(t);
     expect(comments.calls, contains('list:$id:chapter:260:0'));
     await t.drag(find.text('تعليقات الفصل 260'), const Offset(0, 700));
     for (var i = 0; i < 24; i++) {
@@ -484,7 +494,7 @@ void main() {
     expect(find.text('Similar Work'), findsWidgets);
     // Saving now keys on the real AniList id, not the synthetic.
     await t.tap(find.text('أضف لمكتبتي'));
-    await t.pump(const Duration(milliseconds: 300));
+    await _settleSheet(t);
     await t.tap(find.text('أقرأها لاحقاً'));
     await t.pump(const Duration(milliseconds: 300));
     expect(myList.of(777)?.status, 'planned');

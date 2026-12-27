@@ -7,6 +7,7 @@
 // reset API), so test order matters: the zero-state profile runs before
 // anything records history, and the seeded profile accounts for the
 // details eye-toggle event recorded earlier.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -15,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:anivio/data/app_state.dart';
+import 'package:anivio/data/avatar_image_source.dart';
 import 'package:anivio/theme/thmanyah_fonts.dart';
 import 'package:anivio/data/history_store.dart';
 import 'package:anivio/data/import/import_models.dart';
@@ -120,6 +122,13 @@ Future<void> _tap(WidgetTester t, Finder finder) async {
 
 Future<void> _tapText(WidgetTester t, String text, {bool last = false}) =>
     _tap(t, last ? find.text(text).last : find.text(text).first);
+
+/// 64x64 solid PNG, for the avatar URL -> crop -> upload flow.
+final Uint8List _avatarPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAZElEQVR4nO3PQQ3AIADAQEAISvAfZE0Ej8uSnoJ23n3Gny0d8KoBrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0B7QPq5gGiBg7MuAAAAABJRU5ErkJggg==',
+);
+
+
 
 void _seedCatalog({
   required List<Media> trending,
@@ -942,12 +951,19 @@ void main() {
   });
 
   testWidgets('avatar picker validates, persists and syncs', (t) async {
+    // A pasted link is resolved first (a Pinterest page link
+    // becomes its direct image URL, never saved as the page
+    // link — Hamza, 2026-12-27), then the direct URL persists
+    // and syncs. Resolver injected; no network. The preview ->
+    // crop -> upload path is covered in avatar_url_gallery_test.
     String? synced;
     int? saved;
     await _pump(
       t,
       ReferenceAvatarScreen(
         auth: _signedIn(),
+        onResolveUrl: (url) async =>
+            ResolvedAvatarImage(bytes: _avatarPng, directUrl: url),
         onSyncAvatar: (value) async => synced = value,
         onSave: (index) => saved = index,
       ),
@@ -975,6 +991,8 @@ void main() {
       t,
       ReferenceAvatarScreen(
         auth: _signedIn(),
+        onResolveUrl: (url) async =>
+            ResolvedAvatarImage(bytes: _avatarPng, directUrl: url),
         onSyncAvatar: (_) async => throw StateError('down'),
         onSave: (index) => saved = index,
       ),

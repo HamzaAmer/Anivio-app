@@ -141,8 +141,14 @@ void main() {
       expect(find.text('العربية فقط'), findsOneWidget);
       expect(await engine.installed(), isEmpty);
       await t.tap(find.text('تثبيت الإضافة'));
+      // Install rides the sheet's slide-out: the dialog result (and
+      // the install itself) lands only once the exit spring
+      // settles, so step time instead of one 300ms jump (a single
+      // pump mounts the spring at t=0).
       await t.pump();
-      await t.pump(const Duration(milliseconds: 300));
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
       expect(await engine.installed(), hasLength(1));
       expect(find.text('مثبّتة'), findsOneWidget);
       await t.pump(const Duration(seconds: 20)); // toast timer

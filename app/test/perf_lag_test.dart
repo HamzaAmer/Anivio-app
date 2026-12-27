@@ -137,7 +137,7 @@ void main() {
     expect(find.textContaining('الثانية عشرة'), findsWidgets);
   });
 
-  testWidgets('Mia bars blur only with Liquid Glass; messages are lazy', (
+  testWidgets('Mia controls blur only with Liquid Glass; messages lazy', (
     t,
   ) async {
     t.view.physicalSize = const Size(402, 874);
@@ -156,14 +156,18 @@ void main() {
     expect(
       find.byType(BackdropFilter),
       findsNothing,
-      reason: 'glass off: no blur14 on header/composer',
+      reason: 'glass off: no backdrop blur anywhere on the screen',
     );
     liquidGlassN.value = true;
     await t.pump();
+    // Header/composer bars no longer blur (the frosted rectangle
+    // read as a grey slab over the opaque route — Hamza's photo);
+    // glass lives on the controls: the 6 suggestion chips + the
+    // context segmented track blur, nothing else.
     expect(
       find.byType(BackdropFilter),
-      findsNWidgets(2),
-      reason: 'glass on: header + composer blur as before',
+      findsNWidgets(7),
+      reason: 'glass on: 6 suggestion chips + segmented track blur',
     );
   });
 
