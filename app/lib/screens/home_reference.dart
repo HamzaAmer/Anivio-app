@@ -45,6 +45,7 @@ import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
+import 'same_page_phase2.dart';
 
 class ReferenceHomeScreen extends StatefulWidget {
   const ReferenceHomeScreen({
@@ -860,6 +861,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   sliver: SliverList.list(
                     children: [
                       _appHead(),
+                      const SamePageHomeLine(),
                       _chipsRow(),
                       if (state.snapshot == null &&
                           state.status == LoadStatus.error)

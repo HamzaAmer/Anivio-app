@@ -98,6 +98,8 @@ import '../player/player_chrome_widgets.dart';
 import '../player/stream_source.dart';
 import 'continue_manga_card.dart';
 import 'nav_args.dart';
+import '../data/same_page.dart';
+import 'same_page_phase2.dart';
 
 /// The variant playback starts on. Variants arrive Arabic-first,
 /// container-first, quality-descending from the source; the default is
@@ -3002,6 +3004,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               color: Color(0xFFFFFFFF),
             ),
           ),
+          if (_mediaId != null && _mediaId! > 0)
+            SamePageMomentButton(
+              mediaId: _mediaId!,
+              title: _title,
+              kind: SamePageKind.episode,
+              number: '$_currentEpisode',
+              atSeconds: _b.position.inSeconds,
+            ),
           btn(
             key: const ValueKey('gearButton'),
             onTap: () => setState(() => _sheet = _Sheet.gear),

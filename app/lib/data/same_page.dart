@@ -149,7 +149,7 @@ abstract interface class SamePageSource {
   Future<int> presence(int mediaId, SamePageKind kind, String number);
 }
 
-class SamePageRepository implements SamePageSource {
+class SamePageRepository implements SamePageSource, SamePagePhase2Source {
   SamePageRepository(this._sb);
   final SupabaseClient _sb;
   @override
@@ -262,4 +262,172 @@ class SamePageRepository implements SamePageSource {
         'p_number': number,
       }) as num?)?.toInt() ??
       0;
+  Future<List<T>> _list<T>(String fn, T? Function(Object?) parse) async {
+    final raw = await _sb.rpc(fn, const {});
+    return [for (final r in (raw as List? ?? const [])) ?parse(r)];
+  }
+
+  @override
+  Future<List<SamePageCompanion>> companions() =>
+      _list('same_page_companions', SamePageCompanion.fromJson);
+  @override
+  Future<void> inviteCompanion(String u) async =>
+      _sb.rpc('same_page_companion_invite', {'p_username': u});
+  @override
+  Future<void> acceptCompanion(String u) async =>
+      _sb.rpc('same_page_companion_accept', {'p_username': u});
+  @override
+  Future<void> challengeDuel(String u, int m, SamePageKind k, String n) async =>
+      _sb.rpc('same_page_duel_challenge', {
+        'p_username': u,
+        'p_media': m,
+        'p_kind': k.wire,
+        'p_number': n,
+      });
+  @override
+  Future<List<SamePageLeagueEntry>> league() =>
+      _list('same_page_league', SamePageLeagueEntry.fromJson);
+  @override
+  Future<List<SamePagePremiere>> premieres() =>
+      _list('same_page_premieres', SamePagePremiere.fromJson);
+  @override
+  Future<SamePageStanding> myStanding() async {
+    final r = await _sb.rpc('same_page_my_standing', const {});
+    if (r is! Map) return const SamePageStanding();
+    return SamePageStanding(
+      streak: (r['streak'] as num?)?.toInt() ?? 0,
+      points: (r['points'] as num?)?.toInt() ?? 0,
+      companions: (r['companions'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  Future<SamePagePrivacy> privacy() async => SamePagePrivacy.fromJson(
+    await _sb.rpc('same_page_privacy_get', const {}),
+  );
+  @override
+  Future<void> setPrivacy(SamePagePrivacy p) async =>
+      _sb.rpc('same_page_privacy_set', {
+        'p_share': p.shareProgress,
+        'p_accept': p.acceptCompanions,
+        'p_replies': p.notifyReplies,
+        'p_prediction': p.notifyPrediction,
+        'p_premiere': p.notifyPremiere,
+      });
+  @override
+  Future<void> touchActivity() async =>
+      _sb.rpc('same_page_touch_activity', const {});
+  @override
+  Future<SamePagePoll?> ensurePoll(int m, SamePageKind k, String n) async =>
+      SamePagePoll.fromJson(
+        await _sb.rpc('same_page_ensure_poll', {
+          'p_media': m,
+          'p_kind': k.wire,
+          'p_number': n,
+        }),
+      );
+}
+
+// ------------------------------------------------------------- phase 2
+class SamePageCompanion {
+  const SamePageCompanion(this.username, {this.accepted = false});
+  final String username;
+  final bool accepted;
+  static SamePageCompanion? fromJson(Object? r) => r is Map
+      ? SamePageCompanion(
+          '${r['username'] ?? ''}',
+          accepted: r['accepted'] == true,
+        )
+      : null;
+}
+
+class SamePageLeagueEntry {
+  const SamePageLeagueEntry(this.username, this.points);
+  final String username;
+  final int points;
+  static SamePageLeagueEntry? fromJson(Object? r) => r is Map
+      ? SamePageLeagueEntry(
+          '${r['username'] ?? ''}',
+          (r['points'] as num?)?.toInt() ?? 0,
+        )
+      : null;
+}
+
+class SamePagePremiere {
+  const SamePagePremiere(this.title, this.at);
+  final String title;
+  final DateTime? at;
+  static SamePagePremiere? fromJson(Object? r) => r is Map
+      ? SamePagePremiere(
+          '${r['title'] ?? ''}',
+          DateTime.tryParse('${r['premiere_at'] ?? ''}'),
+        )
+      : null;
+}
+
+class SamePageStanding {
+  const SamePageStanding({
+    this.streak = 0,
+    this.points = 0,
+    this.companions = 0,
+  });
+  final int streak, points, companions;
+}
+
+class SamePagePrivacy {
+  const SamePagePrivacy({
+    this.shareProgress = false,
+    this.acceptCompanions = true,
+    this.notifyReplies = true,
+    this.notifyPrediction = true,
+    this.notifyPremiere = true,
+  });
+  final bool shareProgress, acceptCompanions, notifyReplies;
+  final bool notifyPrediction, notifyPremiere;
+  SamePagePrivacy copyWith({
+    bool? shareProgress,
+    bool? acceptCompanions,
+    bool? notifyReplies,
+    bool? notifyPrediction,
+    bool? notifyPremiere,
+  }) => SamePagePrivacy(
+    shareProgress: shareProgress ?? this.shareProgress,
+    acceptCompanions: acceptCompanions ?? this.acceptCompanions,
+    notifyReplies: notifyReplies ?? this.notifyReplies,
+    notifyPrediction: notifyPrediction ?? this.notifyPrediction,
+    notifyPremiere: notifyPremiere ?? this.notifyPremiere,
+  );
+  static SamePagePrivacy fromJson(Object? r) => r is Map
+      ? SamePagePrivacy(
+          shareProgress: r['share_progress'] == true,
+          acceptCompanions: r['accept_companions'] != false,
+          notifyReplies: r['notify_replies'] != false,
+          notifyPrediction: r['notify_prediction'] != false,
+          notifyPremiere: r['notify_premiere'] != false,
+        )
+      : const SamePagePrivacy();
+}
+
+abstract interface class SamePagePhase2Source {
+  bool get signedIn;
+  Future<List<SamePageCompanion>> companions();
+  Future<void> inviteCompanion(String username);
+  Future<void> acceptCompanion(String username);
+  Future<void> challengeDuel(
+    String username,
+    int mediaId,
+    SamePageKind kind,
+    String number,
+  );
+  Future<List<SamePageLeagueEntry>> league();
+  Future<List<SamePagePremiere>> premieres();
+  Future<SamePageStanding> myStanding();
+  Future<SamePagePrivacy> privacy();
+  Future<void> setPrivacy(SamePagePrivacy p);
+  Future<void> touchActivity();
+  Future<SamePagePoll?> ensurePoll(
+    int mediaId,
+    SamePageKind kind,
+    String number,
+  );
 }

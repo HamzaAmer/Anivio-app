@@ -40,6 +40,7 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import 'real_data_widgets.dart';
+import 'same_page_phase2.dart';
 
 class ReferenceMyProfileScreen extends StatefulWidget {
   const ReferenceMyProfileScreen({
@@ -386,6 +387,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               _Rise(delayMs: 1080, child: _typeTabs()),
               _detailPanel(stats),
               _separated(stats),
+              const SamePageProfileSection(),
             ],
           ),
         ),

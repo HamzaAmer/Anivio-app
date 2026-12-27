@@ -92,6 +92,7 @@ import 'myprofile_reference.dart';
 import 'notifications_reference.dart';
 import 'player_reference.dart';
 import 'profile_reference.dart';
+import 'same_page_phase2.dart';
 import 'reader_reference.dart';
 import 'search_reference.dart';
 import 'season_reference.dart';
@@ -133,6 +134,7 @@ const Map<String, int> _routeLens = {
   'downloadssettings': 4,
   'bugreport': 4,
   'about': 4,
+  'samepageprivacy': 4,
   'support': 4,
 };
 
@@ -218,6 +220,8 @@ Map<String, WidgetBuilder> newRoutes(
       screenContext: args is BugReportArgs ? args.screenContext : 'المزيد',
     ),
     'about': (_) => ReferenceAboutScreen(onBack: () => back(null)),
+    'samepageprivacy': (_) =>
+        SamePagePrivacyScreen(onBack: () => back(null)),
     'support': (_) => ReferenceSupportScreen(onBack: () => back(null)),
     'downloadssettings': (_) =>
         ReferenceDownloadsSettingsScreen(onBack: () => back(null)),

@@ -49,6 +49,7 @@ import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
+import 'same_page_phase2.dart';
 
 /// Field/pill fill kept for inputs and sheets (fields and chips
 /// are allowed in the no-cards preview; cards are not).
@@ -595,6 +596,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                               onAction: widget.onOpenLogin,
                             )
                           else ...[
+                            const SamePageCommunitySection(),
                             _composer(),
                             _sectionTitle('غرف الأعمال'),
                           ],

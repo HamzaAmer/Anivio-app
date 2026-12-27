@@ -295,3 +295,215 @@ grant execute on function public.same_page_petal(uuid) to authenticated;
 grant execute on function public.same_page_council_list(integer, text, text) to authenticated;
 grant execute on function public.same_page_council_post(integer, text, text, text, uuid) to authenticated;
 grant execute on function public.same_page_presence(integer, text, text) to authenticated;
+
+-- ============================================================ phase 2
+-- Companions, duel, streak, league, premiere, privacy, notifications,
+-- Mia prediction engine. Same rule: FILE ONLY, server-side boundaries.
+create table if not exists public.same_page_companions (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  companion_id uuid not null references auth.users(id) on delete cascade,
+  accepted boolean not null default false,
+  created_at timestamptz not null default now(),
+  primary key (user_id, companion_id), check (user_id <> companion_id));
+create table if not exists public.same_page_duels (
+  id uuid primary key default gen_random_uuid(),
+  challenger uuid not null references auth.users(id) on delete cascade,
+  opponent uuid not null references auth.users(id) on delete cascade,
+  media_id integer not null, kind text not null check (kind in ('episode','chapter')),
+  number text not null, created_at timestamptz not null default now(),
+  unique (challenger, opponent, media_id, kind, number));
+create table if not exists public.same_page_activity (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  day date not null default current_date, primary key (user_id, day));
+create table if not exists public.same_page_premieres (
+  id uuid primary key default gen_random_uuid(),
+  media_id integer not null, kind text not null check (kind in ('episode','chapter')),
+  number text not null, title text not null, premiere_at timestamptz not null,
+  unique (media_id, kind, number));
+create table if not exists public.same_page_privacy (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  share_progress boolean not null default false,
+  accept_companions boolean not null default true,
+  notify_replies boolean not null default true,
+  notify_prediction boolean not null default true,
+  notify_premiere boolean not null default true);
+create table if not exists public.same_page_notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null check (kind in ('reply','prediction','premiere','duel','companion')),
+  body text not null check (char_length(body) between 1 and 280),
+  read_at timestamptz, created_at timestamptz not null default now());
+alter table public.same_page_companions enable row level security;
+alter table public.same_page_duels enable row level security;
+alter table public.same_page_activity enable row level security;
+alter table public.same_page_premieres enable row level security;
+alter table public.same_page_privacy enable row level security;
+alter table public.same_page_notifications enable row level security;
+revoke all on public.same_page_companions, public.same_page_duels,
+  public.same_page_activity, public.same_page_premieres,
+  public.same_page_privacy, public.same_page_notifications
+  from anon, authenticated;
+
+-- Mia prediction engine: spoiler-safe by construction. Questions use
+-- ONLY the unit number and rotating generic templates — never plot,
+-- synopsis, characters or any source data past the viewer's boundary.
+-- Correct option is set later by service role only (no grant below).
+create or replace function public.same_page_ensure_poll(
+  p_media integer, p_kind text, p_number text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_i integer := (abs(hashtext(p_media::text||p_kind||p_number)) % 4);
+  v_q text; v_o jsonb;
+begin
+  if auth.uid() is null then raise exception 'sign in required'; end if;
+  if public.same_page_progress(p_media,p_kind) >= p_number::numeric then
+    return public.same_page_poll(p_media,p_kind,p_number); end if;
+  v_q := (array[
+    'توقّع ميا: كيف بتنتهي هذه الوحدة؟',
+    'توقّع ميا: شن أكبر لحظة جاية؟',
+    'توقّع ميا: من بيخطف المشهد؟',
+    'توقّع ميا: النهاية بتخلّيك تكمّل طول؟'])[v_i+1];
+  v_o := (array[
+    '["نهاية هادية","مفاجأة كبيرة","تعليقة قوية"]'::jsonb,
+    '["مواجهة","كشف سر","لحظة مؤثرة"]'::jsonb,
+    '["البطل","شخصية جانبية","وجه جديد"]'::jsonb,
+    '["أكيد","يمكن","نوقف شوية"]'::jsonb])[v_i+1];
+  insert into public.same_page_polls (media_id,kind,number,question,options)
+  values (p_media,p_kind,p_number,v_q,v_o)
+  on conflict (media_id,kind,number) do nothing;
+  return public.same_page_poll(p_media,p_kind,p_number);
+end $$;
+
+create or replace function public.same_page_companion_invite(p_username text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  select id into v_id from public.profiles where username = p_username;
+  if v_id is null or v_id = auth.uid() then raise exception 'bad companion'; end if;
+  if exists (select 1 from public.same_page_privacy
+             where user_id=v_id and not accept_companions) then
+    raise exception 'companions closed'; end if;
+  if public.dm_blocked(auth.uid(), v_id) then raise exception 'blocked'; end if;
+  insert into public.same_page_companions (user_id,companion_id)
+  values (auth.uid(),v_id) on conflict do nothing;
+  insert into public.same_page_notifications (user_id,kind,body)
+  values (v_id,'companion','دعوة رفيق جديدة على نفس الصفحة');
+end $$;
+
+create or replace function public.same_page_companion_accept(p_username text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  select id into v_id from public.profiles where username = p_username;
+  update public.same_page_companions set accepted=true
+   where user_id=v_id and companion_id=auth.uid();
+  insert into public.same_page_companions (user_id,companion_id,accepted)
+  values (auth.uid(),v_id,true)
+  on conflict (user_id,companion_id) do update set accepted=true;
+end $$;
+
+create or replace function public.same_page_companions()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'username',pr.username,'accepted',c.accepted)),'[]'::jsonb)
+  from public.same_page_companions c
+  join public.profiles pr on pr.id=c.companion_id
+  where c.user_id=auth.uid() and not public.dm_blocked(auth.uid(),c.companion_id)
+$$;
+
+create or replace function public.same_page_duel_challenge(
+  p_username text,p_media integer,p_kind text,p_number text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  select id into v_id from public.profiles where username=p_username;
+  if v_id is null or v_id=auth.uid() then raise exception 'bad opponent'; end if;
+  if public.same_page_progress(p_media,p_kind) >= p_number::numeric then
+    raise exception 'already completed'; end if;
+  insert into public.same_page_duels (challenger,opponent,media_id,kind,number)
+  values (auth.uid(),v_id,p_media,p_kind,p_number) on conflict do nothing;
+  insert into public.same_page_notifications (user_id,kind,body)
+  values (v_id,'duel','تحدّي مبارزة توقّع جديد');
+end $$;
+
+-- League: points from correct predictions + petals received, this week.
+create or replace function public.same_page_league()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(row_to_json(r) order by r.points desc),'[]'::jsonb)
+  from (select pr.username,
+    (select count(*)*10 from public.same_page_predictions p
+       join public.same_page_polls po on po.id=p.poll_id
+      where p.user_id=pr.id and po.correct_option=p.option_index
+        and p.created_at > now()-interval '7 days')
+    + (select count(*) from public.same_page_reaction_petals pt
+       join public.same_page_reactions x on x.id=pt.reaction_id
+      where x.user_id=pr.id and x.created_at > now()-interval '7 days')
+    as points
+    from public.profiles pr
+    where not public.dm_blocked(auth.uid(),pr.id)
+    order by points desc limit 20) r where r.points > 0
+$$;
+
+create or replace function public.same_page_premieres()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(row_to_json(r) order by r.premiere_at),'[]'::jsonb)
+  from (select title,premiere_at,media_id,kind,number
+        from public.same_page_premieres
+        where premiere_at > now()-interval '1 day'
+        order by premiere_at limit 10) r
+$$;
+
+create or replace function public.same_page_touch_activity()
+returns void language sql security definer set search_path = public as $$
+  insert into public.same_page_activity (user_id) values (auth.uid())
+  on conflict do nothing
+$$;
+
+create or replace function public.same_page_my_standing()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare v_streak integer := 0; v_day date := current_date;
+begin
+  if not exists (select 1 from public.same_page_activity
+                 where user_id=auth.uid() and day=v_day) then
+    v_day := v_day - 1; end if;
+  while exists (select 1 from public.same_page_activity
+                where user_id=auth.uid() and day=v_day) loop
+    v_streak := v_streak+1; v_day := v_day-1;
+  end loop;
+  return jsonb_build_object('streak',v_streak,
+    'points',(select count(*)*10 from public.same_page_predictions p
+       join public.same_page_polls po on po.id=p.poll_id
+      where p.user_id=auth.uid() and po.correct_option=p.option_index),
+    'companions',(select count(*) from public.same_page_companions
+      where user_id=auth.uid() and accepted));
+end $$;
+
+create or replace function public.same_page_privacy_get()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce((select row_to_json(p)::jsonb from public.same_page_privacy p
+                   where user_id=auth.uid()),
+    '{"share_progress":false,"accept_companions":true,"notify_replies":true,
+      "notify_prediction":true,"notify_premiere":true}'::jsonb)
+$$;
+
+create or replace function public.same_page_privacy_set(
+  p_share boolean,p_accept boolean,p_replies boolean,
+  p_prediction boolean,p_premiere boolean)
+returns void language sql security definer set search_path = public as $$
+  insert into public.same_page_privacy values
+    (auth.uid(),p_share,p_accept,p_replies,p_prediction,p_premiere)
+  on conflict (user_id) do update set share_progress=excluded.share_progress,
+    accept_companions=excluded.accept_companions,
+    notify_replies=excluded.notify_replies,
+    notify_prediction=excluded.notify_prediction,
+    notify_premiere=excluded.notify_premiere
+$$;
+
+grant execute on function public.same_page_ensure_poll(integer,text,text),
+  public.same_page_companion_invite(text),
+  public.same_page_companion_accept(text), public.same_page_companions(),
+  public.same_page_duel_challenge(text,integer,text,text),
+  public.same_page_league(), public.same_page_premieres(),
+  public.same_page_touch_activity(), public.same_page_my_standing(),
+  public.same_page_privacy_get(),
+  public.same_page_privacy_set(boolean,boolean,boolean,boolean,boolean)
+  to authenticated;

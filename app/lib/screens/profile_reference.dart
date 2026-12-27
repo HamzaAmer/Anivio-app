@@ -62,6 +62,7 @@ const List<_Row> _settingsRows = [
   _Row('إعدادات التنزيلات', icon: 'download', route: 'downloadssettings'),
   _Row('التخزين', icon: 'layers', route: 'storagesettings'),
   _Row('الإبلاغ عن خطأ', icon: 'triangle-alert', route: 'bugreport'),
+  _Row('خصوصية على نفس الصفحة', icon: 'shield', route: 'samepageprivacy'),
   _Row('حول أنيفيو', icon: 'info', route: 'about'),
 ];
 

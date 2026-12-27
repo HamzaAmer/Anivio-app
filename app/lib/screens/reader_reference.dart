@@ -77,6 +77,8 @@ import '../glass/app_glass.dart' show liquidGlassN;
 import '../glass/native_glass.dart';
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
+import '../data/same_page.dart';
+import 'same_page_phase2.dart';
 
 /// Page indices to prefetch around [current] (0-based) out of [count]
 /// pages: the current page first, then up to [ahead] following pages in
@@ -1142,6 +1144,18 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
                   ),
                 ),
                 _topBar(),
+                if (_chrome && _mediaId != null && _mediaId! > 0)
+                  PositionedDirectional(
+                    end: 12,
+                    top: 110,
+                    child: SamePageMomentButton(
+                      mediaId: _mediaId!,
+                      title: _title,
+                      kind: SamePageKind.chapter,
+                      number: '$_chapterNumber',
+                      atPage: _page,
+                    ),
+                  ),
                 if (_pageCount > 0) _bottomBar(),
                 if (!_chrome && _pagePill && _pageCount > 0) _pagePillView(),
                 if (_chrome && _autoEnabled && _pageCount > 0) _autoPill(),
