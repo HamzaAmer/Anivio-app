@@ -31,7 +31,9 @@ struct NativeGlassSwitchView: View {
     ))
     .labelsHidden()
     .toggleStyle(.switch)
-    .controlSize(.mini)
+    // Regular control size: .mini squashed the iOS 26 glass switch
+    // to half height inside its 51x44 frame (addons/downloads,
+    // Hamza 2026-12-27). Regular is Apple's 51x31 track.
     .fixedSize()
     .tint(Color(red: 0.882, green: 0.114, blue: 0.282))
     .disabled(!model.enabled)
@@ -59,7 +61,7 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
     container = UIView(frame: frame)
     container.backgroundColor = .clear
     container.isOpaque = false
-    container.clipsToBounds = true
+    container.clipsToBounds = false // lens magnifies past bounds while dragging
     super.init()
     model.onChanged = { [weak self] v in
       self?.channel.invokeMethod("onChanged", arguments: v)
@@ -87,7 +89,7 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
       let host = UIHostingController(rootView: NativeGlassSwitchView(model: model))
       host.view.backgroundColor = .clear
       host.view.isOpaque = false
-      host.view.clipsToBounds = true
+      host.view.clipsToBounds = false
       host.view.translatesAutoresizingMaskIntoConstraints = false
       container.addSubview(host.view)
       NSLayoutConstraint.activate([

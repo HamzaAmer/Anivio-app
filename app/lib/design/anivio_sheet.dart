@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart'
     show Material, MaterialType, Theme;
 
 import '../glass/app_glass.dart' show liquidGlassN;
-import '../glass/native_glass.dart' show nativeViewsHide, nativeViewsShow;
 
 /// A sheet body's fill, glass-aware: Liquid Glass on, the approved
 /// opaque fill goes translucent so [AnivioSheetGlass]'s backdrop blur
@@ -312,33 +311,9 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     duration: const Duration(milliseconds: 300),
   );
 
-  // Native platform views inside the sheet ignore its entrance
-  // opacity/translate and lag its drag transform, ghosting over the
-  // scrim while the sheet moves. Hold them as drawn placeholders
-  // while the sheet is entering, dragged, or settling; release at
-  // rest so switch/segmented drag inside the sheet is untouched.
-  bool _nativeHeld = false;
-  bool _nativeApplied = false;
-
-  void _syncNativeHold() {
-    final want = _enter.isAnimating || _engaged || _settling;
-    if (want == _nativeHeld) return;
-    _nativeHeld = want;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_nativeHeld && !_nativeApplied) {
-        _nativeApplied = true;
-        nativeViewsHide();
-      } else if (!_nativeHeld && _nativeApplied) {
-        _nativeApplied = false;
-        nativeViewsShow();
-      }
-    });
-  }
-
   @override
   void initState() {
     super.initState();
-    _enter.addStatusListener((_) => _syncNativeHold());
     if (WidgetsBinding
         .instance
         .platformDispatcher
@@ -348,16 +323,10 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     } else {
       _enter.forward();
     }
-    _syncNativeHold();
   }
 
   @override
   void dispose() {
-    if (_nativeApplied) {
-      _nativeApplied = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) => nativeViewsShow());
-    }
-    _nativeHeld = false;
     _anim.dispose();
     _enter.dispose();
     super.dispose();
@@ -397,7 +366,6 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
       _anim.removeListener(tick);
     }
     _setOffset(target);
-    _syncNativeHold();
   }
 
   Future<void> dismissAnimated([double velocity = 0]) async {
@@ -406,7 +374,6 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     final confirm = widget.confirmDismiss;
     if (confirm != null && !await confirm()) {
       _settling = false;
-      _syncNativeHold();
       await _springTo(0, velocity);
       return;
     }
@@ -421,7 +388,6 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     _settling = true;
     await _springTo(0, velocity);
     _settling = false;
-    _syncNativeHold();
   }
 
   void _release(double velocity) {
@@ -486,7 +452,6 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
           e.position.dy - base > (e.position.dx - _startX).abs()) {
         _engaged = true;
         _engageBaseY = base + 12;
-        _syncNativeHold();
       } else {
         return;
       }
@@ -509,7 +474,6 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
     _pointer = null;
     _engaged = false;
     if (engaged && !_settling) _release(velocity);
-    _syncNativeHold();
   }
 
   @override
@@ -529,12 +493,15 @@ class _AnivioSheetDragState extends State<AnivioSheetDrag>
             final rise = _sheetHeight * 0.35 > 180
                 ? 180.0
                 : _sheetHeight * 0.35;
-            return Opacity(
-              opacity: 0.4 + 0.6 * t,
-              child: Transform.translate(
-                offset: Offset(0, _offset + (1 - t) * rise),
-                child: child,
-              ),
+            // Translate only, NO opacity: opacity over the sheet's
+            // BackdropFilter + native platform views painted a lagging
+            // rectangular band / duplicated content while dragging
+            // (remove + library-status sheets, Hamza 2026-12-27).
+            // Hybrid composition moves native views with the
+            // transform exactly; nothing is hidden or swapped.
+            return Transform.translate(
+              offset: Offset(0, _offset + (1 - t) * rise),
+              child: child,
             );
           },
           child: KeyedSubtree(
