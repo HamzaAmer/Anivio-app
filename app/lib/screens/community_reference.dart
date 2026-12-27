@@ -45,6 +45,7 @@ import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
+import '../glass/native_glass.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import 'nav_args.dart';
@@ -952,29 +953,36 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                   Row(
                     children: [
                       Expanded(
-                        child: AnivioPressable(
+                        child: GlassPillButton(
                           onTap: () => setState(() => _createRoomOpen = true),
-                          behavior: HitTestBehavior.opaque,
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 50),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 13,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AnivioColour.accent,
-                              borderRadius: BorderRadius.circular(
-                                AnivioShape.r_btn,
+                          title: 'افتح غرفة',
+                          prominent: true,
+                          height: 50,
+                          fontSize: 15,
+                          fallback: AnivioPressable(
+                            onTap: () => setState(() => _createRoomOpen = true),
+                            behavior: HitTestBehavior.opaque,
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 50),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 13,
                               ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'افتح غرفة',
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w900,
-                                  color: anivioTone(0xFFFFFFFF),
+                              decoration: BoxDecoration(
+                                color: AnivioColour.accent,
+                                borderRadius: BorderRadius.circular(
+                                  AnivioShape.r_btn,
+                                ),
+                              ),
+                              child: Center(
+                                child: Text(
+                                  'افتح غرفة',
+                                  style: TextStyle(
+                                    fontFamily: AnivioType.arabicFace,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w900,
+                                    color: anivioTone(0xFFFFFFFF),
+                                  ),
                                 ),
                               ),
                             ),
@@ -2200,7 +2208,10 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                         decoration: BoxDecoration(
                           color: AnivioColour.accent,
                           shape: BoxShape.circle,
-                          border: Border.all(color: const Color(0x00000000), width: 2),
+                          border: Border.all(
+                            color: const Color(0x00000000),
+                            width: 2,
+                          ),
                         ),
                       ),
                     ),

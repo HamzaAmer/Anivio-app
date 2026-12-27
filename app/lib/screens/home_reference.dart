@@ -398,25 +398,32 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 13),
-                AnivioPressable(
+                GlassPillButton(
                   onTap: _openSupport,
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    decoration: BoxDecoration(
-                      color: AnivioColour.accent,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        'خيارات الدعم',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: AnivioType.s15,
-                          fontWeight: FontWeight.w900,
-                          color: anivioTone(0xFFFFFFFF),
+                  title: 'خيارات الدعم',
+                  prominent: true,
+                  height: 48,
+                  fontSize: 15,
+                  fallback: AnivioPressable(
+                    onTap: _openSupport,
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      decoration: BoxDecoration(
+                        color: AnivioColour.accent,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          'خيارات الدعم',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s15,
+                            fontWeight: FontWeight.w900,
+                            color: anivioTone(0xFFFFFFFF),
+                          ),
                         ),
                       ),
                     ),
@@ -428,14 +435,20 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
           Semantics(
             button: true,
             label: 'إخفاء بطاقة الدعم',
-            child: AnivioPressable(
+            child: GlassCircleButton(
               onTap: _retireSupportCard,
-              behavior: HitTestBehavior.opaque,
-              child: SizedBox(
-                width: 36,
-                height: 36,
-                child: Center(
-                  child: AnivioIcon('x', size: 17, color: AnivioColour.faint),
+              symbol: 'xmark',
+              label: 'إخفاء بطاقة الدعم',
+              size: 36,
+              fallback: AnivioPressable(
+                onTap: _retireSupportCard,
+                behavior: HitTestBehavior.opaque,
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: Center(
+                    child: AnivioIcon('x', size: 17, color: AnivioColour.faint),
+                  ),
                 ),
               ),
             ),
@@ -1505,25 +1518,32 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 13),
-                AnivioPressable(
+                GlassPillButton(
                   onTap: widget.onSearch,
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    decoration: BoxDecoration(
-                      color: AnivioColour.accent,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        'اكتشف الأعمال',
-                        style: TextStyle(
-                          fontFamily: AnivioType.arabicFace,
-                          fontSize: AnivioType.s15,
-                          fontWeight: FontWeight.w900,
-                          color: anivioTone(0xFFFFFFFF),
+                  title: 'اكتشف الأعمال',
+                  prominent: true,
+                  height: 48,
+                  fontSize: 15,
+                  fallback: AnivioPressable(
+                    onTap: widget.onSearch,
+                    behavior: HitTestBehavior.opaque,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      decoration: BoxDecoration(
+                        color: AnivioColour.accent,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          'اكتشف الأعمال',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s15,
+                            fontWeight: FontWeight.w900,
+                            color: anivioTone(0xFFFFFFFF),
+                          ),
                         ),
                       ),
                     ),
@@ -1532,15 +1552,21 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               ],
             ),
           ),
-          AnivioPressable(
+          GlassCircleButton(
             key: const ValueKey('homeHintDismiss'),
             onTap: _dismissHint,
-            behavior: HitTestBehavior.opaque,
-            child: SizedBox(
-              width: 36,
-              height: 36,
-              child: Center(
-                child: AnivioIcon('x', size: 17, color: AnivioColour.faint),
+            symbol: 'xmark',
+            label: 'إخفاء',
+            size: 36,
+            fallback: AnivioPressable(
+              onTap: _dismissHint,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                width: 36,
+                height: 36,
+                child: Center(
+                  child: AnivioIcon('x', size: 17, color: AnivioColour.faint),
+                ),
               ),
             ),
           ),
@@ -2072,25 +2098,35 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
           ),
           const Spacer(),
           if (trailing != null)
-            AnivioPressable(
-              // المزيد opens the section's category page; الكل opens
-              // the library. Neither lands on Search any more.
+            // Apple's glass pill when Liquid Glass is on (Hamza
+            // 2026-12-27: «الكل»/«المزيد» were drawn, not glass);
+            // the drawn sec-head pill stays as fallback. المزيد
+            // opens the section's category page; الكل opens the
+            // library. Neither lands on Search any more.
+            GlassPillButton(
               onTap: onTrailing,
-              behavior: HitTestBehavior.opaque,
-              child: AnivioSurface(
-                spec: AnivioMaterial.secHead,
-                radius: const BorderRadius.all(Radius.circular(999)),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 15,
-                  vertical: 7,
-                ),
-                child: Text(
-                  trailing,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: AnivioType.s13_5,
-                    fontWeight: FontWeight.w800,
-                    color: AnivioColour.accent2,
+              title: trailing,
+              height: 34,
+              fontSize: 13.5,
+              width: 36 + trailing.length * 8.5,
+              fallback: AnivioPressable(
+                onTap: onTrailing,
+                behavior: HitTestBehavior.opaque,
+                child: AnivioSurface(
+                  spec: AnivioMaterial.secHead,
+                  radius: const BorderRadius.all(Radius.circular(999)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 15,
+                    vertical: 7,
+                  ),
+                  child: Text(
+                    trailing,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: AnivioType.s13_5,
+                      fontWeight: FontWeight.w800,
+                      color: AnivioColour.accent2,
+                    ),
                   ),
                 ),
               ),
@@ -2205,19 +2241,28 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               ),
             ),
             const SizedBox(width: 14),
-            Container(
-              width: 46,
-              height: 46,
-              decoration: const BoxDecoration(
-                color: AnivioColour.accent,
-                shape: BoxShape.circle,
-              ),
-              child: Center(
-                child: AnivioIcon(
-                  icon,
-                  size: 19,
-                  color: anivioTone(0xFFFFFFFF),
-                  filled: true,
+            // Crimson prominent Apple glass circle when Liquid
+            // Glass is on; solid drawn circle is the fallback.
+            GlassCircleButton(
+              onTap: onTap,
+              symbol: AnivioSfSymbols.names[icon] ?? icon,
+              label: icon == 'play' ? 'تشغيل' : 'قراءة',
+              size: 46,
+              prominent: true,
+              fallback: Container(
+                width: 46,
+                height: 46,
+                decoration: const BoxDecoration(
+                  color: AnivioColour.accent,
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: AnivioIcon(
+                    icon,
+                    size: 19,
+                    color: anivioTone(0xFFFFFFFF),
+                    filled: true,
+                  ),
                 ),
               ),
             ),

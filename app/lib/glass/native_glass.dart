@@ -1,4 +1,3 @@
-
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show Factory, kIsWeb;
@@ -51,7 +50,6 @@ final ValueNotifier<int> nativeViewsHiddenN = ValueNotifier<int>(0);
 /// Hamza 2026-12-27). Every other native view swaps to its drawn
 /// placeholder until the switch settles.
 final ValueNotifier<bool> nativeViewsTabHoldN = ValueNotifier<bool>(false);
-
 
 void nativeViewsHide() => nativeViewsHiddenN.value++;
 void nativeViewsShow() {
@@ -635,33 +633,36 @@ class _NativeGlassButtonState extends State<NativeGlassButton> {
               : estWidth,
           height: constraints.maxHeight.isFinite ? constraints.maxHeight : 44,
           child: NativeViewGate(
-            placeholder: widget.placeholder ?? Container(
-              decoration: BoxDecoration(
-                color: widget.prominent || widget.selected
-                    ? const Color(0xFFE11D48)
-                    : (Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0x24FFFFFF)
-                          : const Color(0x14000000)),
-                borderRadius: BorderRadius.circular(widget.radius),
-              ),
-              alignment: Alignment.center,
-              child: widget.title == null
-                  ? null
-                  : Text(
-                      widget.title!,
-                      style: TextStyle(
-                        fontSize: widget.fontSize,
-                        fontWeight: FontWeight.w700,
-                        color:
-                            widget.prominent ||
-                                widget.selected ||
-                                Theme.of(context).brightness == Brightness.dark
-                            ? const Color(0xFFFFFFFF)
-                            : const Color(0xFF23232B),
-                      ),
-                      maxLines: 1,
-                    ),
-            ),
+            placeholder:
+                widget.placeholder ??
+                Container(
+                  decoration: BoxDecoration(
+                    color: widget.prominent || widget.selected
+                        ? const Color(0xFFE11D48)
+                        : (Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0x24FFFFFF)
+                              : const Color(0x14000000)),
+                    borderRadius: BorderRadius.circular(widget.radius),
+                  ),
+                  alignment: Alignment.center,
+                  child: widget.title == null
+                      ? null
+                      : Text(
+                          widget.title!,
+                          style: TextStyle(
+                            fontSize: widget.fontSize,
+                            fontWeight: FontWeight.w700,
+                            color:
+                                widget.prominent ||
+                                    widget.selected ||
+                                    Theme.of(context).brightness ==
+                                        Brightness.dark
+                                ? const Color(0xFFFFFFFF)
+                                : const Color(0xFF23232B),
+                          ),
+                          maxLines: 1,
+                        ),
+                ),
             child: UiKitView(
               viewType: 'anivio/native-glass-button',
               creationParams: _params(context),
@@ -788,6 +789,7 @@ class GlassCircleButton extends StatelessWidget {
     required this.fallback,
     this.size = 44,
     this.selected = false,
+    this.prominent = false,
   });
   final VoidCallback? onTap;
   final String symbol;
@@ -795,6 +797,9 @@ class GlassCircleButton extends StatelessWidget {
   final Widget fallback;
   final double size;
   final bool selected;
+
+  /// Crimson-tinted prominent glass (resume play/read circles).
+  final bool prominent;
   @override
   Widget build(BuildContext context) {
     ensureNativeGlassSupport();
@@ -809,6 +814,7 @@ class GlassCircleButton extends StatelessWidget {
                 symbol: symbol,
                 label: label,
                 selected: selected,
+                prominent: prominent,
                 fontSize: size * 0.42,
                 radius: size / 2,
                 placeholder: fallback,
@@ -831,6 +837,7 @@ class GlassPillButton extends StatelessWidget {
     this.selected = false,
     this.height = 44,
     this.fontSize = 14,
+    this.width,
   });
   final VoidCallback? onTap;
   final String title;
@@ -840,6 +847,10 @@ class GlassPillButton extends StatelessWidget {
   final bool selected;
   final double height;
   final double fontSize;
+
+  /// Explicit width when the title-length estimate is too wide
+  /// (small section-head pills like «الكل»/«المزيد»).
+  final double? width;
   @override
   Widget build(BuildContext context) {
     ensureNativeGlassSupport();
@@ -851,7 +862,8 @@ class GlassPillButton extends StatelessWidget {
               // width gets infinite constraints and crashes on launch
               // (hero 'في مكتبتي', cc0fe8f). Expanded parents still
               // stretch it to their tight width.
-              width: 44 + title.length * 9.5 + (symbol == null ? 0 : 26),
+              width:
+                  width ?? 44 + title.length * 9.5 + (symbol == null ? 0 : 26),
               height: height,
               child: NativeGlassButton(
                 onTap: onTap,

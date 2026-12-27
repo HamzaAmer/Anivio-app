@@ -60,9 +60,18 @@ final class NativeGlassButtonPlatformView: NSObject, FlutterPlatformView {
     config.cornerStyle = .capsule
     config.background.cornerRadius = radius
     if selected || prominent {
-      config.baseBackgroundColor = crimson
+      // Translucent crimson tint, not opaque: a solid base colour
+      // killed the glass material and read as a flat drawn pill
+      // (hero «شاهد الآن», Hamza 2026-12-27). The tint must let
+      // Apple's glass show through.
+      config.baseBackgroundColor = crimson.withAlphaComponent(0.62)
       config.baseForegroundColor = .white
     } else {
+      // Faint tint so the neutral glass reads translucent over dark
+      // artwork instead of milky grey («مكتبتي» hero button).
+      config.baseBackgroundColor = dark
+        ? UIColor.white.withAlphaComponent(0.10)
+        : UIColor.black.withAlphaComponent(0.05)
       config.baseForegroundColor = dark
         ? UIColor(red: 0.851, green: 0.827, blue: 0.863, alpha: 1)
         : UIColor(red: 0.227, green: 0.208, blue: 0.239, alpha: 1)
