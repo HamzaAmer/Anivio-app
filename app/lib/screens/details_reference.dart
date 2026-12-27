@@ -1105,19 +1105,25 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                             ),
                           ),
                         ),
+                        // Keyed by tab: content fully replaces on
+                        // switch, no element reuse/crossfade ghost
+                        // of the previous tab (Hamza 2026-12-27).
                         if (_tab == 0)
                           SliverPadding(
+                            key: const ValueKey('details-tab-0'),
                             padding: const EdgeInsets.symmetric(horizontal: 18),
                             sliver: SliverToBoxAdapter(child: _infoPanel()),
                           ),
                         if (_tab == 1) ..._epsSlivers(),
                         if (_tab == 2)
                           SliverPadding(
+                            key: const ValueKey('details-tab-2'),
                             padding: const EdgeInsets.symmetric(horizontal: 18),
                             sliver: SliverToBoxAdapter(child: _statsPanel()),
                           ),
                         if (_tab == 3)
                           SliverPadding(
+                            key: const ValueKey('details-tab-3'),
                             padding: const EdgeInsets.symmetric(horizontal: 18),
                             sliver: SliverToBoxAdapter(child: _charsPanel()),
                           ),
@@ -2552,6 +2558,7 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
     final d = _detail!;
     return [
       SliverPadding(
+        key: const ValueKey('details-tab-1'),
         padding: const EdgeInsets.symmetric(horizontal: 18),
         sliver: SliverToBoxAdapter(
           child: Column(

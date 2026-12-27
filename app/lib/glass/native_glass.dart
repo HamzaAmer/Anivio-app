@@ -45,6 +45,15 @@ bool get nativeGlassActive => nativeGlassSupportedN.value && liquidGlassN.value;
 /// settles. Layout never moves, nothing overlaps.
 final ValueNotifier<int> nativeViewsHiddenN = ValueNotifier<int>(0);
 
+/// Separate hold for tab/segmented switches. The segmented control
+/// itself is exempt from this hold: unmounting it on every pick
+/// killed Apple's lens mid-animation and its async remount painted
+/// a second lens over the new tab (details tabs still overlapping,
+/// Hamza 2026-12-27). Every other native view swaps to its drawn
+/// placeholder until the switch settles.
+final ValueNotifier<bool> nativeViewsTabHoldN = ValueNotifier<bool>(false);
+Timer? _tabHoldTimer;
+
 void nativeViewsHide() => nativeViewsHiddenN.value++;
 void nativeViewsShow() {
   if (nativeViewsHiddenN.value > 0) nativeViewsHiddenN.value--;
@@ -52,13 +61,21 @@ void nativeViewsShow() {
 
 /// Same-size drawn stand-in shown only during transitions.
 class NativeViewGate extends StatelessWidget {
-  const NativeViewGate({super.key, required this.child, this.placeholder});
+  const NativeViewGate({
+    super.key,
+    required this.child,
+    this.placeholder,
+    this.exemptFromTabHold = false,
+  });
   final Widget child;
   final Widget? placeholder;
+  final bool exemptFromTabHold;
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<int>(
-    valueListenable: nativeViewsHiddenN,
-    builder: (context, hidden, child) => hidden > 0
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Listenable.merge([nativeViewsHiddenN, nativeViewsTabHoldN]),
+    builder: (context, child) =>
+        nativeViewsHiddenN.value > 0 ||
+            (nativeViewsTabHoldN.value && !exemptFromTabHold)
         ? (placeholder ??
               const DecoratedBox(
                 decoration: BoxDecoration(
@@ -126,13 +143,19 @@ class _NativeScrollGateState extends State<NativeScrollGate> {
       );
 }
 
-/// Hold native views as drawn placeholders for [ms] (tab switches:
-/// previous tab content overlapped the new tab while native views
-/// caught up).
-void nativeViewsHoldBriefly([int ms = 400]) {
+/// Hold native views as drawn placeholders through a tab/segmented
+/// switch until it fully settles. Extendable: rapid picks reset the
+/// one timer instead of stacking counts whose early timers released
+/// the hold mid-switch. 700ms covers the content swap, the scroll
+/// correction when the new tab is shorter, and platform-view
+/// disposal of the previous tab's controls.
+void nativeViewsHoldBriefly([int ms = 700]) {
   if (!nativeGlassActive) return;
-  nativeViewsHide();
-  Timer(Duration(milliseconds: ms), nativeViewsShow);
+  nativeViewsTabHoldN.value = true;
+  _tabHoldTimer?.cancel();
+  _tabHoldTimer = Timer(Duration(milliseconds: ms), () {
+    nativeViewsTabHoldN.value = false;
+  });
 }
 
 /// Translucent glass background behind [child].
@@ -468,6 +491,10 @@ class _NativeSegmentedControlState extends State<NativeSegmentedControl> {
     return SizedBox(
       height: widget.height,
       child: NativeViewGate(
+        // The control driving the switch stays mounted through it:
+        // Apple's lens animates once, never unmounts/remounts into
+        // a duplicate. Scroll/route holds still gate it.
+        exemptFromTabHold: true,
         placeholder: Builder(
           builder: (context) {
             final dark = Theme.of(context).brightness == Brightness.dark;

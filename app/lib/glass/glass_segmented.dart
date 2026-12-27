@@ -13,7 +13,8 @@ import 'native_glass.dart'
         NativeSegmentedControl,
         ensureNativeGlassSupport,
         nativeGlassActive,
-        nativeGlassSupportedN;
+        nativeGlassSupportedN,
+        nativeViewsHoldBriefly;
 
 /// Liquid Glass segmented menu with a sliding lens — the same language as
 /// the bottom bar, for every menu/list selector in the app: details tabs,
@@ -190,7 +191,7 @@ class _GlassSegmentedState extends State<GlassSegmented>
     if (widget.enabled &&
         !widget.disabledIndices.contains(i) &&
         i != widget.selected) {
-      widget.onPick(i);
+      _pick(i);
     }
   }
 
@@ -207,6 +208,16 @@ class _GlassSegmentedState extends State<GlassSegmented>
     }
   }
 
+  /// Every segmented switch app-wide holds other native views as
+  /// drawn placeholders until the switch settles (details tabs,
+  /// appearance, notifications, Mia, quality/speed...). Same-tab
+  /// picks are dropped so content never rebuilds under itself.
+  void _pick(int i) {
+    if (i == widget.selected) return;
+    nativeViewsHoldBriefly();
+    widget.onPick(i);
+  }
+
   @override
   Widget build(BuildContext context) {
     ensureNativeGlassSupport();
@@ -217,7 +228,7 @@ class _GlassSegmentedState extends State<GlassSegmented>
           return NativeSegmentedControl(
             labels: widget.labels,
             selected: widget.selected,
-            onPick: widget.onPick,
+            onPick: _pick,
             height: widget.height,
             fontSize: _fontSize,
             counts: widget.counts,
@@ -321,7 +332,7 @@ class _GlassSegmentedState extends State<GlassSegmented>
                       label: widget.labels[i],
                       onTap:
                           widget.enabled && !widget.disabledIndices.contains(i)
-                          ? () => widget.onPick(i)
+                          ? () => _pick(i)
                           : null,
                       child: ExcludeSemantics(
                         // Label colour follows the lens as it springs,
