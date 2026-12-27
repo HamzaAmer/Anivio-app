@@ -254,6 +254,20 @@ Future<void> _loadMiaGreetingState() async {
   _miaGreetingPick = null;
 }
 
+/// A work title inside an Arabic greeting sentence: bidi-isolated
+/// (FSI…PDI) so an English title with numbers/punctuation cannot
+/// reorder the Arabic around it, and truncated on its own — the
+/// header line ellipsizes as one line, and a long title used to
+/// eat the sentence's tail («…تستنى فيك») instead of itself.
+String _miaGreetingTitle(String title) {
+  final t = title.trim();
+  final runes = t.runes.toList();
+  final short = runes.length > 30
+      ? '${String.fromCharCodes(runes.take(29)).trimRight()}…'
+      : t;
+  return '\u2066$short\u2069';
+}
+
 List<String> _miaGreetingCandidates(DateTime now) {
   final hour = now.hour;
   final out = <String>[];
@@ -269,21 +283,21 @@ List<String> _miaGreetingCandidates(DateTime now) {
     final ep = lastEpisode.value[e.id];
     if (ep != null && ep > 0) {
       out.addAll([
-        'كمّل ${e.title} من الحلقة $ep؟',
-        'الحلقة $ep من ${e.title} تستنى فيك 🌸',
-        'وين وصلنا في ${e.title}؟ الحلقة $ep',
-        'جاهز للحلقة $ep من ${e.title}؟',
+        'كمّل ${_miaGreetingTitle(e.title)} من الحلقة $ep؟',
+        'الحلقة $ep من ${_miaGreetingTitle(e.title)} تستنى فيك 🌸',
+        'وين وصلنا في ${_miaGreetingTitle(e.title)}؟ الحلقة $ep',
+        'جاهز للحلقة $ep من ${_miaGreetingTitle(e.title)}؟',
       ]);
     } else {
-      out.add('شن رأيك نكمّلوا ${e.title}؟');
+      out.add('شن رأيك نكمّلوا ${_miaGreetingTitle(e.title)}؟');
     }
   }
   for (final e in reading.take(3)) {
     out.addAll([
-      'كمّل قراءة ${e.title}؟',
-      '${e.title} يناديك، نكمّلوا القراءة؟',
-      'وقفت في ${e.title}… نرجعولها؟',
-      'فصل جديد من ${e.title} قبل النوم؟',
+      'كمّل قراءة ${_miaGreetingTitle(e.title)}؟',
+      '${_miaGreetingTitle(e.title)} يناديك، نكمّلوا القراءة؟',
+      'وقفت في ${_miaGreetingTitle(e.title)}… نرجعولها؟',
+      'فصل جديد من ${_miaGreetingTitle(e.title)} قبل النوم؟',
     ]);
   }
   final planned = [
@@ -291,7 +305,9 @@ List<String> _miaGreetingCandidates(DateTime now) {
       if (e.status == 'planned') e,
   ];
   if (planned.isNotEmpty) {
-    out.add('عندك ${planned.first.title} في الانتظار، نبدوه؟');
+    out.add(
+      'عندك ${_miaGreetingTitle(planned.first.title)} في الانتظار، نبدوه؟',
+    );
     out.add('قائمتك فيها كنوز، نختاروا واحد؟');
   }
   final total = myList.entries.length;

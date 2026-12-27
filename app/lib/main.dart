@@ -198,6 +198,15 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) unawaited(refreshUser());
   }
 
+  @override
+  void didChangePlatformBrightness() {
+    // System theme mode: MaterialApp re-resolves its own theme, but
+    // anivioLightMode is published from build() — without this
+    // rebuild the reference screens kept the old appearance's
+    // colours until some unrelated setState.
+    if (themeModeN.value == ThemeMode.system && mounted) setState(() {});
+  }
+
   void _onTheme() => setState(() {});
 
   void _onProfile() {

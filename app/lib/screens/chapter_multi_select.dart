@@ -26,7 +26,9 @@ import '../glass/native_glass.dart';
 
 abstract final class _C {
   static const crimson = Color(0xFFE11D48);
-  static const crimson2 = Color(0xFFFB2C5D);
+  // Crimson text: the bright dark-mode tint washes on white.
+  static Color get crimson2 =>
+      anivioLightMode ? crimson : const Color(0xFFFB2C5D);
   // Theme-aware: light appearance gets a white surface with ink
   // text (the device bug was a black panel on the light theme);
   // dark keeps the approved near-black.
@@ -471,7 +473,7 @@ class ChapterSelectCheck extends StatelessWidget {
         color: selected ? _C.crimson : const Color(0x00000000),
         shape: BoxShape.circle,
         border: Border.all(
-          color: selected ? _C.crimson : const Color(0x59FFFFFF),
+          color: selected ? _C.crimson : anivioTone(0x59FFFFFF),
           width: 1.6,
         ),
       ),
@@ -857,7 +859,7 @@ class _ChapterRangeSheetState extends State<ChapterRangeSheet> {
             Text(
               _error!,
               key: const ValueKey('chapterRangeError'),
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
@@ -1159,7 +1161,8 @@ class BulkDownloadQueueSheet extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
               child: Container(
                 height: 5,
-                color: const Color(0x1FFFFFFF),
+                // Queue progress track: tone-aware, visible in light.
+                color: anivioTone(0x1FFFFFFF),
                 child: FractionallySizedBox(
                   alignment: AlignmentDirectional.centerStart,
                   widthFactor: item.progress.clamp(0.0, 1.0),
@@ -1193,7 +1196,7 @@ class BulkDownloadQueueSheet extends StatelessWidget {
             widthFactor: 1,
             child: Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: AnivioType.arabicFace,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w900,
@@ -1375,7 +1378,9 @@ class _SheetShell extends StatelessWidget {
                 24 + media.padding.bottom,
               ),
               decoration: BoxDecoration(
-                color: anivioSheetFill(Color(0xFF121218)),
+                // Tone first: the raw near-black fill stayed black in
+                // light mode under ink text.
+                color: anivioSheetFill(anivioTone(0xFF121218)),
                 borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
                 border: Border(top: BorderSide(color: _C.line)),
               ),
@@ -1389,7 +1394,7 @@ class _SheetShell extends StatelessWidget {
                         width: 42,
                         height: 5,
                         decoration: BoxDecoration(
-                          color: const Color(0x47FFFFFF),
+                          color: anivioTone(0x47FFFFFF),
                           borderRadius: BorderRadius.circular(3),
                         ),
                       ),

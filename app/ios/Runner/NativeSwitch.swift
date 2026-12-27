@@ -9,12 +9,14 @@ import UIKit
 final class NativeSwitchModel: ObservableObject {
   @Published var isOn: Bool
   @Published var enabled: Bool
+  @Published var dark: Bool
   var label: String?
   var onChanged: ((Bool) -> Void)?
-  init(isOn: Bool, enabled: Bool, label: String?) {
+  init(isOn: Bool, enabled: Bool, label: String?, dark: Bool) {
     self.isOn = isOn
     self.enabled = enabled
     self.label = label
+    self.dark = dark
   }
 }
 
@@ -38,6 +40,9 @@ struct NativeGlassSwitchView: View {
     .tint(Color(red: 0.882, green: 0.114, blue: 0.282))
     .disabled(!model.enabled)
     .accessibilityLabel(model.label ?? "")
+    // App appearance, not the system's: an in-app theme flip must
+    // re-scheme the off-track/thumb without remounting the switch.
+    .preferredColorScheme(model.dark ? .dark : .light)
     .frame(width: 51, height: 44)
   }
 }
@@ -54,7 +59,8 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
     model = NativeSwitchModel(
       isOn: params["value"] as? Bool ?? false,
       enabled: params["enabled"] as? Bool ?? true,
-      label: params["label"] as? String
+      label: params["label"] as? String,
+      dark: params["dark"] as? Bool ?? true
     )
     channel = FlutterMethodChannel(
       name: "anivio/native-switch/\(viewId)", binaryMessenger: messenger)
@@ -81,6 +87,11 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
           self.model.enabled = e
           self.toggle?.isEnabled = e
         }
+        if let d = p["dark"] as? Bool {
+          self.model.dark = d
+          self.toggle?.overrideUserInterfaceStyle = d ? .dark : .light
+          self.container.overrideUserInterfaceStyle = d ? .dark : .light
+        }
       }
       result(nil)
     }
@@ -104,6 +115,7 @@ final class NativeSwitchPlatformView: NSObject, FlutterPlatformView {
       t.isOn = model.isOn
       t.isEnabled = model.enabled
       t.onTintColor = UIColor(red: 0.882, green: 0.114, blue: 0.282, alpha: 1)
+      t.overrideUserInterfaceStyle = model.dark ? .dark : .light
       if let label = model.label { t.accessibilityLabel = label }
       t.translatesAutoresizingMaskIntoConstraints = false
       container.addSubview(t)

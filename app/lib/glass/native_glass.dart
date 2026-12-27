@@ -131,10 +131,13 @@ class NativeViewGate extends StatelessWidget {
             Positioned.fill(
               child:
                   placeholder ??
-                  const DecoratedBox(
+                  DecoratedBox(
                     decoration: BoxDecoration(
-                      color: Color(0x1FFFFFFF),
-                      borderRadius: BorderRadius.all(Radius.circular(22)),
+                      // Translucent white vanishes on light; ink there.
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0x1FFFFFFF)
+                          : const Color(0x1A000000),
+                      borderRadius: const BorderRadius.all(Radius.circular(22)),
                     ),
                   ),
             ),
@@ -179,7 +182,7 @@ void nativeViewsHoldBriefly([int ms = 700]) {}
 /// remains only in the bottom capsule, where icons/labels/lens all live
 /// inside the same native view and composite correctly.
 /// When glass is inactive, [fallback] paints instead.
-class NativeGlassBackground extends StatelessWidget {
+class NativeGlassBackground extends StatefulWidget {
   const NativeGlassBackground({
     super.key,
     required this.radius,
@@ -194,12 +197,48 @@ class NativeGlassBackground extends StatelessWidget {
   final bool crimsonTint;
   final bool interactive;
   @override
+  State<NativeGlassBackground> createState() => _NativeGlassBackgroundState();
+}
+
+class _NativeGlassBackgroundState extends State<NativeGlassBackground> {
+  MethodChannel? _channel;
+  bool? _sentDark;
+
+  /// Cached in build/didChangeDependencies: Theme.of is not legal
+  /// from the platform-view-created callback that also pushes.
+  bool _dark = true;
+
+  /// Theme flip re-schemes the mounted surface over its channel —
+  /// never a remount (platform-view teardown under live content is
+  /// the ghost/duplicate class this file keeps avoiding).
+  void _pushDark() {
+    if (!mounted || _channel == null || _sentDark == _dark) return;
+    _sentDark = _dark;
+    _channel?.invokeMethod('setDark', _dark).catchError((_) {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dark = Theme.of(context).brightness == Brightness.dark;
+    _pushDark();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     ensureNativeGlassSupport();
+    _dark = Theme.of(context).brightness == Brightness.dark;
     return AnimatedBuilder(
       animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
       builder: (context, _) {
-        if (!nativeGlassActive) return fallback;
+        if (!nativeGlassActive) return widget.fallback;
         // Original Apple glassEffect surface (Hamza 2026-12-27:
         // remove filter/backdrop glass). No BackdropFilter, no
         // drawn sheen/border over it.
@@ -211,16 +250,21 @@ class NativeGlassBackground extends StatelessWidget {
                 child: UiKitView(
                   viewType: 'anivio/native-glass-surface',
                   creationParams: <String, Object?>{
-                    'radius': radius,
-                    'dark': Theme.of(context).brightness == Brightness.dark,
-                    'crimson': crimsonTint,
-                    'interactive': interactive,
+                    'radius': widget.radius,
+                    'dark': _dark,
+                    'crimson': widget.crimsonTint,
+                    'interactive': widget.interactive,
                   },
                   creationParamsCodec: const StandardMessageCodec(),
+                  onPlatformViewCreated: (id) {
+                    _channel = MethodChannel('anivio/native-glass-surface/$id');
+                    _sentDark = null;
+                    _pushDark();
+                  },
                 ),
               ),
             ),
-            child,
+            widget.child,
           ],
         );
       },
@@ -247,6 +291,7 @@ class NativeAppleSwitch extends StatefulWidget {
 class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
   MethodChannel? _channel;
   VoidCallback? _unregister;
+  bool _dark = true;
   @override
   void dispose() {
     _unregister?.call();
@@ -254,13 +299,28 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
     super.dispose();
   }
 
+  void _push() {
+    _channel
+        ?.invokeMethod('setValue', <String, Object?>{
+          'value': widget.value,
+          'enabled': widget.onChanged != null,
+          'dark': _dark,
+        })
+        .catchError((_) {});
+  }
+
   @override
   void didUpdateWidget(NativeAppleSwitch old) {
     super.didUpdateWidget(old);
-    _channel?.invokeMethod('setValue', <String, Object?>{
-      'value': widget.value,
-      'enabled': widget.onChanged != null,
-    });
+    _push();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dark = Theme.of(context).brightness == Brightness.dark;
+    // Theme flip: re-scheme the mounted switch, never remount it.
+    _push();
   }
 
   @override
@@ -277,7 +337,9 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
             decoration: BoxDecoration(
               color: widget.value
                   ? const Color(0xFFE11D48)
-                  : const Color(0xFF3A3A3C),
+                  : (Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF3A3A3C)
+                        : const Color(0xFFC9BFC6)),
               borderRadius: BorderRadius.circular(16),
             ),
           ),
@@ -288,6 +350,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
             'value': widget.value,
             'enabled': widget.onChanged != null,
             'label': widget.label,
+            'dark': Theme.of(context).brightness == Brightness.dark,
           },
           creationParamsCodec: const StandardMessageCodec(),
           // Claim tap+horizontal drag so Flutter's arena does not steal
@@ -307,6 +370,7 @@ class _NativeAppleSwitchState extends State<NativeAppleSwitch> {
                 }
               });
             _unregister = registerNativeViewChannel(_channel!);
+            _push();
           },
         ),
       ),
@@ -708,10 +772,19 @@ class NativeGlassSlider extends StatefulWidget {
 class _NativeGlassSliderState extends State<NativeGlassSlider> {
   MethodChannel? _channel;
   VoidCallback? _unregister;
+  bool _dark = true;
   @override
   void didUpdateWidget(NativeGlassSlider old) {
     super.didUpdateWidget(old);
     _channel?.invokeMethod('setValue', widget.value).catchError((_) {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dark = Theme.of(context).brightness == Brightness.dark;
+    // Theme flip: re-scheme the mounted slider (track included).
+    _channel?.invokeMethod('setDark', _dark).catchError((_) {});
   }
 
   @override
@@ -728,13 +801,16 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
         width: c.maxWidth.isFinite ? c.maxWidth : 220,
         height: c.maxHeight.isFinite ? c.maxHeight : 44,
         child: NativeViewGate(
-          placeholder: const Center(
+          placeholder: Center(
             child: SizedBox(
               height: 4,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: Color(0x59FFFFFF),
-                  borderRadius: BorderRadius.all(Radius.circular(2)),
+                  // Track must read in both appearances.
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0x59FFFFFF)
+                      : const Color(0x33000000),
+                  borderRadius: const BorderRadius.all(Radius.circular(2)),
                 ),
               ),
             ),
@@ -744,6 +820,7 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
             creationParams: <String, Object?>{
               'value': widget.value,
               'rtl': widget.rtl,
+              'dark': Theme.of(context).brightness == Brightness.dark,
             },
             creationParamsCodec: const StandardMessageCodec(),
             gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
@@ -767,6 +844,7 @@ class _NativeGlassSliderState extends State<NativeGlassSlider> {
                   }
                 });
               _unregister = registerNativeViewChannel(_channel!);
+              _channel?.invokeMethod('setDark', _dark).catchError((_) {});
             },
           ),
         ),
@@ -902,6 +980,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
   MethodChannel? _channel;
   VoidCallback? _unregister;
   bool _fromNative = false;
+  bool _dark = true;
   void _sync() {
     if (_fromNative) return;
     _channel
@@ -913,6 +992,14 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
   void initState() {
     super.initState();
     widget.controller.addListener(_sync);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dark = Theme.of(context).brightness == Brightness.dark;
+    // Theme flip: re-scheme the mounted field, keep its text/focus.
+    _channel?.invokeMethod('setDark', _dark).catchError((_) {});
   }
 
   @override
@@ -932,14 +1019,20 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
         child: NativeViewGate(
           placeholder: Container(
             decoration: BoxDecoration(
-              color: const Color(0x1FFFFFFF),
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0x1FFFFFFF)
+                  : const Color(0x14000000),
               borderRadius: BorderRadius.circular(24),
             ),
             alignment: AlignmentDirectional.centerStart,
             padding: const EdgeInsetsDirectional.only(start: 16),
             child: Text(
               widget.hint,
-              style: const TextStyle(color: Color(0xFFA7A3AB)),
+              style: TextStyle(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFFA7A3AB)
+                    : const Color(0xFF5D545F),
+              ),
             ),
           ),
           child: UiKitView(
@@ -967,6 +1060,7 @@ class _NativeGlassSearchFieldState extends State<NativeGlassSearchField> {
                   }
                 });
               _unregister = registerNativeViewChannel(_channel!);
+              _channel?.invokeMethod('setDark', _dark).catchError((_) {});
             },
           ),
         ),

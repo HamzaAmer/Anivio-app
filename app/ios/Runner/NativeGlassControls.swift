@@ -63,8 +63,12 @@ final class NativeGlassButtonPlatformView: NSObject, FlutterPlatformView {
       // Translucent crimson tint, not opaque: a solid base colour
       // killed the glass material and read as a flat drawn pill
       // (hero «شاهد الآن», Hamza 2026-12-27). The tint must let
-      // Apple's glass show through.
-      config.baseBackgroundColor = crimson.withAlphaComponent(0.62)
+      // Apple's glass show through. In light appearance 0.62 over
+      // the pale background washed to pink and the white title
+      // lost contrast, so light takes a near-opaque crimson —
+      // still tinted glass, not a flat fill.
+      config.baseBackgroundColor =
+        crimson.withAlphaComponent(dark ? 0.62 : 0.92)
       config.baseForegroundColor = .white
     } else {
       // Faint tint so the neutral glass reads translucent over dark
@@ -136,6 +140,8 @@ final class NativeGlassSliderPlatformView: NSObject, FlutterPlatformView {
     channel.setMethodCallHandler { [weak self] call, result in
       if call.method == "setHidden" {
         self?.slider.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setDark", let dark = call.arguments as? Bool {
+        self?.applyDark(dark)
       } else if call.method == "setValue", let v = call.arguments as? Double {
         guard let self, !self.dragging else { result(nil); return }
         self.slider.value = Float(min(max(v, 0), 1))
@@ -143,6 +149,7 @@ final class NativeGlassSliderPlatformView: NSObject, FlutterPlatformView {
       result(nil)
     }
     let params = args as? [String: Any] ?? [:]
+    applyDark(params["dark"] as? Bool ?? true)
     slider.semanticContentAttribute =
       (params["rtl"] as? Bool ?? true) ? .forceRightToLeft : .forceLeftToRight
     if let v = params["value"] as? Double {
@@ -152,6 +159,17 @@ final class NativeGlassSliderPlatformView: NSObject, FlutterPlatformView {
 
   deinit { channel.setMethodCallHandler(nil) }
   func view() -> UIView { slider }
+
+  /// App appearance, not the system's: without the override the
+  /// thumb/track kept the system scheme after an in-app theme flip.
+  /// The unfilled track is explicit so it stays visible on the
+  /// light background instead of the system's near-white grey.
+  private func applyDark(_ dark: Bool) {
+    slider.overrideUserInterfaceStyle = dark ? .dark : .light
+    slider.maximumTrackTintColor = dark
+      ? UIColor.white.withAlphaComponent(0.28)
+      : UIColor.black.withAlphaComponent(0.20)
+  }
 
   @objc private func down() {
     dragging = true
@@ -214,6 +232,10 @@ final class NativeSearchFieldPlatformView: NSObject, FlutterPlatformView,
     channel.setMethodCallHandler { [weak self] call, result in
       if call.method == "setHidden" {
         self?.field.isHidden = call.arguments as? Bool ?? false
+      } else if call.method == "setDark", let dark = call.arguments as? Bool {
+        // Theme flip while mounted: creation params alone left the
+        // field in the old appearance until it remounted.
+        self?.field.overrideUserInterfaceStyle = dark ? .dark : .light
       } else if call.method == "setText", let v = call.arguments as? String {
         guard let self, self.field.text != v else { result(nil); return }
         self.field.text = v

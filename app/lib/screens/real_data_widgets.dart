@@ -101,7 +101,9 @@ class _CoverImageState extends State<CoverImage> {
         memCacheWidth: memWidth,
         fadeInDuration: const Duration(milliseconds: 280),
         useOldImageOnUrlChange: true,
-        placeholder: (_, _) => const ColoredBox(color: Color(0xFF101013)),
+        // Tone-aware: the hard-coded near-black placeholder read as
+        // a black hole in every light-mode grid while covers loaded.
+        placeholder: (_, _) => ColoredBox(color: rdPanel2),
         errorWidget: (_, _, _) {
           _scheduleAutoRetry();
           // No tap target of its own: a failed cover inside a card

@@ -467,109 +467,77 @@ class _AnivioButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Genuine Apple glass button when Liquid Glass is on.
-    if (nativeGlassActive) {
-      return SizedBox(
-        height: AnivioSizes.buttonHeight,
-        child: NativeGlassButton(
-          title: label,
-          symbol: icon == null ? null : AnivioSfSymbols.names[icon],
-          prominent: background == AnivioColors.accent,
-          fontSize: 15,
-          radius: AnivioRadius.button,
-          label: label,
+    // Listen, don't sample once: flipping Liquid Glass on while the
+    // button is mounted must swap drawn <-> native. The old shape
+    // sampled nativeGlassActive once and, when it later turned on,
+    // NativeGlassBackground swapped its fallback for a translucent
+    // copy of the same button over the glass surface — a double
+    // layer that washed the crimson out (worst in light mode).
+    // Now exactly one layer exists: Apple's button, or the drawn
+    // container below.
+    ensureNativeGlassSupport();
+    return AnimatedBuilder(
+      animation: Listenable.merge([nativeGlassSupportedN, liquidGlassN]),
+      builder: (context, _) {
+        if (nativeGlassActive) {
+          return SizedBox(
+            height: AnivioSizes.buttonHeight,
+            child: NativeGlassButton(
+              title: label,
+              symbol: icon == null ? null : AnivioSfSymbols.names[icon],
+              prominent: background == AnivioColors.accent,
+              fontSize: 15,
+              radius: AnivioRadius.button,
+              label: label,
+              onTap: onTap,
+            ),
+          );
+        }
+        return GestureDetector(
           onTap: onTap,
-        ),
-      );
-    }
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Opacity(
-        opacity: onTap == null ? 0.4 : 1,
-        child: NativeGlassBackground(
-          radius: AnivioRadius.button,
-          crimsonTint: background == AnivioColors.accent,
-          interactive: true,
-          fallback: Container(
-            height: AnivioSizes.buttonHeight,
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: AnivioSpacing.md),
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(AnivioRadius.button),
-              border: border == null ? null : Border.all(color: border!),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  AnivioIcon(
-                    icon!,
-                    size: 20,
-                    color: foreground,
-                    filled: icon == 'play',
-                  ),
-                  const SizedBox(width: AnivioSpacing.sm),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: AnivioFonts.arabic,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
+          behavior: HitTestBehavior.opaque,
+          child: Opacity(
+            opacity: onTap == null ? 0.4 : 1,
+            child: Container(
+              height: AnivioSizes.buttonHeight,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: AnivioSpacing.md),
+              decoration: BoxDecoration(
+                color: background,
+                borderRadius: BorderRadius.circular(AnivioRadius.button),
+                border: border == null ? null : Border.all(color: border!),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    AnivioIcon(
+                      icon!,
+                      size: 20,
                       color: foreground,
+                      filled: icon == 'play',
+                    ),
+                    const SizedBox(width: AnivioSpacing.sm),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: AnivioFonts.arabic,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        color: foreground,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          child: Container(
-            height: AnivioSizes.buttonHeight,
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: AnivioSpacing.md),
-            decoration: BoxDecoration(
-              // Crimson glass keeps identity; neutral glass clear.
-              color: background == AnivioColors.accent
-                  ? background.withValues(alpha: 0.55)
-                  : background.withValues(alpha: 0.25),
-              borderRadius: BorderRadius.circular(AnivioRadius.button),
-              border: border == null ? null : Border.all(color: border!),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  AnivioIcon(
-                    icon!,
-                    size: 20,
-                    color: foreground,
-                    filled: icon == 'play',
-                  ),
-                  const SizedBox(width: AnivioSpacing.sm),
                 ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: AnivioFonts.arabic,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
-                      color: foreground,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

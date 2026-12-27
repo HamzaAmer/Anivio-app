@@ -106,7 +106,8 @@ import UIKit
       result(FlutterStandardTypedData(bytes: png))
     }
     engineBridge.applicationRegistrar.register(
-      NativeGlassSurfaceFactory(),
+      NativeGlassSurfaceFactory(
+        messenger: engineBridge.applicationRegistrar.messenger()),
       withId: "anivio/native-glass-surface"
     )
     engineBridge.applicationRegistrar.register(

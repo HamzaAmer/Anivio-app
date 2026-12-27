@@ -64,7 +64,9 @@ class AnivioAmbientState extends State<AnivioAmbient>
     }
   }
 
-  void _onGate() { if (mounted) _sync(); }
+  void _onGate() {
+    if (mounted) _sync();
+  }
 
   @override
   void dispose() {
@@ -154,32 +156,35 @@ class _AmbientPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final t = clock.value * 60; // seconds
     // RTL: inline-start = right.
-    // glowA 460, top -240, start -120, crimson .30/.16, breatheA 16s.
+    // glowA 460, top -240, start -120, crimson .30 dark / .07 light
+    // (the dark wash read as a pink stain on the pale background),
+    // breatheA 16s.
     final a = _breathe(t, 16);
     _glow(
       canvas,
       Offset(size.width + 120 - 230 + 46 * a, -240 + 230 + 34 * a),
       230 * (1 + 0.14 * a),
       const Color(0xFFE11D48),
-      (light ? 0.16 : 0.30) * (0.75 + 0.25 * a),
+      (light ? 0.07 : 0.30) * (0.75 + 0.25 * a),
     );
-    // glowB 380, top 34%, end -190, rose .16/.12, breatheB 21s.
+    // glowB 380, top 34%, end -190, rose .16 dark / .05 light, breatheB 21s.
     final b = _breathe(t, 21);
     _glow(
       canvas,
       Offset(-190 + 190 - 38 * b, size.height * 0.34 + 190 - 30 * b),
       190 * (1.1 - 0.14 * b),
       const Color(0xFFFB7185),
-      (light ? 0.12 : 0.16) * (1 - 0.35 * b),
+      (light ? 0.05 : 0.16) * (1 - 0.35 * b),
     );
-    // glowC 340, bottom -190, start -110, violet .12, breatheA 25s rev.
+    // glowC 340, bottom -190, start -110, violet .12 dark / .04 light,
+    // breatheA 25s rev.
     final c = _breathe(t, 25, reverse: true);
     _glow(
       canvas,
       Offset(size.width + 110 - 170 + 46 * c, size.height + 190 - 170 + 34 * c),
       170 * (1 + 0.14 * c),
       const Color(0xFFA78BFA),
-      0.12 * (0.75 + 0.25 * c),
+      (light ? 0.04 : 0.12) * (0.75 + 0.25 * c),
     );
     if (!petals) return;
     for (final p in _petals.take(petalCount)) {
@@ -209,7 +214,10 @@ class _AmbientPainter extends CustomPainter {
       canvas.drawOval(
         rect,
         Paint()
-          ..color = const Color(0xFFFB8FA5).withValues(alpha: p.opacity * fade),
+          ..color = const Color(0xFFFB8FA5).withValues(
+            // Petals stay a whisper on light, not pink confetti.
+            alpha: p.opacity * fade * (light ? 0.5 : 1),
+          ),
       );
       canvas.restore();
     }
