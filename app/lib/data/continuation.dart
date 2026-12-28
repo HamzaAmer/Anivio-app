@@ -3,23 +3,40 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'account_scope.dart';
 import 'models.dart';
 
-/// Anime → manga/manhwa continuation ("continue the story in the manga").
+/// Anime ⇄ manga/manhwa continuation, exactly as Hamza approved the
+/// preview (2026-12-28): «أكمل من المانغا» and «شاهد من هنا», real
+/// mapping only, and the button is HIDDEN when the mapping is not
+/// certain — no estimate, no chapter picker, nothing invented.
 ///
-/// The lookup runs app-side, in this order:
-/// 1. AniList relations give the SOURCE manga / novel the anime adapts.
-///    Original anime (no SOURCE relation) has no offer: nothing is faked.
-/// 2. Mangainfo (free, no key) gives the checked chapter each season adapts
-///    and the chapter + volume to read on from, matched by AniList id.
-/// 3. When Mangainfo knows the series but not this season, a proportional
-///    estimate is projected from a checked season of the same series.
-///    It is always labelled an estimate, the user confirms or adjusts it in
-///    a chapter picker, and the choice is remembered.
-///
-/// A chapter number is NEVER invented: it is shown only from a verified
-/// source, as a clearly-labelled estimate the user confirms, or picked by
-/// the user from the chapters that actually exist. Unknown means the manga
-/// page + chapter picker, with no chapter claimed.
+/// The lookup runs app-side:
+/// 1. AniList relations give the SOURCE manga / novel an anime adapts,
+///    and the ADAPTATION anime a manga was adapted into.
+/// 2. Mangainfo (free, no key) gives the checked chapter range each
+///    season adapts and the chapter + volume to read on from, matched
+///    by AniList id.
+/// 3. Anime → manga is offered only for a season Mangainfo checked,
+///    at its verified continue chapter. Manga → anime is offered only
+///    at a verified breakpoint: the reader's last chapter is exactly
+///    the season's last adapted chapter or its continue chapter, so
+///    the season's last episode is an exact pair, never interpolated.
 enum SourceKind { manga, manhwa, lightNovel }
+
+/// Which way the offer crosses between anime and manga/manhwa.
+enum ContinuationDirection { animeToManga, mangaToAnime }
+
+/// The anime a manga/manhwa was adapted into (AniList ADAPTATION).
+class AdaptationMedia {
+  const AdaptationMedia({
+    required this.id,
+    required this.title,
+    this.episodes,
+    this.cover,
+  });
+  final int id;
+  final String title;
+  final int? episodes;
+  final String? cover;
+}
 
 /// How sure the offered start chapter is.
 enum ContinuationConfidence { verified, estimate, unknown }
@@ -132,11 +149,20 @@ class ContinuationOffer {
   const ContinuationOffer({
     required this.source,
     required this.confidence,
+    this.direction = ContinuationDirection.animeToManga,
     this.startChapter,
     this.volume,
     this.overtook = false,
     this.rememberedChapter,
     this.mangainfoUrl,
+    this.fromEpisode,
+    this.fromChapter,
+    this.toEpisode,
+    this.adaptation,
+    this.seasonLabel,
+    this.chapterFrom,
+    this.chapterTo,
+    this.seasonEpisodes,
   });
   final SourceMedia source;
   final ContinuationConfidence confidence;
@@ -152,6 +178,20 @@ class ContinuationOffer {
   /// Chapter the user previously confirmed for this anime, if any.
   final String? rememberedChapter;
   final String? mangainfoUrl;
+  final ContinuationDirection direction;
+
+  /// Verified mapping pair shown in the confirmation sheet:
+  /// episode [fromEpisode] ends at chapter [chapterTo], reading
+  /// continues at [startChapter]; reverse, chapter [fromChapter]
+  /// pairs with episode [toEpisode] of [adaptation].
+  final int? fromEpisode;
+  final num? fromChapter;
+  final int? toEpisode;
+  final AdaptationMedia? adaptation;
+  final String? seasonLabel;
+  final int? chapterFrom;
+  final int? chapterTo;
+  final int? seasonEpisodes;
 }
 
 /// Finds the SOURCE manga / novel of an anime (AniList relations).
@@ -159,37 +199,14 @@ abstract class SourceMediaLookup {
   Future<SourceMedia?> sourceMedia(int animeId);
 }
 
+/// Finds the ADAPTATION anime of a manga/manhwa (AniList relations).
+abstract class AdaptationLookup {
+  Future<List<AdaptationMedia>> adaptations(int mangaId);
+}
+
 /// Finds Mangainfo's checked anime→manga breakpoints for a series title.
 abstract class AnimeBreakpointLookup {
   Future<MangainfoAnime?> animeForTitle(String title);
-}
-
-/// Proportional estimate from a checked season of the same series: the
-/// checked season's chapters-per-episode, projected over the finished
-/// title's episode count and added after the checked season's last chapter.
-/// Null when no season of the series has a checked range to project from,
-/// or when the finished title's episode count is unknown.
-int? estimateFromCheckedSeason(
-  MangainfoAnime info, {
-  required int finishedEpisodes,
-}) {
-  if (finishedEpisodes <= 0) return null;
-  MangainfoSeason? checked;
-  for (final s in info.seasons) {
-    if (s.episodes != null &&
-        s.episodes! > 0 &&
-        s.chapterFrom != null &&
-        s.chapterTo != null &&
-        s.chapterTo! >= s.chapterFrom!) {
-      checked = s;
-    }
-  }
-  if (checked == null) return null;
-  final adapted = checked.chapterTo! - checked.chapterFrom! + 1;
-  final est =
-      checked.chapterTo! +
-      (adapted / checked.episodes! * finishedEpisodes).round();
-  return est > checked.chapterTo! ? est : null;
 }
 
 /// Index of the chapter the reader should open for [requested] (a chapter
@@ -241,73 +258,115 @@ class ContinuationService {
     this._sources,
     this._breakpoints, [
     ContinuationStore? store,
+    this._adaptations,
   ]) : _store = store ?? continuationChoices;
   final SourceMediaLookup _sources;
   final AnimeBreakpointLookup _breakpoints;
   final ContinuationStore _store;
+  final AdaptationLookup? _adaptations;
 
+  /// Anime → manga/manhwa. Null (button hidden) unless Mangainfo
+  /// checked THIS season by AniList id and gives a continue chapter
+  /// that exists in the published source. Estimates and unknown
+  /// mappings are never offered (approved preview rule).
   Future<ContinuationOffer?> offerFor(Media anime) async {
     final id = anime.id;
-    // AniList relations key on a positive AniList id only; a
-    // synthetic/Jikan negative id has no continuation offer.
     if (id == null || id <= 0 || anime.manga) return null;
     final source = await _sources.sourceMedia(id);
     if (source == null) return null;
-
     MangainfoAnime? info;
     try {
       info = await _breakpoints.animeForTitle(source.title);
     } catch (_) {
-      info = null;
+      return null;
     }
-    final remembered = await _store.load(id);
-
-    var confidence = ContinuationConfidence.unknown;
-    String? start;
-    int? volume;
-    var overtook = false;
-    String? url;
-
     final season = info?.seasonFor(id);
-    if (season != null) {
-      start = season.continueChapter;
-      volume = season.continueVolume;
-      confidence = ContinuationConfidence.verified;
-      url = info!.pageUrl;
-      if (source.chapters != null &&
-          season.continueChapterNum != null &&
-          season.continueChapterNum! > source.chapters!) {
-        // The anime adapted past the published manga: offer from chapter 1.
-        overtook = true;
-        start = '1';
-        volume = null;
-      }
-    } else if (info != null) {
-      url = info.pageUrl;
-      final est = estimateFromCheckedSeason(
-        info,
-        finishedEpisodes: anime.episodes ?? 0,
-      );
-      if (est != null) {
-        if (source.chapters != null && est > source.chapters!) {
-          overtook = true;
-          start = '1';
-        } else {
-          start = '$est';
-          confidence = ContinuationConfidence.estimate;
-        }
-      }
+    if (season == null || season.continueChapter == null) return null;
+    final cont = season.continueChapterNum;
+    if (cont == null || cont <= 0) return null;
+    if (source.chapters != null && cont > source.chapters!) {
+      // Anime adapted past the published manga: nothing to continue
+      // into yet, so no button — never a fabricated chapter.
+      return null;
     }
-
     return ContinuationOffer(
       source: source,
-      confidence: confidence,
-      startChapter: start,
-      volume: volume,
-      overtook: overtook,
-      rememberedChapter: remembered,
-      mangainfoUrl: url,
+      confidence: ContinuationConfidence.verified,
+      startChapter: season.continueChapter,
+      volume: season.continueVolume,
+      rememberedChapter: await _store.load(id),
+      mangainfoUrl: info!.pageUrl,
+      fromEpisode: season.episodes,
+      seasonLabel: season.label,
+      chapterFrom: season.chapterFrom,
+      chapterTo: season.chapterTo,
+      seasonEpisodes: season.episodes,
     );
+  }
+
+  /// Manga/manhwa → anime («شاهد من هنا»). Null (button hidden)
+  /// unless [lastReadChapter] sits exactly on a verified breakpoint
+  /// of a checked season whose AniList id is a real ADAPTATION of
+  /// this manga: the season's last adapted chapter, or its continue
+  /// chapter. The paired episode is that season's last episode —
+  /// an exact pair, never interpolated inside a season.
+  Future<ContinuationOffer?> offerForManga(
+    Media manga, {
+    required num lastReadChapter,
+  }) async {
+    final id = manga.id;
+    final adaptations = _adaptations;
+    if (id == null || id <= 0 || !manga.manga || adaptations == null) {
+      return null;
+    }
+    final kind = manga.medium == 'manhwa'
+        ? SourceKind.manhwa
+        : SourceKind.manga;
+    MangainfoAnime? info;
+    List<AdaptationMedia> anime;
+    try {
+      info = await _breakpoints.animeForTitle(manga.name);
+      if (info == null) return null;
+      anime = await adaptations.adaptations(id);
+    } catch (_) {
+      return null;
+    }
+    for (final season in info.seasons) {
+      final eps = season.episodes;
+      if (eps == null || eps <= 0) continue;
+      final atEnd =
+          season.chapterTo != null && lastReadChapter == season.chapterTo;
+      final atContinue =
+          season.continueChapterNum != null &&
+          lastReadChapter == season.continueChapterNum;
+      if (!atEnd && !atContinue) continue;
+      AdaptationMedia? match;
+      for (final a in anime) {
+        if (season.anilistIds.contains(a.id)) match = a;
+      }
+      if (match == null) continue;
+      return ContinuationOffer(
+        source: SourceMedia(
+          id: id,
+          title: manga.name,
+          kind: kind,
+          chapters: manga.chapters,
+        ),
+        confidence: ContinuationConfidence.verified,
+        direction: ContinuationDirection.mangaToAnime,
+        startChapter: season.continueChapter,
+        volume: season.continueVolume,
+        mangainfoUrl: info.pageUrl,
+        fromChapter: lastReadChapter,
+        toEpisode: eps,
+        adaptation: match,
+        seasonLabel: season.label,
+        chapterFrom: season.chapterFrom,
+        chapterTo: season.chapterTo,
+        seasonEpisodes: eps,
+      );
+    }
+    return null;
   }
 
   /// Remembers the chapter the user confirmed, so the card offers it next time.

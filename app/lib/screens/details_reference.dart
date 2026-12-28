@@ -1104,6 +1104,31 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                                     onOpenDetails: widget.onOpenDetails,
                                   ),
                                 ],
+                                // Reverse («شاهد من هنا»): only at a
+                                // verified chapter breakpoint; the
+                                // card hides itself otherwise.
+                                if (_manga &&
+                                    isAniListWorkId(_mediaId) &&
+                                    historyStore.highestRead(_mediaId!) !=
+                                        null) ...[
+                                  const SizedBox(height: 14),
+                                  ContinueAnimeCard(
+                                    manga: Media(
+                                      _title,
+                                      _detail?.cover ??
+                                          widget.args?.cover ??
+                                          '',
+                                      id: _mediaId,
+                                      manga: true,
+                                      chapters: _detail?.chapters,
+                                      country: widget.args?.country,
+                                      kind: widget.args?.kind,
+                                    ),
+                                    lastReadChapter:
+                                        historyStore.highestRead(_mediaId!)!,
+                                    onOpenPlayer: widget.onOpenPlayer,
+                                  ),
+                                ],
                                 _tabsBar(),
                               ],
                             ),

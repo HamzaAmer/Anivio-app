@@ -77,6 +77,7 @@ import '../glass/app_glass.dart' show liquidGlassN;
 import '../glass/native_glass.dart';
 import '../glass/glass_segmented.dart' show GlassSegmented;
 import 'chapter_multi_select.dart';
+import 'continue_manga_card.dart';
 import 'nav_args.dart';
 
 /// Page indices to prefetch around [current] (0-based) out of [count]
@@ -183,6 +184,7 @@ class ReferenceReaderScreen extends StatefulWidget {
     this.chaptersLoader,
     this.pagesLoader,
     this.downloads,
+    this.onOpenPlayer,
   });
 
   /// The chapter being read. Null has no title to resolve: the screen
@@ -195,6 +197,9 @@ class ReferenceReaderScreen extends StatefulWidget {
   final Future<List<Chapter>> Function(String title)? chaptersLoader;
   final Future<List<ChapterPage>> Function(Chapter chapter)? pagesLoader;
   final DownloadEngine? downloads;
+
+  /// «شاهد من هنا» at a verified chapter breakpoint (shell route).
+  final OpenPlayer? onOpenPlayer;
 
   @override
   State<ReferenceReaderScreen> createState() => _ReferenceReaderScreenState();
@@ -1934,6 +1939,21 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
               ),
             ],
           ),
+          if (_mediaId != null && _mediaId! > 0) ...[
+            const SizedBox(height: 18),
+            ContinueAnimeCard(
+              manga: Media(
+                _title,
+                widget.args?.cover ?? '',
+                id: _mediaId,
+                manga: true,
+                country: widget.args?.country,
+              ),
+              lastReadChapter: _chapterNumber,
+              onOpenPlayer: widget.onOpenPlayer,
+              forceDark: true,
+            ),
+          ],
           if (next != null && !paged) ...[
             const SizedBox(height: 18),
             const Text(

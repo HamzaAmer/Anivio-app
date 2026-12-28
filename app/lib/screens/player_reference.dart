@@ -4361,6 +4361,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         onOpenReader: widget.onOpenReader,
         onOpenDetails: widget.onOpenDetails,
         onDismiss: () => setState(() => _finished = false),
+        forceDark: true,
       ),
     );
   }
@@ -4493,6 +4494,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                     onOpenReader: widget.onOpenReader,
                     onOpenDetails: widget.onOpenDetails,
                     onDismiss: () => setState(() => _finished = false),
+        forceDark: true,
                   ),
                 ],
                 Padding(
