@@ -173,6 +173,9 @@ void main() {
     Map<String, dynamic>? inserted;
     final repo = _repo(
       MockClient((req) async {
+        if (req.url.path.contains('/rpc/create_room')) {
+          return _err(404, 'PGRST202', 'function create_room not found');
+        }
         if (req.method == 'POST' && req.url.path.endsWith('/rooms')) {
           inserted = jsonDecode(req.body) as Map<String, dynamic>;
           return http.Response('', 201);
@@ -190,6 +193,37 @@ void main() {
       episode: 3,
     );
     expect((inserted!['title'] as String).length, lessThanOrEqualTo(80));
+    expect(inserted!.containsKey('expires_at'), isFalse);
+    expect(room.joined, isTrue);
+    expect(room.memberCount, 1);
+  });
+
+  test('createRoom prefers the atomic create_room RPC (0026) and '
+      'sends duration, never a client expires_at', () async {
+    Map<String, dynamic>? args;
+    final repo = _repo(
+      MockClient((req) async {
+        if (req.url.path.contains('/rpc/create_room')) {
+          args = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response.bytes(
+            utf8.encode(jsonEncode([_roomRow(embed: false)])),
+            200,
+          );
+        }
+        return _err(500, 'XX000', 'unexpected ${req.method} ${req.url}');
+      }),
+    );
+    final room = await repo.createRoom(
+      title: 'غرفة',
+      mediaId: 7,
+      mediaTitle: 'Gintama',
+      episode: 3,
+      isPublic: false,
+      duration: const Duration(hours: 1),
+    );
+    expect(args!['p_duration_seconds'], 3600);
+    expect(args!['p_is_public'], isFalse);
+    expect(args!.containsKey('expires_at'), isFalse);
     expect(room.joined, isTrue);
     expect(room.memberCount, 1);
   });

@@ -386,6 +386,43 @@ class RoomsRepository implements RoomsSource {
     for (var attempt = 0; attempt < 2; attempt++) {
       final code = _newCode(isPublic: isPublic);
       try {
+        // Preferred path (0026): server computes expires_at from its
+        // own clock and inserts room + host membership atomically.
+        // A phone clock behind the server made short rooms violate
+        // the expiry check, and the old two-step insert could leave
+        // an orphan room when the host join failed.
+        try {
+          final result = await _sb.rpc('create_room', {
+            'p_title': title.trim().length > 80
+                ? title.trim().substring(0, 80).trim()
+                : title.trim(),
+            'p_media_id': mediaId,
+            'p_media_title': mediaTitle,
+            'p_episode': episode,
+            'p_code': code,
+            'p_is_public': isPublic,
+            'p_duration_seconds': duration.inSeconds,
+          });
+          final room = result is List && result.isNotEmpty
+              ? _parse(result.first)
+              : null;
+          if (room != null) {
+            return room.copyWith(
+              joined: true,
+              memberCount: 1,
+              isPublic: isPublic,
+            );
+          }
+          throw ApiException('room create returned nothing');
+        } on ApiException catch (e) {
+          final m = e.message.toLowerCase();
+          final rpcMissing =
+              e.code == 'PGRST202' ||
+              e.code == '42883' ||
+              m.contains('create_room');
+          if (!rpcMissing) rethrow;
+          // 0026 not applied yet: fall through to the legacy insert.
+        }
         final row = <String, dynamic>{
           'host_id': me,
           // rooms.title is capped at 80 chars by the migration; the
@@ -399,14 +436,9 @@ class RoomsRepository implements RoomsSource {
           'episode': episode,
           'code': code,
           'is_public': isPublic,
-          'expires_at': DateTime.now()
-              .toUtc()
-              .add(
-                duration > const Duration(days: 7)
-                    ? const Duration(days: 7)
-                    : duration,
-              )
-              .toIso8601String(),
+          // No client-computed expires_at: the server default
+          // (now() + 1 day) applies until 0026 lands, when the RPC
+          // above honours the chosen duration from server time.
         };
         try {
           await _sb.insert('rooms', row);
