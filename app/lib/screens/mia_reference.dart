@@ -42,7 +42,7 @@ import '../data/app_state.dart'
         supabase,
         syncRepo;
 import '../data/assistant_name.dart';
-import '../data/rewards.dart' show rewardItemById, rewardsState;
+import '../data/rewards.dart' show RewardsState, companionOverride, rewardItemById, rewardsState;
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart' show historyStore;
 import '../data/reading_progress.dart' show readingProgress;
