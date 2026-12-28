@@ -16,6 +16,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/app_state.dart' show catalog;
+import '../data/assistant_name.dart';
 import '../data/mia_daily.dart';
 import '../data/models.dart' show Media;
 import '../data/my_list.dart' show ListEntry, myList;
@@ -26,7 +27,7 @@ import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/mia_character.dart';
 import 'nav_args.dart';
 import 'rewards_widgets.dart'
-    show rewardInk, rewardLine, rewardMuted, rewardPanel, rewardText;
+    show rewardInk, rewardLine, rewardMuted, rewardText;
 
 const Color _crimson = Color(0xFFE11D48);
 const Color _crimsonSoft = Color(0xFFFB4D6D);
@@ -199,10 +200,13 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
       children: [
         Center(child: MiaCharacter(size: 150)),
         const SizedBox(height: 16),
-        Text(
-          'أنا ميا 🌸 شن تحب تتفرج؟',
-          textAlign: TextAlign.center,
-          style: rewardText(22, FontWeight.w900, rewardInk, h: 1.35),
+        ValueListenableBuilder<String>(
+          valueListenable: assistantName,
+          builder: (context, name, _) => Text(
+            'أنا $name 🌸 شن تحب تتفرج؟',
+            textAlign: TextAlign.center,
+            style: rewardText(22, FontWeight.w900, rewardInk, h: 1.35),
+          ),
         ),
         const SizedBox(height: 6),
         Text(
@@ -233,7 +237,7 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
                   decoration: BoxDecoration(
                     color: _genres.contains(genre)
                         ? _crimson.withValues(alpha: 0.16)
-                        : rewardPanel,
+                        : null,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
                       color: _genres.contains(genre) ? _crimson : rewardLine,
@@ -326,7 +330,6 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
       semanticLabel: title,
       child: Container(
         decoration: BoxDecoration(
-          color: rewardPanel,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: selected ? _crimson : rewardLine,
@@ -509,7 +512,6 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
               height: 52,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: rewardPanel,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: rewardLine),
               ),

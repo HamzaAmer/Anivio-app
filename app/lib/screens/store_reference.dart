@@ -1,7 +1,13 @@
 /// متجر البتلات + الألقاب — approved preview
 /// `anivio-store-titles-preview` screens 2 and 3, literal copy,
 /// prices and states. Buy = buy + equip in one tap; titles are
-/// earned, never bought.
+/// earned, never bought. Companions are earned by achievements
+/// too, so the store never lists them (frames, name colours,
+/// backgrounds and assistant motions only).
+/// No cards (owner rule 2026-12-23): items
+/// and titles are hairline-separated rows directly on the
+/// background; only the preview swatches, chips and buttons keep
+/// their shape.
 library;
 
 import 'dart:async';
@@ -84,7 +90,12 @@ class ReferenceStoreScreen extends StatefulWidget {
 }
 
 class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
-  late RewardCategory _category = widget.initialCategory;
+  // Companions left the store (earned, never sold): a companion
+  // initial category falls back to frames.
+  late RewardCategory _category =
+      widget.initialCategory == RewardCategory.companion
+      ? RewardCategory.frame
+      : widget.initialCategory;
   String? _shakeItem;
   bool _busy = false;
 
@@ -184,7 +195,7 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
                     ))
                       _itemRow(item, state),
                     const SizedBox(height: 8),
-                    _earnCard(),
+                    _earnSection(),
                   ],
                 ],
               ),
@@ -200,7 +211,9 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          for (final c in RewardCategory.values) ...[
+          for (final c in RewardCategory.values.where(
+            (c) => c != RewardCategory.companion,
+          )) ...[
             GestureDetector(
               onTap: () => setState(() => _category = c),
               child: Container(
@@ -209,12 +222,10 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
                   vertical: 9,
                 ),
                 decoration: BoxDecoration(
-                  color: c == _category ? const Color(0xFFF5F3F4) : rewardPanel,
+                  color: c == _category ? rewardInk : rewardPanel,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                    color: c == _category
-                        ? const Color(0xFFF5F3F4)
-                        : rewardLine,
+                    color: c == _category ? rewardInk : rewardLine,
                   ),
                 ),
                 child: Text(
@@ -222,7 +233,7 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
                   style: rewardText(
                     13.5,
                     FontWeight.w700,
-                    c == _category ? const Color(0xFF15151B) : rewardInk,
+                    c == _category ? rewardPanel : rewardInk,
                   ),
                 ),
               ),
@@ -258,15 +269,14 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
     return _Shake(
       active: _shakeItem == item.id,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
-          color: rewardPanel,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: equipped
-                ? const Color(0xFFE11D48).withValues(alpha: 0.65)
-                : rewardLine,
+          border: Border(
+            bottom: BorderSide(
+              color: equipped
+                  ? const Color(0xFFE11D48).withValues(alpha: 0.65)
+                  : rewardLine,
+            ),
           ),
         ),
         child: Row(
@@ -384,13 +394,14 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
     };
   }
 
-  Widget _earnCard() {
+  Widget _earnSection() {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: BoxDecoration(
-        color: rewardPanel,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: rewardLine),
+        border: Border(
+          top: BorderSide(color: rewardLine),
+          bottom: BorderSide(color: rewardLine),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -494,7 +505,7 @@ class _ReferenceTitlesScreenState extends State<ReferenceTitlesScreen> {
                       ),
                     )
                   else
-                    for (final title in rewardTitles) _titleCard(title, state),
+                    for (final title in rewardTitles) _titleRow(title, state),
                 ],
               ),
             );
@@ -504,20 +515,19 @@ class _ReferenceTitlesScreenState extends State<ReferenceTitlesScreen> {
     );
   }
 
-  Widget _titleCard(RewardTitle title, RewardsState state) {
+  Widget _titleRow(RewardTitle title, RewardsState state) {
     final unlocked = state.titlesUnlocked.contains(title.id);
     final chosen = state.equipped.titleId == title.id;
     final progress = state.titleProgress(title);
     return Opacity(
       opacity: unlocked ? 1 : 0.78,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 16),
         decoration: BoxDecoration(
-          color: rewardPanel,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: chosen ? rewardGold.withValues(alpha: 0.65) : rewardLine,
+          border: Border(
+            bottom: BorderSide(
+              color: chosen ? rewardGold.withValues(alpha: 0.65) : rewardLine,
+            ),
           ),
         ),
         child: Column(

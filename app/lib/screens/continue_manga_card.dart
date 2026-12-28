@@ -235,7 +235,7 @@ class _ContinuationSectionState extends State<_ContinuationSection> {
                             alignment: WrapAlignment.center,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              _pairPill(
+                              _pairLabel(
                                 _toManga
                                     ? '${s.t('contEpisode')} ${offer.fromEpisode ?? ''}'
                                     : '${s.t('contChapter')} ${_num(offer.fromChapter)}',
@@ -248,7 +248,7 @@ class _ContinuationSectionState extends State<_ContinuationSection> {
                                   color: AppColors.crimson,
                                 ),
                               ),
-                              _pairPill(
+                              _pairLabel(
                                 _toManga
                                     ? '${s.t('contChapter')} ${offer.startChapter ?? ''}'
                                     : '${s.t('contEpisode')} ${offer.toEpisode ?? ''}',
@@ -344,22 +344,17 @@ class _ContinuationSectionState extends State<_ContinuationSection> {
     );
   }
 
-  Widget _pairPill(String label, {bool primary = false}) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-    decoration: BoxDecoration(
-      color: primary
-          ? AppColors.crimson
-          : AnivioColour.ink.withValues(alpha: .08),
-      borderRadius: BorderRadius.circular(999),
-    ),
-    child: Text(
-      label,
-      style: TextStyle(
-        fontFamily: AnivioType.arabicFace,
-        fontSize: 15,
-        fontWeight: FontWeight.w900,
-        color: primary ? const Color(0xFFFFFFFF) : AnivioColour.ink,
-      ),
+  /// No-cards: the mapping pair is plain text on the sheet itself —
+  /// no pill/panel container inside the sheet. The destination side
+  /// carries the accent colour (accent2 stays readable in light mode,
+  /// where the soft pink does not carry text).
+  Widget _pairLabel(String label, {bool primary = false}) => Text(
+    label,
+    style: TextStyle(
+      fontFamily: AnivioType.arabicFace,
+      fontSize: 15,
+      fontWeight: FontWeight.w900,
+      color: primary ? AnivioColour.accent2 : AnivioColour.ink,
     ),
   );
 

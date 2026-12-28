@@ -110,7 +110,7 @@ void main() {
           _platformCalls.add(call.method);
           return null;
         });
-    SharedPreferences.setMockInitialValues({FirstRun.key: true});
+    SharedPreferences.setMockInitialValues({FirstRun.key: true, 'guest_assistant_name_chosen_v1': true});
     await FirstRun.load();
     await Prefs.load();
     for (final e in [...myList.entries]) {

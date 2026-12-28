@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/app_state.dart' show authGateway, catalog, userTick;
+import '../data/assistant_name.dart';
 import '../data/auth_gateway.dart';
 import '../data/mia_daily.dart';
 import '../data/mia_preferences.dart' show MiaSettings;
@@ -71,18 +72,38 @@ Widget _head({
   );
 }
 
-Widget _chip(String label, {bool hot = false}) => Container(
+Widget _chip(
+  String label, {
+  bool hot = false,
+  String? icon,
+  Color iconColor = const Color(0xFFF97316),
+}) => Container(
   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
   decoration: BoxDecoration(
-    color: hot ? _crimson.withValues(alpha: 0.16) : rewardPanel,
+    color: hot ? _crimson.withValues(alpha: 0.16) : null,
     borderRadius: BorderRadius.circular(999),
     border: Border.all(
       color: hot ? _crimson.withValues(alpha: 0.55) : rewardLine,
     ),
   ),
-  child: Text(
-    label,
-    style: rewardText(12.5, FontWeight.w700, hot ? _crimsonSoft : rewardMuted),
+  child: Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (icon != null) ...[
+        // Same flame as the profile streak (no emoji); grey when
+        // the streak is extinguished.
+        AnivioIcon(icon, size: 14, color: iconColor),
+        const SizedBox(width: 5),
+      ],
+      Text(
+        label,
+        style: rewardText(
+          12.5,
+          FontWeight.w700,
+          hot ? _crimsonSoft : rewardMuted,
+        ),
+      ),
+    ],
   ),
 );
 
@@ -108,79 +129,84 @@ class MiaDailyHomeStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = miaDoorSpecForDate(DateTime.now());
     return ValueListenableBuilder<String>(
-      valueListenable: miaDailyLocalStatus,
-      builder: (context, status, _) {
-        final (sub, dot) = switch (status) {
-          'completed' => ('انفتح باب اليوم 🌸 باب بكرة مع نص الليل', false),
-          'skipped' => ('الباب يستنى فيك 🌸 سلسلتك محمية اليوم', false),
-          _ => ('${spec.title} · +${spec.petals} بتلات', status == 'unopened'),
-        };
-        return AnivioPressable(
-          key: const ValueKey('miaDailyStrip'),
-          onTap: onTap,
-          behavior: HitTestBehavior.opaque,
-          semanticLabel: 'باب ميا اليومي',
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: rewardLine)),
+      valueListenable: assistantName,
+      builder: (context, name, _) => ValueListenableBuilder<String>(
+        valueListenable: miaDailyLocalStatus,
+        builder: (context, status, _) {
+          final (sub, dot) = switch (status) {
+            'completed' => ('انفتح باب اليوم 🌸 باب بكرة مع نص الليل', false),
+            'skipped' => ('الباب يستنى فيك 🌸 سلسلتك محمية اليوم', false),
+            _ => (
+              '${spec.title} · +${spec.petals} بتلات',
+              status == 'unopened',
             ),
-            child: Row(
-              children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _crimson.withValues(alpha: 0.14),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _crimson.withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: const Text('🌸', style: TextStyle(fontSize: 17)),
-                    ),
-                    if (dot)
-                      PositionedDirectional(
-                        top: -1,
-                        end: -1,
-                        child: Container(
-                          width: 10,
-                          height: 10,
-                          decoration: const BoxDecoration(
-                            color: _crimson,
-                            shape: BoxShape.circle,
+          };
+          return AnivioPressable(
+            key: const ValueKey('miaDailyStrip'),
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            semanticLabel: 'باب $name اليومي',
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: rewardLine)),
+              ),
+              child: Row(
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _crimson.withValues(alpha: 0.45),
                           ),
                         ),
+                        child: const Text('🌸', style: TextStyle(fontSize: 17)),
                       ),
-                  ],
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'باب ميا اليومي',
-                        style: rewardText(15, FontWeight.w900, rewardInk),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        sub,
-                        style: rewardText(12.5, FontWeight.w500, rewardMuted),
-                      ),
+                      if (dot)
+                        PositionedDirectional(
+                          top: -1,
+                          end: -1,
+                          child: Container(
+                            width: 10,
+                            height: 10,
+                            decoration: const BoxDecoration(
+                              color: _crimson,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
-                ),
-                AnivioIcon('chevron-left', size: 18, color: rewardMuted),
-              ],
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'باب $name اليومي',
+                          style: rewardText(15, FontWeight.w900, rewardInk),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          sub,
+                          style: rewardText(12.5, FontWeight.w500, rewardMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AnivioIcon('chevron-left', size: 18, color: rewardMuted),
+                ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -462,14 +488,29 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _head(
-                title: 'باب ميا اليومي',
-                onBack: widget.onBack,
-                trailing: ValueListenableBuilder<MiaDailyServerState?>(
-                  valueListenable: miaDailyState,
-                  builder: (context, state, _) => state == null
-                      ? const SizedBox.shrink()
-                      : _chip('🔥 ${state.streakDays} أيام', hot: true),
+              ValueListenableBuilder<String>(
+                valueListenable: assistantName,
+                builder: (context, name, _) => _head(
+                  title: 'باب $name اليومي',
+                  onBack: widget.onBack,
+                  trailing: ValueListenableBuilder<MiaDailyServerState?>(
+                    valueListenable: miaDailyState,
+                    builder: (context, state, _) => state == null
+                        ? const SizedBox.shrink()
+                        : _chip(
+                            '${state.streakDays} أيام',
+                            hot: true,
+                            icon: 'flame',
+                            // Door streak is derived server-side
+                            // ending today/yesterday, so >0 is lit
+                            // and 0 is extinguished (grey). (The
+                            // login streak's streakLit lives on
+                            // RewardsState — a different streak.)
+                            iconColor: state.streakDays > 0
+                                ? const Color(0xFFF97316)
+                                : AnivioColour.faint,
+                          ),
+                  ),
                 ),
               ),
               _doorArt(spec),
@@ -682,10 +723,13 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
               onTap: widget.onExplore,
             ),
           ] else if (spec.kind == MiaDoorKind.pick && !_revealed && !done) ...[
-            Text(
-              'ميا اختارت لك عمل على ذوقك 🌸',
-              textAlign: TextAlign.center,
-              style: rewardText(15, FontWeight.w700, rewardInk),
+            ValueListenableBuilder<String>(
+              valueListenable: assistantName,
+              builder: (context, name, _) => Text(
+                '$name اختارت لك عمل على ذوقك 🌸',
+                textAlign: TextAlign.center,
+                style: rewardText(15, FontWeight.w700, rewardInk),
+              ),
             ),
             const SizedBox(height: 16),
             AnivioPrimaryButton(
@@ -827,7 +871,7 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
                   style: rewardText(
                     15.5,
                     selected ? FontWeight.w900 : FontWeight.w600,
-                    rewardInk,
+                    selected ? _crimsonSoft : rewardInk,
                   ),
                 ),
               ),
@@ -850,11 +894,12 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
             decoration: BoxDecoration(
-              color: _crimson.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: _crimson.withValues(alpha: 0.45)),
+              border: Border(
+                top: BorderSide(color: rewardLine),
+                bottom: BorderSide(color: rewardLine),
+              ),
             ),
             child: Text(
               line,
@@ -1027,9 +1072,6 @@ class _ReferenceMiaWeekScreenState extends State<ReferenceMiaWeekScreen> {
             height: 52,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: isSelected
-                  ? _crimson.withValues(alpha: 0.18)
-                  : rewardPanel,
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(21),
                 bottom: Radius.circular(8),
@@ -1050,8 +1092,8 @@ class _ReferenceMiaWeekScreenState extends State<ReferenceMiaWeekScreen> {
             spec.weekdayName.replaceFirst('ال', ''),
             style: rewardText(
               11,
-              isToday ? FontWeight.w900 : FontWeight.w600,
-              isToday ? _crimsonSoft : rewardMuted,
+              isToday || isSelected ? FontWeight.w900 : FontWeight.w600,
+              isToday || isSelected ? _crimsonSoft : rewardMuted,
             ),
           ),
           if (isToday)
@@ -1177,13 +1219,16 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                         ? 'جاهز'
                         : 'استُعمل',
                   ),
-                  _row(
-                    '🏅',
-                    'لقب «فاتح الأبواب» عند 14',
-                    'افتح باب ميا 14 يوم ويقعد اللقب عندك',
-                    state == null
-                        ? '—'
-                        : '${state.totalDoorDays.clamp(0, 14)}/14',
+                  ValueListenableBuilder<String>(
+                    valueListenable: assistantName,
+                    builder: (context, name, _) => _row(
+                      '🏅',
+                      'لقب «فاتح الأبواب» عند 14',
+                      'افتح باب $name 14 يوم ويقعد اللقب عندك',
+                      state == null
+                          ? '—'
+                          : '${state.totalDoorDays.clamp(0, 14)}/14',
+                    ),
                   ),
                   _row(
                     '🌸',
@@ -1193,7 +1238,7 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                   ),
                   _reminderRow(),
                   const SizedBox(height: 20),
-                  _tomorrowCard(),
+                  _tomorrowSection(),
                 ],
               ),
             );
@@ -1217,9 +1262,6 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: state.week[spec.weekday] == 'completed'
-                      ? _crimson.withValues(alpha: 0.2)
-                      : null,
                   border: Border.all(
                     color: spec.weekday == today
                         ? _crimson
@@ -1384,70 +1426,46 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
     );
   }
 
-  Widget _tomorrowCard() {
+  Widget _tomorrowSection() {
     final tomorrow = miaDoorSpecForDate(_now.add(const Duration(days: 1)));
     final left = formatCountdown(untilLocalMidnight(_now));
-    return CustomPaint(
-      painter: _DashedBorderPainter(color: rewardLine),
-      child: Container(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          children: [
-            const Text('🔒', style: TextStyle(fontSize: 22)),
-            const SizedBox(height: 8),
-            Text(
-              'باب بكرة مقفل… لتوّا',
-              style: rewardText(16, FontWeight.w900, rewardInk),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'ميا تجهز فيه من أعمالك. يفتح مع نص الليل. (${tomorrow.title})',
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 4),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: rewardLine),
+          bottom: BorderSide(color: rewardLine),
+        ),
+      ),
+      child: Column(
+        children: [
+          const Text('🔒', style: TextStyle(fontSize: 22)),
+          const SizedBox(height: 8),
+          Text(
+            'باب بكرة مقفل… لتوّا',
+            style: rewardText(16, FontWeight.w900, rewardInk),
+          ),
+          const SizedBox(height: 4),
+          ValueListenableBuilder<String>(
+            valueListenable: assistantName,
+            builder: (context, name, _) => Text(
+              '$name تجهز فيه من أعمالك. يفتح مع نص الليل. (${tomorrow.title})',
               textAlign: TextAlign.center,
               style: rewardText(13, FontWeight.w500, rewardMuted, h: 1.5),
             ),
-            const SizedBox(height: 10),
-            Text(
-              left,
-              style: TextStyle(
-                fontFamily: AnivioType.latinFace,
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: _crimsonSoft,
-              ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            left,
+            style: TextStyle(
+              fontFamily: AnivioType.latinFace,
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: _crimsonSoft,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
-}
-
-/// Dashed rounded border (tomorrow's locked door, preview).
-class _DashedBorderPainter extends CustomPainter {
-  const _DashedBorderPainter({required this.color});
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    final path = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(20)),
-      );
-    const dash = 7.0;
-    const gap = 6.0;
-    for (final metric in path.computeMetrics()) {
-      var distance = 0.0;
-      while (distance < metric.length) {
-        canvas.drawPath(metric.extractPath(distance, distance + dash), paint);
-        distance += dash + gap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedBorderPainter old) => old.color != color;
 }

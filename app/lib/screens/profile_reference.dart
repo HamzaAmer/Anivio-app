@@ -4,9 +4,10 @@
 // rendered at 402x874. Tokens: app/lib/design/anivio_tokens.dart. Icons:
 // app/lib/design/anivio_icons.dart.
 //
-// The reference's phone carries `glass-off`, so the account card and the three
-// menus are the flat fallback: #141418 with a #26262e border at radius 22. The
-// three standing rules hold here: no colour gradients, no dark shadow behind a
+// No cards anywhere (owner rule 2026-12-23): the account header and
+// every menu sit directly on the background, rows split by hairlines;
+// only the logout sheet keeps its shaped surface. The three standing
+// rules hold here: no colour gradients, no dark shadow behind a
 // surface (the reference's avatar ring glow and its outer shadows are gone), and
 // no crimson glow behind a button. The avatar keeps its crimson ring, which is a
 // border, not a shadow.
@@ -38,16 +39,33 @@ import '../design/anivio_sheet.dart';
 import '../data/rewards.dart'
     show RewardsRepository, rewardsState, rewardTitleById;
 import '../design/hold_confirm.dart';
+import '../glass/native_glass.dart' show GlassCircleButton;
 import 'real_data_widgets.dart';
-import 'rewards_widgets.dart' show FramedAvatar, TitleBadge;
+import 'rewards_widgets.dart'
+    show FramedAvatar, RewardsQuestsSection, TitleBadge;
 
 /// One row of a menu; values are filled from real state where shown.
 class _Row {
-  const _Row(this.label, {this.icon, this.value, this.route, this.subtitle});
+  const _Row(
+    this.label, {
+    this.icon,
+    this.value,
+    this.route,
+    this.subtitle,
+    this.glass = false,
+    this.glassSymbol,
+  });
   final String label;
   final String? subtitle;
   final String? icon;
   final String? value;
+
+  /// Apple-glass circle icon instead of the plain glyph (the
+  /// الإنجازات والألقاب and شكل المساعد الشخصي rows).
+  final bool glass;
+
+  /// SF Symbol for the glass circle; [icon] is the fallback glyph.
+  final String? glassSymbol;
 
   /// The shell route this row opens, for navigation rows.
   final String? route;
@@ -418,27 +436,34 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                         route: 'store',
                       ),
                       _Row(
-                        '🏅 الألقاب',
-                        icon: 'badge-check',
+                        'الإنجازات والألقاب',
+                        icon: 'trophy',
+                        glass: true,
+                        glassSymbol: 'trophy.fill',
                         value: state == null
                             ? null
                             : rewardTitleById(state.equipped.titleId)?.name,
-                        route: 'titles',
+                        route: 'achievements',
                       ),
                       const _Row(
-                        '🎯 مهام اليوم',
-                        icon: 'target',
-                        route: 'home',
+                        'شكل المساعد الشخصي',
+                        icon: 'sparkles',
+                        glass: true,
+                        glassSymbol: 'person.crop.circle',
+                        route: 'assistantlook',
                       ),
                     ], index: 4),
                   ),
+                  // مهام اليوم: here in More only, never on Home.
+                  const RewardsQuestsSection(),
                   Container(
                     margin: const EdgeInsets.only(top: 16),
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
                     decoration: BoxDecoration(
-                      color: _surface,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: _surfaceBorder),
+                      border: Border(
+                        top: BorderSide(color: _rowRule),
+                        bottom: BorderSide(color: _rowRule),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -600,7 +625,30 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                 ),
                 child: Row(
                   children: [
-                    if (rows[i].icon != null) ...[
+                    if (rows[i].glass) ...[
+                      GlassCircleButton(
+                        onTap: () => _openRow(rows[i]),
+                        symbol: rows[i].glassSymbol ?? 'trophy.fill',
+                        label: rows[i].label,
+                        size: 38,
+                        fallback: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: _surfaceBorder),
+                          ),
+                          child: Center(
+                            child: AnivioIcon(
+                              rows[i].icon ?? 'trophy',
+                              size: 19,
+                              color: AnivioColour.accent2,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 13),
+                    ] else if (rows[i].icon != null) ...[
                       AnivioIcon(
                         rows[i].icon!,
                         size: 21,

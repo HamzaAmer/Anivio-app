@@ -33,7 +33,10 @@ Widget _host(Widget child) => Directionality(
 
 void main() {
   setUp(() => rewardsState.value = _demo());
-  tearDown(() => rewardsState.value = null);
+  tearDown(() {
+    rewardsState.value = null;
+    companionOverride.value = null;
+  });
 
   testWidgets('store shows preview items and balance', (tester) async {
     await tester.pumpWidget(_host(const ReferenceStoreScreen()));
@@ -43,7 +46,23 @@ void main() {
     expect(find.text('إطار الساكورا'), findsOneWidget);
     expect(find.text('🌸 200'), findsOneWidget);
     expect(find.text('إطارات الصورة'), findsOneWidget);
-    expect(find.text('حركات ميا'), findsOneWidget);
+    expect(find.text('حركات المساعدة'), findsOneWidget);
+    // Companions are earned by achievements: no store section.
+    expect(find.text('الرفقاء'), findsNothing);
+    expect(find.text('كاي'), findsNothing);
+  });
+
+  testWidgets('companion initial category falls back to frames', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        const ReferenceStoreScreen(initialCategory: RewardCategory.companion),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('إطار الساكورا'), findsOneWidget);
+    expect(find.text('الرفقاء'), findsNothing);
   });
 
   testWidgets('titles show locked progress and chosen', (tester) async {
@@ -54,15 +73,13 @@ void main() {
     expect(find.text('واصل 6 من 7'), findsOneWidget);
   });
 
-  testWidgets('home strip chips and quests', (tester) async {
+  testWidgets('home strip chips (quests live in More)', (tester) async {
     await tester.pumpWidget(
       _host(RewardsHomeStrip(onOpenStore: () {}, onOpenTitles: () {})),
     );
     await tester.pump();
     expect(find.text('🌸 420 بتلة'), findsOneWidget);
-    expect(find.text('🔥 سلسلة 6 أيام'), findsOneWidget);
-    expect(find.text('مهام اليوم'), findsOneWidget);
-    expect(find.text('1 من 3'), findsOneWidget);
-    expect(find.text('شاهد حلقة كاملة'), findsOneWidget);
+    expect(find.text('سلسلة 6 أيام'), findsOneWidget);
+    expect(find.text('مهام اليوم'), findsNothing);
   });
 }

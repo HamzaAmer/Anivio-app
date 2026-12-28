@@ -157,7 +157,7 @@ void main() {
   setUpAll(_loadFonts);
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({FirstRun.key: true});
+    SharedPreferences.setMockInitialValues({FirstRun.key: true, 'guest_assistant_name_chosen_v1': true});
     await FirstRun.load();
     await Prefs.load();
     await _seedHome();
@@ -286,7 +286,7 @@ void main() {
     );
     // Approved entrance animation settles first.
     await t.pump(const Duration(milliseconds: 1600));
-    await t.tap(find.text('اضغط الصورة لتغييرها'));
+    await t.tap(find.bySemanticsLabel('اضغط الصورة لتغييرها'));
     await t.pump();
     expect(opened, isTrue);
   });

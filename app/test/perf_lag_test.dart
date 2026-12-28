@@ -175,7 +175,7 @@ void main() {
     t.view.physicalSize = const Size(402, 874);
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
-    SharedPreferences.setMockInitialValues({FirstRun.key: true});
+    SharedPreferences.setMockInitialValues({FirstRun.key: true, 'guest_assistant_name_chosen_v1': true});
     await FirstRun.load();
     await Prefs.load();
     for (final e in [...myList.entries]) {

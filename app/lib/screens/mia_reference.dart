@@ -41,6 +41,7 @@ import '../data/app_state.dart'
         restoreLastEpisode,
         supabase,
         syncRepo;
+import '../data/assistant_name.dart';
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart' show historyStore;
 import '../data/reading_progress.dart' show readingProgress;
@@ -110,7 +111,7 @@ class _PastConversation {
     for (final m in messages) {
       if (m.mine) return m.text;
     }
-    return 'محادثة مع ميا';
+    return 'محادثة مع ${assistantName.value}';
   }
 
   String get snippet {
@@ -221,6 +222,11 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   bool _askProgressOpen = false;
   final TextEditingController _progressDraft = TextEditingController();
 
+  /// Rename sheet (tap her name in the header): the name the user
+  /// chose on first entry, changeable any time.
+  bool _renameOpen = false;
+  final TextEditingController _renameDraft = TextEditingController();
+
   /// Undo of the last confirmed write: (undo token, local revert).
   (String?, Future<void> Function())? _undo;
   String? _undoText;
@@ -258,6 +264,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     super.initState();
     // Send button enables/disables with the draft (preview state).
     _draft.addListener(_onDraftChanged);
+    // Her chosen name is shown all over this screen.
+    assistantName.addListener(_onAssistantNameChanged);
     _settingsReady = MiaSettings.load().then((s) {
       _settings = s;
       if (mounted) setState(() {});
@@ -278,14 +286,20 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     if (mounted) setState(() {});
   }
 
+  void _onAssistantNameChanged() {
+    if (mounted) setState(() {});
+  }
+
   MiaRepository get _repo => widget.repo ?? miaRepo;
   bool get _guest => !_repo.signedIn;
 
   @override
   void dispose() {
     _draft.removeListener(_onDraftChanged);
+    assistantName.removeListener(_onAssistantNameChanged);
     _draft.dispose();
     _progressDraft.dispose();
+    _renameDraft.dispose();
     _scroll.dispose();
     _toastTimer?.cancel();
     _speech.stop();
@@ -455,7 +469,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     if (text.isEmpty) return false;
     if (_busy) {
       if (_queue.length >= _maxQueued) {
-        _showToast('عندك أسئلة في الانتظار، استنى رد ميا أولاً');
+        _showToast(
+          'عندك أسئلة في الانتظار، استنى رد ${assistantName.value} أولاً',
+        );
         return false;
       }
       _queue.add((
@@ -470,7 +486,9 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         conversationId: hasTarget ? targetConversationId : _conversationId,
         context: hasTarget ? targetContext : _context,
       ));
-      _showToast('انحط سؤالك في الانتظار، ميا بترد عليه بعد هذا');
+      _showToast(
+        'انحط سؤالك في الانتظار، ${assistantName.value} بترد عليه بعد هذا',
+      );
       return true;
     }
     _busy = true;
@@ -512,7 +530,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         taste = true;
         if (!_settings.useLibrary) {
           localAnswer(
-            'استخدام المكتبة والتقدم مقفول في إعداداتي، فما نقدرش نرشح حسب ذوقك. فعّله من إعدادات ميا، أو قولّي نوع تحبه زي أكشن أو دراما ونرشح لك منه.',
+            'استخدام المكتبة والتقدم مقفول في إعداداتي، فما نقدرش نرشح حسب ذوقك. فعّله من إعدادات ${assistantName.value}، أو قولّي نوع تحبه زي أكشن أو دراما ونرشح لك منه.',
           );
           return true;
         }
@@ -553,7 +571,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         }
         if (!_settings.allowReveal) {
           localAnswer(
-            'كشف الحرق مقفول في إعداداتي، فما نعرضش الكشف ولا نكشف أي إجابة. لو تبي تسمح بيه لإجابة واحدة بعد تحذير وتأكيد، فعّله من إعدادات ميا.',
+            'كشف الحرق مقفول في إعداداتي، فما نعرضش الكشف ولا نكشف أي إجابة. لو تبي تسمح بيه لإجابة واحدة بعد تحذير وتأكيد، فعّله من إعدادات ${assistantName.value}.',
           );
           return true;
         }
@@ -667,7 +685,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     } catch (_) {
       if (!mounted) return true;
       final msg = _Msg(
-        'تعذّر الوصول لميا توا. حاول مرة ثانية.',
+        'تعذّر الوصول ل${assistantName.value} توا. حاول مرة ثانية.',
         error: true,
         retryText: text,
       );
@@ -887,7 +905,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           return;
         }
         if (!_settings.allowReveal) {
-          _showToast('كشف الحرق مقفول في إعدادات ميا.');
+          _showToast('كشف الحرق مقفول في إعدادات ${assistantName.value}.');
           return;
         }
         final upTo = action.position ?? miaRevealUpTo(_lastQuestion ?? '');
@@ -1251,6 +1269,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
             ),
             if (_historyOpen) _historyDrawer(),
             if (_settingsOpen) _settingsSheet(),
+            if (_renameOpen) _renameSheet(),
             if (_pendingReveal != null) _revealSheet(),
             if (_pendingWrite != null) _writeSheet(),
             if (_askProgressOpen) _askProgressSheet(),
@@ -1274,7 +1293,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
       size: size,
       // Beside every bubble she is decoration; only the header
       // avatar announces her, once.
-      semanticLabel: announce ? 'ميا، مساعدة Anivio' : null,
+      semanticLabel: announce ? '${assistantName.value}، مساعدة Anivio' : null,
     );
   }
 
@@ -1365,36 +1384,50 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                       // Flexible + ellipsis: at large text scales the
                       // name row is squeezed by the header actions and
                       // must shrink instead of overflowing. At normal
-                      // scale nothing changes.
+                      // scale nothing changes. Tapping her chosen
+                      // name renames her.
                       Flexible(
-                        child: Text(
-                          'ميا',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: _ar(
-                            18,
-                            FontWeight.w900,
-                            AnivioColour.ink,
-                            height: 1.15,
+                        child: AnivioPressable(
+                          key: const ValueKey('miaHeaderName'),
+                          onTap: () {
+                            _renameDraft.text = assistantName.value;
+                            setState(() => _renameOpen = true);
+                          },
+                          behavior: HitTestBehavior.opaque,
+                          semanticLabel: 'تغيير اسم المساعدة',
+                          child: Text(
+                            assistantName.value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _ar(
+                              18,
+                              FontWeight.w900,
+                              AnivioColour.ink,
+                              height: 1.15,
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 7),
-                      Flexible(
-                        child: Text(
-                          'Mia',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textDirection: TextDirection.ltr,
-                          style: TextStyle(
-                            fontFamily: AnivioType.latinFace,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            height: 1.15,
-                            color: AnivioColour.accent2,
+                      // The latin twin only belongs to the default
+                      // name; a chosen name stands on its own.
+                      if (assistantName.value == defaultAssistantName) ...[
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            'Mia',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              fontFamily: AnivioType.latinFace,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              height: 1.15,
+                              color: AnivioColour.accent2,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 2),
@@ -1582,8 +1615,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               const SizedBox(height: 12),
               Text(
                 name == null || name.isEmpty
-                    ? 'أهلاً، أنا ميا'
-                    : 'أهلاً $name، أنا ميا',
+                    ? 'أهلاً، أنا ${assistantName.value}'
+                    : 'أهلاً $name، أنا ${assistantName.value}',
                 style: _ar(23, FontWeight.w900, AnivioColour.ink, height: 1.35),
               ),
             ],
@@ -1793,7 +1826,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                         )
                       else
                         Text(
-                          'ما عندكش تقدم مسجل في $mediumAr لهذا العمل، فميا بتسألك وين وصلت قبل ما تجاوب.',
+                          'ما عندكش تقدم مسجل في $mediumAr لهذا العمل، ف${assistantName.value} بتسألك وين وصلت قبل ما تجاوب.',
                           style: _ar(
                             13,
                             FontWeight.w700,
@@ -2336,7 +2369,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'ميا تكتب',
+                  '${assistantName.value} تكتب',
                   style: _ar(13, FontWeight.w700, AnivioColour.muted),
                 ),
                 const SizedBox(width: 9),
@@ -2639,7 +2672,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           isDense: true,
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(vertical: 9),
-          hintText: 'اسأل ميا عن أنمي أو مانغا أو مانهوا…',
+          hintText: 'اسأل ${assistantName.value} عن أنمي أو مانغا أو مانهوا…',
           hintStyle: _ar(15, FontWeight.w400, AnivioColour.faint, height: 1.55),
         ),
       ),
@@ -2833,7 +2866,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
                   child: Text(
-                    'محادثاتك السابقة مع ميا',
+                    'محادثاتك السابقة مع ${assistantName.value}',
                     style: _ar(12.5, FontWeight.w500, AnivioColour.muted),
                   ),
                 ),
@@ -3091,7 +3124,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     return _sheet(
       onDismiss: () => setState(() => _settingsOpen = false),
       children: [
-        _sheetTitle('mia-sliders', 'إعدادات ميا'),
+        _sheetTitle('mia-sliders', 'إعدادات ${assistantName.value}'),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
@@ -3143,8 +3176,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     next
                         ? (_guest
                               ? 'تمام، الترشيح حسب ذوقك يخدم من مكتبتك على الجهاز؛ تقدمك ما يتبعثش وانت ضيف.'
-                              : 'تمام، ميا بتستخدم مكتبتك وتقدمك في إجاباتها.')
-                        : 'تمام، ميا ما عادش تبعث تقدمك ولا تخصص إجاباتها حسب مكتبتك.',
+                              : 'تمام، ${assistantName.value} بتستخدم مكتبتك وتقدمك في إجاباتها.')
+                        : 'تمام، ${assistantName.value} ما عادش تبعث تقدمك ولا تخصص إجاباتها حسب مكتبتك.',
                   );
                 },
                 sub: 'ترشيحات وإجابات مخصصة حسب مكتبتك وآخر تقدمك',
@@ -3298,6 +3331,82 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         ),
       ],
     );
+  }
+
+  /// Rename the assistant (tap her name in the header). Same sheet
+  /// style as every sheet here; saving persists per account and
+  /// the new name shows everywhere at once.
+  Widget _renameSheet() {
+    return _sheet(
+      onDismiss: () => setState(() => _renameOpen = false),
+      children: [
+        _sheetTitle('mia-pen', 'غيّر اسم مساعدتك'),
+        _sheetSub(
+          'الاسم الجديد بيظهر في كل مكان تنذكر فيه مساعدتك. '
+          'الافتراضي ميا، وتقدر ترجع له في أي وقت.',
+        ),
+        Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: _panel,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: _line),
+          ),
+          child: TextField(
+            key: const ValueKey('miaRenameField'),
+            controller: _renameDraft,
+            maxLength: assistantNameMaxLength,
+            buildCounter: (
+              _, {
+              required currentLength,
+              required isFocused,
+              maxLength,
+            }) => null,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _saveRename(),
+            cursorColor: AnivioColour.accent,
+            style: _ar(16, FontWeight.w700, AnivioColour.ink),
+            decoration: InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+              hintText: defaultAssistantName,
+              hintStyle: _ar(15, FontWeight.w500, AnivioColour.faint),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: _sheetButton(
+                'إلغاء',
+                onTap: () => setState(() => _renameOpen = false),
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: _sheetButton(
+                'حفظ الاسم',
+                key: const ValueKey('miaRenameSave'),
+                primary: true,
+                onTap: _saveRename,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _saveRename() async {
+    final name = _renameDraft.text.trim();
+    setState(() => _renameOpen = false);
+    if (name.isEmpty) return;
+    if (await saveAssistantName(name) && mounted) {
+      _showToast('تمام، مساعدتك اسمها توا $name 🌸');
+    }
   }
 
   Widget _askProgressSheet() {

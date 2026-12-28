@@ -39,7 +39,7 @@ void main() {
   });
 
   testWidgets('a finished install opens on the tabs', (tester) async {
-    SharedPreferences.setMockInitialValues({FirstRun.key: true});
+    SharedPreferences.setMockInitialValues({FirstRun.key: true, 'guest_assistant_name_chosen_v1': true});
     await FirstRun.load();
     await tester.pumpWidget(_shell());
     await tester.pump();

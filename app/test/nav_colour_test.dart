@@ -84,7 +84,7 @@ void main() {
     t,
   ) async {
     // A finished install, so the shell shows its tabs and its bar.
-    SharedPreferences.setMockInitialValues({FirstRun.key: true});
+    SharedPreferences.setMockInitialValues({FirstRun.key: true, 'guest_assistant_name_chosen_v1': true});
     await FirstRun.load();
     t.view.physicalSize = const Size(402, 874);
     t.view.devicePixelRatio = 1.0;

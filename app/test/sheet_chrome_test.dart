@@ -148,7 +148,7 @@ void main() {
   setUpAll(_loadFonts);
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({FirstRun.key: true});
+    SharedPreferences.setMockInitialValues({FirstRun.key: true, 'guest_assistant_name_chosen_v1': true});
     await FirstRun.load();
     await Prefs.load();
     await _seedHome();

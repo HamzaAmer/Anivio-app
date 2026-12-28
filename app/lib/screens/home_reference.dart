@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/app_state.dart';
 import '../data/repositories/community_repository.dart';
 import '../data/account_scope.dart';
+import '../data/assistant_name.dart';
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart';
 import '../data/notification_preferences.dart';
@@ -185,6 +186,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     topRatedFeed.items.addListener(_onTopRatedChanged);
     mangaFeed.items.addListener(_rebuild);
     manhwaFeed.items.addListener(_rebuild);
+    assistantName.addListener(_rebuild);
     _loadName();
     _loadHint();
     _loadBell();
@@ -221,6 +223,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     topRatedFeed.items.removeListener(_onTopRatedChanged);
     mangaFeed.items.removeListener(_rebuild);
     manhwaFeed.items.removeListener(_rebuild);
+    assistantName.removeListener(_rebuild);
     _scroll.removeListener(_onScroll);
     _heroTimer?.cancel();
     _heroIndex.dispose();
@@ -1669,7 +1672,11 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
           children: [
             // Mia herself heads the home screen (replacing the logo);
             // tapping her opens her chat.
-            MiaCharacter(size: 52, onTap: widget.onOpenAi),
+            MiaCharacter(
+              size: 52,
+              onTap: widget.onOpenAi,
+              semanticLabel: '${assistantName.value}، مساعدة Anivio',
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1691,7 +1698,10 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                     key: const ValueKey('miaGreeting'),
                     onTap: widget.onOpenAi,
                     child: Text(
-                      miaGreetingLine(),
+                      miaGreetingLine().replaceAll(
+                        defaultAssistantName,
+                        assistantName.value,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

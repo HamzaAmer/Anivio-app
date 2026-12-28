@@ -136,8 +136,7 @@ class PlayableStream {
 
 /// INTERFACE BOUNDARY for video. The player screen only talks to this.
 /// The own backend (animemanga-backend) implements it in
-/// backend_stream_source.dart; [TestStreamSource] below is only for building
-/// and verifying the player.
+/// backend_stream_source.dart. Real streams only — no demo source.
 /// No Arabic-subtitled source exists for this title/episode. Distinct
 /// from a transport failure: the honest answer is "not available with
 /// Arabic subtitles", never an English fallback and never a retry loop.
@@ -151,43 +150,4 @@ class NoArabicSourceException implements Exception {
 abstract class StreamSource {
   Future<List<Episode>> episodes(String animeId);
   Future<List<PlayableStream>> streams(Episode episode);
-}
-
-/// Test source: one freely usable HLS demo stream (Big Buck Bunny, Blender Foundation, CC BY 3.0,
-/// hosted by Mux as a public test stream) for every episode, with a sub and a dub entry
-/// and two tiny test caption tracks. Used to build and verify the player only.
-class TestStreamSource implements StreamSource {
-  const TestStreamSource({this.episodeCount = 3});
-  final int episodeCount;
-  static const url = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-  static const credit =
-      'Test stream: Big Buck Bunny, Blender Foundation, CC BY 3.0';
-
-  @override
-  Future<List<Episode>> episodes(String animeId) async => [
-    for (var i = 1; i <= episodeCount; i++)
-      Episode(id: '$animeId:$i', number: i),
-  ];
-
-  static const _en =
-      '1\n00:00:01,000 --> 00:00:05,000\nTest subtitle (English)\n\n2\n00:00:06,000 --> 00:00:10,000\nSecond test line\n';
-  static const _ar =
-      '1\n00:00:01,000 --> 00:00:05,000\nترجمة تجريبية (عربي)\n\n2\n00:00:06,000 --> 00:00:10,000\nالسطر التجريبي الثاني\n';
-
-  @override
-  Future<List<PlayableStream>> streams(Episode episode) async => [
-    for (final a in AudioKind.values)
-      // One adaptive HLS URL: quality 'auto', never split into fake tiers.
-      PlayableStream(
-        url: url,
-        audio: a,
-        quality: 'auto',
-        isM3u8: true,
-        credit: credit,
-        subtitles: [
-          SubtitleTrack(lang: 'en', label: 'English', loadSrt: () async => _en),
-          SubtitleTrack(lang: 'ar', label: 'العربية', loadSrt: () async => _ar),
-        ],
-      ),
-  ];
 }

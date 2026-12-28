@@ -4,7 +4,9 @@
 /// literally: petals are earned only (episode +10, chapter +8,
 /// comment +5, daily login +15, three daily quests +20, completed
 /// work +50, daily cap 60 from episodes+chapters), spent on looks
-/// only, and titles unlock from real achievements. The server
+/// only, and titles unlock from real achievements. Companions are
+/// never sold either: each is earned by its own achievement (like
+/// titles) and stays hidden until earned. The server
 /// (migration 0019) owns the ledger, prices and unlocks; this file
 /// mirrors the catalog for display and talks to its RPCs.
 library;
@@ -14,6 +16,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Color;
 
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'account_scope.dart' show AccountScope;
+import 'assistant_name.dart' show assistantName;
 import 'app_state.dart' show supabase;
 import 'history_store.dart' show historyStore;
 import 'my_list.dart' show myList;
@@ -26,7 +32,7 @@ extension RewardCategoryLabel on RewardCategory {
     RewardCategory.nameColor => 'ألوان الاسم',
     RewardCategory.background => 'خلفيات الملف',
     RewardCategory.companion => 'الرفقاء',
-    RewardCategory.miaMotion => 'حركات ميا',
+    RewardCategory.miaMotion => 'حركات المساعدة',
   };
   String get serverKey => switch (this) {
     RewardCategory.frame => 'frame',
@@ -68,9 +74,11 @@ class RewardItem {
   final bool dashed;
 }
 
-/// The preview catalog, exact names/descriptions/prices. Companions:
-/// the preview store showed four, its build plan names the twelve
-/// approved companions — all twelve are here at the preview price.
+/// The preview catalog, exact names/descriptions/prices for the
+/// purchasable looks. The twelve approved companions are here too,
+/// but they are NOT for sale: price 0, description = the achievement
+/// that earns them (see [companionAchievement]), and the store never
+/// lists them.
 const List<RewardItem> rewardCatalog = [
   // إطارات الصورة
   RewardItem(
@@ -164,101 +172,101 @@ const List<RewardItem> rewardCatalog = [
     400,
     gradient: [Color(0xFF7C2D4E), Color(0xFF2A0E1C)],
   ),
-  // الرفقاء — الاثنا عشر المعتمدون
+  // الرفقاء — الاثنا عشر المعتمدون، ينكسبوا بالإنجازات ما ينشروش
   RewardItem(
     'companion_kai',
     RewardCategory.companion,
     'كاي',
-    'رفيقك في الملف والرئيسية',
-    800,
+    'شاهد 100 حلقة',
+    0,
     asset: 'assets/companions/kai.webp',
   ),
   RewardItem(
     'companion_yuna',
     RewardCategory.companion,
     'يونا',
-    'رفيقتك في الملف والرئيسية',
-    800,
+    'سلسلة دخول 7 أيام',
+    0,
     asset: 'assets/companions/yuna.webp',
   ),
   RewardItem(
     'companion_ren',
     RewardCategory.companion,
     'رين',
-    'رفيقك في الملف والرئيسية',
-    800,
+    'اقرأ 500 فصل',
+    0,
     asset: 'assets/companions/ren.webp',
   ),
   RewardItem(
     'companion_saki',
     RewardCategory.companion,
     'ساكي',
-    'رفيقتك في الملف والرئيسية',
-    800,
+    'انشر 50 تعليق',
+    0,
     asset: 'assets/companions/saki.webp',
   ),
   RewardItem(
     'companion_taro',
     RewardCategory.companion,
     'تارو',
-    'رفيقك في الملف والرئيسية',
-    800,
+    'أكمل عمل واحد من أوله لآخره',
+    0,
     asset: 'assets/companions/taro.webp',
   ),
   RewardItem(
     'companion_mika',
     RewardCategory.companion,
     'ميكا',
-    'رفيقتك في الملف والرئيسية',
-    800,
+    'شاهد 25 حلقة',
+    0,
     asset: 'assets/companions/mika.webp',
   ),
   RewardItem(
     'companion_haru',
     RewardCategory.companion,
     'هارو',
-    'رفيقك في الملف والرئيسية',
-    800,
+    'اقرأ 100 فصل',
+    0,
     asset: 'assets/companions/haru.webp',
   ),
   RewardItem(
     'companion_noa',
     RewardCategory.companion,
     'نوا',
-    'رفيقك في الملف والرئيسية',
-    800,
+    'أكمل 10 أعمال',
+    0,
     asset: 'assets/companions/noa.webp',
   ),
   RewardItem(
     'companion_layla',
     RewardCategory.companion,
     'ليلى',
-    'رفيقتك في الملف والرئيسية',
-    800,
+    'سلسلة دخول 30 يوم',
+    0,
     asset: 'assets/companions/layla.webp',
   ),
   RewardItem(
     'companion_jin',
     RewardCategory.companion,
     'جين',
-    'رفيقك في الملف والرئيسية',
-    800,
+    'شاهد 500 حلقة',
+    0,
     asset: 'assets/companions/jin.webp',
   ),
   RewardItem(
     'companion_aya',
     RewardCategory.companion,
     'آيا',
-    'رفيقتك في الملف والرئيسية',
-    800,
+    'اقرأ 1000 فصل',
+    0,
     asset: 'assets/companions/aya.webp',
   ),
   RewardItem(
     'companion_kuro',
     RewardCategory.companion,
     'كورو',
-    'رفيقك في الملف والرئيسية',
-    800,
+    'أكمل 25 عمل',
+    0,
     asset: 'assets/companions/kuro.webp',
   ),
   // حركات ميا
@@ -299,6 +307,46 @@ RewardItem? rewardItemById(String? id) {
   }
   return null;
 }
+
+/// The achievement that earns one companion. Companions are earned
+/// exactly like titles — never bought, hidden until earned.
+class CompanionAchievement {
+  const CompanionAchievement(this.goal, this.statKey, this.requirement);
+  final int goal;
+
+  /// Key into [RewardsState.stats] ('episodes', 'chapters',
+  /// 'completed', 'comments', 'streak').
+  final String statKey;
+
+  /// Arabic requirement line, also the catalog description.
+  final String requirement;
+}
+
+const Map<String, CompanionAchievement> _companionAchievements = {
+  'companion_kai': CompanionAchievement(100, 'episodes', 'شاهد 100 حلقة'),
+  'companion_yuna': CompanionAchievement(7, 'streak', 'سلسلة دخول 7 أيام'),
+  'companion_ren': CompanionAchievement(500, 'chapters', 'اقرأ 500 فصل'),
+  'companion_saki': CompanionAchievement(50, 'comments', 'انشر 50 تعليق'),
+  'companion_taro': CompanionAchievement(
+    1,
+    'completed',
+    'أكمل عمل واحد من أوله لآخره',
+  ),
+  'companion_mika': CompanionAchievement(25, 'episodes', 'شاهد 25 حلقة'),
+  'companion_haru': CompanionAchievement(100, 'chapters', 'اقرأ 100 فصل'),
+  'companion_noa': CompanionAchievement(10, 'completed', 'أكمل 10 أعمال'),
+  'companion_layla': CompanionAchievement(30, 'streak', 'سلسلة دخول 30 يوم'),
+  'companion_jin': CompanionAchievement(500, 'episodes', 'شاهد 500 حلقة'),
+  'companion_aya': CompanionAchievement(1000, 'chapters', 'اقرأ 1000 فصل'),
+  'companion_kuro': CompanionAchievement(25, 'completed', 'أكمل 25 عمل'),
+};
+
+/// The earning achievement for [item], or null when it is not a
+/// companion.
+CompanionAchievement? companionAchievement(RewardItem item) =>
+    item.category == RewardCategory.companion
+    ? _companionAchievements[item.id]
+    : null;
 
 enum TitleTier { gold, silver, rose }
 
@@ -454,6 +502,7 @@ class RewardsState {
     required this.stats,
     required this.weeklyPoints,
     required this.weekDaysLeft,
+    this.lastActiveDay,
   });
 
   final int balance;
@@ -471,9 +520,73 @@ class RewardsState {
   final int weeklyPoints;
   final int weekDaysLeft;
 
+  /// Server `last_active_day` (Africa/Tripoli date of the last
+  /// daily login); null until migration 0021 supplies it.
+  final DateTime? lastActiveDay;
+
+  /// Is the streak fire lit? Lit only when the last active day is
+  /// today or yesterday (local date ≈ Africa/Tripoli for the
+  /// owner); a missed day extinguishes it even though [streakDays]
+  /// still holds the old count until the next login resets it.
+  /// Without [lastActiveDay] (pre-0021 server) fall back to the
+  /// count alone.
+  bool get streakLit {
+    if (streakDays <= 0) return false;
+    final last = lastActiveDay;
+    if (last == null) return true;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(last.year, last.month, last.day);
+    final diff = today.difference(day).inDays;
+    return diff == 0 || diff == 1;
+  }
+
   int get questsDone =>
       (questEpisode ? 1 : 0) + (questChapter ? 1 : 0) + (questComment ? 1 : 0);
   int get questsLeft => 3 - questsDone;
+
+  /// Earned = already in the server inventory (granted by migration
+  /// 0021, or bought before companions left the store) OR the real
+  /// stat already reached the achievement goal — so a companion
+  /// shows the moment it is earned, even before the next state load
+  /// grants it server-side.
+  bool isCompanionEarned(RewardItem item) {
+    final achievement = companionAchievement(item);
+    if (achievement == null) return false;
+    return inventory.contains(item.id) ||
+        (stats[achievement.statKey] ?? 0) >= achievement.goal;
+  }
+
+  /// Progress toward earning [item], clamped to the goal; an earned
+  /// companion reads full even when granted via inventory alone.
+  int companionProgress(RewardItem item) {
+    final achievement = companionAchievement(item);
+    if (achievement == null) return 0;
+    if (isCompanionEarned(item)) return achievement.goal;
+    return (stats[achievement.statKey] ?? 0).clamp(0, achievement.goal);
+  }
+
+  /// The companion actually shown: the local selection
+  /// ([companionOverride]) when it names an earned companion, else
+  /// the server-equipped companion when earned, else null (= Mia).
+  /// The '' override sentinel means «back to Mia» and wins over a
+  /// stale server-equipped companion (the server has no unequip).
+  String? get effectiveCompanionId {
+    final override = companionOverride.value;
+    if (override == '') return null;
+    if (override != null) {
+      final item = rewardItemById(override);
+      if (item != null && isCompanionEarned(item)) return override;
+    }
+    final equippedId = equipped.companion;
+    if (equippedId != null) {
+      final item = rewardItemById(equippedId);
+      if (item != null && isCompanionEarned(item)) return equippedId;
+    }
+    return null;
+  }
+
+  RewardItem? get effectiveCompanion => rewardItemById(effectiveCompanionId);
 
   int titleProgress(RewardTitle t) {
     if (titlesUnlocked.contains(t.id)) return t.goal;
@@ -522,6 +635,9 @@ class RewardsState {
       stats: {for (final e in statsRaw.entries) '${e.key}': n(e.value)},
       weeklyPoints: n(j['weekly_points']),
       weekDaysLeft: n(j['week_days_left']),
+      lastActiveDay: j['last_active_day'] is String
+          ? DateTime.tryParse(j['last_active_day'] as String)
+          : null,
     );
   }
 }
@@ -551,7 +667,7 @@ class LeaderboardRow {
   factory LeaderboardRow.fromJson(Map<dynamic, dynamic> j) => LeaderboardRow(
     rank: (j['rank'] as num?)?.toInt() ?? 0,
     userId: '${j['user_id'] ?? ''}',
-    name: '${j['name'] ?? 'مستخدم Anivio'}',
+    name: '${j['name'] ?? 'مستخدم'}',
     avatarUrl: j['avatar_url'] as String?,
     points: (j['points'] as num?)?.toInt() ?? 0,
     trend: (j['trend'] as num?)?.toInt(),
@@ -599,6 +715,16 @@ final ValueNotifier<RewardsState?> rewardsState = ValueNotifier<RewardsState?>(
   null,
 );
 
+/// Local companion selection, account-scoped in SharedPreferences
+/// (loaded on rewards load, cleared in memory on sign-out):
+/// null = no local selection (server-equipped decides),
+/// '' = back to Mia, anything else = a companion item id.
+/// Listeners that show the companion should watch this alongside
+/// [rewardsState]; [RewardsState.effectiveCompanionId] reads it.
+final ValueNotifier<String?> companionOverride = ValueNotifier<String?>(null);
+
+const String _companionOverrideKey = 'companion_override_v1';
+
 /// Last load failure, plain Arabic for the screens.
 final ValueNotifier<String?> rewardsError = ValueNotifier<String?>(null);
 
@@ -629,6 +755,7 @@ class RewardsRepository {
   }
 
   Future<void> _load(String? me) async {
+    await _loadCompanionOverride(me);
     try {
       // Local totals the server cannot see (per-episode history):
       // sync first so titles unlock from real progress.
@@ -645,6 +772,54 @@ class RewardsRepository {
       _loadedFor = null;
     }
   }
+
+  Future<void> _loadCompanionOverride(String? me) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (supabase.session?.userId != me) return;
+      companionOverride.value = prefs.getString(
+        AccountScope.key(_companionOverrideKey),
+      );
+    } catch (_) {
+      // No local selection readable: server-equipped decides.
+    }
+  }
+
+  Future<void> _persistCompanionOverride(String value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(AccountScope.key(_companionOverrideKey), value);
+    } catch (_) {
+      // The in-memory selection still stands for this session.
+    }
+  }
+
+  /// Same state with a different equipped companion (local only).
+  RewardsState _withEquippedCompanion(RewardsState s, String? companion) =>
+      RewardsState(
+        balance: s.balance,
+        lifetimePoints: s.lifetimePoints,
+        streakDays: s.streakDays,
+        capUsed: s.capUsed,
+        questEpisode: s.questEpisode,
+        questChapter: s.questChapter,
+        questComment: s.questComment,
+        questBonus: s.questBonus,
+        inventory: s.inventory,
+        equipped: RewardCosmetics(
+          frame: s.equipped.frame,
+          nameColor: s.equipped.nameColor,
+          background: s.equipped.background,
+          companion: companion,
+          miaMotion: s.equipped.miaMotion,
+          titleId: s.equipped.titleId,
+        ),
+        titlesUnlocked: s.titlesUnlocked,
+        stats: s.stats,
+        weeklyPoints: s.weeklyPoints,
+        weekDaysLeft: s.weekDaysLeft,
+        lastActiveDay: s.lastActiveDay,
+      );
 
   Future<void> _syncStats() async {
     try {
@@ -727,8 +902,14 @@ class RewardsRepository {
   }
 
   /// Buy + equip in one tap (preview). Returns missing petals when
-  /// the balance is short, 0 on success, -1 on failure.
+  /// the balance is short, 0 on success, -1 on failure. Companions
+  /// are never sold: refused here before any server call (and the
+  /// server catalog no longer lists them either, migration 0021).
   Future<int> buy(RewardItem item) async {
+    if (item.category == RewardCategory.companion) {
+      _toast('الرفقاء ينكسبوا بالإنجازات، ما ينشروش');
+      return -1;
+    }
     try {
       final raw = await supabase.rpc('rewards_buy', {
         'p_item': item.id,
@@ -753,6 +934,46 @@ class RewardsRepository {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Choose the shown companion. [item] must already be earned
+  /// ([RewardsState.isCompanionEarned]); null = back to Mia.
+  ///
+  /// The local selection ([companionOverride], account-scoped) is
+  /// the source of truth on this device and stands even when the
+  /// server equip fails — e.g. until migration 0021 is applied the
+  /// RPC rejects companions, and the server has no unequip at all,
+  /// so «back to Mia» is the '' override sentinel plus clearing the
+  /// equipped companion locally. Returns false only when [item] is
+  /// not an earned companion.
+  Future<bool> selectCompanion(RewardItem? item) async {
+    if (item == null) {
+      companionOverride.value = '';
+      await _persistCompanionOverride('');
+      final s = rewardsState.value;
+      if (s != null && s.equipped.companion != null) {
+        rewardsState.value = _withEquippedCompanion(s, null);
+      }
+      _toast('رجعت ${assistantName.value} 🌸');
+      return true;
+    }
+    final s = rewardsState.value;
+    if (s == null || !s.isCompanionEarned(item)) {
+      _toast('الرفيق هذا ما انفتحش بعد — كمّل إنجازه الأول 🌸');
+      return false;
+    }
+    companionOverride.value = item.id;
+    await _persistCompanionOverride(item.id);
+    if (available) {
+      try {
+        await supabase.rpc('rewards_equip', {'p_item': item.id});
+      } catch (_) {
+        // Local selection stands; the server catches up once 0021
+        // is applied (equip unlocks first, then equips).
+      }
+    }
+    _toast('رفيقك توا «${item.name}» 🌸');
+    return true;
   }
 
   Future<bool> selectTitle(RewardTitle title) async {
@@ -801,6 +1022,9 @@ class RewardsRepository {
   }
 
   void clearForSignOut() {
+    // In-memory only: the persisted selection is account-scoped and
+    // returns when the same account signs back in.
+    companionOverride.value = null;
     rewardsState.value = null;
     rewardsError.value = null;
     _loadedFor = null;

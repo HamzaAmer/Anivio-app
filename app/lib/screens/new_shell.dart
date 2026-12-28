@@ -45,6 +45,7 @@ import '../data/app_state.dart'
         userTick,
         deleteAccountAndLocalData;
 import '../data/arabic_source.dart';
+import '../data/assistant_name.dart';
 import '../data/auth_gateway.dart';
 import '../data/first_run.dart';
 import '../data/import/import_service.dart';
@@ -65,6 +66,8 @@ import '../glass/app_glass.dart';
 import '../glass/glass_tab_bar.dart';
 import '../glass/native_glass.dart';
 import 'about_reference.dart';
+import 'achievements_reference.dart';
+import 'assistant_look_reference.dart';
 import 'support_reference.dart';
 import 'account_reference.dart';
 import 'bug_report_reference.dart';
@@ -101,7 +104,13 @@ import 'mia_daily_reference.dart';
 import 'mia_first_reference.dart';
 import 'sync_reference.dart';
 import '../data/rewards.dart'
-    show RewardCategory, RewardsRepository, rewardsState, rewardsToast;
+    show
+        RewardCategory,
+        RewardsRepository,
+        RewardsState,
+        companionOverride,
+        rewardsState,
+        rewardsToast;
 import '../data/mia_daily.dart' show MiaDailyRepository, miaDailyLocalStatus;
 
 /// Pushes a route, optionally with its arguments (see nav_args.dart).
@@ -145,6 +154,8 @@ const Map<String, int> _routeLens = {
   'bugreport': 4,
   'about': 4,
   'support': 4,
+  'achievements': 4,
+  'assistantlook': 4,
 };
 
 /// Every screen the new build has that is not a tab, by route name.
@@ -291,7 +302,8 @@ Map<String, WidgetBuilder> newRoutes(
       onOpenAvatar: () => push('avatar'),
       onEditProfile: () => push('accountsettings'),
       onOpenStore: (category) => push('store', category),
-      onOpenTitles: () => push('titles'),
+      onOpenTitles: () => push('achievements'),
+      onOpenAssistantLook: () => push('assistantlook'),
       auth: auth,
     ),
     'notifications': (_) => ReferenceNotificationsScreen(
@@ -339,7 +351,14 @@ Map<String, WidgetBuilder> newRoutes(
         _ => RewardCategory.frame,
       },
     ),
-    'titles': (_) => ReferenceTitlesScreen(onBack: () => back(null)),
+    // الإنجازات: titles, companions and the assistant's look live
+    // on one screen now (More row); 'titles' stays as its alias so
+    // the profile/home entries land in the same place.
+    'achievements': (_) =>
+        ReferenceAchievementsScreen(onBack: () => back(null)),
+    'titles': (_) => ReferenceAchievementsScreen(onBack: () => back(null)),
+    'assistantlook': (_) =>
+        ReferenceAssistantLookScreen(onBack: () => back(null)),
     // باب ميا اليومي: no new tab — Home strip entry, chrome stays
     // visible (preview), lens on Home.
     'miadaily': (_) => ReferenceMiaDailyScreen(
@@ -587,11 +606,81 @@ class _NewShellState extends State<NewShell> {
 
   String? _miaFirstCheckedFor;
 
+  /// First-entry naming (Hamza): once per account, after sign-in,
+  /// on the tabs with the chrome ready — never over the opening,
+  /// login, player or reader (those are not the tabs). The user
+  /// names the assistant or keeps ميا; either answer is saved as
+  /// chosen, and dismissing the sheet counts as keeping ميا so it
+  /// never nags. Renaming later lives on her name in the chat
+  /// header.
+  bool _nameSheetOpen = false;
+
+  /// Checking or showing the naming sheet: أول ٣٠ ثانية waits for
+  /// it instead of pushing over it.
+  bool _nameSheetBusy = false;
+  String? _nameSheetCheckedFor;
+  String? _pendingAssistantName;
+  final TextEditingController _nameDraft = TextEditingController(
+    text: defaultAssistantName,
+  );
+
+  void _maybeShowNameSheet() {
+    if (!_signedIn || !FirstRun.done || _nameSheetBusy) return;
+    final me = (widget.auth ?? authGateway).email ?? 'signed-in';
+    if (_nameSheetCheckedFor == me) return;
+    _nameSheetBusy = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      bool ready() =>
+          mounted &&
+          _signedIn &&
+          FirstRun.done &&
+          _launchChromeReady &&
+          !_sheetOpen &&
+          (_observer.top == null || _observer.top == '/');
+      if (!ready()) {
+        // Opening/login/player/reader or another sheet: retry when
+        // the stack returns to the tabs or the chrome readies.
+        _nameSheetBusy = false;
+        return;
+      }
+      await loadAssistantName();
+      if (!ready() ||
+          ((widget.auth ?? authGateway).email ?? 'signed-in') != me) {
+        _nameSheetBusy = false;
+        return;
+      }
+      _nameSheetCheckedFor = me;
+      if (assistantNameChosen.value) {
+        _nameSheetBusy = false;
+        _maybeShowMiaFirst();
+        return;
+      }
+      _pendingAssistantName = null;
+      _nameDraft.text = defaultAssistantName;
+      setState(() => _nameSheetOpen = true);
+    });
+  }
+
+  void _onNameSheetDismissed() {
+    if (!mounted) return;
+    setState(() => _nameSheetOpen = false);
+    _nameSheetBusy = false;
+    // Either button, a drag or the scrim: the answer is saved as
+    // chosen (default ميا when nothing was picked), once.
+    if (_signedIn) {
+      unawaited(
+        saveAssistantName(_pendingAssistantName ?? defaultAssistantName),
+      );
+    }
+    _pendingAssistantName = null;
+    _maybeShowMiaFirst();
+  }
+
   /// أول ٣٠ ثانية: once per account, after sign-in, on the tabs —
   /// only for a new/empty library. Retried when the stack returns
   /// to the tabs (sign-in pops there after userTick fires).
   void _maybeShowMiaFirst() {
-    if (!_signedIn || !FirstRun.done) return;
+    if (!_signedIn || !FirstRun.done || _nameSheetBusy) return;
     final me = (widget.auth ?? authGateway).email ?? 'signed-in';
     if (_miaFirstCheckedFor == me) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -613,13 +702,22 @@ class _NewShellState extends State<NewShell> {
     // Petals belong to the account: clear on sign-out, reload and
     // claim the daily login on sign-in / account switch.
     if (_signedIn) {
+      unawaited(loadAssistantName());
+      unawaited(RewardsRepository.instance.load());
       unawaited(RewardsRepository.instance.dailyLogin());
       unawaited(MiaDailyRepository.instance.load(force: true));
+      _maybeShowNameSheet();
       _maybeShowMiaFirst();
     } else {
       RewardsRepository.instance.clearForSignOut();
       MiaDailyRepository.instance.clearForSignOut();
+      clearAssistantNameForSignOut();
       _miaFirstCheckedFor = null;
+      _nameSheetCheckedFor = null;
+      _nameSheetBusy = false;
+      if (_nameSheetOpen && mounted) {
+        setState(() => _nameSheetOpen = false);
+      }
     }
     if (_signedIn || !FirstRun.done) return;
     final top = _observer.top;
@@ -656,7 +754,10 @@ class _NewShellState extends State<NewShell> {
       } else if (!(widget.auth ?? authGateway).signedIn) {
         _open('login'); // registration mandatory, no guest entry
       } else {
+        unawaited(loadAssistantName());
+        unawaited(RewardsRepository.instance.load());
         unawaited(MiaDailyRepository.instance.load());
+        _maybeShowNameSheet();
         _maybeShowMiaFirst();
       }
     });
@@ -668,16 +769,21 @@ class _NewShellState extends State<NewShell> {
     final scope = LaunchEntranceScope.maybeOf(context);
     if (scope == null || scope.style == LaunchEnterStyle.instant) {
       _launchChromeReady = true;
+      _maybeShowNameSheet();
       return;
     }
     if (!scope.entered || _launchEnteredSeen) return;
     _launchEnteredSeen = true;
     if (scope.style == LaunchEnterStyle.plain) {
       _launchChromeReady = true;
+      _maybeShowNameSheet();
     } else {
       // Same beat as the drawn capsule's LaunchEntranceReveal delay.
       _launchChromeTimer = Timer(const Duration(milliseconds: 500), () {
-        if (mounted) setState(() => _launchChromeReady = true);
+        if (mounted) {
+          setState(() => _launchChromeReady = true);
+          _maybeShowNameSheet();
+        }
       });
     }
   }
@@ -699,6 +805,7 @@ class _NewShellState extends State<NewShell> {
   void dispose() {
     _chromeReturnTimer?.cancel();
     _launchChromeTimer?.cancel();
+    _nameDraft.dispose();
     openPage.removeListener(_onOpenPage);
     userTick.removeListener(_onUserTickGate);
     anivioOpenSheetCount.removeListener(_onSheetCount);
@@ -734,6 +841,7 @@ class _NewShellState extends State<NewShell> {
     if (!_built || !mounted) return;
     setState(() => _chromeVisible = true);
     if (_observer.top == null || _observer.top == '/') {
+      _maybeShowNameSheet();
       _maybeShowMiaFirst();
     }
   }
@@ -774,6 +882,17 @@ class _NewShellState extends State<NewShell> {
           ),
         );
     }
+  }
+
+  /// Floating Mia/companion tap opens the assistant chat. A drag
+  /// that jumped her must not also open her: the tap recognizer can
+  /// still fire on release (device/test).
+  void _onFloatingTap() {
+    if (_miaDragged) {
+      _miaDragged = false;
+      return;
+    }
+    _open('ai');
   }
 
   /// A bar tap: from a pushed route it pops back to that tab; on the tabs
@@ -1164,20 +1283,53 @@ class _NewShellState extends State<NewShell> {
                             child: Stack(
                               clipBehavior: Clip.none,
                               children: [
-                                MiaAssistantIcon(
-                                  key: const ValueKey('ai-fab'),
-                                  state: MiaState.idle,
-                                  size: AnivioSizes.miaFloating,
-                                  onTap: () {
-                                    // A drag that jumped her must not also
-                                    // open her: the tap recognizer can
-                                    // still fire on release (device/test).
-                                    if (_miaDragged) {
-                                      _miaDragged = false;
-                                      return;
-                                    }
-                                    _open('ai');
-                                  },
+                                // Earned + selected companion replaces
+                                // floating Mia (Hamza): same spot,
+                                // drag-jump and tap-to-chat, door dot
+                                // kept. No companion (or none earned)
+                                // is Mia exactly as before.
+                                ValueListenableBuilder<RewardsState?>(
+                                  valueListenable: rewardsState,
+                                  builder: (context, state, _) =>
+                                      ValueListenableBuilder<String?>(
+                                        valueListenable: companionOverride,
+                                        builder: (context, _, _) {
+                                          final companion =
+                                              state?.effectiveCompanion;
+                                          final asset = companion?.asset;
+                                          if (companion != null &&
+                                              asset != null) {
+                                            return AnivioPressable(
+                                              key: const ValueKey('ai-fab'),
+                                              onTap: _onFloatingTap,
+                                              semanticLabel: companion.name,
+                                              child: SizedBox(
+                                                width: AnivioSizes.miaFloating,
+                                                height: 64,
+                                                child: Image.asset(
+                                                  asset,
+                                                  height: 64,
+                                                  fit: BoxFit.contain,
+                                                  alignment:
+                                                      Alignment.bottomCenter,
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                          return ValueListenableBuilder<String>(
+                                            valueListenable: assistantName,
+                                            builder: (context, name, _) =>
+                                                MiaAssistantIcon(
+                                                  key: const ValueKey('ai-fab'),
+                                                  state: MiaState.idle,
+                                                  size: AnivioSizes.miaFloating,
+                                                  onTap: _onFloatingTap,
+                                                  semanticLabel:
+                                                      '$name، مساعدة Anivio',
+                                                ),
+                                          );
+                                        },
+                                      ),
                                 ),
                                 // Red dot while today's door is
                                 // unopened; tap still opens Mia.
@@ -1246,8 +1398,194 @@ class _NewShellState extends State<NewShell> {
                         ),
                       ),
                   ],
+                  // First-entry naming sheet, above the chrome
+                  // (its gate slides the chrome away like every
+                  // sheet). Only ever opened on the tabs.
+                  if (_nameSheetOpen) _nameSheet(),
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// شن تبي تسمي مساعدتك؟ — the one-time naming sheet, in the
+  /// app's sheet style (handle, hairlines, no card). Either button
+  /// saves the answer as chosen; dismissing keeps ميا.
+  Widget _nameSheet() {
+    TextStyle ar(double size, FontWeight weight, Color colour) => TextStyle(
+      fontFamily: AnivioType.arabicFace,
+      fontSize: size,
+      fontWeight: weight,
+      height: 1.6,
+      color: colour,
+    );
+    Widget button(
+      String label, {
+      required bool primary,
+      required VoidCallback onTap,
+      Key? key,
+    }) => AnivioPressable(
+      key: key,
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 50),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        decoration: BoxDecoration(
+          color: primary ? AnivioColour.accent : AnivioColour.panel2,
+          borderRadius: BorderRadius.circular(AnivioShape.r_btn),
+          border: Border.all(
+            color: primary ? AnivioColour.accent : AnivioColour.line,
+          ),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: ar(
+              14.5,
+              FontWeight.w700,
+              primary ? const Color(0xFFFFFFFF) : AnivioColour.ink,
+            ),
+          ),
+        ),
+      ),
+    );
+    return Positioned.fill(
+      child: AnivioSheetLayer(
+        onDismiss: _onNameSheetDismissed,
+        scrimColor: anivioTone(0x9E000000),
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.88,
+          ),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
+          decoration: BoxDecoration(
+            color: anivioSheetFill(anivioTone(0xF716161B)),
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(AnivioShape.r_card + 6),
+            ),
+            border: Border(top: BorderSide(color: anivioTone(0x1AFFFFFF))),
+          ),
+          child: SingleChildScrollView(
+            child: Builder(
+              builder: (sheetContext) {
+                Future<void> choose(String name) async {
+                  _pendingAssistantName = name;
+                  if (!await anivioCloseSheet(sheetContext)) {
+                    _onNameSheetDismissed();
+                  }
+                }
+
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: anivioTone(0xFF3A3A42),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'شن تبي تسمي مساعدتك؟',
+                      style: ar(18, FontWeight.w900, AnivioColour.ink),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 16),
+                      child: Text(
+                        'هي مساعدتك في الأنمي والمانغا، واسمها الافتراضي '
+                        'ميا. سمّيها زي ما تحب، والاسم بيظهر في كل مكان — '
+                        'وتقدر تغيّره بعدين من اسمها في شاشة المحادثة.',
+                        style: ar(13.5, FontWeight.w400, AnivioColour.muted),
+                      ),
+                    ),
+                    Container(
+                      constraints: const BoxConstraints(minHeight: 52),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AnivioColour.panel,
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: AnivioColour.line),
+                      ),
+                      child: TextField(
+                        key: const ValueKey('assistantNameField'),
+                        controller: _nameDraft,
+                        maxLength: assistantNameMaxLength,
+                        buildCounter: (
+                          _, {
+                          required currentLength,
+                          required isFocused,
+                          maxLength,
+                        }) => null,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (value) => unawaited(
+                          choose(
+                            value.trim().isEmpty ? defaultAssistantName : value,
+                          ),
+                        ),
+                        cursorColor: AnivioColour.accent,
+                        style: ar(16, FontWeight.w700, AnivioColour.ink),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.zero,
+                          hintText: defaultAssistantName,
+                          hintStyle: ar(
+                            15,
+                            FontWeight.w500,
+                            AnivioColour.faint,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: button(
+                            'خليها ميا',
+                            primary: false,
+                            onTap: () =>
+                                unawaited(choose(defaultAssistantName)),
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: button(
+                            'حفظ الاسم',
+                            key: const ValueKey('assistantNameSave'),
+                            primary: true,
+                            onTap: () => unawaited(
+                              choose(
+                                _nameDraft.text.trim().isEmpty
+                                    ? defaultAssistantName
+                                    : _nameDraft.text,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),

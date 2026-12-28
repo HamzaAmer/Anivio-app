@@ -568,8 +568,11 @@ class SupabaseClient {
 
   /// Updates the profile display name (user_metadata.display_name, the
   /// same value signup stores and currentUser reports, so the account
-  /// card, profile and greeting all read the new name). Returns the
-  /// name the server reports back.
+  /// card, profile and greeting all read the new name), then mirrors
+  /// it into profiles.display_name — the column the leaderboard and
+  /// comment stamps read — best-effort: a failed mirror never fails
+  /// the rename (the server also resolves metadata directly).
+  /// Returns the name the server reports back.
   Future<String?> updateDisplayName(String name) async {
     if (!signedIn) throw ApiException('not signed in');
     final expectedUser = _session?.userId;
@@ -588,6 +591,13 @@ class SupabaseClient {
       final savedSession = _session!;
       savedSession.displayName = saved;
       _sessionWrites = _sessionWrites.then((_) => _saveSession(savedSession));
+    }
+    if (expectedUser != null && expectedUser == _session?.userId) {
+      try {
+        await patch('profiles', 'id=eq.$expectedUser', {'display_name': saved});
+      } catch (_) {
+        // Best-effort mirror only; metadata already holds the name.
+      }
     }
     return saved;
   }

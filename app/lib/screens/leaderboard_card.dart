@@ -1,8 +1,10 @@
 /// لوحة المتصدرين — approved preview design, literal: gold/silver/
 /// bronze podium with crown and pulsing halo for #1, sliding
 /// أسبوعية/دائمة segmented control, trend chips, relative bars and
-/// the «ترتيبك» card. Entrance is the app's staggered fade/rise;
-/// points count up.
+/// the «ترتيبك» row. No cards (owner rule 2026-12-23): the board
+/// sits directly on the background, rows split by hairlines; the
+/// podium columns, crown, chips and segmented capsule keep their
+/// shape. Entrance is the app's staggered fade/rise; points count up.
 library;
 
 import 'dart:async';
@@ -12,6 +14,8 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show LinearProgressIndicator;
 
 import '../data/rewards.dart';
+import '../design/anivio_icons.dart';
+import '../glass/glass_segmented.dart';
 import 'rewards_widgets.dart';
 
 const Color _silver = Color(0xFFDFE4EE);
@@ -73,11 +77,9 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
     final data = _data;
     return Container(
       margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      padding: const EdgeInsets.only(top: 8, bottom: 16),
       decoration: BoxDecoration(
-        color: rewardPanel,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: rewardLine),
+        border: Border(bottom: BorderSide(color: rewardLine)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -109,7 +111,15 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
             ],
           ),
           const SizedBox(height: 12),
-          _segmented(),
+          // Apple's own UISegmentedControl lens on iOS 26+ with
+          // Liquid Glass on; drawn capsule fallback elsewhere.
+          GlassSegmented(
+            labels: const ['أسبوعية', 'دائمة'],
+            selected: _board == 'weekly' ? 0 : 1,
+            onPick: (i) => _pick(i == 0 ? 'weekly' : 'all'),
+            height: 42,
+            fontSize: 14,
+          ),
           const SizedBox(height: 10),
           Text.rich(
             _board == 'weekly'
@@ -173,71 +183,9 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                 child: _row(data.rows[i], data.rows.first.points),
               ),
             const SizedBox(height: 12),
-            _Rise(delayMs: 520, child: _myRankCard(data)),
+            _Rise(delayMs: 520, child: _myRankRow(data)),
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _segmented() {
-    return Container(
-      height: 42,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: rewardPanel2,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: rewardLine),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final half = constraints.maxWidth / 2;
-          return Stack(
-            children: [
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 380),
-                curve: const Cubic(0.3, 1.25, 0.4, 1),
-                // RTL: weekly is the first (right) half.
-                right: _board == 'weekly' ? 0 : half,
-                top: 0,
-                bottom: 0,
-                width: half,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE11D48),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-              Row(
-                children: [
-                  _segment('أسبوعية', 'weekly'),
-                  _segment('دائمة', 'all'),
-                ],
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _segment(String label, String board) {
-    final active = _board == board;
-    return Expanded(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _pick(board),
-        child: Center(
-          child: Text(
-            label,
-            style: rewardText(
-              14,
-              FontWeight.w700,
-              active ? const Color(0xFFFFFFFF) : rewardMuted,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -288,7 +236,12 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
         if (isFirst)
           Transform.rotate(
             angle: -8 * math.pi / 180,
-            child: const Text('👑', style: TextStyle(fontSize: 24)),
+            child: const AnivioIcon(
+              'crown',
+              size: 26,
+              color: rewardGold,
+              filled: true,
+            ),
           ),
         Stack(
           clipBehavior: Clip.none,
@@ -327,19 +280,26 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
           ],
         ),
         const SizedBox(height: 14),
+        // Name never ellipsizes («مستخدم A» was cut): it shrinks to
+        // fit the column; the «أنت» pill sits outside the flexible
+        // name at its natural size and cannot squeeze it into a cut.
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
             Flexible(
-              child: Text(
-                r.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: rewardText(
-                  14,
-                  FontWeight.w900,
-                  r.cosmetics.nameColour ?? rewardInk,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  r.name,
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.center,
+                  style: rewardText(
+                    14,
+                    FontWeight.w900,
+                    r.cosmetics.nameColour ?? rewardInk,
+                  ),
                 ),
               ),
             ),
@@ -395,17 +355,14 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
   Widget _row(LeaderboardRow r, int leaderPoints) {
     final title = r.cosmetics.title;
     return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
-        color: r.isMe
-            ? const Color(0xFFE11D48).withValues(alpha: 0.10)
-            : rewardPanel2,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: r.isMe
-              ? const Color(0xFFE11D48).withValues(alpha: 0.55)
-              : rewardLine,
+        border: Border(
+          bottom: BorderSide(
+            color: r.isMe
+                ? const Color(0xFFE11D48).withValues(alpha: 0.55)
+                : rewardLine,
+          ),
         ),
       ),
       child: Row(
@@ -466,7 +423,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                         ? 0
                         : (r.points / leaderPoints).clamp(0.0, 1.0),
                     minHeight: 5,
-                    backgroundColor: rewardPanel,
+                    backgroundColor: rewardPanel2,
                     valueColor: const AlwaysStoppedAnimation<Color>(
                       Color(0xFFE11D48),
                     ),
@@ -491,24 +448,20 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
     );
   }
 
-  Widget _myRankCard(Leaderboard data) {
+  Widget _myRankRow(Leaderboard data) {
     final rank = data.myRank;
     final isFirst = rank == 1;
     final gap = (data.abovePoints != null)
         ? data.abovePoints! - data.myPoints + 1
         : null;
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            const Color(0xFFE11D48).withValues(alpha: 0.18),
-            rewardGold.withValues(alpha: 0.10),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: const Color(0xFFE11D48).withValues(alpha: 0.55),
+        border: Border(
+          top: BorderSide(
+            color: const Color(0xFFE11D48).withValues(alpha: 0.55),
+          ),
+          bottom: BorderSide(color: rewardLine),
         ),
       ),
       child: Row(
@@ -541,8 +494,8 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                             ),
                             TextSpan(
                               text: _board == 'weekly'
-                                  ? ' — حافظ على مكانك لنهاية الأسبوع 👑'
-                                  : ' — حافظ على مكانك 👑',
+                                  ? ' — حافظ على مكانك لنهاية الأسبوع'
+                                  : ' — حافظ على مكانك',
                             ),
                           ],
                         )
@@ -577,7 +530,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                         ? 0
                         : (data.myPoints / data.abovePoints!).clamp(0.0, 1.0),
                     minHeight: 6,
-                    backgroundColor: rewardPanel,
+                    backgroundColor: rewardPanel2,
                     valueColor: const AlwaysStoppedAnimation<Color>(rewardGold),
                   ),
                 ),

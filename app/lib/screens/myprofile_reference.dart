@@ -36,6 +36,7 @@ import 'package:material_ui/material_ui.dart'
     show Material, LinearProgressIndicator;
 
 import '../data/app_state.dart' show authGateway, lastEpisode, userTick;
+import '../data/assistant_name.dart' show assistantName;
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart';
 import '../data/my_list.dart';
@@ -55,6 +56,7 @@ class ReferenceMyProfileScreen extends StatefulWidget {
     this.onEditProfile,
     this.onOpenStore,
     this.onOpenTitles,
+    this.onOpenAssistantLook,
     this.auth,
   });
 
@@ -74,6 +76,10 @@ class ReferenceMyProfileScreen extends StatefulWidget {
   /// بتلات ساكورا menu rows. Store arg: null / 'companions' / 'mia'.
   final void Function(String? category)? onOpenStore;
   final VoidCallback? onOpenTitles;
+
+  /// رفيقي row: شكل المساعد الشخصي. Null falls back to the
+  /// achievements screen (onOpenTitles) until the shell wires it.
+  final VoidCallback? onOpenAssistantLook;
 
   @override
   State<ReferenceMyProfileScreen> createState() =>
@@ -397,7 +403,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               _heroWithRewards(stats),
               _Rise(delayMs: 950, child: _headlineStats(stats)),
               _rewardsMenu(),
-              _nearestTitleCard(),
+              _nearestTitleSection(),
               _Rise(delayMs: 1080, child: _typeTabs()),
               _detailPanel(stats),
               _separated(stats),
@@ -408,130 +414,172 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     );
   }
 
-  /// Hero on the equipped profile background, companion standing at
-  /// its bottom-end (approved preview, profile station).
+  /// Hero directly on the background (no card, owner rule
+  /// 2026-12-23): an equipped profile background stays only as an
+  /// ambient gradient wash fading into the background — no rounded
+  /// bordered rectangle, and no default panel when none is equipped.
+  /// The earned companion stands small at the hero's bottom-end
+  /// corner, clear of the stats.
   Widget _heroWithRewards(_ProfileStats stats) {
-    return ValueListenableBuilder<RewardsState?>(
-      valueListenable: rewardsState,
-      builder: (context, state, _) {
-        final bg = rewardItemById(state?.equipped.background);
-        final companion = rewardItemById(state?.equipped.companion);
-        return Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: LinearGradient(
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-              colors: bg?.gradient ??
-                  const [Color(0xFF1A1A20), Color(0xFF0C0C0F)],
+    // companionOverride too: selecting a companion updates it
+    // without re-emitting rewardsState.
+    return ValueListenableBuilder<String?>(
+      valueListenable: companionOverride,
+      builder: (context, _, _) => ValueListenableBuilder<RewardsState?>(
+        valueListenable: rewardsState,
+        builder: (context, state, _) {
+          final bg = rewardItemById(state?.equipped.background);
+          final companion = state?.effectiveCompanion;
+          // Wash alphas drop in light mode so the dark equipped
+          // gradients tint the pale background instead of muddying it
+          // under the dark ink.
+          final washTop = anivioLightMode ? 0.20 : 0.55;
+          final washMid = anivioLightMode ? 0.08 : 0.22;
+          return Container(
+            decoration: BoxDecoration(
+              gradient: bg?.gradient == null
+                  ? null
+                  : LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, 0.55, 1],
+                      colors: [
+                        bg!.gradient!.first.withValues(alpha: washTop),
+                        bg.gradient!.last.withValues(alpha: washMid),
+                        const Color(0x00000000),
+                      ],
+                    ),
+              border: Border(bottom: BorderSide(color: _line)),
             ),
-          ),
-          child: Stack(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 18),
-                child: _hero(stats),
-              ),
-              if (companion?.asset != null)
-                PositionedDirectional(
-                  end: 6,
-                  bottom: 0,
-                  child: IgnorePointer(
-                    child: Image.asset(
-                      companion!.asset!,
-                      height: 138,
-                      fit: BoxFit.contain,
+            child: Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 12, 0, 18),
+                  child: _hero(stats),
+                ),
+                if (companion?.asset != null)
+                  PositionedDirectional(
+                    end: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: Image.asset(
+                        companion!.asset!,
+                        height: 88,
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  /// Preview profile menu: store / titles / companion / Mia motion.
-  Widget _rewardsMenu() {
-    return ValueListenableBuilder<RewardsState?>(
-      valueListenable: rewardsState,
-      builder: (context, state, _) {
-        if (state == null) return const SizedBox.shrink();
-        final title = rewardTitleById(state.equipped.titleId);
-        final companion = rewardItemById(state.equipped.companion);
-        final motion = rewardItemById(state.equipped.miaMotion);
-        Widget row(String label, String value, VoidCallback? onTap) {
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 13),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(label,
-                        style: _t(15, FontWeight.w700, _ink)),
-                  ),
-                  Text(value, style: _t(13.5, FontWeight.w500, _muted)),
-                  const SizedBox(width: 4),
-                  AnivioIcon('chevron-left', size: 16, color: _faint),
-                ],
-              ),
+              ],
             ),
           );
-        }
-
-        return Container(
-          margin: const EdgeInsets.only(top: 18),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: BoxDecoration(
-            color: rewardPanel,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: rewardLine),
-          ),
-          child: Column(
-            children: [
-              row('🌸 متجر البتلات', '${state.balance}',
-                  () => widget.onOpenStore?.call(null)),
-              Container(height: 1, color: _line),
-              row('🏅 ألقابي', title?.name ?? '', widget.onOpenTitles),
-              Container(height: 1, color: _line),
-              row('🧸 رفيقي', companion?.name ?? 'بلا رفيق',
-                  () => widget.onOpenStore?.call('companions')),
-              Container(height: 1, color: _line),
-              row('💃 حركة ميا', motion?.name ?? 'التمايل الهادي',
-                  () => widget.onOpenStore?.call('mia')),
-            ],
-          ),
-        );
-      },
+        },
+      ),
     );
   }
 
-  /// «أقرب لقب جاي» card (preview profile station).
-  Widget _nearestTitleCard() {
+  /// Preview profile menu: store / achievements & titles /
+  /// companion / assistant motion. Titles row opens achievements
+  /// (onOpenTitles); رفيقي opens شكل المساعد الشخصي when wired.
+  Widget _rewardsMenu() {
+    return ValueListenableBuilder<String>(
+      valueListenable: assistantName,
+      builder: (context, name, _) => ValueListenableBuilder<String?>(
+        valueListenable: companionOverride,
+        builder: (context, _, _) => ValueListenableBuilder<RewardsState?>(
+          valueListenable: rewardsState,
+          builder: (context, state, _) {
+            if (state == null) return const SizedBox.shrink();
+            final title = rewardTitleById(state.equipped.titleId);
+            final companion = state.effectiveCompanion;
+            final motion = rewardItemById(state.equipped.miaMotion);
+            Widget row(String label, String value, VoidCallback? onTap) {
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: _t(15, FontWeight.w700, _ink),
+                        ),
+                      ),
+                      Text(value, style: _t(13.5, FontWeight.w500, _muted)),
+                      const SizedBox(width: 4),
+                      AnivioIcon('chevron-left', size: 16, color: _faint),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return Container(
+              margin: const EdgeInsets.only(top: 18),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: _line),
+                  bottom: BorderSide(color: _line),
+                ),
+              ),
+              child: Column(
+                children: [
+                  row(
+                    '🌸 متجر البتلات',
+                    '${state.balance}',
+                    () => widget.onOpenStore?.call(null),
+                  ),
+                  Container(height: 1, color: _line),
+                  row(
+                    '🏅 الإنجازات والألقاب',
+                    title?.name ?? '',
+                    widget.onOpenTitles,
+                  ),
+                  Container(height: 1, color: _line),
+                  row(
+                    '🧸 رفيقي',
+                    companion?.name ?? name,
+                    widget.onOpenAssistantLook ?? widget.onOpenTitles,
+                  ),
+                  Container(height: 1, color: _line),
+                  row(
+                    '💃 حركة $name',
+                    motion?.name ?? 'التمايل الهادي',
+                    () => widget.onOpenStore?.call('mia'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// «أقرب لقب جاي» section (preview profile station), hairline
+  /// below it instead of a card.
+  Widget _nearestTitleSection() {
     return ValueListenableBuilder<RewardsState?>(
       valueListenable: rewardsState,
       builder: (context, state, _) {
         if (state == null) return const SizedBox.shrink();
         final nearest = state.nearestTitle;
         return Container(
-          margin: const EdgeInsets.only(top: 14),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(vertical: 16),
           decoration: BoxDecoration(
-            color: rewardPanel,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: rewardLine),
+            border: Border(bottom: BorderSide(color: _line)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('أقرب لقب جاي',
-                  style: _t(15, FontWeight.w900, _ink)),
+              Text('أقرب لقب جاي', style: _t(15, FontWeight.w900, _ink)),
               const SizedBox(height: 8),
               if (nearest == null)
-                Text('فتحت كل الألقاب 🎉 باقي بس «أسطورة الموسم».',
-                    style: _t(13.5, FontWeight.w500, _muted, h: 1.6))
+                Text(
+                  'فتحت كل الألقاب 🎉 باقي بس «أسطورة الموسم».',
+                  style: _t(13.5, FontWeight.w500, _muted, h: 1.6),
+                )
               else ...[
                 Text(
                   '«${nearest.name}» — ${nearest.requirement} (واصل ${state.titleProgress(nearest)} من ${nearest.goal})',
@@ -545,7 +593,8 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                     minHeight: 6,
                     backgroundColor: rewardPanel2,
                     valueColor: AlwaysStoppedAnimation<Color>(
-                        titleTierColour(nearest.tier)),
+                      titleTierColour(nearest.tier),
+                    ),
                   ),
                 ),
               ],
@@ -575,15 +624,28 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     height: h,
     color: c,
   );
-  Widget _heroChip(String label) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: rewardPanel2,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: rewardLine),
-        ),
-        child: Text(label, style: _t(12.5, FontWeight.w700, _ink)),
-      );
+  Widget _heroChip(
+    String label, {
+    String? icon,
+    Color iconColour = const Color(0xFFF97316),
+  }) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+    decoration: BoxDecoration(
+      color: rewardPanel2,
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: rewardLine),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          AnivioIcon(icon, size: 15, color: iconColour),
+          const SizedBox(width: 6),
+        ],
+        Text(label, style: _t(12.5, FontWeight.w700, _ink)),
+      ],
+    ),
+  );
   TextStyle _n(double size, FontWeight w, Color c, {double? h}) => TextStyle(
     fontFamily: AnivioType.latinFace,
     fontSize: size,
@@ -683,9 +745,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                           color: anivioTone(0xFF17171C),
                           border: Border.all(
                             color: state?.equipped.frameColour ?? _line,
-                            width: state?.equipped.frameColour == null
-                                ? 1
-                                : 3,
+                            width: state?.equipped.frameColour == null ? 1 : 3,
                           ),
                         ),
                         child: const ClipOval(child: CurrentAvatar()),
@@ -737,8 +797,12 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             builder: (context, state, _) => Text(
               _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
               textAlign: TextAlign.center,
-              style: _t(29, FontWeight.w900,
-                  state?.equipped.nameColour ?? _ink, h: 1.25),
+              style: _t(
+                29,
+                FontWeight.w900,
+                state?.equipped.nameColour ?? _ink,
+                h: 1.25,
+              ),
             ),
           ),
         ),
@@ -756,7 +820,13 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                 runSpacing: 8,
                 children: [
                   if (title != null) TitleBadge(title),
-                  _heroChip('🔥 ${state.streakDays} أيام'),
+                  _heroChip(
+                    '${state.streakDays} أيام',
+                    icon: 'flame',
+                    iconColour: state.streakLit
+                        ? const Color(0xFFF97316)
+                        : AnivioColour.faint,
+                  ),
                   _heroChip('🌸 ${state.balance}'),
                 ],
               ),
@@ -785,26 +855,21 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                   style: _n(13.5, FontWeight.w500, _muted),
                 ),
               Text(' · ', style: _t(13.5, FontWeight.w500, _muted)),
-              AnivioIcon('flame', size: 15, color: const Color(0xFFF97316)),
+              ValueListenableBuilder<RewardsState?>(
+                valueListenable: rewardsState,
+                builder: (context, state, _) => AnivioIcon(
+                  'flame',
+                  size: 15,
+                  color: (state?.streakLit ?? streak > 0)
+                      ? const Color(0xFFF97316)
+                      : AnivioColour.faint,
+                ),
+              ),
               const SizedBox(width: 6),
               Text('$streak', style: _n(13.5, FontWeight.w900, _ink)),
               const SizedBox(width: 6),
               Text('يوم متتالي', style: _t(13.5, FontWeight.w500, _muted)),
             ],
-          ),
-        ),
-        _Rise(
-          delayMs: 600,
-          child: AnivioPressable(
-            onTap: widget.onOpenAvatar,
-            behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              child: Text(
-                'اضغط الصورة لتغييرها',
-                style: _t(13, FontWeight.w700, anivioTone(0xFFFB7185)),
-              ),
-            ),
           ),
         ),
         const SizedBox(height: 10),

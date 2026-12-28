@@ -1,13 +1,15 @@
 /// Shared بتلات ساكورا widgets: title badge, frame ring, the Home
-/// chips + daily-quests card. Preview `anivio-store-titles-preview`
-/// literal copy and colours; surfaces follow the app palette so
-/// light mode reads correctly.
+/// chips, and the daily-quests section (More only). Preview `anivio-store-titles-preview`
+/// literal copy and colours; no cards (owner rule 2026-12-23) —
+/// content sits directly on the background between hairlines, and
+/// colours follow the app palette so light mode reads correctly.
 library;
 
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show LinearProgressIndicator;
 
 import '../data/rewards.dart';
+import '../design/anivio_icons.dart' show AnivioIcon;
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 
@@ -95,8 +97,10 @@ class FramedAvatar extends StatelessWidget {
   }
 }
 
-/// Home strip under the greeting: three chips + مهام اليوم card.
-/// Renders nothing until rewards load (no invented numbers).
+/// Home strip under the greeting: petals / streak / title chips
+/// plus the effective companion. Daily quests are NOT here — they
+/// live in More only ([RewardsQuestsSection]). Renders nothing
+/// until rewards load (no invented numbers).
 class RewardsHomeStrip extends StatelessWidget {
   const RewardsHomeStrip({
     super.key,
@@ -108,53 +112,63 @@ class RewardsHomeStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<RewardsState?>(
-      valueListenable: rewardsState,
-      builder: (context, state, _) {
-        if (state == null) return const SizedBox.shrink();
-        final title = rewardTitleById(state.equipped.titleId);
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _chip(
-                          '🌸 ${state.balance} بتلة',
-                          hot: true,
-                          onTap: onOpenStore,
-                        ),
-                        _chip('🔥 سلسلة ${state.streakDays} أيام'),
-                        if (title != null)
-                          _chip('🏅 ${title.name}', onTap: onOpenTitles),
-                      ],
-                    ),
+    // companionOverride too: selecting a companion updates it
+    // without re-emitting rewardsState.
+    return ValueListenableBuilder<String?>(
+      valueListenable: companionOverride,
+      builder: (context, _, _) => ValueListenableBuilder<RewardsState?>(
+        valueListenable: rewardsState,
+        builder: (context, state, _) {
+          if (state == null) return const SizedBox.shrink();
+          final title = rewardTitleById(state.equipped.titleId);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 18),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _chip(
+                        '🌸 ${state.balance} بتلة',
+                        hot: true,
+                        onTap: onOpenStore,
+                      ),
+                      _chip(
+                        'سلسلة ${state.streakDays} أيام',
+                        icon: 'flame',
+                        iconColour: state.streakLit
+                            ? const Color(0xFFF97316)
+                            : AnivioColour.faint,
+                      ),
+                      if (title != null)
+                        _chip('🏅 ${title.name}', onTap: onOpenTitles),
+                    ],
                   ),
-                  if (rewardItemById(state.equipped.companion)?.asset != null)
-                    Image.asset(
-                      rewardItemById(state.equipped.companion)!.asset!,
-                      height: 64,
-                      fit: BoxFit.contain,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _questsCard(state),
-            ],
-          ),
-        );
-      },
+                ),
+                if (state.effectiveCompanion?.asset != null)
+                  Image.asset(
+                    state.effectiveCompanion!.asset!,
+                    height: 52,
+                    fit: BoxFit.contain,
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
-  Widget _chip(String label, {bool hot = false, VoidCallback? onTap}) {
+  Widget _chip(
+    String label, {
+    bool hot = false,
+    VoidCallback? onTap,
+    String? icon,
+    Color iconColour = const Color(0xFFF97316),
+  }) {
     final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
       decoration: BoxDecoration(
@@ -168,27 +182,56 @@ class RewardsHomeStrip extends StatelessWidget {
               : rewardLine,
         ),
       ),
-      child: Text(
-        label,
-        style: rewardText(
-          13,
-          FontWeight.w700,
-          hot ? const Color(0xFFFB4D6D) : rewardInk,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            AnivioIcon(icon, size: 15, color: iconColour),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            label,
+            style: rewardText(
+              13,
+              FontWeight.w700,
+              hot ? const Color(0xFFFB4D6D) : rewardInk,
+            ),
+          ),
+        ],
       ),
     );
     if (onTap == null) return chip;
     return GestureDetector(onTap: onTap, child: chip);
   }
+}
 
-  Widget _questsCard(RewardsState state) {
+/// مهام اليوم — daily quests, shown in More (settings) only, never
+/// on Home. Hairline section directly on the background; renders
+/// nothing until rewards load (no invented numbers).
+class RewardsQuestsSection extends StatelessWidget {
+  const RewardsQuestsSection({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<RewardsState?>(
+      valueListenable: rewardsState,
+      builder: (context, state, _) {
+        if (state == null) return const SizedBox.shrink();
+        return _section(state);
+      },
+    );
+  }
+
+  Widget _section(RewardsState state) {
     final done = state.questsDone;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
-        color: rewardPanel,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: rewardLine),
+        border: Border(
+          top: BorderSide(color: rewardLine),
+          bottom: BorderSide(color: rewardLine),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -252,8 +295,11 @@ class RewardsHomeStrip extends StatelessWidget {
   }
 
   Widget _questRow(String name, int reward, bool done) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: rewardLine)),
+      ),
       child: Row(
         children: [
           Container(
@@ -300,6 +346,36 @@ class RewardsHomeStrip extends StatelessWidget {
   }
 }
 
+/// A companion's transparent image. Earned: full colour. Locked:
+/// the same character as a dark silhouette — shape and name are
+/// known, the full look opens only when it is earned.
+class CompanionImage extends StatelessWidget {
+  const CompanionImage({
+    super.key,
+    required this.item,
+    required this.earned,
+    this.height = 72,
+  });
+  final RewardItem item;
+  final bool earned;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final asset = item.asset;
+    if (asset == null) return SizedBox(height: height);
+    final image = Image.asset(asset, height: height, fit: BoxFit.contain);
+    if (earned) return image;
+    return Opacity(
+      opacity: 0.85,
+      child: ColorFiltered(
+        colorFilter: const ColorFilter.mode(Color(0xFF1C1C22), BlendMode.srcIn),
+        child: image,
+      ),
+    );
+  }
+}
+
 /// Equipped look for one author (frame / name colour / title),
 /// fetched once and cached in the repository. Renders the plain
 /// look until it arrives — never blocks the comment.
@@ -330,7 +406,7 @@ class CosmeticsBuilder extends StatelessWidget {
   }
 }
 
-/// Honest unavailable panel for store/titles/leaderboard when the
+/// Honest unavailable section for store/titles/leaderboard when the
 /// server side is not applied or unreachable.
 class RewardsUnavailable extends StatelessWidget {
   const RewardsUnavailable({
@@ -344,11 +420,12 @@ class RewardsUnavailable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(vertical: 18),
       decoration: BoxDecoration(
-        color: rewardPanel,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: rewardLine),
+        border: Border(
+          top: BorderSide(color: rewardLine),
+          bottom: BorderSide(color: rewardLine),
+        ),
       ),
       child: Column(
         children: [
