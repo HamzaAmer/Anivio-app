@@ -58,7 +58,8 @@ abstract interface class BrowseSource {
 }
 
 /// AniList public GraphQL API (open metadata).
-class AniListSource implements SourceMediaLookup, SeasonSource, BrowseSource {
+class AniListSource
+    implements SourceMediaLookup, AdaptationLookup, SeasonSource, BrowseSource {
   AniListSource(this._api);
   final ApiClient _api;
   static const _endpoint = 'https://graphql.anilist.co';
@@ -486,7 +487,7 @@ query ($id: Int) {
     relations {
       edges {
         relationType
-        node { id type format countryOfOrigin chapters title { romaji english } }
+        node { id type format countryOfOrigin chapters episodes coverImage { large } title { romaji english } }
       }
     }
   }
@@ -526,6 +527,38 @@ query ($id: Int) {
       );
     }
     return null;
+  }
+
+  /// The anime this manga/manhwa was adapted into (ADAPTATION
+  /// relations only). Empty when AniList knows none — the reverse
+  /// continuation button then stays hidden, never guessed.
+  @override
+  Future<List<AdaptationMedia>> adaptations(int mangaId) async {
+    if (mangaId <= 0) return const [];
+    final j = await _post({
+      'query': _sourceQuery,
+      'variables': {'id': mangaId},
+    });
+    final edges = j['data']['Media']['relations']['edges'] as List? ?? [];
+    final out = <AdaptationMedia>[];
+    for (final e in edges) {
+      final edge = e as Map<String, dynamic>;
+      if (edge['relationType'] != 'ADAPTATION') continue;
+      final n = edge['node'] as Map<String, dynamic>;
+      if (n['type'] != 'ANIME') continue;
+      final title = n['title'] as Map?;
+      final name = (title?['english'] ?? title?['romaji'] ?? '') as String;
+      if (name.isEmpty) continue;
+      out.add(
+        AdaptationMedia(
+          id: n['id'] as int,
+          title: name,
+          episodes: n['episodes'] as int?,
+          cover: (n['coverImage'] as Map?)?['large'] as String?,
+        ),
+      );
+    }
+    return out;
   }
 
   /// AniList descriptions carry source/streaming notes

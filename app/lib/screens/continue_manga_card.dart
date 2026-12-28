@@ -1,23 +1,29 @@
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Theme;
+import 'package:material_ui/material_ui.dart'
+    show Material, MaterialType, Theme, showGeneralDialog;
 
 import '../data/app_state.dart';
-import '../design/sakura_loading.dart';
 import '../data/continuation.dart';
+import '../data/history_store.dart' show historyStore;
+import '../design/anivio_design_system.dart';
+import '../design/anivio_icons.dart';
+import '../design/anivio_palette.dart';
+import '../design/anivio_sheet.dart';
+import '../design/anivio_tokens.dart';
 import '../l10n/strings.dart';
 import '../theme/app_theme.dart';
 import 'nav_args.dart';
 
-/// "Continue the story in the manga" section (unboxed, no-cards),
-/// shown when an anime is finished:
-/// on the detail page for completed titles, and in the player when the last
-/// episode ends. It never invents a chapter: a chapter is shown only from a
-/// verified source (Mangainfo), as a clearly-labelled estimate the user
-/// confirms, or picked by the user from the chapters that actually exist.
-/// When there is no source manga to continue from (original anime) the card
-/// hides itself. [onAfterOpen] runs after the reader (or manga page) is
-/// opened — the player uses it to close itself.
-class ContinueMangaCard extends StatefulWidget {
+/// Anime ⇄ manga/manhwa continuation, exactly as Hamza approved the
+/// preview (2026-12-28): one clear button — «أكمل من المانغا» /
+/// «أكمل من المانهوا» after a finished season, «شاهد من هنا» at a
+/// verified chapter breakpoint — a confirmation sheet showing the
+/// real mapping pair and the mark-previous toggle, then straight
+/// into the reader / player. When the mapping is not certain the
+/// whole section is hidden: no estimate, no picker, nothing faked.
+/// Placements: details page, player when the last episode ends,
+/// reader at the end of a chapter.
+class ContinueMangaCard extends StatelessWidget {
   const ContinueMangaCard({
     super.key,
     required this.anime,
@@ -27,29 +33,98 @@ class ContinueMangaCard extends StatefulWidget {
     this.onOpenDetails,
     this.service,
     this.chaptersLoader,
+    this.forceDark = false,
   });
   final Media anime;
   final VoidCallback? onAfterOpen;
   final VoidCallback? onDismiss;
-
-  /// Shell navigation (reader/details routes).
   final OpenReader? onOpenReader;
   final OpenDetails? onOpenDetails;
-
-  /// Test seams.
   final ContinuationService? service;
   final Future<List<Chapter>> Function(String title)? chaptersLoader;
+
+  /// Player/reader sit on an always-dark stage in both themes.
+  final bool forceDark;
+
   @override
-  State<ContinueMangaCard> createState() => _ContinueMangaCardState();
+  Widget build(BuildContext context) => _ContinuationSection(
+    load: () => (service ?? continuationService).offerFor(anime),
+    cover: anime.cover,
+    animeId: anime.id,
+    onAfterOpen: onAfterOpen,
+    onDismiss: onDismiss,
+    onOpenReader: onOpenReader,
+    chaptersLoader: chaptersLoader,
+    service: service,
+    forceDark: forceDark,
+  );
 }
 
-class _ContinueMangaCardState extends State<ContinueMangaCard> {
+/// Reverse direction: manga/manhwa → anime («شاهد من هنا»), shown
+/// only when [lastReadChapter] is a verified breakpoint.
+class ContinueAnimeCard extends StatelessWidget {
+  const ContinueAnimeCard({
+    super.key,
+    required this.manga,
+    required this.lastReadChapter,
+    this.onAfterOpen,
+    this.onDismiss,
+    this.onOpenPlayer,
+    this.service,
+    this.forceDark = false,
+  });
+  final Media manga;
+  final num lastReadChapter;
+  final VoidCallback? onAfterOpen;
+  final VoidCallback? onDismiss;
+  final OpenPlayer? onOpenPlayer;
+  final ContinuationService? service;
+  final bool forceDark;
+
+  @override
+  Widget build(BuildContext context) => _ContinuationSection(
+    load: () => (service ?? continuationService).offerForManga(
+      manga,
+      lastReadChapter: lastReadChapter,
+    ),
+    cover: manga.cover,
+    onAfterOpen: onAfterOpen,
+    onDismiss: onDismiss,
+    onOpenPlayer: onOpenPlayer,
+    service: service,
+    forceDark: forceDark,
+  );
+}
+
+class _ContinuationSection extends StatefulWidget {
+  const _ContinuationSection({
+    required this.load,
+    required this.cover,
+    this.animeId,
+    this.onAfterOpen,
+    this.onDismiss,
+    this.onOpenReader,
+    this.onOpenPlayer,
+    this.chaptersLoader,
+    this.service,
+    this.forceDark = false,
+  });
+  final Future<ContinuationOffer?> Function() load;
+  final String cover;
+  final int? animeId;
+  final VoidCallback? onAfterOpen;
+  final VoidCallback? onDismiss;
+  final OpenReader? onOpenReader;
+  final OpenPlayer? onOpenPlayer;
+  final Future<List<Chapter>> Function(String title)? chaptersLoader;
+  final ContinuationService? service;
+  final bool forceDark;
+  @override
+  State<_ContinuationSection> createState() => _ContinuationSectionState();
+}
+
+class _ContinuationSectionState extends State<_ContinuationSection> {
   ContinuationOffer? _offer;
-  bool _loading = true;
-  String? _picked;
-  bool _showPicker = false;
-  List<Chapter>? _chapters;
-  bool _chaptersError = false;
 
   @override
   void initState() {
@@ -59,377 +134,319 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
 
   Future<void> _load() async {
     try {
-      final offer = await (widget.service ?? continuationService).offerFor(
-        widget.anime,
-      );
-      if (mounted) setState(() => _offer = offer);
+      final offer = await widget.load();
+      // Uncertain mapping never reaches the UI, even if a service
+      // seam hands one back: verified only, exactly as previewed.
+      if (mounted &&
+          offer != null &&
+          offer.confidence == ContinuationConfidence.verified) {
+        setState(() => _offer = offer);
+      }
     } catch (_) {
-      // Lookup failed (e.g. AniList unreachable): hide, never fake an offer.
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      // Lookup failed: hidden, never a faked offer.
     }
   }
 
-  ContinuationOffer? get _o => _offer;
+  bool get _toManga => _offer!.direction == ContinuationDirection.animeToManga;
 
-  /// The chapter the primary button opens: the user's pick, else the chapter
-  /// they confirmed before, else the offered chapter (null when unknown).
-  String? get _effective =>
-      _picked ?? _o?.rememberedChapter ?? _o?.startChapter;
+  String _buttonLabel(Strings s) {
+    if (!_toManga) return s.t('contWatchFromHere');
+    return switch (_offer!.source.kind) {
+      SourceKind.manhwa => s.t('contTitleManhwa'),
+      SourceKind.lightNovel => s.t('contTitleNovel'),
+      SourceKind.manga => s.t('contTitle'),
+    };
+  }
 
-  bool get _isRemembered => _picked == null && _o?.rememberedChapter != null;
-
-  Future<void> _open(String chapter) async {
-    final offer = _o;
-    final id = widget.anime.id;
-    if (offer == null) return;
-    if (id != null) {
-      await (widget.service ?? continuationService).rememberChoice(id, chapter);
+  String _mappingLine(Strings s) {
+    final o = _offer!;
+    if (_toManga) {
+      final ep = o.fromEpisode;
+      final ch = o.startChapter;
+      if (ep != null && ch != null) {
+        return '${s.t('contEpisode')} $ep ← ${s.t('contChapter')} $ch';
+      }
+      return '${s.t('contStart')} $ch';
     }
-    if (widget.onOpenReader == null) return;
-    widget.onOpenReader!(
-      ReaderArgs(
-        mediaId: offer.source.id,
-        title: offer.source.title,
-        chapter: num.tryParse(chapter) ?? 1,
-        cover: widget.anime.cover,
-      ),
-    );
-    widget.onAfterOpen?.call();
+    return '${s.t('contChapter')} ${_num(o.fromChapter)} ← '
+        '${s.t('contEpisode')} ${o.toEpisode}';
   }
 
-  void _openMangaPage() {
-    if (_o == null) return;
-    if (widget.onOpenDetails == null) return;
-    widget.onOpenDetails!(
-      DetailsArgs(
-        id: _o!.source.id,
-        title: _o!.source.title,
-        manga: true,
-        cover: widget.anime.cover,
-      ),
-    );
-    widget.onAfterOpen?.call();
-  }
+  static String _num(num? n) =>
+      n == null ? '' : (n == n.truncate() ? '${n.toInt()}' : '$n');
 
-  Future<void> _togglePicker() async {
-    if (_showPicker) {
-      setState(() => _showPicker = false);
-      return;
-    }
-    setState(() => _showPicker = true);
-    await _loadChapters();
-  }
-
-  Future<void> _loadChapters() async {
-    if (_chapters != null) return;
-    setState(() => _chaptersError = false);
-    try {
-      // Arabic chapters only: the merged repository list can carry
-      // English chapters for gaps, and those are never offered.
-      final ch = widget.chaptersLoader != null
-          ? await widget.chaptersLoader!(_o!.source.title)
-          : await arabicSource.chapters(_o!.source.title);
-      if (mounted) setState(() => _chapters = ch);
-    } catch (_) {
-      if (mounted) setState(() => _chaptersError = true);
-    }
-  }
-
-  String _titleKey(SourceKind kind) {
-    if (kind == SourceKind.manhwa) return 'contTitleManhwa';
-    if (kind == SourceKind.lightNovel) return 'contTitleNovel';
-    return 'contTitle';
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Future<void> _confirmSheet() async {
     final s = Strings.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final ink = dark ? const Color(0xFFFFFFFF) : AppColors.lightInk;
-    final sub = ink.withValues(alpha: .65);
-    if (_loading) {
-      return _shell(
-        ink: ink,
-        child: SakuraLoading.inline(size: 26, label: s.t('contLoading')),
-      );
-    }
-    final offer = _o;
-    if (offer == null) return const SizedBox.shrink();
-    final eff = _effective;
-    final verified = offer.confidence == ContinuationConfidence.verified;
-    final estimate = offer.confidence == ContinuationConfidence.estimate;
-    final unknown = offer.confidence == ContinuationConfidence.unknown;
-
-    return _shell(
-      ink: ink,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  s.t(_titleKey(offer.source.kind)),
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              if (estimate)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: AppColors.crimson),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    s.t('contEstimate'),
-                    style: const TextStyle(
-                      color: AppColors.crimsonLight,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+    final offer = _offer!;
+    var markPrevious = false;
+    var busy = false;
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierLabel: s.t('contCancel'),
+      barrierColor: const Color(0x00000000),
+      transitionDuration: Duration.zero,
+      transitionBuilder: (_, _, _, child) => child,
+      pageBuilder: (sheetContext, _, _) => Material(
+        type: MaterialType.transparency,
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(decoration: TextDecoration.none),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: AnivioSheetLayer(
+              onDismiss: () => Navigator.of(sheetContext).pop(),
+              scrimColor: anivioTone(0x99000000),
+              child: Builder(
+                builder: (sheetInner) => PopScope(
+                  canPop: false,
+                  onPopInvokedWithResult: (didPop, _) {
+                    if (!didPop) anivioCloseSheet(sheetInner);
+                  },
+                  child: Container(
+                    margin: EdgeInsets.fromLTRB(
+                      14,
+                      0,
+                      14,
+                      14 + MediaQuery.paddingOf(sheetContext).bottom,
+                    ),
+                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+                    decoration: BoxDecoration(
+                      color: anivioSheetFill(anivioTone(0xFF141418)),
+                      borderRadius: BorderRadius.circular(AnivioRadius.sheet),
+                      border: Border.all(color: anivioTone(0xFF26262E)),
+                    ),
+                    child: StatefulBuilder(
+                      builder: (context, setSheet) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            _buttonLabel(s),
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          // The real mapping pair, exactly as previewed.
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              _pairPill(
+                                _toManga
+                                    ? '${s.t('contEpisode')} ${offer.fromEpisode ?? ''}'
+                                    : '${s.t('contChapter')} ${_num(offer.fromChapter)}',
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 10),
+                                child: AnivioIcon(
+                                  'arrow-left',
+                                  size: 20,
+                                  color: AppColors.crimson,
+                                ),
+                              ),
+                              _pairPill(
+                                _toManga
+                                    ? '${s.t('contChapter')} ${offer.startChapter ?? ''}'
+                                    : '${s.t('contEpisode')} ${offer.toEpisode ?? ''}',
+                                primary: true,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _toManga
+                                ? s.t('contMappingAnime')
+                                : s.t('contMappingManga'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 13.5,
+                              height: 1.6,
+                              fontWeight: FontWeight.w600,
+                              color: AnivioColour.muted,
+                            ),
+                          ),
+                          if (offer.seasonLabel != null &&
+                              offer.seasonLabel!.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              offer.seasonLabel!,
+                              textAlign: TextAlign.center,
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(
+                                fontFamily: AnivioType.latinFace,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AnivioColour.muted,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _toManga
+                                      ? s.t('contMarkPreviousChapters')
+                                      : s.t('contMarkPreviousEpisodes'),
+                                  style: TextStyle(
+                                    fontFamily: AnivioType.arabicFace,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AnivioColour.ink,
+                                  ),
+                                ),
+                              ),
+                              AnivioAppleSwitch(
+                                value: markPrevious,
+                                semanticLabel: _toManga
+                                    ? s.t('contMarkPreviousChapters')
+                                    : s.t('contMarkPreviousEpisodes'),
+                                onChanged: busy
+                                    ? null
+                                    : (v) => setSheet(() => markPrevious = v),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          _primaryBtn(
+                            s.t('contConfirm'),
+                            busy
+                                ? null
+                                : () async {
+                                    setSheet(() => busy = true);
+                                    await _open(markPrevious);
+                                    if (sheetInner.mounted) {
+                                      await anivioCloseSheet(sheetInner);
+                                    }
+                                  },
+                          ),
+                          const SizedBox(height: 10),
+                          _ghostBtn(
+                            s.t('contCancel'),
+                            AnivioColour.ink,
+                            () => anivioCloseSheet(sheetInner),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-            ],
+              ),
+            ),
           ),
-          const SizedBox(height: 6),
-          if (offer.overtook)
-            Text(
-              s.t('contOvertookNote'),
-              style: TextStyle(color: sub, fontSize: 14, height: 1.5),
-            )
-          else if (verified && eff != null)
-            Text(
-              '${s.t('contStart')} $eff'
-              '${offer.volume != null ? ' · ${s.t('contVolume')} ${offer.volume}' : ''}',
-              style: TextStyle(
-                color: ink,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                height: 1.5,
-              ),
-            )
-          else if (estimate && eff != null)
-            Text(
-              '${s.t('contStart')} $eff — ${s.t('contEstimateNote')}',
-              style: TextStyle(
-                color: ink,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                height: 1.5,
-              ),
-            )
-          else if (unknown)
-            Text(
-              s.t('contUnknown'),
-              style: TextStyle(color: sub, fontSize: 14, height: 1.5),
-            ),
-          if (_isRemembered)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${s.t('contRemembered')}: ${s.t('chapter')} $eff',
-                style: TextStyle(color: sub, fontSize: 13),
-              ),
-            ),
-          const SizedBox(height: 14),
-          _primaryButton(s, offer, eff),
-          if ((estimate || unknown) && eff != null) ...[
-            const SizedBox(height: 10),
-            _ghostBtn(s.t('contChange'), ink, _togglePicker),
-          ],
-          if (_showPicker) ...[
-            const SizedBox(height: 14),
-            _picker(s, ink, sub),
-          ],
-        ],
+        ),
       ),
     );
   }
 
-  /// The main action for the offered state. Unknown with no chapter yet
-  /// opens the picker; everything else opens the reader at the chapter.
-  Widget _primaryButton(Strings s, ContinuationOffer offer, String? eff) {
-    if (offer.overtook) {
-      return _primaryBtn(s.t('contStartFirst'), () => _open('1'));
-    }
-    if (offer.confidence == ContinuationConfidence.unknown && eff == null) {
-      return _primaryBtn(s.t('contPickChapter'), _togglePicker);
-    }
-    if (eff == null) return _primaryBtn(s.t('contPickChapter'), _togglePicker);
-    if (offer.confidence == ContinuationConfidence.verified) {
-      return _primaryBtn(s.t('contStartReading'), () => _open(eff));
-    }
-    return _primaryBtn('${s.t('contStart')} $eff', () => _open(eff));
-  }
-
-  Widget _primaryBtn(String label, VoidCallback? onTap) => GestureDetector(
-    onTap: onTap,
-    child: Container(
-      height: 46,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: onTap == null ? const Color(0x55E11D48) : AppColors.crimson,
-        borderRadius: BorderRadius.circular(23),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          color: Color(0xFFFFFFFF),
-          fontWeight: FontWeight.w700,
-          fontSize: 15,
-        ),
+  Widget _pairPill(String label, {bool primary = false}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    decoration: BoxDecoration(
+      color: primary
+          ? AppColors.crimson
+          : AnivioColour.ink.withValues(alpha: .08),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(
+        fontFamily: AnivioType.arabicFace,
+        fontSize: 15,
+        fontWeight: FontWeight.w900,
+        color: primary ? const Color(0xFFFFFFFF) : AnivioColour.ink,
       ),
     ),
   );
 
-  Widget _ghostBtn(String label, Color ink, VoidCallback onTap) =>
-      GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 46,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: const Color(0x14808080),
-            borderRadius: BorderRadius.circular(23),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: ink,
-              fontWeight: FontWeight.w700,
-              fontSize: 15,
-            ),
-          ),
+  Future<void> _open(bool markPrevious) async {
+    final offer = _offer!;
+    if (_toManga) {
+      final chapter = offer.startChapter;
+      if (chapter == null) return;
+      if (widget.animeId != null) {
+        await (widget.service ?? continuationService).rememberChoice(
+          widget.animeId!,
+          chapter,
+        );
+      }
+      if (markPrevious) await _markPreviousChapters(offer, chapter);
+      widget.onOpenReader?.call(
+        ReaderArgs(
+          mediaId: offer.source.id,
+          title: offer.source.title,
+          chapter: num.tryParse(chapter) ?? 1,
+          cover: widget.cover,
+          country: offer.source.kind == SourceKind.manhwa ? 'KR' : 'JP',
         ),
       );
-
-  Widget _picker(Strings s, Color ink, Color sub) {
-    if (_chaptersError) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            s.t('contChaptersError'),
-            style: TextStyle(color: sub, fontSize: 14),
-          ),
-          const SizedBox(height: 10),
-          GestureDetector(
-            onTap: () {
-              setState(() {
-                _chapters = null;
-                _chaptersError = false;
-              });
-              _loadChapters();
-            },
-            child: Text(
-              s.t('retry'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.crimsonLight,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
+    } else {
+      final adaptation = offer.adaptation;
+      final episode = offer.toEpisode;
+      if (adaptation == null || episode == null) return;
+      if (markPrevious && episode > 1) {
+        await historyStore.setWatchedBulk(
+          adaptation.id,
+          [for (var e = 1; e < episode; e++) e],
+          true,
+          title: adaptation.title,
+        );
+      }
+      widget.onOpenPlayer?.call(
+        PlayerArgs(
+          mediaId: adaptation.id,
+          title: adaptation.title,
+          episode: episode,
+          cover: adaptation.cover ?? widget.cover,
+        ),
       );
     }
-    final ch = _chapters;
-    if (ch == null) {
-      return SakuraLoading.inline(size: 24, label: s.t('loadingCh'));
-    }
-    if (ch.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            s.t('noChapters'),
-            style: TextStyle(color: sub, fontSize: 14, height: 1.5),
-          ),
-          const SizedBox(height: 10),
-          GestureDetector(
-            onTap: _openMangaPage,
-            child: Text(
-              s.t('contOpenManga'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.crimsonLight,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-    // No-cards: chapter rows on the background, hairline separators.
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 220),
-      child: ListView.builder(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        itemCount: ch.length,
-        itemBuilder: (_, i) {
-          final c = ch[i];
-          final selected =
-              _picked == c.number ||
-              (_picked == null && _effective == c.number);
-          return GestureDetector(
-            key: Key('contCh${c.number}'),
-            onTap: () => setState(() => _picked = c.number),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
-              decoration: BoxDecoration(
-                color: selected
-                    ? const Color(0x26E11D48)
-                    : const Color(0x00000000),
-                border: i == ch.length - 1
-                    ? null
-                    : Border(
-                        bottom: BorderSide(color: ink.withValues(alpha: .12)),
-                      ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${s.t('chapter')} ${c.number}',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 15,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                  if (selected)
-                    const Text(
-                      '✓',
-                      style: TextStyle(
-                        color: AppColors.crimson,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
+    widget.onAfterOpen?.call();
   }
 
-  /// No-cards shell: a plain section on the background between
-  /// hairlines — no fill, no border box, no radius.
-  Widget _shell({required Color ink, required Widget child}) {
+  /// Marks only chapters that actually exist in the Arabic list
+  /// before the start chapter — never an invented 1..N range.
+  Future<void> _markPreviousChapters(
+    ContinuationOffer offer,
+    String startChapter,
+  ) async {
+    final start = num.tryParse(startChapter);
+    if (start == null || start <= 1) return;
+    try {
+      final chapters = widget.chaptersLoader != null
+          ? await widget.chaptersLoader!(offer.source.title)
+          : await arabicSource.chapters(offer.source.title);
+      final previous = <num>{
+        for (final c in chapters)
+          if ((num.tryParse(c.number) ?? double.infinity) < start)
+            num.parse(c.number),
+      };
+      if (previous.isEmpty) return;
+      await historyStore.setReadBulk(
+        offer.source.id,
+        previous,
+        true,
+        title: offer.source.title,
+      );
+    } catch (_) {
+      // Marking failed (offline list): continuing still opens the
+      // reader at the verified chapter; nothing is half-claimed.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final offer = _offer;
+    if (offer == null) return const SizedBox.shrink();
+    final s = Strings.of(context);
+    final dark =
+        widget.forceDark || Theme.of(context).brightness == Brightness.dark;
+    final ink = dark ? const Color(0xFFFFFFFF) : AppColors.lightInk;
+    final sub = ink.withValues(alpha: .65);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 18),
       decoration: BoxDecoration(
@@ -441,7 +458,45 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
         children: [
           Padding(
             padding: EdgeInsets.only(right: widget.onDismiss == null ? 0 : 28),
-            child: child,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    AnivioIcon(
+                      _toManga ? 'book-open' : 'play',
+                      size: 20,
+                      color: AppColors.crimson,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _buttonLabel(s),
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          color: ink,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _mappingLine(s),
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    color: sub,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _primaryBtn(_buttonLabel(s), _confirmSheet),
+              ],
+            ),
           ),
           if (widget.onDismiss != null)
             PositionedDirectional(
@@ -465,4 +520,47 @@ class _ContinueMangaCardState extends State<ContinueMangaCard> {
       ),
     );
   }
+
+  Widget _primaryBtn(String label, VoidCallback? onTap) => GestureDetector(
+    onTap: onTap,
+    child: Container(
+      height: 46,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: onTap == null ? const Color(0x55E11D48) : AppColors.crimson,
+        borderRadius: BorderRadius.circular(23),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontFamily: AnivioType.arabicFace,
+          color: Color(0xFFFFFFFF),
+          fontWeight: FontWeight.w900,
+          fontSize: 15,
+        ),
+      ),
+    ),
+  );
+
+  Widget _ghostBtn(String label, Color ink, VoidCallback onTap) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 46,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0x14808080),
+            borderRadius: BorderRadius.circular(23),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              color: ink,
+              fontWeight: FontWeight.w900,
+              fontSize: 15,
+            ),
+          ),
+        ),
+      );
 }

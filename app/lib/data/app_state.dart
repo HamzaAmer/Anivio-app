@@ -136,6 +136,8 @@ Future<void> loadGenres() async {
 final ContinuationService continuationService = ContinuationService(
   anilistSource,
   MangainfoSource(_api),
+  null,
+  anilistSource,
 );
 
 /// Notice about the sign-in state, shown in the account area: 'restored'

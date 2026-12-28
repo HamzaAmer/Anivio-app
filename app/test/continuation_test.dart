@@ -164,22 +164,6 @@ void main() {
     });
   });
 
-  group('estimateFromCheckedSeason', () {
-    test('projects chapters-per-episode from the checked season', () {
-      final info = MangainfoAnime.fromJson('chainsaw-man', _anime);
-      // Checked season: 12 episodes adapt 38 chapters; a 12-episode follow-up
-      // projects to 38 + 38 = 76.
-      expect(estimateFromCheckedSeason(info, finishedEpisodes: 12), 76);
-      expect(estimateFromCheckedSeason(info, finishedEpisodes: 0), isNull);
-    });
-
-    test('returns null with no checked season to project from', () {
-      const empty = {'data': {'seasons': [], 'announced': []}};
-      expect(
-          estimateFromCheckedSeason(MangainfoAnime.fromJson('x', empty), finishedEpisodes: 12), isNull);
-    });
-  });
-
   group('resolveStartChapter', () {
     final ch = [
       const Chapter('c1', '1', '', 0),
@@ -222,30 +206,29 @@ void main() {
       expect(offer?.overtook, isFalse);
     });
 
-    test('unknown when Mangainfo has no checked ranges: no invented chapter', () async {
+    test('hidden when Mangainfo has no checked ranges: no invented chapter', () async {
       SharedPreferences.setMockInitialValues({});
       final svc = _service(anime404: true, store: ContinuationStore(await SharedPreferences.getInstance()));
-      final offer = await svc.offerFor(const Media('Chainsaw Man', '', id: 127230, episodes: 12));
-      expect(offer?.confidence, ContinuationConfidence.unknown);
-      expect(offer?.startChapter, isNull);
-      expect(offer?.source.title, 'Chainsaw Man');
+      expect(
+          await svc.offerFor(const Media('Chainsaw Man', '', id: 127230, episodes: 12)),
+          isNull);
     });
 
-    test('estimate when the series is known but this season is unchecked', () async {
+    test('hidden when this season is unchecked: never an estimate', () async {
       SharedPreferences.setMockInitialValues({});
       final svc = _service(store: ContinuationStore(await SharedPreferences.getInstance()));
-      final offer = await svc.offerFor(const Media('Chainsaw Man', '', id: 555, episodes: 12));
-      expect(offer?.confidence, ContinuationConfidence.estimate);
-      expect(offer?.startChapter, '76');
+      expect(
+          await svc.offerFor(const Media('Chainsaw Man', '', id: 555, episodes: 12)),
+          isNull);
     });
 
-    test('overtook: anime past the published manga offers chapter 1', () async {
+    test('hidden when anime adapted past the published manga', () async {
       SharedPreferences.setMockInitialValues({});
       final svc = _service(
           relations: _relations(chapters: 38), store: ContinuationStore(await SharedPreferences.getInstance()));
-      final offer = await svc.offerFor(const Media('Chainsaw Man', '', id: 127230, episodes: 12));
-      expect(offer?.overtook, isTrue);
-      expect(offer?.startChapter, '1');
+      expect(
+          await svc.offerFor(const Media('Chainsaw Man', '', id: 127230, episodes: 12)),
+          isNull);
     });
 
     test('null when there is no source manga, and for manga titles', () async {
@@ -275,4 +258,37 @@ void main() {
       expect(offer?.startChapter, '39');
     });
   });
+  group('ContinuationService.offerForManga (شاهد من هنا)', () {
+    ContinuationService reverseSvc() => ContinuationService(
+          AniListSource(_anilistClient()),
+          MangainfoSource(_mangainfoClient()),
+          ContinuationStore(),
+          _FakeAdaptations(),
+        );
+    const manga = Media('Chainsaw Man', '', id: 210, manga: true, chapters: 120);
+
+    test('exact breakpoint chapter 38 pairs with episode 12', () async {
+      final offer = await reverseSvc().offerForManga(manga, lastReadChapter: 38);
+      expect(offer?.direction, ContinuationDirection.mangaToAnime);
+      expect(offer?.toEpisode, 12);
+      expect(offer?.adaptation?.id, 127230);
+    });
+
+    test('continue chapter 39 pairs with episode 12', () async {
+      final offer = await reverseSvc().offerForManga(manga, lastReadChapter: 39);
+      expect(offer?.toEpisode, 12);
+    });
+
+    test('inside a season is uncertain: hidden, never interpolated', () async {
+      expect(await reverseSvc().offerForManga(manga, lastReadChapter: 20), isNull);
+      expect(await reverseSvc().offerForManga(manga, lastReadChapter: 60), isNull);
+    });
+  });
+
+}
+class _FakeAdaptations implements AdaptationLookup {
+  @override
+  Future<List<AdaptationMedia>> adaptations(int mangaId) async => const [
+        AdaptationMedia(id: 127230, title: 'Chainsaw Man', episodes: 12),
+      ];
 }

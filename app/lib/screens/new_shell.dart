@@ -316,6 +316,7 @@ Map<String, WidgetBuilder> newRoutes(
       onBack: () => back(null),
       chaptersLoader: readerChapters,
       pagesLoader: readerPages,
+      onOpenPlayer: (a) => push('player', a),
     ),
     'search': (_) => ReferenceSearchScreen(
       initialGenre: args is String ? args : null,

@@ -782,6 +782,7 @@ void main() {
           ),
           confidence: ContinuationConfidence.verified,
           startChapter: '42',
+          fromEpisode: 12,
         ),
       );
       await t.pumpWidget(
@@ -796,13 +797,18 @@ void main() {
       await t.pump();
       await t.pump(const Duration(milliseconds: 50));
       expect(find.textContaining('42'), findsWidgets);
-      await t.tap(find.text('Start reading'));
+      await t.tap(find.text('Continue from the manga').last);
       await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(opened, isNull);
+      await t.tap(find.text('Continue'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
       expect(opened?.chapter, 42);
       expect(opened?.title, 'Test Manga');
     });
 
-    testWidgets('estimate is labelled as an estimate', (t) async {
+    testWidgets('uncertain offer is hidden entirely', (t) async {
       _phone(t);
       final service = _FakeContinuation(
         const ContinuationOffer(
@@ -827,9 +833,8 @@ void main() {
       );
       await t.pump();
       await t.pump(const Duration(milliseconds: 50));
-      // The estimate badge (Arabic strings table) is on the card.
-      expect(find.byType(ContinueMangaCard), findsOneWidget);
-      expect(find.textContaining('40'), findsWidgets);
+      expect(find.textContaining('40'), findsNothing);
+      expect(find.text('Continue from the manga'), findsNothing);
     });
   });
 }
