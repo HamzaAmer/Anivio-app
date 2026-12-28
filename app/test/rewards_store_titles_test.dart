@@ -63,8 +63,8 @@ void main() {
   });
 
   group('titles literal', () {
-    test('eight titles with preview goals', () {
-      expect(rewardTitles.length, 8);
+    test('eight store titles plus door opener with preview goals', () {
+      expect(rewardTitles.length, 9);
       expect(rewardTitleById('title_beginning')!.name, 'بداية الحكاية');
       expect(rewardTitleById('title_seven_days')!.goal, 7);
       expect(rewardTitleById('title_hundred_episodes')!.goal, 100);
@@ -72,6 +72,8 @@ void main() {
       expect(rewardTitleById('title_ten_complete')!.goal, 10);
       expect(rewardTitleById('title_community_voice')!.goal, 50);
       expect(rewardTitleById('title_season_legend')!.name, 'أسطورة الموسم');
+      expect(rewardTitleById('title_door_opener')!.name, 'فاتح الأبواب');
+      expect(rewardTitleById('title_door_opener')!.goal, 14);
     });
 
     test('nearest title excludes legend, picks highest fraction', () {

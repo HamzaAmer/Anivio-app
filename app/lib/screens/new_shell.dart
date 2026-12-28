@@ -97,9 +97,12 @@ import 'reader_reference.dart';
 import 'search_reference.dart';
 import 'season_reference.dart';
 import 'store_reference.dart';
+import 'mia_daily_reference.dart';
+import 'mia_first_reference.dart';
 import 'sync_reference.dart';
 import '../data/rewards.dart'
     show RewardCategory, RewardsRepository, rewardsState, rewardsToast;
+import '../data/mia_daily.dart' show MiaDailyRepository, miaDailyLocalStatus;
 
 /// Pushes a route, optionally with its arguments (see nav_args.dart).
 typedef OpenRoute = void Function(String route, [Object? args]);
@@ -115,6 +118,7 @@ const Set<String> _chromeHiddenRoutes = {
   'login',
   'emailconfirm',
   'firstrun',
+  'miafirst',
 };
 
 /// The tab the lens sits on while a pushed route shows. Settings and the
@@ -123,6 +127,9 @@ const Set<String> _chromeHiddenRoutes = {
 /// not listed keep the current tab's lens.
 const Map<String, int> _routeLens = {
   'category': 0,
+  'miadaily': 0,
+  'miaweek': 0,
+  'miastreak': 0,
   'appearance': 4,
   'avatar': 4,
   'myprofile': 4,
@@ -332,6 +339,30 @@ Map<String, WidgetBuilder> newRoutes(
       },
     ),
     'titles': (_) => ReferenceTitlesScreen(onBack: () => back(null)),
+    // باب ميا اليومي: no new tab — Home strip entry, chrome stays
+    // visible (preview), lens on Home.
+    'miadaily': (_) => ReferenceMiaDailyScreen(
+      onBack: () => back(null),
+      onOpenWeek: () => push('miaweek'),
+      onOpenStreak: () => push('miastreak'),
+      onExplore: () => push('search'),
+      onOpenPlayer: (a) => push('player', a),
+      onOpenReader: (a) => push('reader', a),
+      onOpenDetails: (a) => push('details', a),
+      auth: auth,
+    ),
+    'miaweek': (_) => ReferenceMiaWeekScreen(
+      onBack: () => back(null),
+      onOpenDoor: () => push('miadaily'),
+    ),
+    'miastreak': (_) => ReferenceMiaStreakScreen(onBack: () => back(null)),
+    // أول ٣٠ ثانية: once per account after sign-in (empty library),
+    // never fighting firstrun/splash/login.
+    'miafirst': (_) => ReferenceMiaFirstScreen(
+      onDone: () => back(''),
+      onOpenPlayer: (a) => push('player', a),
+      onExplore: () => push('search'),
+    ),
   };
 }
 
@@ -553,6 +584,26 @@ class _NewShellState extends State<NewShell> {
     if (_observer.top != 'login') _open('login');
   }
 
+  String? _miaFirstCheckedFor;
+
+  /// أول ٣٠ ثانية: once per account, after sign-in, on the tabs —
+  /// only for a new/empty library. Retried when the stack returns
+  /// to the tabs (sign-in pops there after userTick fires).
+  void _maybeShowMiaFirst() {
+    if (!_signedIn || !FirstRun.done) return;
+    final me = (widget.auth ?? authGateway).email ?? 'signed-in';
+    if (_miaFirstCheckedFor == me) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !_signedIn) return;
+      final top = _observer.top;
+      if (top != null && top != '/') return; // retry on route change
+      _miaFirstCheckedFor = me;
+      if (await MiaDailyRepository.instance.shouldShowFirst30()) {
+        if (mounted && _signedIn) _open('miafirst');
+      }
+    });
+  }
+
   /// A sign-out/delete/session-expiry anywhere (userTick) lands on
   /// the gate immediately, unless an end screen is reporting it —
   /// those hand over through their own button, and every escape
@@ -562,8 +613,12 @@ class _NewShellState extends State<NewShell> {
     // claim the daily login on sign-in / account switch.
     if (_signedIn) {
       unawaited(RewardsRepository.instance.dailyLogin());
+      unawaited(MiaDailyRepository.instance.load(force: true));
+      _maybeShowMiaFirst();
     } else {
       RewardsRepository.instance.clearForSignOut();
+      MiaDailyRepository.instance.clearForSignOut();
+      _miaFirstCheckedFor = null;
     }
     if (_signedIn || !FirstRun.done) return;
     final top = _observer.top;
@@ -599,6 +654,9 @@ class _NewShellState extends State<NewShell> {
         _open('firstrun');
       } else if (!(widget.auth ?? authGateway).signedIn) {
         _open('login'); // registration mandatory, no guest entry
+      } else {
+        unawaited(MiaDailyRepository.instance.load());
+        _maybeShowMiaFirst();
       }
     });
   }
@@ -674,6 +732,9 @@ class _NewShellState extends State<NewShell> {
   void _onRouteChanged() {
     if (!_built || !mounted) return;
     setState(() => _chromeVisible = true);
+    if (_observer.top == null || _observer.top == '/') {
+      _maybeShowMiaFirst();
+    }
   }
 
   /// Deep-link and cross-screen requests that arrive through openPage:
@@ -921,6 +982,7 @@ class _NewShellState extends State<NewShell> {
       onOpenSupport: () => _open('support'),
       onOpenStore: () => _open('store'),
       onOpenTitles: () => _open('titles'),
+      onOpenMiaDaily: () => _open('miadaily'),
       onOpenDetails: (a) => _open('details', a),
       onOpenPlayer: (a) => _open('player', a),
       onOpenReader: (a) => _open('reader', a),
@@ -1023,18 +1085,18 @@ class _NewShellState extends State<NewShell> {
     // it without a side effect inside build.
     final nativeShell = nativeGlassActive;
     _syncNativeShell(
-        visible:
-            nativeShell &&
-            _launchChromeReady &&
-            _signedIn &&
-            FirstRun.done &&
-            showChrome &&
-            _chromeVisible &&
-            !_sheetOpen &&
-            !_selectionMode,
-        index: lens,
-        dark: dark,
-      );
+      visible:
+          nativeShell &&
+          _launchChromeReady &&
+          _signedIn &&
+          FirstRun.done &&
+          showChrome &&
+          _chromeVisible &&
+          !_sheetOpen &&
+          !_selectionMode,
+      index: lens,
+      dark: dark,
+    );
 
     return PopScope(
       // The shell handles every system back itself, stepwise (see
@@ -1098,20 +1160,46 @@ class _NewShellState extends State<NewShell> {
                           // 2026-12-26): she floats as herself, same
                           // position, size and overlap as before.
                           AnivioBob(
-                            child: MiaAssistantIcon(
-                              key: const ValueKey('ai-fab'),
-                              state: MiaState.idle,
-                              size: AnivioSizes.miaFloating,
-                              onTap: () {
-                                // A drag that jumped her must not also
-                                // open her: the tap recognizer can
-                                // still fire on release (device/test).
-                                if (_miaDragged) {
-                                  _miaDragged = false;
-                                  return;
-                                }
-                                _open('ai');
-                              },
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                MiaAssistantIcon(
+                                  key: const ValueKey('ai-fab'),
+                                  state: MiaState.idle,
+                                  size: AnivioSizes.miaFloating,
+                                  onTap: () {
+                                    // A drag that jumped her must not also
+                                    // open her: the tap recognizer can
+                                    // still fire on release (device/test).
+                                    if (_miaDragged) {
+                                      _miaDragged = false;
+                                      return;
+                                    }
+                                    _open('ai');
+                                  },
+                                ),
+                                // Red dot while today's door is
+                                // unopened; tap still opens Mia.
+                                PositionedDirectional(
+                                  top: 2,
+                                  end: 2,
+                                  child: ValueListenableBuilder<String>(
+                                    valueListenable: miaDailyLocalStatus,
+                                    builder: (context, status, _) =>
+                                        status == 'unopened' && _signedIn
+                                        ? Container(
+                                            key: const ValueKey('miaDoorDot'),
+                                            width: 12,
+                                            height: 12,
+                                            decoration: const BoxDecoration(
+                                              color: Color(0xFFE11D48),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -1446,22 +1534,18 @@ class _MiaMotionState extends State<_MiaMotion>
             final t = Curves.easeInOut.transform(_c.value);
             return switch (_motion) {
               'mia_jump' => Transform.translate(
-                  offset: Offset(0, -14 * math.sin(math.pi * t)),
-                  child: child,
-                ),
+                offset: Offset(0, -14 * math.sin(math.pi * t)),
+                child: child,
+              ),
               'mia_spin' => Transform.rotate(
-                  angle: _c.value * 2 * math.pi,
-                  child: child,
-                ),
+                angle: _c.value * 2 * math.pi,
+                child: child,
+              ),
               'mia_sleepy' => Transform.translate(
-                  offset: Offset(0, 3 * t),
-                  child: Transform.rotate(
-                      angle: 0.04 * (t - 0.5), child: child),
-                ),
-              _ => Transform.translate(
-                  offset: Offset(0, -5 * t),
-                  child: child,
-                ),
+                offset: Offset(0, 3 * t),
+                child: Transform.rotate(angle: 0.04 * (t - 0.5), child: child),
+              ),
+              _ => Transform.translate(offset: Offset(0, -5 * t), child: child),
             };
           },
           child: widget.child,

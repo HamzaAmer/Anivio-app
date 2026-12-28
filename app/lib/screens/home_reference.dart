@@ -47,6 +47,8 @@ import '../data/rewards.dart' show RewardsRepository;
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
 import 'rewards_widgets.dart' show RewardsHomeStrip;
+import '../data/mia_daily.dart' show MiaDailyRepository;
+import 'mia_daily_reference.dart' show MiaDailyHomeStrip;
 
 class ReferenceHomeScreen extends StatefulWidget {
   const ReferenceHomeScreen({
@@ -62,6 +64,7 @@ class ReferenceHomeScreen extends StatefulWidget {
     this.onOpenSupport,
     this.onOpenStore,
     this.onOpenTitles,
+    this.onOpenMiaDaily,
     this.source,
     this.auth,
     this.communitySource,
@@ -113,6 +116,9 @@ class ReferenceHomeScreen extends StatefulWidget {
   /// بتلات ساكورا chips: petals open the store, title opens titles.
   final VoidCallback? onOpenStore;
   final VoidCallback? onOpenTitles;
+
+  /// باب ميا اليومي strip under the greeting.
+  final VoidCallback? onOpenMiaDaily;
 
   @override
   State<ReferenceHomeScreen> createState() => _ReferenceHomeScreenState();
@@ -184,6 +190,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _loadBell();
     // بتلات ساكورا: daily login +15 / streak, server-deduped by day.
     unawaited(RewardsRepository.instance.dailyLogin());
+    // باب ميا اليومي: local cache first (strip/dot), then server.
+    unawaited(MiaDailyRepository.instance.load());
     _ensureFeeds();
     _loadBecause();
     _loadReadPositions();
@@ -291,6 +299,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _heroPoolCache = null;
     _rebuild();
     _loadName();
+    unawaited(MiaDailyRepository.instance.load(force: true));
   }
 
   Future<void> _loadName() async {
@@ -888,6 +897,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   sliver: SliverList.list(
                     children: [
                       _appHead(),
+                      MiaDailyHomeStrip(onTap: widget.onOpenMiaDaily ?? () {}),
+                      const SizedBox(height: 14),
                       RewardsHomeStrip(
                         onOpenStore: widget.onOpenStore ?? () {},
                         onOpenTitles: widget.onOpenTitles ?? () {},

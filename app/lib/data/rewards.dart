@@ -322,7 +322,8 @@ class RewardTitle {
   final String statKey;
 }
 
-/// The eight preview titles, exact.
+/// The eight preview titles, exact, plus «فاتح الأبواب» from the
+/// Mia Daily Door preview (14 door days, migration 0020).
 const List<RewardTitle> rewardTitles = [
   RewardTitle(
     'title_beginning',
@@ -379,6 +380,14 @@ const List<RewardTitle> rewardTitles = [
     'انشر 50 تعليق',
     50,
     'comments',
+  ),
+  RewardTitle(
+    'title_door_opener',
+    'فاتح الأبواب',
+    TitleTier.gold,
+    'افتح باب ميا 14 يوم',
+    14,
+    'door_days',
   ),
   RewardTitle(
     'title_season_legend',
