@@ -50,6 +50,7 @@ class EpisodeReminder {
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _refreshing = false;
+  ({List<ListEntry> entries, bool askPermission})? _pending;
 
   static int notificationId(int mediaId) => 730000 + (mediaId % 100000);
 
@@ -144,7 +145,14 @@ class EpisodeReminder {
     required Iterable<ListEntry> entries,
     bool askPermission = false,
   }) async {
-    if (!_supported || _refreshing) return;
+    if (!_supported) return;
+    if (_refreshing) {
+      // Never drop a later request (e.g. the settings toggle asking
+      // permission while a launch refresh is in flight): queue the
+      // newest one and run it right after.
+      _pending = (entries: entries.toList(), askPermission: askPermission);
+      return;
+    }
     _refreshing = true;
     try {
       final list = entries.toList();
@@ -163,7 +171,10 @@ class EpisodeReminder {
               (e.status == 'watching' || e.status == 'planned'))
             e.id,
       ];
-      if (ids.isEmpty) return;
+      if (ids.isEmpty) {
+        await cancelAll([for (final e in list) if (!e.manga) e.id]);
+        return;
+      }
       final upcoming = await AniListSource(ApiClient()).upcomingFor(ids);
       final plan = planEpisodeAlerts(
         entries: list,
@@ -202,6 +213,14 @@ class EpisodeReminder {
       // Offline / AniList down: keep the previous plan untouched.
     } finally {
       _refreshing = false;
+      final pending = _pending;
+      _pending = null;
+      if (pending != null) {
+        await refresh(
+          entries: pending.entries,
+          askPermission: pending.askPermission,
+        );
+      }
     }
   }
 }

@@ -29,6 +29,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/episode_reminder.dart';
 import '../data/notification_preferences.dart';
 import '../data/app_state.dart'
     show airedFeed, communityRepo, lastEpisode, notificationsTick, userTick;
@@ -304,6 +305,15 @@ class _ReferenceNotificationsScreenState
     myList.addListener(_load);
     lastEpisode.addListener(_load);
     _load();
+    // Opening the notifications place is the in-context moment to
+    // ask the OS permission episode alerts need; without it they
+    // were enabled in-app yet never scheduled on the phone.
+    unawaited(
+      EpisodeReminder.instance.refresh(
+        entries: myList.entries,
+        askPermission: true,
+      ),
+    );
   }
 
   @override

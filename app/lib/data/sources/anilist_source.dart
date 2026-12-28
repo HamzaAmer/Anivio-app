@@ -361,11 +361,16 @@ query ($now: Int, $page: Int, $per: Int) {
     List<int> ids,
   ) async {
     if (ids.isEmpty) return const {};
-    final j = await _post({
-      'query': r'query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids, type: ANIME) { id nextAiringEpisode { episode airingAt } } } }',
-      'variables': {'ids': ids.take(50).toList()},
-    });
-    final list = j['data']['Page']['media'] as List;
+    // Every followed work, in pages of 50: taking only the first
+    // 50 silently dropped episode alerts for larger libraries.
+    final list = <dynamic>[];
+    for (var i = 0; i < ids.length; i += 50) {
+      final j = await _post({
+        'query': r'query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids, type: ANIME) { id nextAiringEpisode { episode airingAt } } } }',
+        'variables': {'ids': ids.skip(i).take(50).toList()},
+      });
+      list.addAll(j['data']['Page']['media'] as List);
+    }
     return {
       for (final m in list)
         if (m['nextAiringEpisode'] != null)

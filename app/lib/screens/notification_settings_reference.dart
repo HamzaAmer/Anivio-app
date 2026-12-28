@@ -117,6 +117,18 @@ class _ReferenceNotificationSettingsScreenState
         ? await StreakReminder.instance.permissionGranted()
         : false;
     if (!mounted || revision != AccountScope.revision) return;
+    // Opening notification settings is the in-context moment:
+    // episode alerts default ON in-app, but the OS permission was
+    // never requested unless the user flipped the toggle off and
+    // on, so alerts silently never scheduled. Ask + schedule now.
+    if (value.allows('episodes')) {
+      unawaited(
+        EpisodeReminder.instance.refresh(
+          entries: myList.entries,
+          askPermission: true,
+        ),
+      );
+    }
     setState(() {
       _master = value.enabled;
       _streakReminder = value.streakReminder;
@@ -138,9 +150,12 @@ class _ReferenceNotificationSettingsScreenState
       ).save();
   }
 
-  void _toggleMaster() {
+  void _toggleMaster() async {
     setState(() => _master = !_master);
-    _savePreferences();
+    // Await the save: refresh() re-reads preferences, and racing it
+    // read the old value, so turning notifications back on
+    // cancelled instead of scheduling.
+    await _savePreferences();
     // The streak reminder follows this switch too; off cancels it.
     if (_master) {
       unawaited(StreakReminder.instance.refresh());
