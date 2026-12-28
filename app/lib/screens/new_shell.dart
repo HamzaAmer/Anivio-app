@@ -96,7 +96,10 @@ import 'profile_reference.dart';
 import 'reader_reference.dart';
 import 'search_reference.dart';
 import 'season_reference.dart';
+import 'store_reference.dart';
 import 'sync_reference.dart';
+import '../data/rewards.dart'
+    show RewardCategory, RewardsRepository, rewardsState, rewardsToast;
 
 /// Pushes a route, optionally with its arguments (see nav_args.dart).
 typedef OpenRoute = void Function(String route, [Object? args]);
@@ -280,6 +283,8 @@ Map<String, WidgetBuilder> newRoutes(
       onBack: () => back(null),
       onOpenAvatar: () => push('avatar'),
       onEditProfile: () => push('accountsettings'),
+      onOpenStore: (category) => push('store', category),
+      onOpenTitles: () => push('titles'),
       auth: auth,
     ),
     'notifications': (_) => ReferenceNotificationsScreen(
@@ -316,6 +321,17 @@ Map<String, WidgetBuilder> newRoutes(
     ),
     'sync': (_) =>
         ReferenceSyncScreen(onBack: () => back(null), importer: importer),
+    // بتلات ساكورا: store + titles live in المزيد and the profile,
+    // no sixth tab (approved preview placement map).
+    'store': (_) => ReferenceStoreScreen(
+      onBack: () => back(null),
+      initialCategory: switch (args) {
+        'companions' => RewardCategory.companion,
+        'mia' => RewardCategory.miaMotion,
+        _ => RewardCategory.frame,
+      },
+    ),
+    'titles': (_) => ReferenceTitlesScreen(onBack: () => back(null)),
   };
 }
 
@@ -542,6 +558,13 @@ class _NewShellState extends State<NewShell> {
   /// those hand over through their own button, and every escape
   /// route from them (tab tap, back, opening a screen) is gated.
   void _onUserTickGate() {
+    // Petals belong to the account: clear on sign-out, reload and
+    // claim the daily login on sign-in / account switch.
+    if (_signedIn) {
+      unawaited(RewardsRepository.instance.dailyLogin());
+    } else {
+      RewardsRepository.instance.clearForSignOut();
+    }
     if (_signedIn || !FirstRun.done) return;
     final top = _observer.top;
     if (top == null || top == '/' || !_signedOutRoutes.contains(top)) {
@@ -896,6 +919,8 @@ class _NewShellState extends State<NewShell> {
       onOpenLibrary: () => _onTab(3),
       onNotifications: () => _open('notifications'),
       onOpenSupport: () => _open('support'),
+      onOpenStore: () => _open('store'),
+      onOpenTitles: () => _open('titles'),
       onOpenDetails: (a) => _open('details', a),
       onOpenPlayer: (a) => _open('player', a),
       onOpenReader: (a) => _open('reader', a),
@@ -925,7 +950,7 @@ class _NewShellState extends State<NewShell> {
       onOpenProfile: () => _open('myprofile'),
       onOpenSync: () => _open('sync'),
       onOpenLogin: () => _open('login'),
-      onOpenRoute: (r) => _open(r),
+      onOpenRoute: (r) => r == 'home' ? _onTab(0) : _open(r),
       auth: widget.auth,
       importer: widget.importer,
     ),
@@ -1096,6 +1121,15 @@ class _NewShellState extends State<NewShell> {
                     // transform/opacity: the native glass platform view
                     // lags Flutter transforms and returned squashed with
                     // clipped icons (Hamza video). Layout moves it whole.
+                    // بتلات ساكورا toast: earn/unlock lines show
+                    // outside player/reader (chrome hidden there),
+                    // so earning stays silent while watching.
+                    PositionedDirectional(
+                      start: 18,
+                      end: 18,
+                      bottom: barBottom + 150,
+                      child: _RewardsToast(),
+                    ),
                     if (!nativeShell)
                       AnimatedPositionedDirectional(
                         duration: const Duration(milliseconds: 380),
@@ -1124,6 +1158,72 @@ class _NewShellState extends State<NewShell> {
                       ),
                   ],
                 ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Petal toast pill: shows the latest earn/unlock line briefly.
+class _RewardsToast extends StatefulWidget {
+  @override
+  State<_RewardsToast> createState() => _RewardsToastState();
+}
+
+class _RewardsToastState extends State<_RewardsToast> {
+  String? _line;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    rewardsToast.addListener(_onToast);
+  }
+
+  @override
+  void dispose() {
+    rewardsToast.removeListener(_onToast);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _onToast() {
+    final line = rewardsToast.value;
+    if (line == null || !mounted) return;
+    setState(() => _line = line);
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 3200), () {
+      if (mounted) setState(() => _line = null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: _line == null ? 0 : 1,
+        duration: const Duration(milliseconds: 300),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: anivioTone(0xFF1D1D23),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: const Color(0xFFE11D48).withValues(alpha: 0.55),
+              ),
+            ),
+            child: Text(
+              _line ?? '',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: AnivioType.arabicFace,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AnivioColour.ink,
               ),
             ),
           ),
@@ -1286,7 +1386,87 @@ class _FloatingMiaState extends State<_FloatingMia>
           ),
         );
       },
-      child: widget.child,
+      child: _MiaMotion(child: widget.child),
+    );
+  }
+}
+
+/// Equipped Mia motion from the petal store (preview timings):
+/// التمايل الهادي bob 3.4s, قفزة الفرح jump 1.15s,
+/// دوّارة البتلات spin 2.6s, غفوة ميا slow bob 5.5s.
+/// Reduced motion renders her still.
+class _MiaMotion extends StatefulWidget {
+  const _MiaMotion({required this.child});
+  final Widget child;
+
+  @override
+  State<_MiaMotion> createState() => _MiaMotionState();
+}
+
+class _MiaMotionState extends State<_MiaMotion>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3400),
+  )..repeat(reverse: true);
+  String _motion = 'mia_calm';
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _sync(String motion) {
+    if (motion == _motion) return;
+    _motion = motion;
+    _c.duration = switch (motion) {
+      'mia_jump' => const Duration(milliseconds: 1150),
+      'mia_spin' => const Duration(milliseconds: 2600),
+      'mia_sleepy' => const Duration(milliseconds: 5500),
+      _ => const Duration(milliseconds: 3400),
+    };
+    if (motion == 'mia_spin') {
+      _c.repeat();
+    } else {
+      _c.repeat(reverse: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
+    return ValueListenableBuilder(
+      valueListenable: rewardsState,
+      builder: (context, state, _) {
+        _sync(state?.equipped.miaMotion ?? 'mia_calm');
+        return AnimatedBuilder(
+          animation: _c,
+          builder: (context, child) {
+            final t = Curves.easeInOut.transform(_c.value);
+            return switch (_motion) {
+              'mia_jump' => Transform.translate(
+                  offset: Offset(0, -14 * math.sin(math.pi * t)),
+                  child: child,
+                ),
+              'mia_spin' => Transform.rotate(
+                  angle: _c.value * 2 * math.pi,
+                  child: child,
+                ),
+              'mia_sleepy' => Transform.translate(
+                  offset: Offset(0, 3 * t),
+                  child: Transform.rotate(
+                      angle: 0.04 * (t - 0.5), child: child),
+                ),
+              _ => Transform.translate(
+                  offset: Offset(0, -5 * t),
+                  child: child,
+                ),
+            };
+          },
+          child: widget.child,
+        );
+      },
     );
   }
 }

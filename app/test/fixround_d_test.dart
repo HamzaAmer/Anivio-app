@@ -386,6 +386,10 @@ void main() {
       await t.pump();
       expect(airedFeed.items.value.length, 24);
       expect(find.text('حلقات أقدم'), findsOneWidget);
+      // The بتلات strip above the feed makes the page taller, so the
+      // appended rows can sit below the cache extent: scroll to them.
+      pos.jumpTo(pos.maxScrollExtent);
+      await t.pump();
       expect(find.text('أمس'), findsOneWidget);
       expect(find.text('Older 0'), findsOneWidget);
     });

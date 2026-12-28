@@ -32,7 +32,8 @@ import '../glass/native_glass.dart' show GlassCircleButton;
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Material;
+import 'package:material_ui/material_ui.dart'
+    show Material, LinearProgressIndicator;
 
 import '../data/app_state.dart' show authGateway, lastEpisode, userTick;
 import '../data/auth_gateway.dart';
@@ -41,8 +42,10 @@ import '../data/my_list.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
+import '../data/rewards.dart';
 import '../design/anivio_motion.dart';
 import 'real_data_widgets.dart';
+import 'rewards_widgets.dart';
 
 class ReferenceMyProfileScreen extends StatefulWidget {
   const ReferenceMyProfileScreen({
@@ -50,6 +53,8 @@ class ReferenceMyProfileScreen extends StatefulWidget {
     this.onBack,
     this.onOpenAvatar,
     this.onEditProfile,
+    this.onOpenStore,
+    this.onOpenTitles,
     this.auth,
   });
 
@@ -65,6 +70,10 @@ class ReferenceMyProfileScreen extends StatefulWidget {
 
   /// Header pencil: real profile editing (name/username) in account settings.
   final VoidCallback? onEditProfile;
+
+  /// بتلات ساكورا menu rows. Store arg: null / 'companions' / 'mia'.
+  final void Function(String? category)? onOpenStore;
+  final VoidCallback? onOpenTitles;
 
   @override
   State<ReferenceMyProfileScreen> createState() =>
@@ -134,6 +143,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     historyStore.addListener(_rebuild);
     userTick.addListener(_loadIdentity);
     _loadIdentity();
+    unawaited(RewardsRepository.instance.load());
   }
 
   @override
@@ -384,8 +394,10 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Rise(delayMs: 50, child: _head()),
-              _hero(stats),
+              _heroWithRewards(stats),
               _Rise(delayMs: 950, child: _headlineStats(stats)),
+              _rewardsMenu(),
+              _nearestTitleCard(),
               _Rise(delayMs: 1080, child: _typeTabs()),
               _detailPanel(stats),
               _separated(stats),
@@ -393,6 +405,154 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Hero on the equipped profile background, companion standing at
+  /// its bottom-end (approved preview, profile station).
+  Widget _heroWithRewards(_ProfileStats stats) {
+    return ValueListenableBuilder<RewardsState?>(
+      valueListenable: rewardsState,
+      builder: (context, state, _) {
+        final bg = rewardItemById(state?.equipped.background);
+        final companion = rewardItemById(state?.equipped.companion);
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: bg?.gradient ??
+                  const [Color(0xFF1A1A20), Color(0xFF0C0C0F)],
+            ),
+          ),
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 18),
+                child: _hero(stats),
+              ),
+              if (companion?.asset != null)
+                PositionedDirectional(
+                  end: 6,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: Image.asset(
+                      companion!.asset!,
+                      height: 138,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Preview profile menu: store / titles / companion / Mia motion.
+  Widget _rewardsMenu() {
+    return ValueListenableBuilder<RewardsState?>(
+      valueListenable: rewardsState,
+      builder: (context, state, _) {
+        if (state == null) return const SizedBox.shrink();
+        final title = rewardTitleById(state.equipped.titleId);
+        final companion = rewardItemById(state.equipped.companion);
+        final motion = rewardItemById(state.equipped.miaMotion);
+        Widget row(String label, String value, VoidCallback? onTap) {
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(label,
+                        style: _t(15, FontWeight.w700, _ink)),
+                  ),
+                  Text(value, style: _t(13.5, FontWeight.w500, _muted)),
+                  const SizedBox(width: 4),
+                  AnivioIcon('chevron-left', size: 16, color: _faint),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return Container(
+          margin: const EdgeInsets.only(top: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: rewardPanel,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: rewardLine),
+          ),
+          child: Column(
+            children: [
+              row('🌸 متجر البتلات', '${state.balance}',
+                  () => widget.onOpenStore?.call(null)),
+              Container(height: 1, color: _line),
+              row('🏅 ألقابي', title?.name ?? '', widget.onOpenTitles),
+              Container(height: 1, color: _line),
+              row('🧸 رفيقي', companion?.name ?? 'بلا رفيق',
+                  () => widget.onOpenStore?.call('companions')),
+              Container(height: 1, color: _line),
+              row('💃 حركة ميا', motion?.name ?? 'التمايل الهادي',
+                  () => widget.onOpenStore?.call('mia')),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// «أقرب لقب جاي» card (preview profile station).
+  Widget _nearestTitleCard() {
+    return ValueListenableBuilder<RewardsState?>(
+      valueListenable: rewardsState,
+      builder: (context, state, _) {
+        if (state == null) return const SizedBox.shrink();
+        final nearest = state.nearestTitle;
+        return Container(
+          margin: const EdgeInsets.only(top: 14),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: rewardPanel,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: rewardLine),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('أقرب لقب جاي',
+                  style: _t(15, FontWeight.w900, _ink)),
+              const SizedBox(height: 8),
+              if (nearest == null)
+                Text('فتحت كل الألقاب 🎉 باقي بس «أسطورة الموسم».',
+                    style: _t(13.5, FontWeight.w500, _muted, h: 1.6))
+              else ...[
+                Text(
+                  '«${nearest.name}» — ${nearest.requirement} (واصل ${state.titleProgress(nearest)} من ${nearest.goal})',
+                  style: _t(13.5, FontWeight.w500, _muted, h: 1.6),
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: state.titleProgress(nearest) / nearest.goal,
+                    minHeight: 6,
+                    backgroundColor: rewardPanel2,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                        titleTierColour(nearest.tier)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -415,6 +575,15 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     height: h,
     color: c,
   );
+  Widget _heroChip(String label) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: rewardPanel2,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: rewardLine),
+        ),
+        child: Text(label, style: _t(12.5, FontWeight.w700, _ink)),
+      );
   TextStyle _n(double size, FontWeight w, Color c, {double? h}) => TextStyle(
     fontFamily: AnivioType.latinFace,
     fontSize: size,
@@ -506,13 +675,21 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                     right: 27,
                     top: 27,
                     bottom: 27,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: anivioTone(0xFF17171C),
-                        border: Border.all(color: _line),
+                    child: ValueListenableBuilder<RewardsState?>(
+                      valueListenable: rewardsState,
+                      builder: (context, state, _) => Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: anivioTone(0xFF17171C),
+                          border: Border.all(
+                            color: state?.equipped.frameColour ?? _line,
+                            width: state?.equipped.frameColour == null
+                                ? 1
+                                : 3,
+                          ),
+                        ),
+                        child: const ClipOval(child: CurrentAvatar()),
                       ),
-                      child: ClipOval(child: CurrentAvatar()),
                     ),
                   ),
                   PositionedDirectional(
@@ -555,11 +732,36 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
         const SizedBox(height: 14),
         _Rise(
           delayMs: 380,
-          child: Text(
-            _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
-            textAlign: TextAlign.center,
-            style: _t(29, FontWeight.w900, _ink, h: 1.25),
+          child: ValueListenableBuilder<RewardsState?>(
+            valueListenable: rewardsState,
+            builder: (context, state, _) => Text(
+              _auth.signedIn ? (_name ?? 'حسابك') : 'ملفك على هذا الجهاز',
+              textAlign: TextAlign.center,
+              style: _t(29, FontWeight.w900,
+                  state?.equipped.nameColour ?? _ink, h: 1.25),
+            ),
           ),
+        ),
+        // Preview chips: title + streak + petals.
+        ValueListenableBuilder<RewardsState?>(
+          valueListenable: rewardsState,
+          builder: (context, state, _) {
+            if (state == null) return const SizedBox.shrink();
+            final title = rewardTitleById(state.equipped.titleId);
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (title != null) TitleBadge(title),
+                  _heroChip('🔥 ${state.streakDays} أيام'),
+                  _heroChip('🌸 ${state.balance}'),
+                ],
+              ),
+            );
+          },
         ),
         const SizedBox(height: 10),
         _Rise(

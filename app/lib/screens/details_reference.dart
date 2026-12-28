@@ -55,8 +55,10 @@ import '../design/sakura_refresh.dart';
 import 'chapter_multi_select.dart';
 import 'continue_manga_card.dart';
 import '../player/trailer_player.dart';
+import '../data/rewards.dart' show RewardsRepository;
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
+import 'rewards_widgets.dart' show CosmeticsBuilder, TitleBadge;
 
 /// One slice of the user-list donut (AniList status distribution).
 class _Slice {
@@ -991,6 +993,9 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           ),
         );
       } catch (_) {}
+    }
+    if (status == 'completed') {
+      unawaited(RewardsRepository.instance.earn('complete', '$id'));
     }
   }
 
@@ -4194,6 +4199,8 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       await _comments.post(id, _manga ? 'chapter' : 'episode', unit, body);
       if (gen == _commentGen) _commentDraft.clear();
       if (gen == _commentGen) await _loadComments();
+      unawaited(RewardsRepository.instance.earn(
+          'comment', 'episode-comment:${DateTime.now().microsecondsSinceEpoch}'));
     } catch (_) {
       // The list stays; only the failed post is reported, and the
       // draft is kept so nothing typed is lost.
@@ -4775,15 +4782,28 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: AnivioType.s13_5,
-                    fontWeight: FontWeight.w900,
-                    color: AnivioColour.ink,
+                child: CosmeticsBuilder(
+                  userId: c.userId,
+                  builder: (cosmetics) => Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: AnivioType.s13_5,
+                            fontWeight: FontWeight.w900,
+                            color: cosmetics.nameColour ?? AnivioColour.ink,
+                          ),
+                        ),
+                      ),
+                      if (cosmetics.title != null) ...[
+                        const SizedBox(width: 6),
+                        TitleBadge(cosmetics.title!, small: true),
+                      ],
+                    ],
                   ),
                 ),
               ),

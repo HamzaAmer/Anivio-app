@@ -48,8 +48,12 @@ import '../design/anivio_design_system.dart';
 import '../glass/native_glass.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
+import '../data/rewards.dart' show RewardsRepository;
+import 'leaderboard_card.dart' show LeaderboardCard;
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
+import 'rewards_widgets.dart'
+    show CosmeticsBuilder, FramedAvatar, TitleBadge;
 
 /// Field/pill fill kept for inputs and sheets (fields and chips
 /// are allowed in the no-cards preview; cards are not).
@@ -393,6 +397,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       _draft.clear();
       await _load();
       _showToast('نُشر منشورك');
+      unawaited(RewardsRepository.instance.earn(
+          'comment', 'post:${DateTime.now().microsecondsSinceEpoch}'));
     } catch (_) {
       _showToast('ما تمّش النشر، حاول مرة ثانية');
     } finally {
@@ -536,6 +542,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       _replyDraft.clear();
       await _loadReplies();
       unawaited(_load());
+      unawaited(RewardsRepository.instance.earn(
+          'comment', 'reply:${DateTime.now().microsecondsSinceEpoch}'));
     } catch (_) {
       _showToast('ما تمّش الرد، حاول مرة ثانية');
     } finally {
@@ -596,6 +604,9 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                               onAction: widget.onOpenLogin,
                             )
                           else ...[
+                            // لوحة المتصدرين في أعلى المجتمع
+                            // (approved preview placement).
+                            const LeaderboardCard(),
                             _composer(),
                             _sectionTitle('غرف الأعمال'),
                           ],
@@ -2108,15 +2119,28 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
           Row(
             children: [
               Expanded(
-                child: Text(
-                  r.author,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w900,
-                    color: AnivioColour.ink,
+                child: CosmeticsBuilder(
+                  userId: r.userId,
+                  builder: (cosmetics) => Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          r.author,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                            color: cosmetics.nameColour ?? AnivioColour.ink,
+                          ),
+                        ),
+                      ),
+                      if (cosmetics.title != null) ...[
+                        const SizedBox(width: 6),
+                        TitleBadge(cosmetics.title!, small: true),
+                      ],
+                    ],
                   ),
                 ),
               ),
@@ -2355,57 +2379,72 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
         children: [
           Row(
             children: [
-              Container(
-                width: 41,
-                height: 41,
-                decoration: BoxDecoration(
-                  color: _avatarColour(p.userId),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: _avatarRing),
-                ),
-                child: mine
-                    ? ClipOval(child: CurrentAvatar())
-                    : Center(
-                        child: Text(
-                          initial,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                            color: anivioTone(0xFFFFFFFF),
+              CosmeticsBuilder(
+                userId: p.userId,
+                builder: (cosmetics) => FramedAvatar(
+                  size: 41,
+                  frameId: cosmetics.frame,
+                  child: Container(
+                    color: _avatarColour(p.userId),
+                    child: mine
+                        ? const CurrentAvatar()
+                        : Center(
+                            child: Text(
+                              initial,
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w900,
+                                color: anivioTone(0xFFFFFFFF),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                  ),
+                ),
               ),
               const SizedBox(width: 11),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      p.author,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        height: 1.2,
-                        color: AnivioColour.ink,
+                child: CosmeticsBuilder(
+                  userId: p.userId,
+                  builder: (cosmetics) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              p.author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: AnivioType.arabicFace,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w900,
+                                height: 1.2,
+                                color:
+                                    cosmetics.nameColour ?? AnivioColour.ink,
+                              ),
+                            ),
+                          ),
+                          if (cosmetics.title != null) ...[
+                            const SizedBox(width: 6),
+                            TitleBadge(cosmetics.title!, small: true),
+                          ],
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      relativeTimeAr(p.createdAt),
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        height: 1.2,
-                        color: AnivioColour.muted,
+                      const SizedBox(height: 2),
+                      Text(
+                        relativeTimeAr(p.createdAt),
+                        style: TextStyle(
+                          fontFamily: AnivioType.arabicFace,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          height: 1.2,
+                          color: AnivioColour.muted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               if (!mine && _source.signedIn)

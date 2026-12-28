@@ -68,7 +68,13 @@ void main() {
           MockClient((req) async {
             seen = req;
             return http.Response(
-              jsonEncode({'id': 'u1', 'email': 'a@b.c', 'identities': [{'provider': 'email'}]}),
+              jsonEncode({
+                'id': 'u1',
+                'email': 'a@b.c',
+                'identities': [
+                  {'provider': 'email'},
+                ],
+              }),
               200,
             );
           }),
@@ -107,44 +113,46 @@ void main() {
       expect(sb.signedIn, isTrue);
     });
 
-    test('renamed display name survives a restart via the session cache',
-        () async {
-      // Sign in, rename, then a brand-new client (app restart) restores
-      // the saved session: the new name must be there synchronously,
-      // before any currentUser() round-trip.
-      final sb = _client(
-        MockClient((req) async {
-          if (req.url.path == '/auth/v1/token') {
-            return http.Response(_tok(), 200);
-          }
-          if (req.method == 'PUT') {
-            return http.Response.bytes(
-              utf8.encode(
-                jsonEncode({
-                  'id': 'u1',
-                  'email': 'a@b.c',
-                  'user_metadata': {'display_name': 'الاسم الجديد'},
-                }),
-              ),
-              200,
-              headers: {'content-type': 'application/json; charset=utf-8'},
-            );
-          }
-          return http.Response('{}', 200);
-        }),
-      );
-      await sb.signIn('a@b.c', 'secret123');
-      expect(await sb.updateDisplayName('الاسم الجديد'), 'الاسم الجديد');
-      expect(sb.session?.displayName, 'الاسم الجديد');
-      // Let the fire-and-forget session save land.
-      await Future<void>.delayed(Duration.zero);
+    test(
+      'renamed display name survives a restart via the session cache',
+      () async {
+        // Sign in, rename, then a brand-new client (app restart) restores
+        // the saved session: the new name must be there synchronously,
+        // before any currentUser() round-trip.
+        final sb = _client(
+          MockClient((req) async {
+            if (req.url.path == '/auth/v1/token') {
+              return http.Response(_tok(), 200);
+            }
+            if (req.method == 'PUT') {
+              return http.Response.bytes(
+                utf8.encode(
+                  jsonEncode({
+                    'id': 'u1',
+                    'email': 'a@b.c',
+                    'user_metadata': {'display_name': 'الاسم الجديد'},
+                  }),
+                ),
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            return http.Response('{}', 200);
+          }),
+        );
+        await sb.signIn('a@b.c', 'secret123');
+        expect(await sb.updateDisplayName('الاسم الجديد'), 'الاسم الجديد');
+        expect(sb.session?.displayName, 'الاسم الجديد');
+        // Let the fire-and-forget session save land.
+        await Future<void>.delayed(Duration.zero);
 
-      final restarted = _client(
-        MockClient((req) async => http.Response(_tok(), 200)),
-      );
-      expect(await restarted.restore(), isTrue);
-      expect(restarted.session?.displayName, 'الاسم الجديد');
-    });
+        final restarted = _client(
+          MockClient((req) async => http.Response(_tok(), 200)),
+        );
+        expect(await restarted.restore(), isTrue);
+        expect(restarted.session?.displayName, 'الاسم الجديد');
+      },
+    );
 
     test('resend posts the type and the app redirect', () async {
       late http.Request seen;
@@ -261,34 +269,43 @@ void main() {
       expect(paths.where((p) => p.contains('rpc')), hasLength(1));
     });
 
-    test('an email-confirmation fragment link signs in; recovery does not', () async {
-      final sb = _client(MockClient((_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200)));
-      expect(
-        await sb.completeFragmentSession(
-          Uri.parse(
-            'anivio://login-callback#access_token=A&refresh_token=R&type=signup',
+    test(
+      'an email-confirmation fragment link signs in; recovery does not',
+      () async {
+        final sb = _client(
+          MockClient(
+            (_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200),
           ),
-        ),
-        isTrue,
-      );
-      expect(sb.signedIn, isTrue);
-      final sb2 = _client(MockClient((_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200)));
-      expect(
-        await sb2.completeFragmentSession(
-          Uri.parse('anivio://login-callback#access_token=A&type=recovery'),
-        ),
-        isFalse,
-      );
-      expect(sb2.signedIn, isFalse);
-    });
+        );
+        expect(
+          await sb.completeFragmentSession(
+            Uri.parse(
+              'anivio://login-callback#access_token=A&refresh_token=R&type=signup',
+            ),
+          ),
+          isTrue,
+        );
+        expect(sb.signedIn, isTrue);
+        final sb2 = _client(
+          MockClient(
+            (_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200),
+          ),
+        );
+        expect(
+          await sb2.completeFragmentSession(
+            Uri.parse('anivio://login-callback#access_token=A&type=recovery'),
+          ),
+          isFalse,
+        );
+        expect(sb2.signedIn, isFalse);
+      },
+    );
 
     test('repeat signup with empty identities is already-registered', () async {
       final sb = _client(
         MockClient(
-          (_) async => http.Response(
-            '{"id":"u1","email":"a@b.c","identities":[]}',
-            200,
-          ),
+          (_) async =>
+              http.Response('{"id":"u1","email":"a@b.c","identities":[]}', 200),
         ),
       );
       await expectLater(
@@ -333,16 +350,22 @@ void main() {
       // GoTrue error_code decides even when the message is generic.
       expect(
         classifyAuthError(
-          ApiException('Email address is invalid',
-              status: 400, code: 'email_address_invalid'),
+          ApiException(
+            'Email address is invalid',
+            status: 400,
+            code: 'email_address_invalid',
+          ),
           configured: true,
         ),
         AuthErrorKind.invalidEmail,
       );
       expect(
         classifyAuthError(
-          ApiException('slow down',
-              status: 429, code: 'over_email_send_rate_limit'),
+          ApiException(
+            'slow down',
+            status: 429,
+            code: 'over_email_send_rate_limit',
+          ),
           configured: true,
         ),
         AuthErrorKind.rateLimited,
@@ -605,7 +628,9 @@ void main() {
       await t.tap(find.text('تسجيل الخروج').first);
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
-      final hold = await t.startGesture(t.getCenter(find.text('تسجيل الخروج').last));
+      final hold = await t.startGesture(
+        t.getCenter(find.text('تسجيل الخروج').last),
+      );
       await t.pump();
       await t.pump(const Duration(milliseconds: 2300));
       await t.pump(const Duration(milliseconds: 1000));
@@ -629,7 +654,9 @@ void main() {
       // Email accounts must also prove the password.
       await t.enterText(find.byType(TextField).last, 'secret-pass');
       await t.pump();
-      final hold = await t.startGesture(t.getCenter(find.text('حذف حسابي نهائياً')));
+      final hold = await t.startGesture(
+        t.getCenter(find.text('حذف حسابي نهائياً')),
+      );
       await t.pump();
       await t.pump(const Duration(milliseconds: 2300));
       await t.pump(const Duration(milliseconds: 1000));
@@ -669,6 +696,8 @@ void main() {
       await boot(t, FakeAuthGateway(), onOpenLogin: () => opened++);
       expect(find.text('سجّل دخولك'), findsOneWidget);
       expect(find.text('تسجيل الخروج'), findsNothing);
+      await t.ensureVisible(find.text('تسجيل الدخول').last);
+      await t.pump();
       await t.tap(find.text('تسجيل الدخول').last);
       await t.pump();
       expect(opened, 1);

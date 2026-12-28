@@ -97,6 +97,7 @@ import 'real_data_widgets.dart' show CurrentAvatar;
 import '../player/player_backend.dart';
 import '../player/player_chrome_widgets.dart';
 import '../player/stream_source.dart';
+import '../data/rewards.dart' show RewardsRepository;
 import 'continue_manga_card.dart';
 import 'nav_args.dart';
 
@@ -1395,6 +1396,14 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     if (index < 0 || index >= _eps.length) return;
     final episode = _eps[index].number;
     if (!_markedCompleted.add(episode)) return;
+    // بتلات ساكورا: +10 for this episode (server dedupes the unit),
+    // +50 when it completes the whole work. Silent in the player.
+    unawaited(RewardsRepository.instance
+        .earn('episode', '${_mediaId ?? _title}:$episode'));
+    if (index == _eps.length - 1) {
+      unawaited(RewardsRepository.instance
+          .earn('complete', '${_mediaId ?? _title}'));
+    }
     _resumeSecs.remove(episode);
     final media = Media(_title, widget.args?.cover ?? '', id: _mediaId);
     try {

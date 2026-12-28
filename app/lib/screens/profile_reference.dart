@@ -35,8 +35,11 @@ import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
+import '../data/rewards.dart'
+    show RewardsRepository, rewardsState, rewardTitleById;
 import '../design/hold_confirm.dart';
 import 'real_data_widgets.dart';
+import 'rewards_widgets.dart' show FramedAvatar, TitleBadge;
 
 /// One row of a menu; values are filled from real state where shown.
 class _Row {
@@ -203,6 +206,7 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
     tabRetapTick.addListener(_onTabRetap);
     _loadName();
     _loadConnected();
+    RewardsRepository.instance.load();
   }
 
   void _onTabRetap() {
@@ -402,6 +406,66 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                       route: 'support',
                     ),
                   ], index: 3),
+                  // بتلات ساكورا: the store's home is المزيد + الملف,
+                  // no sixth tab (approved preview).
+                  ValueListenableBuilder(
+                    valueListenable: rewardsState,
+                    builder: (context, state, _) => _menu([
+                      _Row(
+                        '🌸 متجر البتلات',
+                        icon: 'sparkles',
+                        value: state == null ? null : '${state.balance}',
+                        route: 'store',
+                      ),
+                      _Row(
+                        '🏅 الألقاب',
+                        icon: 'badge-check',
+                        value: state == null
+                            ? null
+                            : rewardTitleById(state.equipped.titleId)?.name,
+                        route: 'titles',
+                      ),
+                      const _Row(
+                        '🎯 مهام اليوم',
+                        icon: 'target',
+                        route: 'home',
+                      ),
+                    ], index: 4),
+                  ),
+                  Container(
+                    margin: const EdgeInsets.only(top: 16),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: _surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: _surfaceBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'شن ما يتغيرش',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            color: AnivioColour.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'الموسم، مكتبتي، البحث، المشغّل، والقارئ يقعدوا نظاف زي ما هم. البتلات تظهر بس في الرئيسية والملف والمزيد، والألقاب جنب الاسم في المجتمع والتعليقات. ما فيش إزعاج داخل المشاهدة.',
+                          style: TextStyle(
+                            fontFamily: AnivioType.arabicFace,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            height: 1.6,
+                            color: AnivioColour.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   _menu(_accountRows, index: 0),
                   _menu(_settingsRows, index: 1),
                   _menu([
@@ -430,28 +494,44 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
         padding: const EdgeInsets.fromLTRB(0, 24, 0, 20),
         child: Column(
           children: [
-            Container(
-              width: 86,
-              height: 86,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: AnivioColour.accent, width: 2),
+            ValueListenableBuilder(
+              valueListenable: rewardsState,
+              builder: (context, state, _) => FramedAvatar(
+                size: 86,
+                frameId: state?.equipped.frame,
+                child: const CurrentAvatar(),
               ),
-              child: ClipOval(child: CurrentAvatar()),
             ),
             Padding(
               padding: const EdgeInsets.only(top: 14, bottom: 3),
-              child: Text(
-                _signedIn ? (_displayName ?? 'حسابك') : 'سجّل دخولك',
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  height: 1.2,
-                  color: AnivioColour.ink,
+              child: ValueListenableBuilder(
+                valueListenable: rewardsState,
+                builder: (context, state, _) => Text(
+                  _signedIn ? (_displayName ?? 'حسابك') : 'سجّل دخولك',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    height: 1.2,
+                    color: state?.equipped.nameColour ?? AnivioColour.ink,
+                  ),
                 ),
               ),
             ),
+            if (_signedIn)
+              ValueListenableBuilder(
+                valueListenable: rewardsState,
+                builder: (context, state, _) {
+                  final title = state == null
+                      ? null
+                      : rewardTitleById(state.equipped.titleId);
+                  if (title == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: TitleBadge(title),
+                  );
+                },
+              ),
             if (_signedIn)
               Text(
                 _auth.email ?? 'مسجّل الدخول',

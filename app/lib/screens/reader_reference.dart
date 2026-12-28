@@ -76,6 +76,7 @@ import '../design/sakura_loading.dart';
 import '../glass/app_glass.dart' show liquidGlassN;
 import '../glass/native_glass.dart';
 import '../glass/glass_segmented.dart' show GlassSegmented;
+import '../data/rewards.dart' show RewardsRepository;
 import 'chapter_multi_select.dart';
 import 'nav_args.dart';
 
@@ -1133,6 +1134,9 @@ class _ReferenceReaderScreenState extends State<ReferenceReaderScreen>
     }
     final key = _chapter?.id ?? '$_chapterNumber';
     if (!_markedRead.add(key)) return;
+    // بتلات ساكورا: +8 for this chapter, silent in the reader.
+    unawaited(RewardsRepository.instance
+        .earn('chapter', '${_mediaId ?? _title}:$_chapterNumber'));
     try {
       recordProgress(
         Media(_title, widget.args?.cover ?? '', id: _mediaId, manga: true),

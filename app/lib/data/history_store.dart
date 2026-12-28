@@ -391,6 +391,17 @@ class HistoryStore extends ChangeNotifier {
     return watched.difference(unwatched).length;
   }
 
+  /// Every completed episode across all titles (title unlocks).
+  int get totalWatchedEpisodes => _watched.entries.fold(
+        0,
+        (sum, e) =>
+            sum + e.value.difference(_unwatched[e.key] ?? const <int>{}).length,
+      );
+
+  /// Every completed chapter across all titles (title unlocks).
+  int get totalReadChapters =>
+      _read.values.fold(0, (sum, chapters) => sum + chapters.length);
+
   /// Highest episode actually completed/marked for one title, or 0.
   /// This — not the resume pointer — is what "last watched", new-
   /// episode notifications and Mia's spoiler cap must use.

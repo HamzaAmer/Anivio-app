@@ -43,8 +43,10 @@ import '../design/anivio_design_system.dart';
 import '../design/mia_character.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
+import '../data/rewards.dart' show RewardsRepository;
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
+import 'rewards_widgets.dart' show RewardsHomeStrip;
 
 class ReferenceHomeScreen extends StatefulWidget {
   const ReferenceHomeScreen({
@@ -58,6 +60,8 @@ class ReferenceHomeScreen extends StatefulWidget {
     this.onOpenReader,
     this.onOpenAi,
     this.onOpenSupport,
+    this.onOpenStore,
+    this.onOpenTitles,
     this.source,
     this.auth,
     this.communitySource,
@@ -105,6 +109,10 @@ class ReferenceHomeScreen extends StatefulWidget {
   /// The one-time support card's button opens خيارات الدعم at the
   /// top of Settings (owner 2026-12-20).
   final VoidCallback? onOpenSupport;
+
+  /// بتلات ساكورا chips: petals open the store, title opens titles.
+  final VoidCallback? onOpenStore;
+  final VoidCallback? onOpenTitles;
 
   @override
   State<ReferenceHomeScreen> createState() => _ReferenceHomeScreenState();
@@ -174,6 +182,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _loadName();
     _loadHint();
     _loadBell();
+    // بتلات ساكورا: daily login +15 / streak, server-deduped by day.
+    unawaited(RewardsRepository.instance.dailyLogin());
     _ensureFeeds();
     _loadBecause();
     _loadReadPositions();
@@ -878,6 +888,10 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                   sliver: SliverList.list(
                     children: [
                       _appHead(),
+                      RewardsHomeStrip(
+                        onOpenStore: widget.onOpenStore ?? () {},
+                        onOpenTitles: widget.onOpenTitles ?? () {},
+                      ),
                       _chipsRow(),
                       if (state.snapshot == null &&
                           state.status == LoadStatus.error)

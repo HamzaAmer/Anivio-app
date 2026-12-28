@@ -25,6 +25,7 @@ import 'repositories/catalog_repository.dart';
 import 'repositories/manga_repository.dart';
 import 'mia_repository.dart';
 import 'reading_progress.dart';
+import 'rewards.dart' show rewardsState;
 import 'skip_intro.dart';
 import 'repositories/comments_repository.dart';
 import 'repositories/community_repository.dart';
@@ -324,6 +325,20 @@ List<String> _miaGreetingCandidates(DateTime now) {
     }
   }
   if (_miaStreak >= 3) out.add('$_miaStreak أيام ورا بعض، استمر يا بطل 🌸');
+  // بتلات ساكورا: Mia guides quests/streak (preview placement map).
+  final rewards = rewardsState.value;
+  if (rewards != null) {
+    if (rewards.questsLeft > 0) {
+      out.add('باقيلك مهام اليوم، وبعدها بتلاتك تقرّبك من إطار جديد.');
+      out.add(
+          'باقيلك ${rewards.questsLeft} من مهام اليوم، وبتلاتك ${rewards.balance} 🌸');
+    } else {
+      out.add('كملت مهامك اليوم، فخورة بيك 🌸');
+    }
+    if (rewards.streakDays >= 2) {
+      out.add('سلسلتك وصلت ${rewards.streakDays} أيام 🔥 نكملوا اليوم؟');
+    }
+  }
   if (_miaStreak >= 7) out.add('أسبوع كامل مع بعضنا، نحب هالعادة');
   // Time of day.
   out.addAll(switch (hour) {
