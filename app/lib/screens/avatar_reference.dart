@@ -156,6 +156,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
   double? _imgH;
   SmartCrop? _smart;
   bool _framing = false;
+  Future<void>? _framingFuture;
   int _pickSeq = 0;
 
   @override
@@ -196,7 +197,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
       _smart = null;
       _framing = true;
     });
-    _analyseForFraming(bytes, seq);
+    _framingFuture = _analyseForFraming(bytes, seq);
   }
 
   Future<void> _analyseForFraming(Uint8List bytes, int seq) async {
@@ -233,8 +234,10 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
         _smart = crop;
         _framing = false;
       });
-      // Fit the whole image first, then glide onto the subject.
-      _cropTransform.value = _fitWholeMatrix();
+      // Start at cover scale (image fills the circle, no empty
+      // corners — never the whole tall image shrunk inside it),
+      // then glide onto the subject.
+      _cropTransform.value = _coverMatrix();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && seq == _pickSeq) _animateToSmart();
       });
@@ -262,10 +265,10 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
       ..multiply(Matrix4.diagonal3Values(k, k, 1));
   }
 
-  Matrix4 _fitWholeMatrix() {
+  /// Cover scale, centred: the image always fills the circle.
+  Matrix4 _coverMatrix() {
     final (cw, ch) = _childSize;
-    final k = 280 / (cw > ch ? cw : ch);
-    return _matrix(k, cw / 2, ch / 2);
+    return _matrix(1, cw / 2, ch / 2);
   }
 
   Matrix4 _smartMatrix() {
@@ -378,10 +381,19 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
 
   /// Captures the circular crop exactly as previewed, 512px PNG.
   Future<void> _approveCrop() async {
+    // Never capture before the auto-framing has landed: saving
+    // mid-analysis/mid-glide captured the wrong region (legs only,
+    // Hamza 2026-12-28).
+    if (_framing) await _framingFuture;
+    if (!mounted) return;
     if (_frameAnim.isAnimating && _frameTo != null) {
       _frameAnim.stop();
       _cropTransform.value = _frameTo!;
     }
+    // Let the final transform actually paint before capturing it.
+    WidgetsBinding.instance.scheduleFrame();
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
     final boundary =
         _cropKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null) return;
@@ -624,7 +636,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
             child: ClipOval(
               child: _croppedBytes != null
                   ? Image.memory(_croppedBytes!, fit: BoxFit.cover)
-                  : AvatarImage(index: _selected, url: _directUrl),
+                  : AvatarImage(index: _selected, url: historyStore.avatarUrl),
             ),
           ),
           const SizedBox(height: 11),
@@ -867,9 +879,12 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
                     child: ClipOval(
                       child: InteractiveViewer(
                         transformationController: _cropTransform,
-                        minScale: 0.15,
+                        // Cover is the floor: the image can never
+                        // shrink inside the circle or leave empty
+                        // corners (Hamza, 2026-12-28).
+                        minScale: 1,
                         maxScale: 6,
-                        boundaryMargin: const EdgeInsets.all(400),
+                        boundaryMargin: EdgeInsets.zero,
                         onInteractionStart: (_) => _frameAnim.stop(),
                         child: SizedBox(
                           width: cw,
