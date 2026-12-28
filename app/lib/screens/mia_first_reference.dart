@@ -203,7 +203,7 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
         ValueListenableBuilder<String>(
           valueListenable: assistantName,
           builder: (context, name, _) => Text(
-            'أنا $name شن تحب تتفرج؟',
+            'أنا \u2068$name\u2069 شن تحب تتفرج؟',
             textAlign: TextAlign.center,
             style: rewardText(22, FontWeight.w900, rewardInk, h: 1.35),
           ),

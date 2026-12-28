@@ -112,7 +112,7 @@ class _PastConversation {
     for (final m in messages) {
       if (m.mine) return m.text;
     }
-    return 'محادثة مع ${assistantName.value}';
+    return 'محادثة مع $assistantNameInline';
   }
 
   String get snippet {
@@ -471,7 +471,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     if (_busy) {
       if (_queue.length >= _maxQueued) {
         _showToast(
-          'عندك أسئلة في الانتظار، استنى رد ${assistantName.value} أولاً',
+          'عندك أسئلة في الانتظار، استنى رد $assistantNameInline أولاً',
         );
         return false;
       }
@@ -488,7 +488,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         context: hasTarget ? targetContext : _context,
       ));
       _showToast(
-        'انحط سؤالك في الانتظار، ${assistantName.value} بترد عليه بعد هذا',
+        'انحط سؤالك في الانتظار، $assistantNameInline بترد عليه بعد هذا',
       );
       return true;
     }
@@ -531,7 +531,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         taste = true;
         if (!_settings.useLibrary) {
           localAnswer(
-            'استخدام المكتبة والتقدم مقفول في إعداداتي، فما نقدرش نرشح حسب ذوقك. فعّله من إعدادات ${assistantName.value}، أو قولّي نوع تحبه زي أكشن أو دراما ونرشح لك منه.',
+            'استخدام المكتبة والتقدم مقفول في إعداداتي، فما نقدرش نرشح حسب ذوقك. فعّله من إعدادات $assistantNameInline، أو قولّي نوع تحبه زي أكشن أو دراما ونرشح لك منه.',
           );
           return true;
         }
@@ -572,7 +572,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
         }
         if (!_settings.allowReveal) {
           localAnswer(
-            'كشف الحرق مقفول في إعداداتي، فما نعرضش الكشف ولا نكشف أي إجابة. لو تبي تسمح بيه لإجابة واحدة بعد تحذير وتأكيد، فعّله من إعدادات ${assistantName.value}.',
+            'كشف الحرق مقفول في إعداداتي، فما نعرضش الكشف ولا نكشف أي إجابة. لو تبي تسمح بيه لإجابة واحدة بعد تحذير وتأكيد، فعّله من إعدادات $assistantNameInline.',
           );
           return true;
         }
@@ -686,7 +686,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     } catch (_) {
       if (!mounted) return true;
       final msg = _Msg(
-        'تعذّر الوصول ل${assistantName.value} توا. حاول مرة ثانية.',
+        'تعذّر الوصول ل$assistantNameInline توا. حاول مرة ثانية.',
         error: true,
         retryText: text,
       );
@@ -906,7 +906,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           return;
         }
         if (!_settings.allowReveal) {
-          _showToast('كشف الحرق مقفول في إعدادات ${assistantName.value}.');
+          _showToast('كشف الحرق مقفول في إعدادات $assistantNameInline.');
           return;
         }
         final upTo = action.position ?? miaRevealUpTo(_lastQuestion ?? '');
@@ -1628,8 +1628,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               const SizedBox(height: 12),
               Text(
                 name == null || name.isEmpty
-                    ? 'أهلاً، أنا ${assistantName.value}'
-                    : 'أهلاً $name، أنا ${assistantName.value}',
+                    ? 'أهلاً،\nأنا $assistantNameInline'
+                    : 'أهلاً \u2068$name\u2069،\nأنا $assistantNameInline',
                 style: _ar(23, FontWeight.w900, AnivioColour.ink, height: 1.35),
               ),
             ],
@@ -1839,7 +1839,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                         )
                       else
                         Text(
-                          'ما عندكش تقدم مسجل في $mediumAr لهذا العمل، ف${assistantName.value} بتسألك وين وصلت قبل ما تجاوب.',
+                          'ما عندكش تقدم مسجل في $mediumAr لهذا العمل، ف$assistantNameInline بتسألك وين وصلت قبل ما تجاوب.',
                           style: _ar(
                             13,
                             FontWeight.w700,
@@ -2382,7 +2382,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '${assistantName.value} تكتب',
+                  '$assistantNameInline تكتب',
                   style: _ar(13, FontWeight.w700, AnivioColour.muted),
                 ),
                 const SizedBox(width: 9),
@@ -2685,7 +2685,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
           isDense: true,
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(vertical: 9),
-          hintText: 'اسأل ${assistantName.value} عن أنمي أو مانغا أو مانهوا…',
+          hintText: 'اسأل $assistantNameInline عن أنمي أو مانغا أو مانهوا…',
           hintStyle: _ar(15, FontWeight.w400, AnivioColour.faint, height: 1.55),
         ),
       ),
@@ -2879,7 +2879,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
                   child: Text(
-                    'محادثاتك السابقة مع ${assistantName.value}',
+                    'محادثاتك السابقة مع $assistantNameInline',
                     style: _ar(12.5, FontWeight.w500, AnivioColour.muted),
                   ),
                 ),
@@ -3137,7 +3137,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     return _sheet(
       onDismiss: () => setState(() => _settingsOpen = false),
       children: [
-        _sheetTitle('mia-sliders', 'إعدادات ${assistantName.value}'),
+        _sheetTitle('mia-sliders', 'إعدادات $assistantNameInline'),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
@@ -3189,8 +3189,8 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
                     next
                         ? (_guest
                               ? 'تمام، الترشيح حسب ذوقك يخدم من مكتبتك على الجهاز؛ تقدمك ما يتبعثش وانت ضيف.'
-                              : 'تمام، ${assistantName.value} بتستخدم مكتبتك وتقدمك في إجاباتها.')
-                        : 'تمام، ${assistantName.value} ما عادش تبعث تقدمك ولا تخصص إجاباتها حسب مكتبتك.',
+                              : 'تمام، $assistantNameInline بتستخدم مكتبتك وتقدمك في إجاباتها.')
+                        : 'تمام، $assistantNameInline ما عادش تبعث تقدمك ولا تخصص إجاباتها حسب مكتبتك.',
                   );
                 },
                 sub: 'ترشيحات وإجابات مخصصة حسب مكتبتك وآخر تقدمك',
@@ -3418,7 +3418,7 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
     setState(() => _renameOpen = false);
     if (name.isEmpty) return;
     if (await saveAssistantName(name) && mounted) {
-      _showToast('تمام، مساعدتك اسمها توا $name 🌸');
+      _showToast('تمام، مساعدتك اسمها توا \u2068$name\u2069');
     }
   }
 

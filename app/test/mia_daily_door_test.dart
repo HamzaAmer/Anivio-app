@@ -253,7 +253,7 @@ void main() {
         _host(ReferenceMiaDailyScreen(nowOverride: _day(2))),
       );
       await tester.pump();
-      expect(find.text('باب ميا اليومي'), findsOneWidget);
+      expect(find.text('باب \u2068ميا\u2069 اليومي'), findsOneWidget);
       expect(find.text('افتح باب اليوم'), findsOneWidget);
       await _tapVisible(tester, find.text('افتح باب اليوم'));
       expect(find.textContaining('انفتح الباب'), findsOneWidget);
@@ -265,7 +265,10 @@ void main() {
         _host(ReferenceMiaDailyScreen(nowOverride: _day(2))),
       );
       await tester.pump();
-      await _tapVisible(tester, find.text('مش اليوم — تخطّي بلا ما تنكسر السلسلة'));
+      await _tapVisible(
+        tester,
+        find.text('مش اليوم — تخطّي بلا ما تنكسر السلسلة'),
+      );
       expect(find.textContaining('تمام، الباب يستنى'), findsOneWidget);
       expect(find.text('غيّرت رأيي — افتح الباب'), findsOneWidget);
       await _tapVisible(tester, find.text('غيّرت رأيي — افتح الباب'));

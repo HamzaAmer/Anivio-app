@@ -17,7 +17,8 @@ import '../design/anivio_tokens.dart';
 
 const Color rewardGold = Color(0xFFF5C451);
 const Color rewardGreen = Color(0xFF34D399);
-const Color rewardPink = Color(0xFFFFB7C9);
+Color get rewardPink =>
+    anivioLightMode ? const Color(0xFFE11D48) : const Color(0xFFFFB7C9);
 
 TextStyle rewardText(double size, FontWeight w, Color c, {double? h}) =>
     TextStyle(
@@ -34,10 +35,15 @@ Color get rewardInk => anivioTone(0xFFF5F3F4);
 Color get rewardMuted => anivioTone(0xFFA7A3AB);
 Color get rewardLine => anivioTone(0xFF232329);
 
+/// Tier colours read on both appearances: the dark silver/gold
+/// are near-white/pale and vanished on the light background
+/// (Hamza), so light mode takes deep counterparts.
 Color titleTierColour(TitleTier tier) => switch (tier) {
-  TitleTier.gold => rewardGold,
-  TitleTier.silver => const Color(0xFFDFE4EE),
-  TitleTier.rose => const Color(0xFFFB4D6D),
+  TitleTier.gold => anivioLightMode ? const Color(0xFF92400E) : rewardGold,
+  TitleTier.silver =>
+    anivioLightMode ? const Color(0xFF475569) : const Color(0xFFDFE4EE),
+  TitleTier.rose =>
+    anivioLightMode ? const Color(0xFFE11D48) : const Color(0xFFFB4D6D),
 };
 
 /// « أول العهد» badge beside a name.
@@ -50,24 +56,30 @@ class TitleBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final colour = titleTierColour(title.tier);
     return Container(
+      constraints: const BoxConstraints(maxWidth: 230),
       padding: EdgeInsets.symmetric(
         horizontal: small ? 7 : 9,
         vertical: small ? 2 : 3,
       ),
       decoration: BoxDecoration(
-        color: colour.withValues(alpha: 0.12),
+        color: colour.withValues(alpha: anivioLightMode ? 0.10 : 0.12),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: colour.withValues(alpha: 0.55)),
+        border: Border.all(
+          color: colour.withValues(alpha: anivioLightMode ? 0.75 : 0.55),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           AnivioIcon('medal', size: small ? 12 : 13, color: colour),
           const SizedBox(width: 4),
-          Text(
-            title.name,
-            maxLines: 1,
-            style: rewardText(small ? 10.5 : 11.5, FontWeight.w700, colour),
+          Flexible(
+            child: Text(
+              title.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: rewardText(small ? 10.5 : 11.5, FontWeight.w700, colour),
+            ),
           ),
         ],
       ),
@@ -116,12 +128,19 @@ class FramedAvatar extends StatelessWidget {
           ),
           if (item?.asset != null)
             Positioned(
-              left: -size * 0.09,
-              right: -size * 0.09,
-              top: -size * 0.09,
-              bottom: -size * 0.09,
+              left: -size * 0.14,
+              right: -size * 0.14,
+              top: -size * 0.14,
+              bottom: -size * 0.14,
+              // The generated frames' centre hole is far smaller
+              // than the avatar, so unclipped artwork covered the
+              // face (Hamza). Cut the avatar circle out of the
+              // frame: decorations ring the edge, face stays clear.
               child: IgnorePointer(
-                child: Image.asset(item!.asset!, fit: BoxFit.contain),
+                child: ClipPath(
+                  clipper: _FrameHoleClipper(size / 2),
+                  child: Image.asset(item!.asset!, fit: BoxFit.contain),
+                ),
               ),
             ),
         ],
@@ -130,8 +149,47 @@ class FramedAvatar extends StatelessWidget {
   }
 }
 
+/// Even-odd clip: everything except the avatar circle.
+class _FrameHoleClipper extends CustomClipper<Path> {
+  const _FrameHoleClipper(this.radius);
+  final double radius;
+
+  @override
+  Path getClip(Size size) => Path()
+    ..fillType = PathFillType.evenOdd
+    ..addRect(Offset.zero & size)
+    ..addOval(
+      Rect.fromCircle(
+        center: Offset(size.width / 2, size.height / 2),
+        radius: radius,
+      ),
+    );
+
+  @override
+  bool shouldReclip(_FrameHoleClipper old) => old.radius != radius;
+}
+
+/// Shared frame overlay for the profile hero (same hole rule).
+class FrameOverlay extends StatelessWidget {
+  const FrameOverlay({
+    super.key,
+    required this.asset,
+    required this.avatarDiameter,
+  });
+  final String asset;
+  final double avatarDiameter;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: ClipPath(
+      clipper: _FrameHoleClipper(avatarDiameter / 2),
+      child: Image.asset(asset, fit: BoxFit.contain),
+    ),
+  );
+}
+
 /// Home strip under the greeting: petals / streak / title chips
-/// plus the effective companion. Daily quests are NOT here — they
+/// only — no companion/outfit image here (Hamza). Daily quests are NOT here — they
 /// live in More only ([RewardsQuestsSection]). Renders nothing
 /// until rewards load (no invented numbers).
 class RewardsHomeStrip extends StatelessWidget {
@@ -165,7 +223,7 @@ class RewardsHomeStrip extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       _chip(
-                        ' ${state.balance} بتلة',
+                        '${state.balance} بتلة',
                         hot: true,
                         onTap: onOpenStore,
                       ),
@@ -177,16 +235,15 @@ class RewardsHomeStrip extends StatelessWidget {
                             : AnivioColour.faint,
                       ),
                       if (title != null)
-                        _chip(' ${title.name}', onTap: onOpenTitles),
+                        _chip(
+                          title.name,
+                          icon: 'medal',
+                          iconColour: titleTierColour(title.tier),
+                          onTap: onOpenTitles,
+                        ),
                     ],
                   ),
                 ),
-                if (state.effectiveCompanion?.asset != null)
-                  Image.asset(
-                    state.effectiveCompanion!.asset!,
-                    height: 52,
-                    fit: BoxFit.contain,
-                  ),
               ],
             ),
           );
@@ -258,8 +315,8 @@ class RewardsQuestsSection extends StatelessWidget {
   Widget _section(RewardsState state) {
     final done = state.questsDone;
     return Container(
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         border: Border(
           top: BorderSide(color: rewardLine),
@@ -290,23 +347,23 @@ class RewardsQuestsSection extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           _questRow('شاهد حلقة كاملة', 10, state.questEpisode),
           _questRow('اقرأ فصل', 8, state.questChapter),
           _questRow('انشر تعليق أو رد', 5, state.questComment),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
             child: LinearProgressIndicator(
               value: done / 3,
-              minHeight: 6,
+              minHeight: 4,
               backgroundColor: rewardPanel2,
               valueColor: const AlwaysStoppedAnimation<Color>(
                 Color(0xFFE11D48),
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
             state.questBonus
                 ? 'كملت مهام اليوم وخديت مكافأتك  ارجع بكرة لمهام جديدة.'
@@ -315,7 +372,7 @@ class RewardsQuestsSection extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'سقف الكسب اليومي من الحلقات والفصول: 60 بتلة — كسبت اليوم ${state.capUsed} منها. هكي ما فيش طحن ولا غش، والدخول كل يوم هو الطريق.',
+            'سقف الحلقات والفصول اليوم: ${state.capUsed} من 60 بتلة.',
             style: rewardText(
               11.5,
               FontWeight.w500,
@@ -329,15 +386,15 @@ class RewardsQuestsSection extends StatelessWidget {
 
   Widget _questRow(String name, int reward, bool done) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: rewardLine)),
       ),
       child: Row(
         children: [
           Container(
-            width: 22,
-            height: 22,
+            width: 20,
+            height: 20,
             decoration: BoxDecoration(
               color: done ? const Color(0xFFE11D48) : rewardPanel2,
               borderRadius: BorderRadius.circular(7),
@@ -347,13 +404,10 @@ class RewardsQuestsSection extends StatelessWidget {
             ),
             child: done
                 ? const Center(
-                    child: Text(
-                      '',
-                      style: TextStyle(
-                        color: Color(0xFFFFFFFF),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                      ),
+                    child: AnivioIcon(
+                      'check',
+                      size: 12,
+                      color: Color(0xFFFFFFFF),
                     ),
                   )
                 : null,
@@ -369,7 +423,7 @@ class RewardsQuestsSection extends StatelessWidget {
               ).copyWith(decoration: done ? TextDecoration.lineThrough : null),
             ),
           ),
-          Text('+$reward ', style: rewardText(13, FontWeight.w700, rewardPink)),
+          Text('+$reward', style: rewardText(13, FontWeight.w700, rewardPink)),
         ],
       ),
     );

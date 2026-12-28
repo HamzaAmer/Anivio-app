@@ -13,7 +13,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart'
     show Material, LinearProgressIndicator;
 
-import '../data/assistant_name.dart' show assistantName;
+import '../data/assistant_name.dart' show assistantName, withAssistantName;
 import '../data/rewards.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_motion.dart' show AnivioPressable;
@@ -86,15 +86,15 @@ class _ReferenceAchievementsScreenState
                             )
                           else ...[
                             _sectionHead(
-                             'الألقاب ',
-                             'ما تنشراش بالبتلات. تنفتح بإنجاز حقيقي، وتختار واحد يظهر جنب اسمك في التعليقات والمجتمع والملف.',
+                              'الألقاب ',
+                              'ما تنشراش بالبتلات. تنفتح بإنجاز حقيقي، وتختار واحد يظهر جنب اسمك في التعليقات والمجتمع والملف.',
                             ),
                             for (final title in rewardTitles)
                               _titleRow(title, state),
                             const SizedBox(height: 22),
                             _sectionHead(
-                             'الرفقاء ',
-                             'الرفيق ما ينشريش — تكسبه بإنجاز. تشوف ظله واسمه، وشكله الكامل ينفتح لما تكسبه. اختر رفيقك، أو ارجع لـ$name العائمة.',
+                              'الرفقاء ',
+                              'الرفيق ما ينشريش — تكسبه بإنجاز. تشوف ظله واسمه، وشكله الكامل ينفتح لما تكسبه. اختر رفيقك، أو ارجع لـ\u2068$name\u2069 العائمة.',
                             ),
                             _assistantRow(name, state),
                             for (final item in rewardCatalog.where(
@@ -133,7 +133,7 @@ class _ReferenceAchievementsScreenState
                 height: 42,
                 child: Center(
                   child: AnivioIcon(
-                   'chevron-right',
+                    'chevron-right',
                     size: 19,
                     color: rewardInk,
                   ),
@@ -147,12 +147,12 @@ class _ReferenceAchievementsScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                 'الإنجازات والألقاب',
+                  'الإنجازات والألقاب',
                   style: rewardText(23, FontWeight.w900, rewardInk, h: 1.2),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                 'كل شيء هنا تكسبه بإنجاز حقيقي، ما ينشريش بالبتلات.',
+                  'كل شيء هنا تكسبه بإنجاز حقيقي، ما ينشريش بالبتلات.',
                   style: rewardText(
                     12.5,
                     FontWeight.w500,
@@ -219,13 +219,13 @@ class _ReferenceAchievementsScreenState
             ),
             const SizedBox(height: 10),
             Text(
-              title.requirement,
+              withAssistantName(title.requirement),
               style: rewardText(13.5, FontWeight.w500, rewardMuted),
             ),
             const SizedBox(height: 8),
             if (unlocked)
               Text(
-               'مفتوح عندك ',
+                'مفتوح عندك ',
                 style: rewardText(12.5, FontWeight.w700, rewardGreen),
               )
             else ...[
@@ -235,7 +235,7 @@ class _ReferenceAchievementsScreenState
               ),
               const SizedBox(height: 6),
               Text(
-               'واصل $progress من ${title.goal}',
+                'واصل $progress من ${title.goal}',
                 style: rewardText(12.5, FontWeight.w500, rewardMuted),
               ),
             ],
@@ -274,7 +274,7 @@ class _ReferenceAchievementsScreenState
                 Text(name, style: rewardText(15, FontWeight.w900, rewardInk)),
                 const SizedBox(height: 2),
                 Text(
-                 'رفيقتك الأصلية العائمة',
+                  'رفيقتك الأصلية العائمة',
                   style: rewardText(12.5, FontWeight.w500, rewardMuted),
                 ),
               ],
@@ -325,7 +325,7 @@ class _ReferenceAchievementsScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  item.name,
+                  withAssistantName(item.name),
                   style: rewardText(
                     15,
                     FontWeight.w900,
@@ -334,13 +334,13 @@ class _ReferenceAchievementsScreenState
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  achievement.requirement,
+                  withAssistantName(achievement.requirement),
                   style: rewardText(12.5, FontWeight.w500, rewardMuted, h: 1.5),
                 ),
                 const SizedBox(height: 8),
                 if (earned)
                   Text(
-                   'كسبته ',
+                    'كسبته ',
                     style: rewardText(12.5, FontWeight.w700, rewardGreen),
                   )
                 else ...[
@@ -350,7 +350,7 @@ class _ReferenceAchievementsScreenState
                   ),
                   const SizedBox(height: 6),
                   Text(
-                   'واصل $progress من ${achievement.goal}',
+                    'واصل $progress من ${achievement.goal}',
                     style: rewardText(12.5, FontWeight.w500, rewardMuted),
                   ),
                 ],

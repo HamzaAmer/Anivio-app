@@ -26,7 +26,14 @@ import '../design/mia_character.dart';
 import '../glass/native_glass.dart' show GlassCircleButton;
 import 'nav_args.dart';
 import 'rewards_widgets.dart'
-    show SakuraIcon, rewardInk, rewardLine, rewardMuted, rewardPanel, rewardPink, rewardText;
+    show
+        SakuraIcon,
+        rewardInk,
+        rewardLine,
+        rewardMuted,
+        rewardPanel,
+        rewardPink,
+        rewardText;
 
 const Color _crimson = Color(0xFFE11D48);
 const Color _crimsonSoft = Color(0xFFFB4D6D);
@@ -137,7 +144,7 @@ class MiaDailyHomeStrip extends StatelessWidget {
             'completed' => ('انفتح باب اليوم  باب بكرة مع نص الليل', false),
             'skipped' => ('الباب يستنى فيك  سلسلتك محمية اليوم', false),
             _ => (
-              '${spec.title} · +${spec.petals} بتلات',
+              '${spec.displayTitle} · +${spec.petals} بتلات',
               status == 'unopened',
             ),
           };
@@ -189,7 +196,7 @@ class MiaDailyHomeStrip extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'باب $name اليومي',
+                          'باب \u2068$name\u2069 اليومي',
                           style: rewardText(15, FontWeight.w900, rewardInk),
                         ),
                         const SizedBox(height: 2),
@@ -488,7 +495,7 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
               ValueListenableBuilder<String>(
                 valueListenable: assistantName,
                 builder: (context, name, _) => _head(
-                  title: 'باب $name اليومي',
+                  title: 'باب \u2068$name\u2069 اليومي',
                   onBack: widget.onBack,
                   trailing: ValueListenableBuilder<MiaDailyServerState?>(
                     valueListenable: miaDailyState,
@@ -689,14 +696,14 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
             runSpacing: 8,
             alignment: WrapAlignment.center,
             children: [
-              _chip(spec.title, hot: true),
+              _chip(spec.displayTitle, hot: true),
               _chip('+${spec.petals} بتلات'),
               _chip(spec.durationLabel),
             ],
           ),
           const SizedBox(height: 12),
           Text(
-            spec.description,
+            spec.displayDescription,
             textAlign: TextAlign.center,
             style: rewardText(13.5, FontWeight.w500, rewardMuted, h: 1.55),
           ),
@@ -719,14 +726,14 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
             ValueListenableBuilder<String>(
               valueListenable: assistantName,
               builder: (context, name, _) => Text(
-                '$name اختارت لك عمل على ذوقك ',
+                '\u2068$name\u2069 اختارت لك عمل على ذوقك ',
                 textAlign: TextAlign.center,
                 style: rewardText(15, FontWeight.w700, rewardInk),
               ),
             ),
             const SizedBox(height: 16),
             AnivioPrimaryButton(
-              label: spec.cta,
+              label: spec.displayCta,
               onTap: _busy
                   ? null
                   : () {
@@ -789,7 +796,7 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
             ] else if (!done) ...[
               const SizedBox(height: 16),
               AnivioPrimaryButton(
-                label: _busy ? 'لحظة…' : spec.cta,
+                label: _busy ? 'لحظة…' : spec.displayCta,
                 onTap: _busy ? null : () => unawaited(_complete()),
               ),
             ],
@@ -1024,7 +1031,7 @@ class _ReferenceMiaWeekScreenState extends State<ReferenceMiaWeekScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                selected.description,
+                selected.displayDescription,
                 style: rewardText(14, FontWeight.w500, rewardMuted, h: 1.6),
               ),
               const SizedBox(height: 14),
@@ -1034,7 +1041,7 @@ class _ReferenceMiaWeekScreenState extends State<ReferenceMiaWeekScreen> {
                 children: [
                   _chip('+${selected.petals} بتلات', hot: true),
                   _chip(selected.durationLabel),
-                  _chip(selected.cta),
+                  _chip(selected.displayCta),
                 ],
               ),
               if (_selectedWeekday == today) ...[
@@ -1057,7 +1064,7 @@ class _ReferenceMiaWeekScreenState extends State<ReferenceMiaWeekScreen> {
     return AnivioPressable(
       onTap: () => setState(() => _selectedWeekday = spec.weekday),
       behavior: HitTestBehavior.opaque,
-      semanticLabel: '${spec.weekdayName} ${spec.title}',
+      semanticLabel: '${spec.weekdayName} ${spec.displayTitle}',
       child: Column(
         children: [
           Container(
@@ -1217,7 +1224,7 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                     builder: (context, name, _) => _row(
                       'medal',
                       'لقب «فاتح أبواب الفجر» عند 14',
-                      'افتح باب $name 14 يوم ويقعد اللقب عندك',
+                      'افتح باب \u2068$name\u2069 14 يوم ويقعد اللقب عندك',
                       state == null
                           ? '—'
                           : '${state.totalDoorDays.clamp(0, 14)}/14',
@@ -1451,7 +1458,7 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
           ValueListenableBuilder<String>(
             valueListenable: assistantName,
             builder: (context, name, _) => Text(
-              '$name تجهز فيه من أعمالك. يفتح مع نص الليل. (${tomorrow.title})',
+              '\u2068$name\u2069 تجهز فيه من أعمالك. يفتح مع نص الليل. (${tomorrow.displayTitle})',
               textAlign: TextAlign.center,
               style: rewardText(13, FontWeight.w500, rewardMuted, h: 1.5),
             ),

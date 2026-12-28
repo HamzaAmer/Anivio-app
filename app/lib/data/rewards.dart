@@ -19,7 +19,8 @@ import 'package:flutter/painting.dart' show Color;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_scope.dart' show AccountScope;
-import 'assistant_name.dart' show assistantName;
+import 'assistant_name.dart'
+    show assistantNameInline;
 import 'app_state.dart' show supabase;
 
 enum RewardCategory {
@@ -1398,7 +1399,7 @@ class RewardsRepository {
       if (s != null && s.equipped.companion != null) {
         rewardsState.value = _withEquippedCompanion(s, null);
       }
-      _toast('رجعت ${assistantName.value}');
+      _toast('رجعت $assistantNameInline');
       return true;
     }
     final s = rewardsState.value;

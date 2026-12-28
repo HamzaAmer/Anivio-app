@@ -14,6 +14,7 @@
 // spoiler cap; it is sent only when signed in, and library membership
 // never implies watched (in_library is separate from last_completed).
 import 'api/api_client.dart';
+import 'assistant_name.dart' show assistantNameInline;
 import 'api/backend_client.dart';
 import 'mia_preferences.dart' show MiaResponseStyle;
 
@@ -583,7 +584,7 @@ class MiaRepository {
       final j = await _backend.miaChat(body, accessToken: token);
       final reply = MiaReply.fromJson(j);
       if (reply.text.isEmpty && reply.cards.isEmpty) {
-        throw const MiaFailure('ميا ما ردّتش توا. حاول مرة ثانية.');
+        throw MiaFailure('$assistantNameInline ما ردّتش توا. حاول مرة ثانية.');
       }
       return reply;
     } on MiaFailure {
@@ -646,11 +647,11 @@ MiaFailure miaFailureFrom(Object e) {
     }
   }
   if (e is StateError) {
-    return const MiaFailure(
-      'ميا مش متاحة في هذا الإصدار توا.',
+    return MiaFailure(
+      '$assistantNameInline مش متاحة في هذا الإصدار توا.',
       code: 'not_configured',
       retryable: false,
     );
   }
-  return const MiaFailure('تعذّر الوصول لميا توا. حاول مرة ثانية.');
+  return MiaFailure('تعذّر الوصول ل$assistantNameInline توا. حاول مرة ثانية.');
 }

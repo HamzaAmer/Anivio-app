@@ -19,7 +19,8 @@ import 'package:material_ui/material_ui.dart'
 import '../data/rewards.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_motion.dart' show AnivioPressable;
-import '../data/assistant_name.dart' show assistantName;
+import '../data/assistant_name.dart'
+    show assistantNameInline, withAssistantName;
 import '../design/anivio_sheet.dart'
     show AnivioSheetGlass, AnivioSheetLayer, anivioCloseSheet, anivioSheetFill;
 import '../design/mia_character.dart' show MiaCharacter;
@@ -145,7 +146,7 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
         setState(() => _shakeItem = item.id);
         rewardsToast.value = null;
         rewardsToast.value =
-            'ناقصك $missing بتلة على «${item.name}» — كمل مهام اليوم وتقرّب ';
+            'ناقصك $missing بتلة على «${withAssistantName(item.name)}» — كمل مهام اليوم وتقرّب ';
         Timer(const Duration(milliseconds: 500), () {
           if (mounted) setState(() => _shakeItem = null);
         });
@@ -310,12 +311,12 @@ class _ReferenceStoreScreenState extends State<ReferenceStoreScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.name,
+                      withAssistantName(item.name),
                       style: rewardText(15, FontWeight.w900, rewardInk),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      item.description,
+                      withAssistantName(item.description),
                       style: rewardText(12.5, FontWeight.w500, rewardMuted),
                     ),
                   ],
@@ -634,8 +635,8 @@ class _PurchaseSheetState extends State<_PurchaseSheet>
                                   const MiaCharacter(size: 72),
                                 Text(
                                   item.category == RewardCategory.miaMotion
-                                      ? 'حركة ${assistantName.value}: ${item.name}'
-                                      : item.name,
+                                      ? 'حركة $assistantNameInline: ${withAssistantName(item.name)}'
+                                      : withAssistantName(item.name),
                                   style: rewardText(
                                     13,
                                     FontWeight.w700,
@@ -650,12 +651,12 @@ class _PurchaseSheetState extends State<_PurchaseSheet>
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      item.name,
+                      withAssistantName(item.name),
                       style: rewardText(21, FontWeight.w900, rewardInk),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      item.description,
+                      withAssistantName(item.description),
                       style: rewardText(
                         13.5,
                         FontWeight.w500,
@@ -698,7 +699,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet>
                       const SizedBox(height: 12),
                       Center(
                         child: Text(
-                          'تم الشراء — ${item.name}',
+                          'تم الشراء — ${withAssistantName(item.name)}',
                           style: rewardText(18, FontWeight.w900, rewardInk),
                         ),
                       ),
@@ -996,7 +997,7 @@ class _ReferenceTitlesScreenState extends State<ReferenceTitlesScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              title.requirement,
+              withAssistantName(title.requirement),
               style: rewardText(13.5, FontWeight.w500, rewardMuted),
             ),
             const SizedBox(height: 8),

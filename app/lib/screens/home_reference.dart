@@ -1698,10 +1698,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                     key: const ValueKey('miaGreeting'),
                     onTap: widget.onOpenAi,
                     child: Text(
-                      miaGreetingLine().replaceAll(
-                        defaultAssistantName,
-                        assistantName.value,
-                      ),
+                      withAssistantName(miaGreetingLine()),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

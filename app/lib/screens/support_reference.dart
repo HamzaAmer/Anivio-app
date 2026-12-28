@@ -12,6 +12,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Material, SelectableText;
 
+import '../data/assistant_name.dart' show assistantNameInline;
 import '../data/support_wallets.dart';
 import '../design/anivio_icons.dart';
 import '../design/anivio_motion.dart' show AnivioPressable;
@@ -180,7 +181,7 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
             'تشاهدها بترجمة عربية، وكل فصل تقرأه، وكل تحسين صغير '
             'يصلك، وراءه ساعات من العمل والخوادم والتطوير المستمر. '
             'دعمك — مهما كان بسيطاً — هو ما يُبقي هذا البيت قائماً، '
-            'ويجعل ميا أذكى، والتطبيق أسرع، والمكتبة أكمل. إن أحببت '
+            'ويجعل $assistantNameInline أذكى، والتطبيق أسرع، والمكتبة أكمل. إن أحببت '
             'Anivio يوماً، فدعمك اليوم هو أجمل طريقة لتقول: كمّل، نحن '
             'معك. شكراً لأنك جزء من الحكاية.',
             style: TextStyle(

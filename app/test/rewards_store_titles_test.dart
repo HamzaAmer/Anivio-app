@@ -290,7 +290,7 @@ void main() {
       expect(companionOverride.value, '');
       expect(rewardsState.value!.equipped.companion, isNull);
       expect(rewardsState.value!.effectiveCompanionId, isNull);
-      expect(rewardsToast.value, 'رجعت ميا');
+      expect(rewardsToast.value, 'رجعت \u2068ميا\u2069');
       expect(mika.name, 'ميكا');
     });
   });

@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_scope.dart';
+import 'assistant_name.dart' show assistantNameInline;
 import 'mia_repository.dart';
 import 'supabase/supabase_client.dart';
 
@@ -65,7 +66,7 @@ class MiaStoredConversation {
     for (final m in messages) {
       if (m.mine) return m.text;
     }
-    return 'محادثة مع ميا';
+    return 'محادثة مع $assistantNameInline';
   }
 
   Map<String, dynamic> toJson() => {

@@ -1197,6 +1197,9 @@ class _NewShellState extends State<NewShell> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final top = _observer.top;
     final showChrome = !_chromeHiddenRoutes.contains(top);
+    // Floating assistant hidden on the profile (Hamza): she
+    // covered the statistics there. Bar stays.
+    final showFloatingAssistant = showChrome && top != 'myprofile';
     final lens = _routeLens[top] ?? _tab;
     // Approved capsule geometry: bottom 14, inset-inline 16.
     final barBottom =
@@ -1255,6 +1258,36 @@ class _NewShellState extends State<NewShell> {
                       ),
                     ),
                   ),
+                  // Bottom fade: scrolling text must not bleed
+                  // readable under the glass bar (Hamza).
+                  if (showChrome && _chromeVisible && !_sheetOpen)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 118,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                (dark
+                                        ? AnivioColour.bg
+                                        : anivioTone(0xFFF7F5F6))
+                                    .withValues(alpha: 0),
+                                (dark
+                                        ? AnivioColour.bg
+                                        : anivioTone(0xFFF7F5F6))
+                                    .withValues(alpha: 0.92),
+                              ],
+                              stops: const [0, 0.72],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (showChrome) ...[
                     // Mia floats separately above the capsule, clear of the
                     // bar (14 + 70 + 12 gap) and inset from the end edge so
@@ -1266,121 +1299,129 @@ class _NewShellState extends State<NewShell> {
                     // home settles first, the capsule rises at .5s and
                     // Mia at .68s, last. Without a LaunchGate (tests,
                     // first run) both are simply there.
-                    ValueListenableBuilder<double>(
-                      valueListenable: anivioMiaLift,
-                      builder: (context, lift, child) => _FloatingMia(
-                        bottom: (nativeShell ? 96 : barBottom + 82) + lift,
-                        onDragged: () => _miaDragged = true,
-                        child: child!,
-                      ),
-                      child: LaunchEntranceReveal(
-                        delay: const Duration(milliseconds: 680),
-                        dy: 16,
-                        child: _chrome(
-                          // No glass circle behind floating Mia (Hamza
-                          // 2026-12-26): she floats as herself, same
-                          // position, size and overlap as before.
-                          AnivioBob(
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                // Earned + selected companion replaces
-                                // floating Mia (Hamza): same spot,
-                                // drag-jump and tap-to-chat, door dot
-                                // kept. No companion (or none earned)
-                                // is Mia exactly as before.
-                                ValueListenableBuilder<RewardsState?>(
-                                  valueListenable: rewardsState,
-                                  builder: (context, state, _) =>
-                                      ValueListenableBuilder<String?>(
-                                        valueListenable: companionOverride,
-                                        builder: (context, _, _) {
-                                          final companion =
-                                              state?.effectiveCompanion;
-                                          final asset = companion?.asset;
-                                          if (companion != null &&
-                                              asset != null) {
-                                            return AnivioPressable(
-                                              key: const ValueKey('ai-fab'),
-                                              onTap: _onFloatingTap,
-                                              semanticLabel: companion.name,
-                                              child: SizedBox(
-                                                width: AnivioSizes.miaFloating,
-                                                height: 64,
-                                                child: Image.asset(
-                                                  asset,
+                    if (showFloatingAssistant)
+                      ValueListenableBuilder<double>(
+                        valueListenable: anivioMiaLift,
+                        builder: (context, lift, child) => _FloatingMia(
+                          bottom: (nativeShell ? 96 : barBottom + 82) + lift,
+                          onDragged: () => _miaDragged = true,
+                          child: child!,
+                        ),
+                        child: LaunchEntranceReveal(
+                          delay: const Duration(milliseconds: 680),
+                          dy: 16,
+                          child: _chrome(
+                            // No glass circle behind floating Mia (Hamza
+                            // 2026-12-26): she floats as herself, same
+                            // position, size and overlap as before.
+                            AnivioBob(
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  // Earned + selected companion replaces
+                                  // floating Mia (Hamza): same spot,
+                                  // drag-jump and tap-to-chat, door dot
+                                  // kept. No companion (or none earned)
+                                  // is Mia exactly as before.
+                                  ValueListenableBuilder<RewardsState?>(
+                                    valueListenable: rewardsState,
+                                    builder: (context, state, _) =>
+                                        ValueListenableBuilder<String?>(
+                                          valueListenable: companionOverride,
+                                          builder: (context, _, _) {
+                                            final companion =
+                                                state?.effectiveCompanion;
+                                            final asset = companion?.asset;
+                                            if (companion != null &&
+                                                asset != null) {
+                                              return AnivioPressable(
+                                                key: const ValueKey('ai-fab'),
+                                                onTap: _onFloatingTap,
+                                                semanticLabel: companion.name,
+                                                child: SizedBox(
+                                                  width:
+                                                      AnivioSizes.miaFloating,
                                                   height: 64,
-                                                  fit: BoxFit.contain,
-                                                  alignment:
-                                                      Alignment.bottomCenter,
+                                                  child: Image.asset(
+                                                    asset,
+                                                    height: 64,
+                                                    fit: BoxFit.contain,
+                                                    alignment:
+                                                        Alignment.bottomCenter,
+                                                  ),
                                                 ),
-                                              ),
+                                              );
+                                            }
+                                            final outfit = rewardItemById(
+                                              state?.equipped.miaOutfit,
                                             );
-                                          }
-                                          final outfit = rewardItemById(
-                                            state?.equipped.miaOutfit,
-                                          );
-                                          if (outfit?.asset != null) {
-                                            return AnivioPressable(
-                                              key: const ValueKey('ai-fab'),
-                                              onTap: _onFloatingTap,
-                                              semanticLabel:
-                                                  assistantName.value,
-                                              child: SizedBox(
-                                                width: AnivioSizes.miaFloating,
-                                                height: 64,
-                                                child: Image.asset(
-                                                  outfit!.asset!,
+                                            if (outfit?.asset != null) {
+                                              return AnivioPressable(
+                                                key: const ValueKey('ai-fab'),
+                                                onTap: _onFloatingTap,
+                                                semanticLabel:
+                                                    assistantName.value,
+                                                child: SizedBox(
+                                                  width:
+                                                      AnivioSizes.miaFloating,
                                                   height: 64,
-                                                  fit: BoxFit.contain,
-                                                  alignment:
-                                                      Alignment.bottomCenter,
+                                                  child: Image.asset(
+                                                    outfit!.asset!,
+                                                    height: 64,
+                                                    fit: BoxFit.contain,
+                                                    alignment:
+                                                        Alignment.bottomCenter,
+                                                  ),
                                                 ),
-                                              ),
+                                              );
+                                            }
+                                            return ValueListenableBuilder<
+                                              String
+                                            >(
+                                              valueListenable: assistantName,
+                                              builder: (context, name, _) =>
+                                                  MiaAssistantIcon(
+                                                    key: const ValueKey(
+                                                      'ai-fab',
+                                                    ),
+                                                    state: MiaState.idle,
+                                                    size:
+                                                        AnivioSizes.miaFloating,
+                                                    onTap: _onFloatingTap,
+                                                    semanticLabel:
+                                                        '$name، مساعدة Anivio',
+                                                  ),
                                             );
-                                          }
-                                          return ValueListenableBuilder<String>(
-                                            valueListenable: assistantName,
-                                            builder: (context, name, _) =>
-                                                MiaAssistantIcon(
-                                                  key: const ValueKey('ai-fab'),
-                                                  state: MiaState.idle,
-                                                  size: AnivioSizes.miaFloating,
-                                                  onTap: _onFloatingTap,
-                                                  semanticLabel:
-                                                      '$name، مساعدة Anivio',
-                                                ),
-                                          );
-                                        },
-                                      ),
-                                ),
-                                // Red dot while today's door is
-                                // unopened; tap still opens Mia.
-                                PositionedDirectional(
-                                  top: 2,
-                                  end: 2,
-                                  child: ValueListenableBuilder<String>(
-                                    valueListenable: miaDailyLocalStatus,
-                                    builder: (context, status, _) =>
-                                        status == 'unopened' && _signedIn
-                                        ? Container(
-                                            key: const ValueKey('miaDoorDot'),
-                                            width: 12,
-                                            height: 12,
-                                            decoration: const BoxDecoration(
-                                              color: Color(0xFFE11D48),
-                                              shape: BoxShape.circle,
-                                            ),
-                                          )
-                                        : const SizedBox.shrink(),
+                                          },
+                                        ),
                                   ),
-                                ),
-                              ],
+                                  // Red dot while today's door is
+                                  // unopened; tap still opens Mia.
+                                  PositionedDirectional(
+                                    top: 2,
+                                    end: 2,
+                                    child: ValueListenableBuilder<String>(
+                                      valueListenable: miaDailyLocalStatus,
+                                      builder: (context, status, _) =>
+                                          status == 'unopened' && _signedIn
+                                          ? Container(
+                                              key: const ValueKey('miaDoorDot'),
+                                              width: 12,
+                                              height: 12,
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFFE11D48),
+                                                shape: BoxShape.circle,
+                                              ),
+                                            )
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
                     // Bar hide/show animates real layout (bottom), never a
                     // transform/opacity: the native glass platform view
                     // lags Flutter transforms and returned squashed with

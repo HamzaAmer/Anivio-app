@@ -430,8 +430,10 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                     valueListenable: rewardsState,
                     builder: (context, state, _) => _menu([
                       _Row(
-                        '🌸 متجر البتلات',
-                        icon: 'sparkles',
+                        'متجر البتلات',
+                        icon: 'shopping-basket',
+                        glass: true,
+                        glassSymbol: 'basket.fill',
                         value: state == null ? null : '${state.balance}',
                         route: 'store',
                       ),
