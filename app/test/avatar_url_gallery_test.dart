@@ -130,11 +130,21 @@ void main() {
     await t.tap(find.text('اختر من المعرض'));
     await t.pump();
     expect(find.text('اعتماد القص'), findsOneWidget);
+    // Let the auto-framing analysis land before approving the crop:
+    // approving mid-framing must never capture the wrong region.
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 900)),
+    );
+    await t.pump();
     await t.ensureVisible(find.text('اعتماد القص'));
     await t.runAsync(() async {
       await t.tap(find.text('اعتماد القص'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
+    await t.pump();
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
     await t.pump();
     expect(find.textContaining('القص جاهز'), findsOneWidget);
     await t.ensureVisible(find.text('حفظ الصورة'));
@@ -149,6 +159,7 @@ void main() {
       historyStore.avatarUrl,
       'https://cdn.example.com/avatars/me.png?v=1',
     );
+    await t.pump(const Duration(seconds: 2));
   });
 
   testWidgets('smart framing: save directly, no forced approve or zoom', (
@@ -156,6 +167,7 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues({});
     await historyStore.load();
+    historyStore.avatarUrl = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),
@@ -178,18 +190,28 @@ void main() {
     await t.pump();
     await t.runAsync(() async {
       await t.tap(find.text('اختر من المعرض'));
-      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await Future<void>.delayed(const Duration(milliseconds: 900));
     });
     await t.pump();
     expect(find.textContaining('تأطير تلقائي'), findsWidgets);
     expect(find.text('إعادة التأطير'), findsOneWidget);
+    // Cover is the floor: never shrunk inside the circle with empty
+    // corners (Hamza, 2026-12-28).
+    final viewer = t.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+    expect(viewer.minScale, 1);
+    expect(viewer.boundaryMargin, EdgeInsets.zero);
     // No approve tap, no pinch: save captures the auto framing.
     await t.ensureVisible(find.text('حفظ الصورة'));
     await t.runAsync(() async {
       await t.tap(find.text('حفظ الصورة'));
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await Future<void>.delayed(const Duration(milliseconds: 800));
     });
     await t.pump();
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await t.pump();
     expect(uploaded, isNotNull);
+    await t.pump(const Duration(seconds: 2));
   });
 }

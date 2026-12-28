@@ -61,26 +61,61 @@ SmartCrop smartAvatarCrop(Uint8List rgba, int width, int height) {
   final r = Float64List(n), g = Float64List(n), b = Float64List(n);
   // Dominant colour (8×8×8 histogram mode) = background.
   final hist = Int32List(512);
+  final binR = Float64List(512),
+      binG = Float64List(512),
+      binB = Float64List(512);
   for (var i = 0; i < n; i++) {
     r[i] = rgba[i * 4] / 255;
     g[i] = rgba[i * 4 + 1] / 255;
     b[i] = rgba[i * 4 + 2] / 255;
-    hist[((r[i] * 7).toInt() << 6) |
+    final bin =
+        ((r[i] * 7).toInt() << 6) |
         ((g[i] * 7).toInt() << 3) |
-        (b[i] * 7).toInt()]++;
+        (b[i] * 7).toInt();
+    hist[bin]++;
+    binR[bin] += r[i];
+    binG[bin] += g[i];
+    binB[bin] += b[i];
   }
+  // Actual mean colour of a histogram bin — bin centres are far off
+  // for bright colours and made pale skin/hair read as background.
+  (double, double, double) binMean(int bin) =>
+      (binR[bin] / hist[bin], binG[bin] / hist[bin], binB[bin] / hist[bin]);
   var mode = 0;
   for (var i = 1; i < 512; i++) {
     if (hist[i] > hist[mode]) mode = i;
   }
-  final bgR = ((mode >> 6) + 0.5) / 8;
-  final bgG = (((mode >> 3) & 7) + 0.5) / 8;
-  final bgB = ((mode & 7) + 0.5) / 8;
+  final (bgR, bgG, bgB) = binMean(mode);
   final bgLum = (bgR + bgG + bgB) / 3;
+
+  // A second backdrop colour: art often sits on a coloured panel
+  // inside a pale canvas (Hamza's orange square, 2026-12-28). The
+  // panel is scenery, not the subject — pixels unlike BOTH
+  // backdrops are the figure standing on the panel.
+  var bg2R = -1.0, bg2G = 0.0, bg2B = 0.0;
+  var bg2Count = 0;
+  for (var bin = 0; bin < 512; bin++) {
+    if (bin == mode || hist[bin] <= bg2Count || hist[bin] < n * 0.04) {
+      continue;
+    }
+    final (cr, cg, cb) = binMean(bin);
+    final d =
+        math.sqrt(
+          math.pow(cr - bgR, 2) + math.pow(cg - bgG, 2) + math.pow(cb - bgB, 2),
+        ) /
+        math.sqrt(3);
+    if (d > 0.25) {
+      bg2R = cr;
+      bg2G = cg;
+      bg2B = cb;
+      bg2Count = hist[bin];
+    }
+  }
 
   final dist = Float64List(n);
   final darkMask = List<bool>.filled(n, false);
   final unlikeMask = List<bool>.filled(n, false);
+  final subjectMask = List<bool>.filled(n, false);
   final skinMask = List<bool>.filled(n, false);
   for (var i = 0; i < n; i++) {
     final dr = r[i] - bgR, dg = g[i] - bgG, db = b[i] - bgB;
@@ -88,18 +123,29 @@ SmartCrop smartAvatarCrop(Uint8List rgba, int width, int height) {
     final lum = (r[i] + g[i] + b[i]) / 3;
     darkMask[i] = bgLum - lum > 0.32 && lum < 0.36;
     unlikeMask[i] = dist[i] > 0.16;
-    // Skin-like: warm, red over green over blue, mid-bright.
+    var unlikePanel = true;
+    if (bg2R >= 0) {
+      final pr = r[i] - bg2R, pg = g[i] - bg2G, pb = b[i] - bg2B;
+      unlikePanel =
+          math.sqrt(pr * pr + pg * pg + pb * pb) / math.sqrt(3) > 0.16;
+    }
+    subjectMask[i] = unlikeMask[i] && unlikePanel;
+    // Skin-like: warm, red over green over blue, mid-bright — but
+    // never saturated orange: a backdrop panel is not skin.
     skinMask[i] =
         r[i] > 0.45 &&
         r[i] > g[i] + 0.04 &&
         g[i] > b[i] + 0.02 &&
-        r[i] - b[i] > 0.12;
+        r[i] - b[i] > 0.12 &&
+        r[i] - b[i] < 0.42 &&
+        g[i] > r[i] * 0.58;
   }
 
   final minSide = math.min(width, height).toDouble();
   final blobs = <_Blob>[
     ..._blobs(_erode(darkMask, width, height), width, height, 1.15),
     ..._blobs(_erode(unlikeMask, width, height), width, height, 1.0),
+    ..._blobs(_erode(subjectMask, width, height), width, height, 1.3),
     ..._blobs(skinMask, width, height, 1.35),
   ];
 
@@ -140,6 +186,14 @@ double _blobScore(_Blob blob, int width, int height, double minSide) {
     shape = 0.12;
   }
   var score = math.sqrt(areaFrac) * shape * (0.45 + solidity) * blob.bonus;
+  // A near-perfect solid rectangle is a backdrop panel the figure
+  // stands on, never the figure itself.
+  if (solidity > 0.72 && blob.w > minSide * 0.55 && blob.h > minSide * 0.55) {
+    score *= 0.15;
+  }
+  // A blob that only starts in the lower half is legs, not a person:
+  // the whole figure (head included) must win over it.
+  if (blob.minY > height * 0.48) score *= 0.65;
   if (blob.w > width * 0.88) score *= 0.18; // spans the whole width
   if (blob.minY <= 2 && blob.w > width * 0.6) score *= 0.4; // canopy
   if (blob.maxY >= height - 3 && blob.w > width * 0.6) score *= 0.4; // ground
