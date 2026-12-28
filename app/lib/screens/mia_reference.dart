@@ -1289,24 +1289,42 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   /// the same character in the header, greeting and every message.
   /// While a reply streams she thinks; idle otherwise.
   Widget _miaCore(double size, {bool shadow = false, bool announce = false}) {
-    final outfit = rewardItemById(rewardsState.value?.equipped.miaOutfit);
-    if (outfit?.asset != null) {
-      return Image.asset(
-        outfit!.asset!,
-        width: size,
-        height: size * 1.15,
-        fit: BoxFit.contain,
-        semanticLabel: announce
-            ? '${assistantName.value}، مساعدة Anivio'
-            : null,
-      );
-    }
-    return MiaCharacter(
-      state: _busy ? MiaCharacterState.thinking : MiaCharacterState.idle,
-      size: size,
-      // Beside every bubble she is decoration; only the header
-      // avatar announces her, once.
-      semanticLabel: announce ? '${assistantName.value}، مساعدة Anivio' : null,
+    // The equipped look everywhere in chat (Hamza): an earned +
+    // selected companion first (same priority as the floating
+    // assistant), then an equipped outfit, then Mia herself.
+    // Listens live so switching look updates header, greeting
+    // and every message avatar without reopening the chat.
+    return ValueListenableBuilder<RewardsState?>(
+      valueListenable: rewardsState,
+      builder: (context, state, _) => ValueListenableBuilder<String?>(
+        valueListenable: companionOverride,
+        builder: (context, _, _) {
+          final companion = state?.effectiveCompanion;
+          final asset =
+              companion?.asset ??
+              rewardItemById(state?.equipped.miaOutfit)?.asset;
+          if (asset != null) {
+            return Image.asset(
+              asset,
+              width: size,
+              height: size * 1.15,
+              fit: BoxFit.contain,
+              semanticLabel: announce
+                  ? '${assistantName.value}، مساعدة Anivio'
+                  : null,
+            );
+          }
+          return MiaCharacter(
+            state: _busy ? MiaCharacterState.thinking : MiaCharacterState.idle,
+            size: size,
+            // Beside every bubble she is decoration; only the header
+            // avatar announces her, once.
+            semanticLabel: announce
+                ? '${assistantName.value}، مساعدة Anivio'
+                : null,
+          );
+        },
+      ),
     );
   }
 
