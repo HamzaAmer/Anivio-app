@@ -20,6 +20,11 @@ final Uint8List _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAZElEQVR4nO3PQQ3AIADAQEAISvAfZE0Ej8uSnoJ23n3Gny0d8KoBrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0B7QPq5gGiBg7MuAAAAABJRU5ErkJggg==',
 );
 
+/// 64x192 solid PNG (tall, like a Pinterest pin).
+final Uint8List _tallPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAADACAYAAAC02WUGAAABiElEQVR4nO3QMREAIBDAsJeDHGTjCmRkoEP2XufsdX82OkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAO0B/C3WRvTXazUAAAAASUVORK5CYII=',
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -212,6 +217,51 @@ void main() {
     );
     await t.pump();
     expect(uploaded, isNotNull);
+    await t.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('tall image keeps aspect in crop circle, never stretched',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await historyStore.load();
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReferenceAvatarScreen(
+          auth: FakeAuthGateway()..signedIn = true,
+          onPickGallery: () async => _tallPng,
+          onUploadAvatar: (_) async => 'https://cdn.example.com/a.png',
+          onSyncAvatar: (_) async {},
+        ),
+      ),
+    );
+    await t.pump();
+    await t.runAsync(() async {
+      await t.tap(find.text('اختر من المعرض'));
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+    });
+    await t.pump();
+    // Wait for the framing analysis to land (dimensions known).
+    for (var i = 0;
+        i < 20 && find.textContaining('جارٍ تأطير').evaluate().isNotEmpty;
+        i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await t.pump();
+    }
+    final viewer = t.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+    // Child overflows the circle at cover size; clamping it into
+    // the square stretched tall figures (Hamza, 2026-12-28).
+    expect(viewer.constrained, isFalse);
+    final image = find.descendant(
+      of: find.byType(InteractiveViewer),
+      matching: find.byType(Image),
+    );
+    expect(t.widget<Image>(image).fit, BoxFit.cover);
+    final size = t.getSize(image);
+    // 64x192 at cover: 280 wide, 840 tall — aspect preserved.
+    expect(size.width, closeTo(280, 1));
+    expect(size.height, closeTo(840, 2));
     await t.pump(const Duration(seconds: 2));
   });
 }

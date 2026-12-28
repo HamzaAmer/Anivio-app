@@ -34,8 +34,10 @@ import 'package:material_ui/material_ui.dart'
         TextInputAction;
 
 import '../data/app_state.dart'
-    show communityRepo, notificationsTick, roomsRepo, tabRetapTick, userTick;
+    show adminRepo, communityRepo, notificationsTick, roomsRepo, tabRetapTick, userTick;
 import '../data/notification_preferences.dart';
+import '../data/repositories/admin_repository.dart'
+    show moderationErrorAr;
 import '../data/repositories/community_repository.dart';
 import '../data/repositories/rooms_repository.dart';
 import '../design/anivio_icons.dart';
@@ -49,6 +51,7 @@ import '../glass/native_glass.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import '../data/rewards.dart' show RewardsRepository;
+import 'admin_actions.dart' show AdminShieldButton, showAdminSheet;
 import 'leaderboard_card.dart' show LeaderboardCard;
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
@@ -399,8 +402,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       _showToast('نُشر منشورك');
       unawaited(RewardsRepository.instance.earn(
           'comment', 'post:${DateTime.now().microsecondsSinceEpoch}'));
-    } catch (_) {
-      _showToast('ما تمّش النشر، حاول مرة ثانية');
+    } catch (e) {
+      _showToast(moderationErrorAr(e) ?? 'ما تمّش النشر، حاول مرة ثانية');
     } finally {
       if (mounted) setState(() => _publishing = false);
     }
@@ -544,8 +547,8 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       unawaited(_load());
       unawaited(RewardsRepository.instance.earn(
           'comment', 'reply:${DateTime.now().microsecondsSinceEpoch}'));
-    } catch (_) {
-      _showToast('ما تمّش الرد، حاول مرة ثانية');
+    } catch (e) {
+      _showToast(moderationErrorAr(e) ?? 'ما تمّش الرد، حاول مرة ثانية');
     } finally {
       if (mounted) setState(() => _replying = false);
     }
@@ -1123,6 +1126,29 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                   ),
                 ),
               ),
+              AdminShieldButton(
+                source: adminRepo,
+                onTap: () => showAdminSheet(
+                  context,
+                  source: adminRepo,
+                  targetUserId: room.hostId,
+                  targetName: 'مضيف الغرفة',
+                  deleteKind: 'room',
+                  deleteId: room.id,
+                  deleteLabel: 'حذف الغرفة',
+                  onDeleted: () {
+                    if (!mounted) return;
+                    setState(() {
+                      _roomList = [
+                        for (final r in _roomList ?? const <Room>[])
+                          if (r.id != room.id) r,
+                      ];
+                      if (_openRoom?.id == room.id) _openRoom = null;
+                    });
+                  },
+                  onMessage: _showToast,
+                ),
+              ),
               if (room.playing)
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -1693,14 +1719,47 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      m.author,
-                      style: TextStyle(
-                        fontFamily: AnivioType.arabicFace,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        color: AnivioColour.accent2,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            m.author,
+                            style: TextStyle(
+                              fontFamily: AnivioType.arabicFace,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w900,
+                              color: AnivioColour.accent2,
+                            ),
+                          ),
+                        ),
+                        if (m.userId != _rooms.me)
+                          AdminShieldButton(
+                            source: adminRepo,
+                            size: 32,
+                            iconSize: 16,
+                            onTap: () => showAdminSheet(
+                              context,
+                              source: adminRepo,
+                              targetUserId: m.userId,
+                              targetName: m.author,
+                              deleteKind: 'room_message',
+                              deleteId: m.id,
+                              deleteLabel: 'حذف الرسالة',
+                              onDeleted: () {
+                                if (!mounted) return;
+                                setState(() {
+                                  _roomMessages = [
+                                    for (final x
+                                        in _roomMessages ??
+                                            const <RoomMessage>[])
+                                      if (x.id != m.id) x,
+                                  ];
+                                });
+                              },
+                              onMessage: _showToast,
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -2144,6 +2203,29 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                   ),
                 ),
               ),
+              if (r.userId != _source.me)
+                AdminShieldButton(
+                  source: adminRepo,
+                  onTap: () => showAdminSheet(
+                    context,
+                    source: adminRepo,
+                    targetUserId: r.userId,
+                    targetName: r.author,
+                    deleteKind: 'reply',
+                    deleteId: r.id,
+                    deleteLabel: 'حذف الرد',
+                    onDeleted: () {
+                      if (!mounted) return;
+                      setState(() {
+                        _replies = [
+                          for (final x in _replies ?? const <Reply>[])
+                            if (x.id != r.id) x,
+                        ];
+                      });
+                    },
+                    onMessage: _showToast,
+                  ),
+                ),
               Text(
                 relativeTimeAr(r.createdAt),
                 style: TextStyle(
@@ -2447,6 +2529,30 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                   ),
                 ),
               ),
+              if (!mine)
+                AdminShieldButton(
+                  source: adminRepo,
+                  onTap: () => showAdminSheet(
+                    context,
+                    source: adminRepo,
+                    targetUserId: p.userId,
+                    targetName: p.author,
+                    deleteKind: 'post',
+                    deleteId: p.id,
+                    deleteLabel: 'حذف المنشور',
+                    onDeleted: () {
+                      if (!mounted) return;
+                      setState(() {
+                        _posts = [
+                          for (final x in _posts ?? const <Post>[])
+                            if (x.id != p.id) x,
+                        ];
+                        if (_sheetPost?.id == p.id) _sheetPost = null;
+                      });
+                    },
+                    onMessage: _showToast,
+                  ),
+                ),
               if (!mine && _source.signedIn)
                 AnivioPressable(
                   semanticLabel: 'إبلاغ أو حظر',

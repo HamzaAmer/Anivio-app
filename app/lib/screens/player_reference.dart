@@ -93,6 +93,9 @@ import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
+import '../data/repositories/admin_repository.dart'
+    show moderationErrorAr;
+import 'admin_actions.dart' show AdminShieldButton, showAdminSheet;
 import 'real_data_widgets.dart' show CurrentAvatar;
 import '../player/player_backend.dart';
 import '../player/player_chrome_widgets.dart';
@@ -1729,8 +1732,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       await _comments.post(id, 'episode', '${ep.number}', body);
       _commentDraft.clear();
       await _loadComments();
-    } catch (_) {
-      _showToast('تعذّر نشر التعليق');
+    } catch (e) {
+      _showToast(moderationErrorAr(e) ?? 'تعذّر نشر التعليق');
     } finally {
       if (mounted) setState(() => _posting = false);
     }
@@ -4781,6 +4784,32 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               ],
             ),
           ),
+          if (!mine)
+            AdminShieldButton(
+              source: adminRepo,
+              size: 40,
+              iconSize: 17,
+              onTap: () => showAdminSheet(
+                context,
+                source: adminRepo,
+                targetUserId: c.userId,
+                targetName: c.username.isEmpty ? 'مستخدم' : c.username,
+                deleteKind: 'episode_comment',
+                deleteId: c.id,
+                deleteLabel: 'حذف التعليق',
+                onDeleted: () {
+                  if (!mounted) return;
+                  setState(() {
+                    _commentList = [
+                      for (final x
+                          in _commentList ?? const <EpisodeComment>[])
+                        if (x.id != c.id) x,
+                    ];
+                  });
+                },
+                onMessage: _showToast,
+              ),
+            ),
           if (mine)
             GestureDetector(
               onTap: () async {
@@ -6084,7 +6113,33 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               style: bodyStyle,
             ),
             const SizedBox(height: 18),
-            const Text('محادثة الغرفة', style: titleStyle),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('محادثة الغرفة', style: titleStyle),
+                ),
+                AdminShieldButton(
+                  source: adminRepo,
+                  onTap: () => showAdminSheet(
+                    context,
+                    source: adminRepo,
+                    targetUserId: room.hostId,
+                    targetName: 'مضيف الغرفة',
+                    deleteKind: 'room',
+                    deleteId: room.id,
+                    deleteLabel: 'حذف الغرفة',
+                    onDeleted: () {
+                      if (!mounted) return;
+                      setState(() {
+                        _partyRoom = null;
+                        _partyMessages = const [];
+                      });
+                    },
+                    onMessage: _showToast,
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 9),
             if (_partyMessages.isEmpty)
               const Text(
@@ -6102,14 +6157,45 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                m.author,
-                style: TextStyle(
-                  fontFamily: AnivioType.arabicFace,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  color: AnivioColour.accent2,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      m.author,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColour.accent2,
+                      ),
+                    ),
+                  ),
+                  if (m.userId != _rooms.me)
+                    AdminShieldButton(
+                      source: adminRepo,
+                      size: 32,
+                      iconSize: 16,
+                      onTap: () => showAdminSheet(
+                        context,
+                        source: adminRepo,
+                        targetUserId: m.userId,
+                        targetName: m.author,
+                        deleteKind: 'room_message',
+                        deleteId: m.id,
+                        deleteLabel: 'حذف الرسالة',
+                        onDeleted: () {
+                          if (!mounted) return;
+                          setState(() {
+                            _partyMessages = [
+                              for (final x in _partyMessages)
+                                if (x.id != m.id) x,
+                            ];
+                          });
+                        },
+                        onMessage: _showToast,
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 2),
               Text(m.body, style: bodyStyle),

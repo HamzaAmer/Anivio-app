@@ -151,6 +151,25 @@ class RoomsRepository implements RoomsSource {
     return n.isNotEmpty ? n : 'مستخدم';
   }
 
+  String _adminFor = '';
+  bool _admin = false;
+
+  /// Owner admin (0022) lists every room, private included, so he
+  /// can delete any of them; everyone else keeps the privacy
+  /// boundary below. Server RLS enforces both sides.
+  Future<bool> _isAdmin() async {
+    if (me.isEmpty) return false;
+    if (_adminFor == me) return _admin;
+    try {
+      final raw = await _sb.rpc('admin_status');
+      _adminFor = me;
+      _admin = raw is Map && raw['is_admin'] == true;
+    } catch (_) {
+      _admin = false;
+    }
+    return _admin;
+  }
+
   static const _cols =
       'id,host_id,title,media_id,media_title,episode,code,playing,'
       'position_seconds,playback_updated_at,created_at,is_public,'
@@ -256,12 +275,15 @@ class RoomsRepository implements RoomsSource {
     // filtered locally — RLS (migration 0013) enforces the same
     // boundary on the server.
     try {
-      final mine = me.isEmpty
-          ? 'is_public.eq.true'
-          : 'or=(is_public.eq.true,host_id.eq.$me)';
+      final admin = await _isAdmin();
+      final mine = admin
+          ? ''
+          : me.isEmpty
+          ? 'is_public.eq.true&'
+          : 'or=(is_public.eq.true,host_id.eq.$me)&';
       final rows = await _sb.select(
         'rooms',
-        query: 'select=$_cols&$mine&order=created_at.desc&limit=30',
+        query: 'select=$_cols&${mine}order=created_at.desc&limit=30',
       );
       final rooms = <String, Room>{};
       for (final r in rows) {

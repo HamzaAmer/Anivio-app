@@ -24,6 +24,8 @@ import '../data/chapter_selection.dart';
 import '../data/downloads/real_download_engine.dart';
 import '../data/history_store.dart';
 import '../data/my_list.dart';
+import '../data/repositories/admin_repository.dart'
+    show moderationErrorAr;
 import '../data/repositories/comments_repository.dart';
 import '../data/search_merge.dart' show isAniListWorkId, syntheticWorkId;
 import '../data/downloads/download_engine.dart' show DownloadKind;
@@ -52,6 +54,7 @@ import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
+import 'admin_actions.dart' show AdminShieldButton, showAdminSheet;
 import 'chapter_multi_select.dart';
 import 'continue_manga_card.dart';
 import '../player/trailer_player.dart';
@@ -4226,12 +4229,13 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
       if (gen == _commentGen) await _loadComments();
       unawaited(RewardsRepository.instance.earn(
           'comment', 'episode-comment:${DateTime.now().microsecondsSinceEpoch}'));
-    } catch (_) {
+    } catch (e) {
       // The list stays; only the failed post is reported, and the
       // draft is kept so nothing typed is lost.
       if (mounted && gen == _commentGen) {
         setState(
-          () => _commentActionError = 'ما تمّش نشر تعليقك، حاول مرة ثانية.',
+          () => _commentActionError =
+              moderationErrorAr(e) ?? 'ما تمّش نشر تعليقك، حاول مرة ثانية.',
         );
       }
     } finally {
@@ -4841,6 +4845,36 @@ class _ReferenceDetailsScreenState extends State<ReferenceDetailsScreen> {
                   color: AnivioColour.faint,
                 ),
               ),
+              if (!mine)
+                AdminShieldButton(
+                  source: adminRepo,
+                  size: 32,
+                  iconSize: 16,
+                  onTap: () => showAdminSheet(
+                    context,
+                    source: adminRepo,
+                    targetUserId: c.userId,
+                    targetName: name,
+                    deleteKind: 'episode_comment',
+                    deleteId: c.id,
+                    deleteLabel: 'حذف التعليق',
+                    onDeleted: () {
+                      if (!mounted) return;
+                      setState(() {
+                        _commentList = [
+                          for (final x
+                              in _commentList ?? const <EpisodeComment>[])
+                            if (x.id != c.id) x,
+                        ];
+                      });
+                    },
+                    onMessage: (message) {
+                      if (mounted) {
+                        setState(() => _commentActionError = message);
+                      }
+                    },
+                  ),
+                ),
               if (mine) ...[
                 const SizedBox(width: 8),
                 AnivioPressable(

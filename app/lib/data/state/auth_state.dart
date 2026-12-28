@@ -43,6 +43,7 @@ Future<void> refreshAfterAuth() async {
     unawaited(BugReportService(SupabaseBugReportSink(supabase)).flushQueue());
   }
   await loadProfiles();
+  unawaited(adminRepo.refreshStatus());
   dataTick.value++;
   userTick.value++;
 }
@@ -54,6 +55,7 @@ void refreshAfterSignOut() {
   authNotice.value = null;
   profiles.value = const [];
   activeProfileId.value = null;
+  unawaited(adminRepo.refreshStatus());
   dataTick.value++;
   userTick.value++;
 }

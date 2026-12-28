@@ -27,6 +27,7 @@ import 'mia_repository.dart';
 import 'reading_progress.dart';
 import 'rewards.dart' show rewardsState;
 import 'skip_intro.dart';
+import 'repositories/admin_repository.dart';
 import 'repositories/comments_repository.dart';
 import 'repositories/community_repository.dart';
 import 'repositories/news_repository.dart';
@@ -169,6 +170,9 @@ final SyncRepository syncRepo = SyncRepository(supabase);
 final CommunityRepository communityRepo = CommunityRepository(supabase);
 final CommentsRepository commentsRepo = CommentsRepository(supabase);
 final RoomsRepository roomsRepo = RoomsRepository(supabase);
+
+/// Owner-admin moderation (0022): server decides, UI only shows.
+final AdminRepository adminRepo = AdminRepository(supabase);
 
 /// Arabic-subtitled episode/chapter lists from the own backend.
 final ArabicSource arabicSource = BackendArabicSource(backendClient, mangaRepo);

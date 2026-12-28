@@ -206,6 +206,16 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
         await ui.ImmutableBuffer.fromUint8List(bytes),
       );
       final w = descriptor.width, h = descriptor.height;
+      // Dimensions first: the crop child takes the image's real
+      // aspect immediately, so a tall image is cover-sized (never
+      // squeezed into the square) even while analysis runs or if
+      // it fails.
+      if (mounted && seq == _pickSeq) {
+        setState(() {
+          _imgW = w.toDouble();
+          _imgH = h.toDouble();
+        });
+      }
       final scale = 160 / (w > h ? w : h);
       final tw = (w * scale).round().clamp(8, 160);
       final th = (h * scale).round().clamp(8, 160);
@@ -879,6 +889,14 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
                     child: ClipOval(
                       child: InteractiveViewer(
                         transformationController: _cropTransform,
+                        // The child is cover-sized (280 on the short
+                        // side, longer on the long side): it must
+                        // overflow the 280 circle, never be clamped
+                        // into it — clamping squeezed a tall
+                        // Pinterest image into the square and
+                        // stretched the figure (Hamza, 2026-12-28).
+                        constrained: false,
+                        alignment: Alignment.topLeft,
                         // Cover is the floor: the image can never
                         // shrink inside the circle or leave empty
                         // corners (Hamza, 2026-12-28).
@@ -893,7 +911,9 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
                             _pickedBytes!,
                             width: cw,
                             height: ch,
-                            fit: BoxFit.fill,
+                            // Cover, never fill: aspect is sacred
+                            // even before the dimensions land.
+                            fit: BoxFit.cover,
                           ),
                         ),
                       ),
