@@ -111,20 +111,24 @@ void _expectChrome(WidgetTester t, {required bool hidden}) {
       find.ancestor(of: finder, matching: find.byType(IgnorePointer)).first,
     );
     expect(ignore.ignoring, hidden);
-    // Bar hides by real layout position (native glass platform view
-    // lags transforms); Mia still fades.
-    final pos = find.ancestor(
-      of: finder,
-      matching: find.byType(AnimatedPositionedDirectional),
-    );
-    if (isBar && pos.evaluate().isNotEmpty) {
-      final w = t.widget<AnimatedPositionedDirectional>(pos.first);
-      expect((w.bottom ?? 0) < 0, hidden);
-    } else {
-      final fade = t.widget<AnimatedOpacity>(
-        find.ancestor(of: finder, matching: find.byType(AnimatedOpacity)).first,
+    // Both hide by real layout position, never opacity: an Opacity
+    // ancestor composites under native Apple glass buttons on iOS
+    // and Mia vanished behind the hero poster buttons (Hamza).
+    if (isBar) {
+      final pos = find.ancestor(
+        of: finder,
+        matching: find.byType(AnimatedPositionedDirectional),
       );
-      expect(fade.opacity, hidden ? 0 : 1);
+      if (pos.evaluate().isNotEmpty) {
+        final w = t.widget<AnimatedPositionedDirectional>(pos.first);
+        expect((w.bottom ?? 0) < 0, hidden);
+      }
+    } else {
+      // No fade wrapper over Mia at all.
+      expect(
+        find.ancestor(of: finder, matching: find.byType(AnimatedOpacity)),
+        findsNothing,
+      );
     }
   }
 }
@@ -133,7 +137,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(_loadFonts);
   setUp(() async {
-    SharedPreferences.setMockInitialValues({FirstRun.key: true, 'guest_assistant_name_chosen_v1': true});
+    SharedPreferences.setMockInitialValues({
+      FirstRun.key: true,
+      'guest_assistant_name_chosen_v1': true,
+    });
     await FirstRun.load();
     await Prefs.load();
     await _seedHome();

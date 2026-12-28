@@ -32,8 +32,7 @@ import '../glass/native_glass.dart' show GlassCircleButton;
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart'
-    show Material;
+import 'package:material_ui/material_ui.dart' show Material;
 
 import '../data/app_state.dart' show authGateway, lastEpisode, userTick;
 import '../data/auth_gateway.dart';
@@ -398,8 +397,24 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _Rise(delayMs: 50, child: _head()),
-              _heroWithRewards(stats),
+              // Approved 2026-12-28: equipped background is a living
+              // scene — full-bleed from the very top behind header,
+              // avatar and name, dissolving into the page colour
+              // with no cut edge, parallaxing slower than the
+              // content; ambient petals/glow ride over it.
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _profileScene(),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _Rise(delayMs: 50, child: _head()),
+                      _heroWithRewards(stats),
+                    ],
+                  ),
+                ],
+              ),
               _Rise(delayMs: 950, child: _headlineStats(stats)),
               _Rise(delayMs: 1080, child: _typeTabs()),
               _detailPanel(stats),
@@ -419,93 +434,87 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   /// covered the statistics. The floating assistant is hidden
   /// on this route in the shell too.
   Widget _heroWithRewards(_ProfileStats stats) {
-    // companionOverride too: selecting a companion updates it
-    // without re-emitting rewardsState.
-    return ValueListenableBuilder<String?>(
-      valueListenable: companionOverride,
-      builder: (context, _, _) => ValueListenableBuilder<RewardsState?>(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 12, 0, 18),
+      child: _hero(stats),
+    );
+  }
+
+  /// The equipped-background scene layer (approved preview
+  /// anivio-profile-background-preview, Hamza «نعتمد» 2026-12-28):
+  /// image/gradient full width from above the header, ~560 tall,
+  /// masked to dissolve into the page background (dark or light)
+  /// with no hard edge, translated at 0.35x scroll for parallax.
+  /// Frame/avatar/name render above it in the hero, so the frame
+  /// stays visible over the scene.
+  Widget _profileScene() {
+    // Positioned must be the Stack's direct child.
+    return Positioned(
+      left: -18,
+      right: -18,
+      top: -18,
+      height: 560,
+      child: ValueListenableBuilder<RewardsState?>(
         valueListenable: rewardsState,
         builder: (context, state, _) {
           final bg = rewardItemById(state?.equipped.background);
-          // Wash alphas drop in light mode so the dark equipped
-          // gradients tint the pale background instead of muddying it
-          // under the dark ink.
+          if (bg?.asset == null && bg?.gradient == null) {
+            return const SizedBox.shrink();
+          }
           final washTop = anivioLightMode ? 0.20 : 0.55;
           final washMid = anivioLightMode ? 0.08 : 0.22;
-          // Background = a top strip only (Hamza): full-bleed
-          // sideways, melting into the page background at its
-          // bottom edge — never a full-height cropped rectangle
-          // behind the stats.
-          return Container(
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: _line)),
-            ),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                if (bg?.asset != null)
-                  Positioned(
-                    left: -18,
-                    right: -18,
-                    top: -18,
-                    height: 300,
-                    child: IgnorePointer(
-                      child: ShaderMask(
-                        shaderCallback: (rect) => const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: [0, 0.62, 1],
-                          colors: [
-                            Color(0xFFFFFFFF),
-                            Color(0xFFFFFFFF),
-                            Color(0x00FFFFFF),
-                          ],
-                        ).createShader(rect),
-                        blendMode: BlendMode.dstIn,
-                        child: ColorFiltered(
-                          colorFilter: ColorFilter.mode(
-                            const Color(
-                              0xFF050505,
-                            ).withValues(alpha: anivioLightMode ? 0.35 : 0.18),
-                            BlendMode.darken,
-                          ),
-                          child: Image.asset(
-                            bg!.asset!,
-                            fit: BoxFit.cover,
-                            alignment: Alignment.topCenter,
-                          ),
-                        ),
-                      ),
-                    ),
-                  )
-                else if (bg?.gradient != null)
-                  Positioned(
-                    left: -18,
-                    right: -18,
-                    top: -18,
-                    height: 300,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [0, 0.55, 1],
-                            colors: [
-                              bg!.gradient!.first.withValues(alpha: washTop),
-                              bg.gradient!.last.withValues(alpha: washMid),
-                              const Color(0x00000000),
-                            ],
-                          ),
-                        ),
-                      ),
+          final scene = bg?.asset != null
+              ? ColorFiltered(
+                  colorFilter: ColorFilter.mode(
+                    const Color(0xFF050505)
+                        .withValues(alpha: anivioLightMode ? 0.30 : 0.15),
+                    BlendMode.darken,
+                  ),
+                  child: Image.asset(
+                    bg!.asset!,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.topCenter,
+                  ),
+                )
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, 0.55, 1],
+                      colors: [
+                        bg!.gradient!.first.withValues(alpha: washTop),
+                        bg.gradient!.last.withValues(alpha: washMid),
+                        const Color(0x00000000),
+                      ],
                     ),
                   ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(0, 12, 0, 18),
-                  child: _hero(stats),
-                ),
-              ],
+                );
+          return IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _scroll,
+              builder: (context, child) {
+                final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+                final reduce = MediaQuery.disableAnimationsOf(context);
+                return Transform.translate(
+                  offset: Offset(0, reduce ? 0 : offset.clamp(0, 560) * 0.35),
+                  child: child,
+                );
+              },
+              child: ShaderMask(
+                shaderCallback: (rect) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0, 0.58, 1],
+                  colors: [
+                    Color(0xFFFFFFFF),
+                    Color(0xFFFFFFFF),
+                    Color(0x00FFFFFF),
+                  ],
+                ).createShader(rect),
+                blendMode: BlendMode.dstIn,
+                child: scene,
+              ),
             ),
           );
         },
@@ -639,7 +648,31 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               width: 186,
               height: 186,
               child: Stack(
+                clipBehavior: Clip.none,
                 children: [
+                  // Breathing-glow pool behind the avatar over the
+                  // scene (ambient petals already fall app-wide).
+                  Positioned(
+                    left: -46,
+                    right: -46,
+                    top: -46,
+                    bottom: -46,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              const Color(0xFFE11D48).withValues(
+                                alpha: anivioLightMode ? 0.16 : 0.30,
+                              ),
+                              const Color(0x00E11D48),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   Positioned.fill(
                     child: _OrbitDraw(segments: ring, track: _trackC),
                   ),
@@ -820,7 +853,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  'عمل في مكتبتي، موزّعة حول صورتك',
+                  'عمل في مكتبتي',
                   style: _t(14, FontWeight.w700, _muted),
                 ),
               ),

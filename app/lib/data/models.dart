@@ -17,6 +17,7 @@ class Media {
     this.format,
     this.kind,
     this.coverMedium,
+    this.coverExtraLarge,
     this.altTitles = const [],
     this.idMal,
   });
@@ -69,6 +70,7 @@ class Media {
     format: format,
     kind: kind ?? this.kind,
     coverMedium: coverMedium,
+    coverExtraLarge: coverExtraLarge,
     altTitles: altTitles,
     idMal: idMal,
   );
@@ -86,6 +88,11 @@ class Media {
   /// Medium cover (AniList `medium`, ~100px) when fetched: small
   /// thumbnails only — it blurs at grid size on a retina screen.
   final String? coverMedium;
+
+  /// Extra-large cover (AniList `extraLarge`, ~460px) when fetched:
+  /// the full-width home hero only — `large` (~230px) stretched
+  /// across the screen read as low quality (Hamza).
+  final String? coverExtraLarge;
   final String meta;
   final double progress;
 

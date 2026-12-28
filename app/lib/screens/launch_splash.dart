@@ -1261,6 +1261,11 @@ class _LaunchEntranceRevealState extends State<LaunchEntranceReveal>
       animation: _c,
       builder: (context, child) {
         final t = _ease.transform(_c.value);
+        // Settled: no Opacity/Transform layer left behind. An
+        // Opacity ancestor over native Apple glass platform views
+        // composites UNDER them on iOS — floating Mia vanished
+        // behind the hero buttons (Hamza screenshot).
+        if (t >= 1) return child!;
         return Opacity(
           opacity: _clamp01(t),
           child: Transform.translate(

@@ -156,7 +156,7 @@ class AniListSource
 query ($sort: [MediaSort], $type: MediaType, $per: Int, $page: Int, $country: CountryCode) {
   Page(page: $page, perPage: $per) {
     media(sort: $sort, type: $type, countryOfOrigin: $country, isAdult: false) {
-      id title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+      id title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { extraLarge large medium }
     }
   }
 }''';
@@ -169,7 +169,7 @@ query ($sort: [MediaSort], $type: MediaType, $per: Int, $page: Int, $country: Co
 query ($q: String, $page: Int, $per: Int, $type: MediaType) {
   Page(page: $page, perPage: $per) {
     media(search: $q, type: $type, sort: [SEARCH_MATCH], isAdult: false) {
-      id idMal type synonyms title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+      id idMal type synonyms title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { extraLarge large medium }
     }
   }
 }''';
@@ -180,7 +180,7 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
       'id idMal type synonyms title { romaji english } averageScore '
       'seasonYear startDate { year } episodes genres format '
       'countryOfOrigin bannerImage '
-      'coverImage { large medium }';
+      'coverImage { extraLarge large medium }';
 
   /// Anime-only title searches for import matching, batched into ONE
   /// GraphQL request with an aliased Page per query. Matching a
@@ -248,7 +248,7 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
         'query':
             'query (\$ids: [Int]) { Page(page: 1, perPage: 50) '
             '{ media(id_in: \$ids, isAdult: false) '
-            '{ id coverImage { large medium } } } }',
+            '{ id coverImage { extraLarge large medium } } } }',
         'variables': {'ids': chunk},
       });
       for (final m in _mediaList(j)) {
@@ -323,6 +323,7 @@ query ($q: String, $page: Int, $per: Int, $type: MediaType) {
       manga: manga,
       banner: m['bannerImage'] as String?,
       coverMedium: cover?['medium'] as String?,
+      coverExtraLarge: cover?['extraLarge'] as String?,
       year:
           m['seasonYear'] as int? ?? (m['startDate'] as Map?)?['year'] as int?,
       episodes: m['episodes'] as int?,
@@ -350,7 +351,7 @@ query ($now: Int, $page: Int, $per: Int) {
   Page(page: $page, perPage: $per) {
     airingSchedules(airingAt_lesser: $now, sort: TIME_DESC) {
       airingAt episode
-      media { id idMal isAdult countryOfOrigin title { romaji english native } synonyms averageScore seasonYear startDate { year } episodes genres format bannerImage coverImage { large medium } }
+      media { id idMal isAdult countryOfOrigin title { romaji english native } synonyms averageScore seasonYear startDate { year } episodes genres format bannerImage coverImage { extraLarge large medium } }
     }
   }
 }''';
@@ -448,7 +449,7 @@ query ($id: Int) {
 query ($sort: [MediaSort], $type: MediaType, $per: Int, $page: Int, $country: CountryCode, $genre: String, $format: MediaFormat) {
   Page(page: $page, perPage: $per) {
     media(sort: $sort, type: $type, countryOfOrigin: $country, genre: $genre, format: $format, isAdult: false) {
-      id title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+      id title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { extraLarge large medium }
     }
   }
 }''';
@@ -487,7 +488,7 @@ query ($id: Int) {
     relations {
       edges {
         relationType
-        node { id type format countryOfOrigin chapters episodes coverImage { large } title { romaji english } }
+        node { id type format countryOfOrigin chapters episodes coverImage { extraLarge large } title { romaji english } }
       }
     }
   }
@@ -622,7 +623,7 @@ query ($season: MediaSeason, $year: Int, $sort: [MediaSort], $per: Int, $genre: 
   Page(page: $page, perPage: $per) {
     media(season: $season, seasonYear: $year, type: ANIME, sort: $sort, genre: $genre, isAdult: false) {
       id title { romaji english } averageScore genres episodes seasonYear
-      bannerImage coverImage { large medium } startDate { year month day }
+      bannerImage coverImage { extraLarge large medium } startDate { year month day }
     }
   }
 }''';
@@ -633,7 +634,7 @@ query ($type: MediaType, $per: Int, $country: CountryCode, $after: FuzzyDateInt,
     media(type: $type, status: NOT_YET_RELEASED, sort: [START_DATE],
           countryOfOrigin: $country, startDate_greater: $after, isAdult: false) {
       id title { romaji english } averageScore genres episodes seasonYear
-      bannerImage coverImage { large medium } startDate { year month day }
+      bannerImage coverImage { extraLarge large medium } startDate { year month day }
     }
   }
 }''';
@@ -732,13 +733,13 @@ query ($id: Int) {
         node {
           id type title { romaji english } averageScore seasonYear
           startDate { year } episodes chapters genres format
-          countryOfOrigin bannerImage coverImage { large medium }
+          countryOfOrigin bannerImage coverImage { extraLarge large medium }
         }
       }
     }
     recommendations(sort: [RATING_DESC], perPage: 8) {
       nodes { mediaRecommendation {
-        id type title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { large medium }
+        id type title { romaji english } averageScore seasonYear startDate { year } episodes chapters genres format countryOfOrigin bannerImage coverImage { extraLarge large medium }
       } }
     }
     stats {
@@ -972,6 +973,7 @@ query ($id: Int) {
       manga: manga,
       banner: m['bannerImage'] as String?,
       coverMedium: (m['coverImage'] as Map?)?['medium'] as String?,
+      coverExtraLarge: (m['coverImage'] as Map?)?['extraLarge'] as String?,
       year: m['seasonYear'] as int? ?? y,
       episodes: m['episodes'] as int?,
       genres: [for (final g in (m['genres'] as List? ?? [])) g as String],

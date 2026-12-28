@@ -1841,8 +1841,15 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
               // shows the full composition filling the frame;
               // banner only when no poster exists.
               HeroArtwork(
-                banner: media.cover.isNotEmpty ? media.cover : media.banner,
-                cover: media.cover,
+                // Full-width hero: extraLarge (~460px), never the
+                // ~230px large cover stretched across the screen
+                // (Hamza: poster quality low).
+                banner: (media.coverExtraLarge?.isNotEmpty ?? false)
+                    ? media.coverExtraLarge
+                    : media.cover.isNotEmpty
+                    ? media.cover
+                    : media.banner,
+                cover: media.coverExtraLarge ?? media.cover,
                 fill: true,
               ),
               DecoratedBox(

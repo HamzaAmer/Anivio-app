@@ -97,7 +97,9 @@ class _CoverImageState extends State<CoverImage> {
         imageUrl: source,
         fit: widget.fit,
         alignment: widget.alignment,
-        filterQuality: FilterQuality.medium,
+        filterQuality: widget.decodeWidth >= 800
+            ? FilterQuality.high
+            : FilterQuality.medium,
         memCacheWidth: memWidth,
         fadeInDuration: const Duration(milliseconds: 280),
         useOldImageOnUrlChange: true,

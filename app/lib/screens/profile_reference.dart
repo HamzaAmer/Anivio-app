@@ -458,41 +458,6 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                   ),
                   // مهام اليوم: here in More only, never on Home.
                   const RewardsQuestsSection(),
-                  Container(
-                    margin: const EdgeInsets.only(top: 16),
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: BorderSide(color: _rowRule),
-                        bottom: BorderSide(color: _rowRule),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'شن ما يتغيرش',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w900,
-                            color: AnivioColour.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'الموسم، مكتبتي، البحث، المشغّل، والقارئ يقعدوا نظاف زي ما هم. البتلات تظهر بس في الرئيسية والملف والمزيد، والألقاب جنب الاسم في المجتمع والتعليقات. ما فيش إزعاج داخل المشاهدة.',
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            height: 1.6,
-                            color: AnivioColour.muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   _menu(_accountRows, index: 0),
                   _menu(_settingsRows, index: 1),
                   _menu([
