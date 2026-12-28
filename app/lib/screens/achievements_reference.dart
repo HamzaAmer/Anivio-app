@@ -86,15 +86,15 @@ class _ReferenceAchievementsScreenState
                             )
                           else ...[
                             _sectionHead(
-                              'الألقاب 🏅',
-                              'ما تنشراش بالبتلات. تنفتح بإنجاز حقيقي، وتختار واحد يظهر جنب اسمك في التعليقات والمجتمع والملف.',
+                             'الألقاب ',
+                             'ما تنشراش بالبتلات. تنفتح بإنجاز حقيقي، وتختار واحد يظهر جنب اسمك في التعليقات والمجتمع والملف.',
                             ),
                             for (final title in rewardTitles)
                               _titleRow(title, state),
                             const SizedBox(height: 22),
                             _sectionHead(
-                              'الرفقاء 🧸',
-                              'الرفيق ما ينشريش — تكسبه بإنجاز. تشوف ظله واسمه، وشكله الكامل ينفتح لما تكسبه. اختر رفيقك، أو ارجع لـ$name العائمة.',
+                             'الرفقاء ',
+                             'الرفيق ما ينشريش — تكسبه بإنجاز. تشوف ظله واسمه، وشكله الكامل ينفتح لما تكسبه. اختر رفيقك، أو ارجع لـ$name العائمة.',
                             ),
                             _assistantRow(name, state),
                             for (final item in rewardCatalog.where(
@@ -133,7 +133,7 @@ class _ReferenceAchievementsScreenState
                 height: 42,
                 child: Center(
                   child: AnivioIcon(
-                    'chevron-right',
+                   'chevron-right',
                     size: 19,
                     color: rewardInk,
                   ),
@@ -147,12 +147,12 @@ class _ReferenceAchievementsScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'الإنجازات والألقاب',
+                 'الإنجازات والألقاب',
                   style: rewardText(23, FontWeight.w900, rewardInk, h: 1.2),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'كل شيء هنا تكسبه بإنجاز حقيقي، ما ينشريش بالبتلات.',
+                 'كل شيء هنا تكسبه بإنجاز حقيقي، ما ينشريش بالبتلات.',
                   style: rewardText(
                     12.5,
                     FontWeight.w500,
@@ -209,7 +209,7 @@ class _ReferenceAchievementsScreenState
                 TitleBadge(title),
                 const Spacer(),
                 if (!unlocked)
-                  const Text('🔒', style: TextStyle(fontSize: 17))
+                  AnivioIcon('lock', size: 17, color: rewardMuted)
                 else
                   _selectButton(
                     chosen: chosen,
@@ -225,7 +225,7 @@ class _ReferenceAchievementsScreenState
             const SizedBox(height: 8),
             if (unlocked)
               Text(
-                'مفتوح عندك 🎉',
+               'مفتوح عندك ',
                 style: rewardText(12.5, FontWeight.w700, rewardGreen),
               )
             else ...[
@@ -235,7 +235,7 @@ class _ReferenceAchievementsScreenState
               ),
               const SizedBox(height: 6),
               Text(
-                'واصل $progress من ${title.goal}',
+               'واصل $progress من ${title.goal}',
                 style: rewardText(12.5, FontWeight.w500, rewardMuted),
               ),
             ],
@@ -274,7 +274,7 @@ class _ReferenceAchievementsScreenState
                 Text(name, style: rewardText(15, FontWeight.w900, rewardInk)),
                 const SizedBox(height: 2),
                 Text(
-                  'رفيقتك الأصلية العائمة',
+                 'رفيقتك الأصلية العائمة',
                   style: rewardText(12.5, FontWeight.w500, rewardMuted),
                 ),
               ],
@@ -340,7 +340,7 @@ class _ReferenceAchievementsScreenState
                 const SizedBox(height: 8),
                 if (earned)
                   Text(
-                    'كسبته 🎉',
+                   'كسبته ',
                     style: rewardText(12.5, FontWeight.w700, rewardGreen),
                   )
                 else ...[
@@ -350,7 +350,7 @@ class _ReferenceAchievementsScreenState
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'واصل $progress من ${achievement.goal}',
+                   'واصل $progress من ${achievement.goal}',
                     style: rewardText(12.5, FontWeight.w500, rewardMuted),
                   ),
                 ],
@@ -380,7 +380,7 @@ class _ReferenceAchievementsScreenState
           border: Border.all(color: chosen ? rewardGold : rewardLine),
         ),
         child: Text(
-          chosen ? 'مختار ✓' : 'اختره',
+          chosen ? 'مختار ' : 'اختره',
           style: rewardText(
             13,
             FontWeight.w700,

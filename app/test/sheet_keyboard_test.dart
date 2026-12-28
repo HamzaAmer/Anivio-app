@@ -58,6 +58,7 @@ class _FakeRooms implements RoomsSource {
     required String mediaTitle,
     required int episode,
     bool isPublic = true,
+    Duration duration = const Duration(days: 1),
   }) async {
     calls.add('create:$title:$mediaTitle:$episode');
     return _room(title, 'ABC123');

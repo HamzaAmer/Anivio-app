@@ -34,10 +34,15 @@ import 'package:material_ui/material_ui.dart'
         TextInputAction;
 
 import '../data/app_state.dart'
-    show adminRepo, communityRepo, notificationsTick, roomsRepo, tabRetapTick, userTick;
+    show
+        adminRepo,
+        communityRepo,
+        notificationsTick,
+        roomsRepo,
+        tabRetapTick,
+        userTick;
 import '../data/notification_preferences.dart';
-import '../data/repositories/admin_repository.dart'
-    show moderationErrorAr;
+import '../data/repositories/admin_repository.dart' show moderationErrorAr;
 import '../data/repositories/community_repository.dart';
 import '../data/repositories/rooms_repository.dart';
 import '../design/anivio_icons.dart';
@@ -47,7 +52,6 @@ import '../design/anivio_text_direction.dart';
 import '../design/anivio_motion.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_design_system.dart';
-import '../glass/native_glass.dart';
 import '../design/sakura_loading.dart';
 import '../design/sakura_refresh.dart';
 import '../data/rewards.dart' show RewardsRepository;
@@ -55,8 +59,7 @@ import 'admin_actions.dart' show AdminShieldButton, showAdminSheet;
 import 'leaderboard_card.dart' show LeaderboardCard;
 import 'nav_args.dart';
 import 'real_data_widgets.dart';
-import 'rewards_widgets.dart'
-    show CosmeticsBuilder, FramedAvatar, TitleBadge;
+import 'rewards_widgets.dart' show CosmeticsBuilder, FramedAvatar, TitleBadge;
 
 /// Field/pill fill kept for inputs and sheets (fields and chips
 /// are allowed in the no-cards preview; cards are not).
@@ -166,21 +169,13 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
   List<Room>? _roomList;
   bool _roomsNotReady = false;
   bool _roomsFailed = false;
-  bool _creatingRoom = false;
   Room? _openRoom;
   List<RoomMessage>? _roomMessages;
   bool _sendingRoomMessage = false;
   Timer? _roomPoll;
   bool _roomPollBusy = false;
-  final TextEditingController _roomTitle = TextEditingController();
-  final TextEditingController _roomWork = TextEditingController();
-  final TextEditingController _roomEpisode = TextEditingController(text: '1');
   final TextEditingController _roomCode = TextEditingController();
   final TextEditingController _roomDraft = TextEditingController();
-  bool _createRoomOpen = false;
-
-  /// Creator's choice; private (code-only) by default.
-  bool _roomPublic = false;
 
   @override
   void initState() {
@@ -272,9 +267,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
     _draft.dispose();
     _replyDraft.dispose();
     _roomPoll?.cancel();
-    _roomTitle.dispose();
-    _roomWork.dispose();
-    _roomEpisode.dispose();
     _roomCode.dispose();
     _roomDraft.dispose();
     _toastTimer?.cancel();
@@ -400,8 +392,12 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       _draft.clear();
       await _load();
       _showToast('نُشر منشورك');
-      unawaited(RewardsRepository.instance.earn(
-          'comment', 'post:${DateTime.now().microsecondsSinceEpoch}'));
+      unawaited(
+        RewardsRepository.instance.earn(
+          'comment',
+          'post:${DateTime.now().microsecondsSinceEpoch}',
+        ),
+      );
     } catch (e) {
       _showToast(moderationErrorAr(e) ?? 'ما تمّش النشر، حاول مرة ثانية');
     } finally {
@@ -545,8 +541,12 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
       _replyDraft.clear();
       await _loadReplies();
       unawaited(_load());
-      unawaited(RewardsRepository.instance.earn(
-          'comment', 'reply:${DateTime.now().microsecondsSinceEpoch}'));
+      unawaited(
+        RewardsRepository.instance.earn(
+          'comment',
+          'reply:${DateTime.now().microsecondsSinceEpoch}',
+        ),
+      );
     } catch (e) {
       _showToast(moderationErrorAr(e) ?? 'ما تمّش الرد، حاول مرة ثانية');
     } finally {
@@ -631,7 +631,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
               ),
             ),
             if (_sheetPost != null) _repliesSheet(),
-            if (_createRoomOpen) _createRoomSheet(),
             if (_openRoom != null) _roomSheet(),
             if (_reportPost != null) _reportSheet(),
             if (_confirm != null) _confirmSheet(),
@@ -660,7 +659,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
     sliver: sliver,
   );
 
-  // ---- Rooms (0007): list / create / join / chat ----
+  // ---- Rooms: public list / join by code / chat. Creation lives in player only. ----
 
   Future<bool> _loadRooms() async {
     final gen = ++_roomsGen;
@@ -689,41 +688,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
         setState(() => _roomsFailed = true);
       }
       return false;
-    }
-  }
-
-  Future<void> _createRoom() async {
-    final title = _roomTitle.text.trim();
-    final work = _roomWork.text.trim();
-    final episode = int.tryParse(_roomEpisode.text.trim()) ?? 0;
-    if (_creatingRoom) return;
-    if (title.isEmpty || work.isEmpty || episode < 1) {
-      _showToast('عبّي اسم الغرفة والعمل ورقم الحلقة');
-      return;
-    }
-    setState(() => _creatingRoom = true);
-    try {
-      final room = await _rooms.createRoom(
-        title: title,
-        mediaTitle: work,
-        episode: episode,
-        isPublic: _roomPublic,
-      );
-      if (!mounted) return;
-      setState(() => _createRoomOpen = false);
-      _roomTitle.clear();
-      _roomWork.clear();
-      _roomEpisode.text = '1';
-      await _loadRooms();
-      _openRoomSheet(room);
-      _showToast('انفتحت الغرفة — رمزها ${room.code}');
-    } on RoomsNotReadyException {
-      if (mounted) setState(() => _roomsNotReady = true);
-      _showToast('الغرف تستنى تفعيل الخادم');
-    } catch (_) {
-      _showToast('ما تمّش فتح الغرفة، حاول مرة ثانية');
-    } finally {
-      if (mounted) setState(() => _creatingRoom = false);
     }
   }
 
@@ -963,47 +927,19 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                       ),
                     ],
                   ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'افتح غرفتك من داخل المشغّل على الحلقة اللي تشاهدها، وهنا انضم بالرمز أو اختر غرفة عامة.',
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 13,
+                      height: 1.6,
+                      color: AnivioColour.muted,
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   Row(
                     children: [
-                      Expanded(
-                        child: GlassPillButton(
-                          onTap: () => setState(() => _createRoomOpen = true),
-                          title: 'افتح غرفة',
-                          prominent: true,
-                          height: 50,
-                          fontSize: 15,
-                          fallback: AnivioPressable(
-                            onTap: () => setState(() => _createRoomOpen = true),
-                            behavior: HitTestBehavior.opaque,
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 50),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 13,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AnivioColour.accent,
-                                borderRadius: BorderRadius.circular(
-                                  AnivioShape.r_btn,
-                                ),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  'افتح غرفة',
-                                  style: TextStyle(
-                                    fontFamily: AnivioType.arabicFace,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w900,
-                                    color: anivioTone(0xFFFFFFFF),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
                       Expanded(
                         child: Container(
                           constraints: const BoxConstraints(minHeight: 50),
@@ -1087,7 +1023,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
             child: StatePanel(
               icon: 'users',
               title: 'لا غرف مفتوحة توا',
-              body: 'كن أول من يفتح غرفة ويشارك رمزها مع أصدقائه.',
+              body: 'افتح غرفة من داخل المشغّل، أو انضم برمز وصلك من صديق.',
             ),
           ),
         )
@@ -1174,7 +1110,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
           const SizedBox(height: 5),
           Text(
             '${room.mediaTitle} · الحلقة ${room.episode} · '
-            '${room.memberCount} في الغرفة'
+            '${room.memberCount} في الغرفة${room.expiryLabel.isEmpty ? '' : ' · ${room.expiryLabel}'}'
             // The code is the key to a private room: only the host
             // and joined members ever see it on a card.
             '${host || room.joined ? ' · الرمز ${room.code}' : ''}'
@@ -1462,127 +1398,6 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
           ),
         ),
       ),
-    );
-  }
-
-  Widget _createRoomSheet() {
-    return _sheetShell(
-      onDismiss: () => setState(() => _createRoomOpen = false),
-      children: [
-        Text(
-          'افتح غرفة مشاهدة',
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: AnivioType.s18,
-            fontWeight: FontWeight.w900,
-            color: AnivioColour.ink,
-          ),
-        ),
-        const SizedBox(height: 14),
-        // Next/next/done: the whole form is reachable from the
-        // keyboard without dismissing it to hunt for the button
-        // (the sheet rides above the keyboard — AnivioSheetLayer).
-        _roomField(_roomTitle, 'اسم الغرفة', action: TextInputAction.next),
-        const SizedBox(height: 10),
-        _roomField(
-          _roomWork,
-          'اسم العمل (بالإنجليزية زي ما يظهر)',
-          action: TextInputAction.next,
-        ),
-        const SizedBox(height: 10),
-        _roomField(
-          _roomEpisode,
-          'رقم الحلقة',
-          number: true,
-          action: TextInputAction.done,
-          onSubmitted: () {
-            if (!_creatingRoom) _createRoom();
-          },
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            for (final (label, value) in [
-              ('خاصة بالرمز', false),
-              ('عامة', true),
-            ])
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsetsDirectional.only(end: value ? 0 : 10),
-                  child: AnivioPressable(
-                    onTap: () => setState(() => _roomPublic = value),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 46),
-                      decoration: BoxDecoration(
-                        color: _roomPublic == value
-                            ? AnivioColour.accent
-                            : _pill,
-                        borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-                        border: Border.all(color: _pillBorder),
-                      ),
-                      child: Center(
-                        child: Text(
-                          label,
-                          style: TextStyle(
-                            fontFamily: AnivioType.arabicFace,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w900,
-                            color: _roomPublic == value
-                                ? anivioTone(0xFFFFFFFF)
-                                : AnivioColour.ink,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          _roomPublic ? 'الغرفة العامة تظهر لكل المستخدمين في المجتمع.' : 'الغرفة الخاصة ما تظهرش في القائمة — يدخلها بس اللي عنده الرمز.',
-          style: TextStyle(
-            fontFamily: AnivioType.arabicFace,
-            fontSize: AnivioType.s13_5,
-            height: 1.7,
-            color: AnivioColour.muted,
-          ),
-        ),
-        const SizedBox(height: 16),
-        AnivioPressable(
-          onTap: _creatingRoom ? null : _createRoom,
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 52),
-            decoration: BoxDecoration(
-              color: AnivioColour.accent,
-              borderRadius: BorderRadius.circular(AnivioShape.r_btn),
-            ),
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_creatingRoom) ...[
-                    const SakuraLoading.inline(size: 24),
-                    const SizedBox(width: 8),
-                  ],
-                  Text(
-                    _creatingRoom ? 'جارٍ فتح الغرفة…' : 'افتح الغرفة',
-                    style: TextStyle(
-                      fontFamily: AnivioType.arabicFace,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
-                      color: anivioTone(0xFFFFFFFF),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -2503,8 +2318,7 @@ class _ReferenceCommunityScreenState extends State<ReferenceCommunityScreen>
                                 fontSize: 15,
                                 fontWeight: FontWeight.w900,
                                 height: 1.2,
-                                color:
-                                    cosmetics.nameColour ?? AnivioColour.ink,
+                                color: cosmetics.nameColour ?? AnivioColour.ink,
                               ),
                             ),
                           ),

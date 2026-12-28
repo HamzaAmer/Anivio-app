@@ -112,6 +112,7 @@ flutter:
     - assets/avatar/
     - assets/avatars/
     - assets/companions/
+    - assets/store/
     - assets/sync/
     # Thmanyah Sans is embedded as base64 in lib/theme/thmanyah_font_data.dart
     # (UTF-8-only push route cannot carry binary font assets).

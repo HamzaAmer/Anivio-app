@@ -5,6 +5,7 @@
 // his four crypto wallets with QR/copy/wrong-network warning.
 import 'dart:async' show Timer;
 
+import '../glass/glass_segmented.dart' show GlassChip;
 import '../glass/native_glass.dart' show GlassCircleButton;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -17,7 +18,6 @@ import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/anivio_palette.dart';
 import '../design/anivio_tokens.dart';
 
-Color get _surfaceBorder => anivioTone(0xFF26262E);
 Color get _rowRule => anivioTone(0x14FFFFFF);
 Color get _rowInk => anivioTone(0xFFE8E5EA);
 
@@ -381,30 +381,15 @@ class _ReferenceSupportScreenState extends State<ReferenceSupportScreen> {
 
   Widget _coinChip(int i) {
     final wallet = anivioSupportWallets[i];
-    final selected = i == _wallet;
-    return AnivioPressable(
-      onTap: () => _pickWallet(i),
-      behavior: HitTestBehavior.opaque,
-      child: Container(
+    // Native Apple glass chip (drawn fallback); each chip is confined
+    // to its quarter and scales down instead of overlapping labels.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: GlassChip(
+        label: wallet.symbol,
+        on: i == _wallet,
         height: 46,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? AnivioColour.accent : AnivioColour.panel2,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? AnivioColour.accent : _surfaceBorder,
-          ),
-        ),
-        child: Text(
-          wallet.symbol,
-          textDirection: TextDirection.ltr,
-          style: TextStyle(
-            fontFamily: AnivioType.latinFace,
-            fontSize: 14,
-            fontWeight: FontWeight.w900,
-            color: selected ? const Color(0xFFFFFFFF) : AnivioColour.muted,
-          ),
-        ),
+        onTap: () => _pickWallet(i),
       ),
     );
   }

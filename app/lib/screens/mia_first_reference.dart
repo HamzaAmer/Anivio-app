@@ -27,7 +27,7 @@ import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/mia_character.dart';
 import 'nav_args.dart';
 import 'rewards_widgets.dart'
-    show rewardInk, rewardLine, rewardMuted, rewardText;
+    show SakuraIcon, rewardInk, rewardLine, rewardMuted, rewardText;
 
 const Color _crimson = Color(0xFFE11D48);
 const Color _crimsonSoft = Color(0xFFFB4D6D);
@@ -203,7 +203,7 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
         ValueListenableBuilder<String>(
           valueListenable: assistantName,
           builder: (context, name, _) => Text(
-            'أنا $name 🌸 شن تحب تتفرج؟',
+            'أنا $name شن تحب تتفرج؟',
             textAlign: TextAlign.center,
             style: rewardText(22, FontWeight.w900, rewardInk, h: 1.35),
           ),
@@ -397,18 +397,14 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          '🌸 🌸 🌸',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 20),
-        ),
+        const Center(child: SakuraIcon(size: 26)),
         const SizedBox(height: 10),
         Center(
           child: MiaCharacter(size: 120, state: MiaCharacterState.success),
         ),
         const SizedBox(height: 16),
         Text(
-          'أول باب ليك انفتح 🌸',
+          'أول باب ليك انفتح',
           textAlign: TextAlign.center,
           style: rewardText(22, FontWeight.w900, rewardInk, h: 1.35),
         ),
@@ -421,7 +417,7 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
         const SizedBox(height: 22),
         if (media == null) ...[
           Text(
-            'ما قدرتش نوصل للكتالوج توا باش نختار لك عمل حقيقي، وما نبيش نخترع لك اسم 🌸',
+            'ما قدرتش نوصل للكتالوج توا باش نختار لك عمل حقيقي، وما نبيش نخترع لك اسم',
             textAlign: TextAlign.center,
             style: rewardText(15, FontWeight.w700, rewardInk, h: 1.55),
           ),
@@ -516,7 +512,7 @@ class _ReferenceMiaFirstScreenState extends State<ReferenceMiaFirstScreen> {
                 border: Border.all(color: rewardLine),
               ),
               child: Text(
-                _added ? 'انضاف لمكتبتك 🌸' : 'أضفه لمكتبتي وكمّل تصفح',
+                _added ? 'انضاف لمكتبتك' : 'أضفه لمكتبتي وكمّل تصفح',
                 style: rewardText(15, FontWeight.w800, rewardInk),
               ),
             ),

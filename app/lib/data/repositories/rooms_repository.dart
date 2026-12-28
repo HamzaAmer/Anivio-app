@@ -17,6 +17,7 @@ class Room {
     required this.positionSeconds,
     required this.playbackUpdatedAt,
     required this.createdAt,
+    this.expiresAt,
     this.memberCount = 0,
     this.joined = false,
     this.isPublic = true,
@@ -28,6 +29,17 @@ class Room {
   final bool playing;
   final int positionSeconds;
   final DateTime playbackUpdatedAt, createdAt;
+  final DateTime? expiresAt;
+  bool get expired => expiresAt != null && !expiresAt!.isAfter(DateTime.now());
+  String get expiryLabel {
+    final e = expiresAt;
+    if (e == null) return '';
+    final d = e.difference(DateTime.now());
+    if (d.inMinutes < 60) return 'تنتهي بعد ${d.inMinutes.clamp(1, 59)} دقيقة';
+    if (d.inHours < 24) return 'تنتهي بعد ${d.inHours} ساعة';
+    return 'تنتهي بعد ${d.inDays} يوم';
+  }
+
   final int memberCount;
   final bool joined;
 
@@ -68,6 +80,7 @@ class Room {
     positionSeconds: positionSeconds,
     playbackUpdatedAt: playbackUpdatedAt,
     createdAt: createdAt,
+    expiresAt: expiresAt,
     memberCount: memberCount ?? this.memberCount,
     joined: joined ?? this.joined,
     isPublic: isPublic ?? this.isPublic,
@@ -111,6 +124,7 @@ abstract interface class RoomsSource {
     required String mediaTitle,
     required int episode,
     bool isPublic = true,
+    Duration duration = const Duration(days: 1),
   });
   Future<Room> joinByCode(String code);
   Future<void> join(Room room);
@@ -172,7 +186,7 @@ class RoomsRepository implements RoomsSource {
 
   static const _cols =
       'id,host_id,title,media_id,media_title,episode,code,playing,'
-      'position_seconds,playback_updated_at,created_at,is_public,'
+      'position_seconds,playback_updated_at,created_at,expires_at,is_public,'
       'room_members(user_id)';
 
   /// Before migration 0012 adds is_public, the same select without
@@ -259,6 +273,7 @@ class RoomsRepository implements RoomsSource {
       positionSeconds: (r['position_seconds'] as num?)?.toInt() ?? 0,
       playbackUpdatedAt: date(r['playback_updated_at']),
       createdAt: date(r['created_at']),
+      expiresAt: DateTime.tryParse('${r['expires_at'] ?? ''}'),
       memberCount: members.length,
       joined: members.any((m) => m is Map && m['user_id'] == me),
       isPublic: r['is_public'] is bool
@@ -274,6 +289,9 @@ class RoomsRepository implements RoomsSource {
     // (and its code) is never sent to an outsider's client to be
     // filtered locally — RLS (migration 0013) enforces the same
     // boundary on the server.
+    try {
+      await _sb.rpc('cleanup_expired_rooms', {});
+    } catch (_) {}
     try {
       final admin = await _isAdmin();
       final mine = admin
@@ -316,7 +334,7 @@ class RoomsRepository implements RoomsSource {
       }
       final list = rooms.values.toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list.take(30).toList();
+      return list.where((r) => !r.expired).take(30).toList();
     } on ApiException catch (e) {
       // Pre-0012 database (no is_public column): fall back to the
       // legacy select; the PRV code prefix still marks private
@@ -362,6 +380,7 @@ class RoomsRepository implements RoomsSource {
     required String mediaTitle,
     required int episode,
     bool isPublic = true,
+    Duration duration = const Duration(days: 1),
   }) => _guard(() async {
     // Code collisions are rare (31^6); one retry is plenty.
     for (var attempt = 0; attempt < 2; attempt++) {
@@ -380,6 +399,14 @@ class RoomsRepository implements RoomsSource {
           'episode': episode,
           'code': code,
           'is_public': isPublic,
+          'expires_at': DateTime.now()
+              .toUtc()
+              .add(
+                duration > const Duration(days: 7)
+                    ? const Duration(days: 7)
+                    : duration,
+              )
+              .toIso8601String(),
         };
         try {
           await _sb.insert('rooms', row);
@@ -389,10 +416,16 @@ class RoomsRepository implements RoomsSource {
           final m = e.message.toLowerCase();
           if (e.code != 'PGRST204' &&
               e.code != '42703' &&
-              !m.contains('is_public')) {
+              !m.contains('is_public') &&
+              !m.contains('expires_at')) {
             rethrow;
           }
-          await _sb.insert('rooms', row..remove('is_public'));
+          await _sb.insert(
+            'rooms',
+            row
+              ..remove('is_public')
+              ..remove('expires_at'),
+          );
         }
         final rows = await _selectRooms('code=eq.$code&limit=1');
         final room = rows.isEmpty ? null : _parse(rows.first);

@@ -8,7 +8,7 @@
 /// no wrong answer, never plot beyond progress). Petals and the
 /// door streak are server-owned (migration 0020, prepared locally,
 /// not applied): kind `mia_door`, one completion per Tripoli day,
-/// one protected rest day per week, title «فاتح الأبواب» at 14 door
+/// one protected rest day per week, title «فاتح أبواب الفجر» at 14 door
 /// days. When the RPCs are missing the client shows an honest
 /// unavailable state — never invented petals or streak.
 library;
@@ -105,7 +105,7 @@ const List<MiaDoorSpec> miaDoorWeekSpecs = [
     durationLabel: '<دقيقة',
     cta: 'جاوب ميا',
     description:
-        'سؤال رأي أو ذاكرة من عمل تتابعه، بحدود تقدمك. بلا إجابة غلط وبلا حرق',
+       'سؤال رأي أو ذاكرة من عمل تتابعه، بحدود تقدمك. بلا إجابة غلط وبلا حرق',
   ),
   MiaDoorSpec(
     weekday: DateTime.tuesday,
@@ -146,7 +146,7 @@ const List<MiaDoorSpec> miaDoorWeekSpecs = [
     durationLabel: '<دقيقة',
     cta: 'صوّت توّا',
     description:
-        'تصويت سريع بين شخصيتين من أعمالك، والنتيجة تنعرض في المجتمع ثاني يوم',
+       'تصويت سريع بين شخصيتين من أعمالك، والنتيجة تنعرض في المجتمع ثاني يوم',
   ),
 ];
 
@@ -157,7 +157,7 @@ MiaDoorSpec miaDoorSpecForDate(DateTime date) =>
     miaDoorSpecForWeekday(date.weekday);
 
 String miaDoorDateKey(DateTime d) =>
-    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+   '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
 int _seedFor(DateTime date, int salt) =>
     (date.year * 372 + date.month * 31 + date.day) * 7 + salt;
@@ -255,14 +255,14 @@ class MiaDoorContent {
 
 /// Arabic genre chip → AniList genre name (first-30s + Thursday).
 const Map<String, String> miaDoorGenreEn = {
-  'أكشن': 'Action',
-  'مغامرات': 'Adventure',
-  'دراما': 'Drama',
-  'كوميديا': 'Comedy',
-  'خيال': 'Fantasy',
-  'رومانسي': 'Romance',
-  'غموض': 'Mystery',
-  'شريحة حياة': 'Slice of Life',
+ 'أكشن': 'Action',
+ 'مغامرات': 'Adventure',
+ 'دراما': 'Drama',
+ 'كوميديا': 'Comedy',
+ 'خيال': 'Fantasy',
+ 'رومانسي': 'Romance',
+ 'غموض': 'Mystery',
+ 'شريحة حياة': 'Slice of Life',
 };
 
 /// One real catalog recommendation matching [genresAr], excluding
@@ -332,7 +332,7 @@ MiaDoorContent buildDoorContent({
 }) {
   if (!useLibrary && spec.kind != MiaDoorKind.pick) {
     return const MiaDoorContent(
-      emptyReason: 'أنت مطفّي «استخدام مكتبتي» عند ميا، فما نقدرش نبني باب اليوم من أعمالك. شغّله من إعدادات ميا ويرجع الباب يتعرف عليك 🌸',
+      emptyReason: 'أنت مطفّي «استخدام مكتبتي» عند ميا، فما نقدرش نبني باب اليوم من أعمالك. شغّله من إعدادات ميا ويرجع الباب يتعرف عليك ',
     );
   }
   switch (spec.kind) {
@@ -340,7 +340,7 @@ MiaDoorContent buildDoorContent({
       final work = pickDoorWork(entries, date, manga: false);
       if (work == null) {
         return const MiaDoorContent(
-          emptyReason: 'مكتبتك ما فيهاش أنمي توا، فما فيش ليلة مشاهدة نجهزها لك. زيد عمل وارجع لي 🌸',
+          emptyReason: 'مكتبتك ما فيهاش أنمي توا، فما فيش ليلة مشاهدة نجهزها لك. زيد عمل وارجع لي ',
         );
       }
       final next = lastUnitOf(work) + 1;
@@ -348,19 +348,19 @@ MiaDoorContent buildDoorContent({
       final String line;
       if (total != null && next > total) {
         line =
-            'كمّلت ${work.title} كله — الليلة إعادة لأحلى حلقة عندك، على ذوقك.';
+           'كمّلت ${work.title} كله — الليلة إعادة لأحلى حلقة عندك، على ذوقك.';
       } else if (total != null && next + 1 > total) {
         line = 'حلقة وحدة قعدت لك من ${work.title}: الحلقة $next، وهي الختام.';
       } else {
         line =
-            'حلقتين ورا بعض من ${work.title}: الحلقة $next والحلقة ${next + 1}. جهّز فشارك 🍿';
+           'حلقتين ورا بعض من ${work.title}: الحلقة $next والحلقة ${next + 1}. جهّز فشارك ';
       }
       return MiaDoorContent(work: work, nextUnit: next, bodyLine: line);
     case MiaDoorKind.chapter:
       final work = pickDoorWork(entries, date, manga: true);
       if (work == null) {
         return const MiaDoorContent(
-          emptyReason: 'ما عندكش مانغا ولا مانهوا في مكتبتك توا، ففصل اليوم ما عنداش من وين يجي. زيد عمل وارجع لي 🌸',
+          emptyReason: 'ما عندكش مانغا ولا مانهوا في مكتبتك توا، ففصل اليوم ما عنداش من وين يجي. زيد عمل وارجع لي ',
         );
       }
       final next = lastUnitOf(work) + 1;
@@ -368,7 +368,7 @@ MiaDoorContent buildDoorContent({
         work: work,
         nextUnit: next,
         bodyLine:
-            'فصل اليوم من ${work.title}: الفصل $next. نقراه معاك على مهل 🌸',
+           'فصل اليوم من ${work.title}: الفصل $next. نقراه معاك على مهل ',
       );
     case MiaDoorKind.memory:
       final work = pickDoorWork(entries, date);
@@ -382,9 +382,9 @@ MiaDoorContent buildDoorContent({
               : 'شن أول انطباعك عن ${work.title}؟',
           ['الشخصيات', 'الأجواء والموسيقى', 'القصة وتطوّرها'],
           [
-            'الشخصيات هي الروح فعلاً 🌸',
-            'ذوقك في الأجواء واضح عليك 🌸',
-            'القصة شدّتك، معناها الجاي أحلى 🌸',
+           'الشخصيات هي الروح فعلاً ',
+           'ذوقك في الأجواء واضح عليك ',
+           'القصة شدّتك، معناها الجاي أحلى ',
           ],
         ),
         (
@@ -393,9 +393,9 @@ MiaDoorContent buildDoorContent({
               : 'شن تتوقع من ${work.title} قبل ما تبدأ فيه؟',
           ['نشوفه على مهل أكثر', 'نفس الطريقة، عجبتني', 'نركز على التفاصيل'],
           [
-            'على مهل تنشاف الأشياء الحلوة 🌸',
-            'ثقة حلوة، كمّل زي ما أنت 🌸',
-            'التفاصيل هي كنز الأعمال هذي 🌸',
+           'على مهل تنشاف الأشياء الحلوة ',
+           'ثقة حلوة، كمّل زي ما أنت ',
+           'التفاصيل هي كنز الأعمال هذي ',
           ],
         ),
         (
@@ -404,9 +404,9 @@ MiaDoorContent buildDoorContent({
               : 'بكلمة وحدة، شن إحساسك تجاه ${work.title}؟',
           ['حماس', 'هدوء', 'فضول'],
           [
-            'حماسك يوصلني من هنا 🔥',
-            'الهدوء هذا أحلى شعور 🌸',
-            'الفضول هو بداية كل حكاية 🌸',
+           'حماسك يوصلني من هنا ',
+           'الهدوء هذا أحلى شعور ',
+           'الفضول هو بداية كل حكاية ',
           ],
         ),
       ];
@@ -422,7 +422,7 @@ MiaDoorContent buildDoorContent({
       if (work == null) {
         return const MiaDoorContent(
           bodyLine:
-              'تحدي اليوم: زيد عمل واحد لقائمتك، وخلاص. صغير ويخلص توا 🌸',
+             'تحدي اليوم: زيد عمل واحد لقائمتك، وخلاص. صغير ويخلص توا ',
         );
       }
       final next = lastUnitOf(work) + 1;
@@ -446,14 +446,14 @@ MiaDoorContent buildDoorContent({
             ? 'بعد $unitWord $last من ${work.title}، شن تتوقع يصير في الجاي؟'
             : 'شن تتوقع يصير في بداية ${work.title}؟',
         options: const [
-          'حلقة هادية تجهّز للي بعدها',
-          'مفاجأة تقلب الموازين',
-          'لحظة شخصية ما تتنسيش',
+         'حلقة هادية تجهّز للي بعدها',
+         'مفاجأة تقلب الموازين',
+         'لحظة شخصية ما تتنسيش',
         ],
         reactions: const [
-          'سجّلته عندي، نتحققوا بعد الحلقة 🌸',
-          'توقع جريء، عجبني 🔥',
-          'قلبك حاسس بشيء، نشوفوا 🌸',
+         'سجّلته عندي، نتحققوا بعد الحلقة ',
+         'توقع جريء، عجبني ',
+         'قلبك حاسس بشيء، نشوفوا ',
         ],
       );
     case MiaDoorKind.pick:
@@ -475,7 +475,7 @@ MiaDoorContent buildDoorContent({
       );
       if (media == null) {
         return const MiaDoorContent(
-          emptyReason: 'ما قدرتش نوصل للكتالوج توا باش نرشح لك عمل حقيقي، وما نبيش نخترع لك اسم. حاول بعد شوية 🌸',
+          emptyReason: 'ما قدرتش نوصل للكتالوج توا باش نرشح لك عمل حقيقي، وما نبيش نخترع لك اسم. حاول بعد شوية ',
         );
       }
       return MiaDoorContent(
@@ -490,7 +490,7 @@ MiaDoorContent buildDoorContent({
           : pickDoorWork(entries, date, salt: 9, excludeIds: {first.id});
       if (first == null || second == null) {
         return const MiaDoorContent(
-          emptyReason: 'المواجهة تحتاج عملين على الأقل من مكتبتك، وعندك أقل من هكي توا. زيد أعمال وارجع الجمعة الجاية 🌸',
+          emptyReason: 'المواجهة تحتاج عملين على الأقل من مكتبتك، وعندك أقل من هكي توا. زيد أعمال وارجع الجمعة الجاية ',
         );
       }
       // Sides are the user's own work titles — characters are only
@@ -502,15 +502,15 @@ MiaDoorContent buildDoorContent({
         question: 'من يكسب قلبك أكثر؟',
         options: [first.title, second.title],
         reactions: [
-          'صوتك مشى لـ${first.title} 🌸 النتيجة في المجتمع بكرة',
-          'صوتك مشى لـ${second.title} 🌸 النتيجة في المجتمع بكرة',
+         'صوتك مشى لـ${first.title} النتيجة في المجتمع بكرة',
+         'صوتك مشى لـ${second.title} النتيجة في المجتمع بكرة',
         ],
       );
   }
 }
 
 MiaDoorContent _emptyLibrary() => const MiaDoorContent(
-  emptyReason: 'مكتبتك فاضية توا، وباب اليوم يتبنى من أعمالك أنت. زيد عمل تتفرج عليه وارجع، والباب يستنى فيك 🌸',
+  emptyReason: 'مكتبتك فاضية توا، وباب اليوم يتبنى من أعمالك أنت. زيد عمل تتفرج عليه وارجع، والباب يستنى فيك ',
 );
 
 /// Server state for today's door (migration 0020). Null in
@@ -583,7 +583,7 @@ final ValueNotifier<String?> miaDailyError = ValueNotifier<String?>(null);
 /// strip and floating-Mia red dot before/without the server.
 /// 'unknown' until read — no dot is shown on a guess.
 final ValueNotifier<String> miaDailyLocalStatus = ValueNotifier<String>(
-  'unknown',
+ 'unknown',
 );
 
 class MiaDailyRepository {
@@ -660,8 +660,8 @@ class MiaDailyRepository {
     if (!available) return null;
     try {
       final raw = await supabase.rpc('mia_daily_complete', {
-        'p_choice': choice,
-        'p_work': work,
+       'p_choice': choice,
+       'p_work': work,
       }) as Map<dynamic, dynamic>;
       final earned = (raw['earned'] as num?)?.toInt() ?? 0;
       await _saveLocal('completed');
@@ -670,7 +670,7 @@ class MiaDailyRepository {
       final fresh = raw['new_titles'];
       if (fresh is List && fresh.contains('title_door_opener')) {
         rewardsToast.value = null;
-        rewardsToast.value = '🏅 لقب جديد انفتح: «فاتح الأبواب»';
+        rewardsToast.value = ' لقب جديد انفتح: «فاتح أبواب الفجر»';
       }
       unawaited(_syncReminder());
       return earned;
@@ -914,13 +914,13 @@ class MiaDoorReminder {
       );
       await _plugin.zonedSchedule(
         id: _id,
-        title: 'باب ميا اليومي 🌸',
+        title: 'باب ميا اليومي ',
         body: 'باب جديد يستنى فيك — افتحه وخد بتلاتك قبل نص الليل.',
         scheduledDate: tz.TZDateTime.from(when, tz.local),
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
-            'mia_daily_door',
-            'باب ميا اليومي',
+           'mia_daily_door',
+           'باب ميا اليومي',
             channelDescription: 'تذكير يومي بباب ميا',
             importance: Importance.high,
             priority: Priority.high,

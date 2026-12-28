@@ -100,7 +100,7 @@ build that carries the door.
   rewards login streak shown on Home, and labelled «سلسلة الباب»
   everywhere so the two never contradict.
 - Choice stored (Mon answer / Wed prediction / Fri vote).
-- Title «فاتح الأبواب» (`title_door_opener`, added to Dart
+- Title «فاتح أبواب الفجر» (`title_door_opener`, added to Dart
   `rewardTitles`) unlocks in `mia_daily_complete` at 14 completed
   door days.
 
@@ -119,7 +119,7 @@ build that carries the door.
 
 ## Known gaps
 
-- Titles screen progress for «فاتح الأبواب» reads `stats.door_days`,
+- Titles screen progress for «فاتح أبواب الفجر» reads `stats.door_days`,
   which `rewards_state` (0019) does not return yet — it shows 0/14
   until unlocked (then full). The streak screen shows the real
   X/14 from `mia_daily_state`. Fix by adding `door_days` to

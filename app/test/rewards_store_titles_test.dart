@@ -33,8 +33,8 @@ void main() {
   });
 
   group('preview catalog literal', () {
-    test('15 purchasable looks + 12 earned companions', () {
-      expect(rewardCatalog.length, 27);
+    test('71 purchasable looks + 12 earned companions', () {
+      expect(rewardCatalog.length, 83);
       expect(
         rewardCatalog.where((i) => i.category == RewardCategory.companion),
         hasLength(12),
@@ -66,11 +66,10 @@ void main() {
       expect(price('mia_sleepy'), 300);
     });
 
-    test('Dart catalog matches SQL 0021 catalog (no companions)', () {
-      final sql = File(
-        '../supabase/migrations/0021_companions_achievements.sql',
-      ).readAsStringSync();
-      final rows = RegExp(r"\('([a-z_]+)','([a-z_]+)',(\d+)\)")
+    test('Dart catalog matches SQL 0023 catalog (no companions)', () {
+      final sql = File('../supabase/migrations/0023_generated_store_items.sql')
+          .readAsStringSync();
+      final rows = RegExp(r"\('([a-z0-9_]+)','([a-z_]+)',(\d+)\)")
           .allMatches(sql)
           .toList();
       final purchasable = rewardCatalog
@@ -86,10 +85,8 @@ void main() {
       }
     });
 
-    test('companion assets exist', () {
-      for (final item in rewardCatalog.where(
-        (i) => i.category == RewardCategory.companion,
-      )) {
+    test('companion and generated store assets exist', () {
+      for (final item in rewardCatalog.where((i) => i.asset != null)) {
         expect(File(item.asset!).existsSync(), isTrue, reason: item.id);
       }
     });
@@ -98,14 +95,14 @@ void main() {
   group('titles literal', () {
     test('eight store titles plus door opener with preview goals', () {
       expect(rewardTitles.length, 9);
-      expect(rewardTitleById('title_beginning')!.name, 'بداية الحكاية');
+      expect(rewardTitleById('title_beginning')!.name, 'أول العهد');
       expect(rewardTitleById('title_seven_days')!.goal, 7);
       expect(rewardTitleById('title_hundred_episodes')!.goal, 100);
       expect(rewardTitleById('title_five_hundred_chapters')!.goal, 500);
       expect(rewardTitleById('title_ten_complete')!.goal, 10);
       expect(rewardTitleById('title_community_voice')!.goal, 50);
-      expect(rewardTitleById('title_season_legend')!.name, 'أسطورة الموسم');
-      expect(rewardTitleById('title_door_opener')!.name, 'فاتح الأبواب');
+      expect(rewardTitleById('title_season_legend')!.name, 'ملك الموسم');
+      expect(rewardTitleById('title_door_opener')!.name, 'فاتح أبواب الفجر');
       expect(rewardTitleById('title_door_opener')!.goal, 14);
     });
 
@@ -166,7 +163,7 @@ void main() {
           'above_name': 'آدم',
         },
       });
-      expect(board.rows.first.cosmetics.title!.name, 'أسطورة الموسم');
+      expect(board.rows.first.cosmetics.title!.name, 'ملك الموسم');
       expect(board.rows.last.isMe, isTrue);
       expect(board.myRank, 5);
       // Preview gap: above - me + 1 = 18.
@@ -283,7 +280,7 @@ void main() {
       expect(await RewardsRepository.instance.selectCompanion(kai), isTrue);
       expect(companionOverride.value, 'companion_kai');
       expect(rewardsState.value!.effectiveCompanionId, 'companion_kai');
-      expect(rewardsToast.value, 'رفيقك توا «كاي» 🌸');
+      expect(rewardsToast.value, 'رفيقك توا «كاي»');
 
       final jin = rewardItemById('companion_jin')!;
       expect(await RewardsRepository.instance.selectCompanion(jin), isFalse);
@@ -293,7 +290,7 @@ void main() {
       expect(companionOverride.value, '');
       expect(rewardsState.value!.equipped.companion, isNull);
       expect(rewardsState.value!.effectiveCompanionId, isNull);
-      expect(rewardsToast.value, 'رجعت ميا 🌸');
+      expect(rewardsToast.value, 'رجعت ميا');
       expect(mika.name, 'ميكا');
     });
   });

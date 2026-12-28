@@ -26,7 +26,7 @@ import '../design/mia_character.dart';
 import '../glass/native_glass.dart' show GlassCircleButton;
 import 'nav_args.dart';
 import 'rewards_widgets.dart'
-    show rewardInk, rewardLine, rewardMuted, rewardPanel, rewardText;
+    show SakuraIcon, rewardInk, rewardLine, rewardMuted, rewardPanel, rewardPink, rewardText;
 
 const Color _crimson = Color(0xFFE11D48);
 const Color _crimsonSoft = Color(0xFFFB4D6D);
@@ -134,8 +134,8 @@ class MiaDailyHomeStrip extends StatelessWidget {
         valueListenable: miaDailyLocalStatus,
         builder: (context, status, _) {
           final (sub, dot) = switch (status) {
-            'completed' => ('انفتح باب اليوم 🌸 باب بكرة مع نص الليل', false),
-            'skipped' => ('الباب يستنى فيك 🌸 سلسلتك محمية اليوم', false),
+            'completed' => ('انفتح باب اليوم  باب بكرة مع نص الليل', false),
+            'skipped' => ('الباب يستنى فيك  سلسلتك محمية اليوم', false),
             _ => (
               '${spec.title} · +${spec.petals} بتلات',
               status == 'unopened',
@@ -166,7 +166,7 @@ class MiaDailyHomeStrip extends StatelessWidget {
                             color: _crimson.withValues(alpha: 0.45),
                           ),
                         ),
-                        child: const Text('🌸', style: TextStyle(fontSize: 17)),
+                        child: const SakuraIcon(size: 19),
                       ),
                       if (dot)
                         PositionedDirectional(
@@ -211,7 +211,7 @@ class MiaDailyHomeStrip extends StatelessWidget {
   }
 }
 
-/// Petal burst on answer/completion. Reduced motion: static 🌸.
+/// Petal burst on answer/completion. Reduced motion: static .
 class _PetalBurst extends StatefulWidget {
   const _PetalBurst({required this.burstKey});
   final int burstKey;
@@ -261,10 +261,7 @@ class _PetalBurstState extends State<_PetalBurst>
                   ),
                   child: Opacity(
                     opacity: (1 - t).clamp(0.0, 1.0),
-                    child: Text(
-                      '🌸',
-                      style: TextStyle(fontSize: 13 + (i % 3) * 4),
-                    ),
+                    child: SakuraIcon(size: 13 + (i % 3) * 4),
                   ),
                 ),
             ],
@@ -467,11 +464,11 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
     final name = _auth.cachedDisplayName;
     return switch (_phase) {
       _DoorPhase.closed =>
-        '${miaDoorGreeting(_now)}${name == null || name.isEmpty ? '' : ' $name'} 🌸\nجهزت لك سؤال اليوم من عمل تتابعه. جاهز تفتح الباب؟',
+        '${miaDoorGreeting(_now)}${name == null || name.isEmpty ? '' : ' $name'} \nجهزت لك سؤال اليوم من عمل تتابعه. جاهز تفتح الباب؟',
       _DoorPhase.skipped =>
-        'تمام، الباب يستنى 🌸\nسلسلتك محمية اليوم، وباب بكرة يفتح في وقته',
+        'تمام، الباب يستنى \nسلسلتك محمية اليوم، وباب بكرة يفتح في وقته',
       _DoorPhase.open ||
-      _DoorPhase.done => 'انفتح الباب 🌸\nسؤال اليوم جاهز — جاوب وخد بتلاتك',
+      _DoorPhase.done => 'انفتح الباب \nسؤال اليوم جاهز — جاوب وخد بتلاتك',
     };
   }
 
@@ -555,7 +552,7 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
   Widget _doorArt(MiaDoorSpec spec) {
     return Column(
       children: [
-        _chip('🌸 ${spec.weekdayName} — باب جديد يستنى فيك', hot: true),
+        _chip(' ${spec.weekdayName} — باب جديد يستنى فيك', hot: true),
         const SizedBox(height: 14),
         Center(
           child: SizedBox(
@@ -671,11 +668,7 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
               top: 46,
               left: 0,
               right: 0,
-              child: Text(
-                '🌸',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 18),
-              ),
+              child: SakuraIcon(size: 20),
             ),
           ],
         ),
@@ -726,7 +719,7 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
             ValueListenableBuilder<String>(
               valueListenable: assistantName,
               builder: (context, name, _) => Text(
-                '$name اختارت لك عمل على ذوقك 🌸',
+                '$name اختارت لك عمل على ذوقك ',
                 textAlign: TextAlign.center,
                 style: rewardText(15, FontWeight.w700, rewardInk),
               ),
@@ -886,7 +879,7 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
     final state = miaDailyState.value;
     final earned = _earned ?? state?.petalsToday;
     final line = earned == null
-        ? 'كملت باب اليوم 🌸 باب بكرة يفتح مع نص الليل.'
+        ? 'كملت باب اليوم  باب بكرة يفتح مع نص الليل.'
         : '+$earned بتلات ساكورا — وسلسلة الباب ولّت ${state?.streakDays ?? 0} أيام. باب بكرة يفتح مع نص الليل.';
     return Padding(
       padding: const EdgeInsets.only(top: 18),
@@ -1085,7 +1078,7 @@ class _ReferenceMiaWeekScreenState extends State<ReferenceMiaWeekScreen> {
                 width: isToday ? 2 : 1,
               ),
             ),
-            child: const Text('🌸', style: TextStyle(fontSize: 16)),
+            child: const SakuraIcon(size: 17),
           ),
           const SizedBox(height: 6),
           Text(
@@ -1167,13 +1160,13 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                     onBack: widget.onBack,
                     trailing: state == null
                         ? null
-                        : _chip('🌸 ${state.balance} بتلة', hot: true),
+                        : _chip(' ${state.balance} بتلة', hot: true),
                   ),
                   if (state == null) ...[
                     Center(child: MiaCharacter(size: 96)),
                     const SizedBox(height: 12),
                     Text(
-                      'سلسلة بابك محفوظة في حسابك، بس ما قدرناش نوصلوا للخادم توا — ما فيش أرقام تنعرض من راسنا 🌸',
+                      'سلسلة بابك محفوظة في حسابك، بس ما قدرناش نوصلوا للخادم توا — ما فيش أرقام تنعرض من راسنا ',
                       textAlign: TextAlign.center,
                       style: rewardText(
                         14.5,
@@ -1198,10 +1191,10 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                     const SizedBox(height: 4),
                     Text(
                       streak == 7
-                          ? 'أسبوع كامل من الأبواب المفتوحة 🌸'
+                          ? 'أسبوع كامل من الأبواب المفتوحة '
                           : streak == 0
-                          ? 'افتح باب اليوم وتبدأ سلسلتك 🌸'
-                          : 'من الأبواب المفتوحة ورا بعض 🌸',
+                          ? 'افتح باب اليوم وتبدأ سلسلتك '
+                          : 'من الأبواب المفتوحة ورا بعض ',
                       textAlign: TextAlign.center,
                       style: rewardText(14, FontWeight.w600, rewardMuted),
                     ),
@@ -1210,7 +1203,7 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                     const SizedBox(height: 22),
                   ],
                   _row(
-                    '🛡️',
+                    'mia-shield',
                     'يوم راحة محمي',
                     'تخطّي يوم في الأسبوع بلا ما تنكسر السلسلة',
                     state == null
@@ -1222,8 +1215,8 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                   ValueListenableBuilder<String>(
                     valueListenable: assistantName,
                     builder: (context, name, _) => _row(
-                      '🏅',
-                      'لقب «فاتح الأبواب» عند 14',
+                      'medal',
+                      'لقب «فاتح أبواب الفجر» عند 14',
                       'افتح باب $name 14 يوم ويقعد اللقب عندك',
                       state == null
                           ? '—'
@@ -1231,7 +1224,7 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                     ),
                   ),
                   _row(
-                    '🌸',
+                    'sakura',
                     'بتلاتك تتصرف في المتجر',
                     'أغلب الأيام +5، السبت +10 والثلاثاء +8',
                     '+5/يوم',
@@ -1271,11 +1264,18 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
                     width: spec.weekday == today ? 2 : 1.2,
                   ),
                 ),
-                child: Text(switch (state.week[spec.weekday]) {
-                  'completed' => '🌸',
-                  'skipped' => '🛡️',
-                  _ => '·',
-                }, style: TextStyle(fontSize: 15, color: rewardMuted)),
+                child: switch (state.week[spec.weekday]) {
+                  'completed' => SakuraIcon(size: 15),
+                  'skipped' => AnivioIcon(
+                    'mia-shield',
+                    size: 15,
+                    color: rewardMuted,
+                  ),
+                  _ => Text(
+                    '·',
+                    style: TextStyle(fontSize: 15, color: rewardMuted),
+                  ),
+                },
               ),
               const SizedBox(height: 5),
               Text(
@@ -1296,7 +1296,9 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
       ),
       child: Row(
         children: [
-          Text(icon, style: const TextStyle(fontSize: 19)),
+          icon == 'sakura'
+              ? const SakuraIcon(size: 20)
+              : AnivioIcon(icon, size: 19, color: rewardPink),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -1334,7 +1336,7 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
         children: [
           Row(
             children: [
-              const Text('🔔', style: TextStyle(fontSize: 19)),
+              const AnivioIcon('bell', size: 19, color: Color(0xFFFB7185)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1439,7 +1441,7 @@ class _ReferenceMiaStreakScreenState extends State<ReferenceMiaStreakScreen> {
       ),
       child: Column(
         children: [
-          const Text('🔒', style: TextStyle(fontSize: 22)),
+          const AnivioIcon('lock', size: 22, color: Color(0xFFFB7185)),
           const SizedBox(height: 8),
           Text(
             'باب بكرة مقفل… لتوّا',

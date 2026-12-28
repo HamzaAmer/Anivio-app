@@ -118,7 +118,7 @@ class _ReferenceAssistantLookScreenState
                 height: 42,
                 child: Center(
                   child: AnivioIcon(
-                    'chevron-right',
+                   'chevron-right',
                     size: 19,
                     color: rewardInk,
                   ),
@@ -132,12 +132,12 @@ class _ReferenceAssistantLookScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'شكل المساعد الشخصي',
+                 'شكل المساعد الشخصي',
                   style: rewardText(23, FontWeight.w900, rewardInk, h: 1.2),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'اختر من يرافقك: $name، أو رفيق كسبته بإنجاز. الرفقاء ما ينشروش — تشوف ظلهم واسمهم، وشكلهم الكامل ينفتح لما تكسبهم.',
+                 'اختر من يرافقك: $name، أو رفيق كسبته بإنجاز. الرفقاء ما ينشروش — تشوف ظلهم واسمهم، وشكلهم الكامل ينفتح لما تكسبهم.',
                   style: rewardText(
                     12.5,
                     FontWeight.w500,
@@ -182,7 +182,7 @@ class _ReferenceAssistantLookScreenState
                 Text(name, style: rewardText(15, FontWeight.w900, rewardInk)),
                 const SizedBox(height: 2),
                 Text(
-                  'مساعدتك الأصلية العائمة',
+                 'مساعدتك الأصلية العائمة',
                   style: rewardText(12.5, FontWeight.w500, rewardMuted),
                 ),
               ],
@@ -191,7 +191,7 @@ class _ReferenceAssistantLookScreenState
           const SizedBox(width: 10),
           _activateButton(
             active: active,
-            activeLabel: 'مفعّلة ✓',
+            activeLabel: 'مفعّلة ',
             onTap: active ? null : () => unawaited(_activate(null)),
           ),
         ],
@@ -247,7 +247,7 @@ class _ReferenceAssistantLookScreenState
                 const SizedBox(height: 8),
                 if (earned)
                   Text(
-                    'كسبته 🎉',
+                   'كسبته ',
                     style: rewardText(12.5, FontWeight.w700, rewardGreen),
                   )
                 else ...[
@@ -266,7 +266,7 @@ class _ReferenceAssistantLookScreenState
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'واصل $progress من ${achievement.goal}',
+                   'واصل $progress من ${achievement.goal}',
                     style: rewardText(12.5, FontWeight.w500, rewardMuted),
                   ),
                 ],
@@ -277,7 +277,7 @@ class _ReferenceAssistantLookScreenState
             const SizedBox(width: 10),
             _activateButton(
               active: active,
-              activeLabel: 'مفعّل ✓',
+              activeLabel: 'مفعّل ',
               onTap: active ? null : () => unawaited(_activate(item)),
             ),
           ],

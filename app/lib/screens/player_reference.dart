@@ -87,14 +87,13 @@ import '../data/title_match.dart';
 import '../data/typed_models.dart';
 import '../design/anivio_design_system.dart';
 import '../glass/native_glass.dart';
-import '../glass/glass_segmented.dart' show GlassSegmented;
+import '../glass/glass_segmented.dart' show GlassChip, GlassSegmented;
 import '../design/anivio_icons.dart';
 import '../design/anivio_sheet.dart';
 import '../design/anivio_tokens.dart';
 import '../design/anivio_text_direction.dart';
 import '../design/sakura_loading.dart';
-import '../data/repositories/admin_repository.dart'
-    show moderationErrorAr;
+import '../data/repositories/admin_repository.dart' show moderationErrorAr;
 import 'admin_actions.dart' show AdminShieldButton, showAdminSheet;
 import 'real_data_widgets.dart' show CurrentAvatar;
 import '../player/player_backend.dart';
@@ -609,6 +608,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
 
   /// Creator's choice for a new room; private (code-only) default.
   bool _partyPublic = false;
+  Duration _partyDuration = const Duration(days: 1);
   bool _partyNotReady = false;
   Timer? _partyPoll;
   bool _partySwitchingEpisode = false;
@@ -1112,7 +1112,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       if (srt != null) {
         try {
           await _b.setSubtitle(
-            SubtitleTrack(lang: 'ar', label: 'العربية', loadSrt: () async => srt),
+            SubtitleTrack(
+              lang: 'ar',
+              label: 'العربية',
+              loadSrt: () async => srt,
+            ),
           );
           return;
         } catch (_) {}
@@ -1401,11 +1405,16 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     if (!_markedCompleted.add(episode)) return;
     // بتلات ساكورا: +10 for this episode (server dedupes the unit),
     // +50 when it completes the whole work. Silent in the player.
-    unawaited(RewardsRepository.instance
-        .earn('episode', '${_mediaId ?? _title}:$episode'));
+    unawaited(
+      RewardsRepository.instance.earn(
+        'episode',
+        '${_mediaId ?? _title}:$episode',
+      ),
+    );
     if (index == _eps.length - 1) {
-      unawaited(RewardsRepository.instance
-          .earn('complete', '${_mediaId ?? _title}'));
+      unawaited(
+        RewardsRepository.instance.earn('complete', '${_mediaId ?? _title}'),
+      );
     }
     _resumeSecs.remove(episode);
     final media = Media(_title, widget.args?.cover ?? '', id: _mediaId);
@@ -4506,7 +4515,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                     onOpenReader: widget.onOpenReader,
                     onOpenDetails: widget.onOpenDetails,
                     onDismiss: () => setState(() => _finished = false),
-        forceDark: true,
+                    forceDark: true,
                   ),
                 ],
                 Padding(
@@ -4801,8 +4810,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                   if (!mounted) return;
                   setState(() {
                     _commentList = [
-                      for (final x
-                          in _commentList ?? const <EpisodeComment>[])
+                      for (final x in _commentList ?? const <EpisodeComment>[])
                         if (x.id != c.id) x,
                     ];
                   });
@@ -5210,7 +5218,10 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                 ],
               ),
             ),
-            SizedBox(height: 44, child: Center(child: _appleToggle(value, onChanged))),
+            SizedBox(
+              height: 44,
+              child: Center(child: _appleToggle(value, onChanged)),
+            ),
           ],
         ),
       ),
@@ -5746,6 +5757,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         mediaTitle: _title,
         episode: _currentEpisode,
         isPublic: _partyPublic,
+        duration: _partyDuration,
       );
       if (!mounted) return;
       setState(() {
@@ -5844,42 +5856,42 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         prominent: primary,
         height: 50,
         fallback: GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 50),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-        decoration: BoxDecoration(
-          color: primary ? AnivioColour.accent : AnivioColors.surfaceRaised,
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: const Color(0x1FFFFFFF)),
-        ),
-        child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (busy) ...[
-                const SakuraLoading.inline(size: 24),
-                const SizedBox(width: 8),
-              ],
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AnivioType.arabicFace,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w900,
-                    color: AnivioColors.ink,
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 50),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+            decoration: BoxDecoration(
+              color: primary ? AnivioColour.accent : AnivioColors.surfaceRaised,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: const Color(0x1FFFFFFF)),
+            ),
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (busy) ...[
+                    const SakuraLoading.inline(size: 24),
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: AnivioType.arabicFace,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        color: AnivioColors.ink,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      ),
-    ),
       );
     }
     return GestureDetector(
@@ -6034,45 +6046,39 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
             children: [
               const Text('شاهدوا مع بعض', style: titleStyle),
               const SizedBox(height: 18),
-              Row(
+              GlassSegmented(
+                labels: const ['خاصة بالرمز', 'عامة'],
+                selected: _partyPublic ? 1 : 0,
+                height: 46,
+                onPick: (i) => setState(() => _partyPublic = i == 1),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'مدة الغرفة (تنحذف بروحها بعدها)',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w900,
+                  color: AnivioColors.ink,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   for (final (label, value) in [
-                    ('خاصة بالرمز', false),
-                    ('عامة', true),
+                    ('ساعة', Duration(hours: 1)),
+                    ('6 ساعات', Duration(hours: 6)),
+                    ('يوم', Duration(days: 1)),
+                    ('3 أيام', Duration(days: 3)),
+                    ('أسبوع', Duration(days: 7)),
                   ])
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(
-                          end: value ? 0 : 10,
-                        ),
-                        child: GestureDetector(
-                          onTap: () => setState(() => _partyPublic = value),
-                          behavior: HitTestBehavior.opaque,
-                          child: Container(
-                            constraints: const BoxConstraints(minHeight: 46),
-                            decoration: BoxDecoration(
-                              color: _partyPublic == value
-                                  ? AnivioColour.accent
-                                  : AnivioColors.surfaceRaised,
-                              borderRadius: BorderRadius.circular(15),
-                              border: Border.all(
-                                color: const Color(0x1FFFFFFF),
-                              ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                label,
-                                style: TextStyle(
-                                  fontFamily: AnivioType.arabicFace,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                  color: AnivioColors.ink,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                    GlassChip(
+                      label: label,
+                      on: _partyDuration == value,
+                      height: 40,
+                      onTap: () => setState(() => _partyDuration = value),
                     ),
                 ],
               ),
@@ -6108,16 +6114,20 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               'الرمز ${room.code} · ${room.memberCount} في الغرفة · '
               'الحلقة ${room.episode}'
               ' · ${room.isPublic ? 'عامة' : 'خاصة'}'
+              '${room.expiryLabel.isEmpty ? '' : ' · ${room.expiryLabel}'}'
               '${_partyHost ? ' · أنت المضيف، تشغيلك يمشي على الكل' : ' · أنت تتبع المضيف'}'
               '${room.episode != _currentEpisode ? '\nالغرفة على الحلقة ${room.episode} وأنت على $_currentEpisode — بدّل الحلقة عشان تتزامنوا.' : ''}',
               style: bodyStyle,
             ),
+            const SizedBox(height: 12),
+            _partyButton('انسخ رمز الغرفة وشاركه', () async {
+              await Clipboard.setData(ClipboardData(text: room.code));
+              _showToast('اننسخ رمز الغرفة ${room.code}');
+            }),
             const SizedBox(height: 18),
             Row(
               children: [
-                const Expanded(
-                  child: Text('محادثة الغرفة', style: titleStyle),
-                ),
+                const Expanded(child: Text('محادثة الغرفة', style: titleStyle)),
                 AdminShieldButton(
                   source: adminRepo,
                   onTap: () => showAdminSheet(

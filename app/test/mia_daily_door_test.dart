@@ -231,7 +231,7 @@ void main() {
 
   test('door opener title exists at 14', () {
     final title = rewardTitleById('title_door_opener');
-    expect(title?.name, 'فاتح الأبواب');
+    expect(title?.name, 'فاتح أبواب الفجر');
     expect(title?.goal, 14);
   });
 

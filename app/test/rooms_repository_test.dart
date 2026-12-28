@@ -134,7 +134,7 @@ void main() {
     expect(rooms, hasLength(1));
     expect(rooms.single.code, 'ABC234');
     // Filtered list attempt + legacy column-set degradation.
-    expect(queries, hasLength(4));
+    expect(queries, hasLength(6));
   });
 
   test('join falls back to a plain insert when the upsert is refused '

@@ -158,6 +158,7 @@ abstract final class AnivioLucide {
     'mia-trash':
         '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
     // Lucide crown (leaderboard #1, drawn — never the 👑 emoji).
+    'medal': '<path d="M7.21 15 2.66 7.14a2 2 0 0 1 .13-2.2L4.4 2.8A2 2 0 0 1 6 2h12a2 2 0 0 1 1.6.8l1.6 2.14a2 2 0 0 1 .14 2.2L16.79 15"/><path d="M11 12 5.12 2.2"/><path d="m13 12 5.88-9.8"/><path d="M8 7h8"/><circle cx="12" cy="17" r="5"/><path d="M12 18v-2h-.5"/>',
     'crown': '<path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/>',
     // Lucide trophy (achievements row/screen).
     'trophy': '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
@@ -205,6 +206,7 @@ abstract final class AnivioSfSymbols {
     'copy': 'doc.on.doc.fill',
     'crop': 'crop',
     'crown': 'crown.fill',
+    'medal': 'medal.fill',
     'download': 'arrow.down.circle.fill',
     'ellipsis': 'ellipsis',
     'ellipsis-vertical': 'ellipsis',

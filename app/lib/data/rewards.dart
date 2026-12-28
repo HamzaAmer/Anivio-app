@@ -21,10 +21,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'account_scope.dart' show AccountScope;
 import 'assistant_name.dart' show assistantName;
 import 'app_state.dart' show supabase;
-import 'history_store.dart' show historyStore;
-import 'my_list.dart' show myList;
 
-enum RewardCategory { frame, nameColor, background, companion, miaMotion }
+enum RewardCategory {
+  frame,
+  nameColor,
+  background,
+  companion,
+  miaMotion,
+  miaOutfit,
+}
 
 extension RewardCategoryLabel on RewardCategory {
   String get label => switch (this) {
@@ -33,6 +38,7 @@ extension RewardCategoryLabel on RewardCategory {
     RewardCategory.background => 'خلفيات الملف',
     RewardCategory.companion => 'الرفقاء',
     RewardCategory.miaMotion => 'حركات المساعدة',
+    RewardCategory.miaOutfit => 'ملابس المساعدة',
   };
   String get serverKey => switch (this) {
     RewardCategory.frame => 'frame',
@@ -40,6 +46,7 @@ extension RewardCategoryLabel on RewardCategory {
     RewardCategory.background => 'background',
     RewardCategory.companion => 'companion',
     RewardCategory.miaMotion => 'mia_motion',
+    RewardCategory.miaOutfit => 'mia_outfit',
   };
 }
 
@@ -108,7 +115,7 @@ const List<RewardItem> rewardCatalog = [
   RewardItem(
     'frame_winter',
     RewardCategory.frame,
-    'إطار موسم الشتاء ❄️',
+    'إطار موسم الشتاء ',
     'نادر — يختفي من المتجر بعد الموسم',
     1000,
     colour: Color(0xFFE0F2FE),
@@ -171,6 +178,262 @@ const List<RewardItem> rewardCatalog = [
     'تدرج دافي يفتح النفس',
     400,
     gradient: [Color(0xFF7C2D4E), Color(0xFF2A0E1C)],
+  ),
+  RewardItem(
+    'frame_gen_01',
+    RewardCategory.frame,
+    'إطار مزخرف 1',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    200,
+    asset: 'assets/store/frame_01.webp',
+  ),
+  RewardItem(
+    'frame_gen_02',
+    RewardCategory.frame,
+    'إطار مزخرف 2',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    300,
+    asset: 'assets/store/frame_02.webp',
+  ),
+  RewardItem(
+    'frame_gen_03',
+    RewardCategory.frame,
+    'إطار مزخرف 3',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    450,
+    asset: 'assets/store/frame_03.webp',
+  ),
+  RewardItem(
+    'frame_gen_04',
+    RewardCategory.frame,
+    'إطار مزخرف 4',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    600,
+    asset: 'assets/store/frame_04.webp',
+  ),
+  RewardItem(
+    'frame_gen_05',
+    RewardCategory.frame,
+    'إطار مزخرف 5',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    200,
+    asset: 'assets/store/frame_05.webp',
+  ),
+  RewardItem(
+    'frame_gen_06',
+    RewardCategory.frame,
+    'إطار مزخرف 6',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    300,
+    asset: 'assets/store/frame_06.webp',
+  ),
+  RewardItem(
+    'frame_gen_07',
+    RewardCategory.frame,
+    'إطار مزخرف 7',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    450,
+    asset: 'assets/store/frame_07.webp',
+  ),
+  RewardItem(
+    'frame_gen_08',
+    RewardCategory.frame,
+    'إطار مزخرف 8',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    600,
+    asset: 'assets/store/frame_08.webp',
+  ),
+  RewardItem(
+    'frame_gen_09',
+    RewardCategory.frame,
+    'إطار مزخرف 9',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    200,
+    asset: 'assets/store/frame_09.webp',
+  ),
+  RewardItem(
+    'frame_gen_10',
+    RewardCategory.frame,
+    'إطار مزخرف 10',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    300,
+    asset: 'assets/store/frame_10.webp',
+  ),
+  RewardItem(
+    'frame_gen_11',
+    RewardCategory.frame,
+    'إطار مزخرف 11',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    450,
+    asset: 'assets/store/frame_11.webp',
+  ),
+  RewardItem(
+    'frame_gen_12',
+    RewardCategory.frame,
+    'إطار مزخرف 12',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    600,
+    asset: 'assets/store/frame_12.webp',
+  ),
+  RewardItem(
+    'frame_gen_13',
+    RewardCategory.frame,
+    'إطار مزخرف 13',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    200,
+    asset: 'assets/store/frame_13.webp',
+  ),
+  RewardItem(
+    'frame_gen_14',
+    RewardCategory.frame,
+    'إطار مزخرف 14',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    300,
+    asset: 'assets/store/frame_14.webp',
+  ),
+  RewardItem(
+    'frame_gen_15',
+    RewardCategory.frame,
+    'إطار مزخرف 15',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    450,
+    asset: 'assets/store/frame_15.webp',
+  ),
+  RewardItem(
+    'frame_gen_16',
+    RewardCategory.frame,
+    'إطار مزخرف 16',
+    'إطار مولّد يظهر حول صورتك في كل مكان',
+    600,
+    asset: 'assets/store/frame_16.webp',
+  ),
+  RewardItem(
+    'bg_gen_01',
+    RewardCategory.background,
+    'خلفية مرسومة 1',
+    'شريط خلفية يذوب في سواد ملفك',
+    250,
+    asset: 'assets/store/bg_01.webp',
+  ),
+  RewardItem(
+    'bg_gen_02',
+    RewardCategory.background,
+    'خلفية مرسومة 2',
+    'شريط خلفية يذوب في سواد ملفك',
+    350,
+    asset: 'assets/store/bg_02.webp',
+  ),
+  RewardItem(
+    'bg_gen_03',
+    RewardCategory.background,
+    'خلفية مرسومة 3',
+    'شريط خلفية يذوب في سواد ملفك',
+    500,
+    asset: 'assets/store/bg_03.webp',
+  ),
+  RewardItem(
+    'bg_gen_04',
+    RewardCategory.background,
+    'خلفية مرسومة 4',
+    'شريط خلفية يذوب في سواد ملفك',
+    750,
+    asset: 'assets/store/bg_04.webp',
+  ),
+  RewardItem(
+    'bg_gen_05',
+    RewardCategory.background,
+    'خلفية مرسومة 5',
+    'شريط خلفية يذوب في سواد ملفك',
+    250,
+    asset: 'assets/store/bg_05.webp',
+  ),
+  RewardItem(
+    'bg_gen_06',
+    RewardCategory.background,
+    'خلفية مرسومة 6',
+    'شريط خلفية يذوب في سواد ملفك',
+    350,
+    asset: 'assets/store/bg_06.webp',
+  ),
+  RewardItem(
+    'bg_gen_07',
+    RewardCategory.background,
+    'خلفية مرسومة 7',
+    'شريط خلفية يذوب في سواد ملفك',
+    500,
+    asset: 'assets/store/bg_07.webp',
+  ),
+  RewardItem(
+    'bg_gen_08',
+    RewardCategory.background,
+    'خلفية مرسومة 8',
+    'شريط خلفية يذوب في سواد ملفك',
+    750,
+    asset: 'assets/store/bg_08.webp',
+  ),
+  RewardItem(
+    'bg_gen_09',
+    RewardCategory.background,
+    'خلفية مرسومة 9',
+    'شريط خلفية يذوب في سواد ملفك',
+    250,
+    asset: 'assets/store/bg_09.webp',
+  ),
+  RewardItem(
+    'bg_gen_10',
+    RewardCategory.background,
+    'خلفية مرسومة 10',
+    'شريط خلفية يذوب في سواد ملفك',
+    350,
+    asset: 'assets/store/bg_10.webp',
+  ),
+  RewardItem(
+    'bg_gen_11',
+    RewardCategory.background,
+    'خلفية مرسومة 11',
+    'شريط خلفية يذوب في سواد ملفك',
+    500,
+    asset: 'assets/store/bg_11.webp',
+  ),
+  RewardItem(
+    'bg_gen_12',
+    RewardCategory.background,
+    'خلفية مرسومة 12',
+    'شريط خلفية يذوب في سواد ملفك',
+    750,
+    asset: 'assets/store/bg_12.webp',
+  ),
+  RewardItem(
+    'bg_gen_13',
+    RewardCategory.background,
+    'خلفية مرسومة 13',
+    'شريط خلفية يذوب في سواد ملفك',
+    250,
+    asset: 'assets/store/bg_13.webp',
+  ),
+  RewardItem(
+    'bg_gen_14',
+    RewardCategory.background,
+    'خلفية مرسومة 14',
+    'شريط خلفية يذوب في سواد ملفك',
+    350,
+    asset: 'assets/store/bg_14.webp',
+  ),
+  RewardItem(
+    'bg_gen_15',
+    RewardCategory.background,
+    'خلفية مرسومة 15',
+    'شريط خلفية يذوب في سواد ملفك',
+    500,
+    asset: 'assets/store/bg_15.webp',
+  ),
+  RewardItem(
+    'bg_gen_16',
+    RewardCategory.background,
+    'خلفية مرسومة 16',
+    'شريط خلفية يذوب في سواد ملفك',
+    750,
+    asset: 'assets/store/bg_16.webp',
   ),
   // الرفقاء — الاثنا عشر المعتمدون، ينكسبوا بالإنجازات ما ينشروش
   RewardItem(
@@ -298,6 +561,198 @@ const List<RewardItem> rewardCatalog = [
     'تمايل نعسان بطيء',
     300,
   ),
+  RewardItem(
+    'outfit_01',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 1',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    300,
+    asset: 'assets/store/outfit_01.webp',
+  ),
+  RewardItem(
+    'outfit_02',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 2',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    450,
+    asset: 'assets/store/outfit_02.webp',
+  ),
+  RewardItem(
+    'outfit_03',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 3',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    650,
+    asset: 'assets/store/outfit_03.webp',
+  ),
+  RewardItem(
+    'outfit_04',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 4',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    900,
+    asset: 'assets/store/outfit_04.webp',
+  ),
+  RewardItem(
+    'outfit_05',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 5',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    300,
+    asset: 'assets/store/outfit_05.webp',
+  ),
+  RewardItem(
+    'outfit_06',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 6',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    450,
+    asset: 'assets/store/outfit_06.webp',
+  ),
+  RewardItem(
+    'outfit_07',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 7',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    650,
+    asset: 'assets/store/outfit_07.webp',
+  ),
+  RewardItem(
+    'outfit_08',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 8',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    900,
+    asset: 'assets/store/outfit_08.webp',
+  ),
+  RewardItem(
+    'outfit_09',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 9',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    300,
+    asset: 'assets/store/outfit_09.webp',
+  ),
+  RewardItem(
+    'outfit_10',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 10',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    450,
+    asset: 'assets/store/outfit_10.webp',
+  ),
+  RewardItem(
+    'outfit_11',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 11',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    650,
+    asset: 'assets/store/outfit_11.webp',
+  ),
+  RewardItem(
+    'outfit_12',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 12',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    900,
+    asset: 'assets/store/outfit_12.webp',
+  ),
+  RewardItem(
+    'outfit_13',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 13',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    300,
+    asset: 'assets/store/outfit_13.webp',
+  ),
+  RewardItem(
+    'outfit_14',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 14',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    450,
+    asset: 'assets/store/outfit_14.webp',
+  ),
+  RewardItem(
+    'outfit_15',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 15',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    650,
+    asset: 'assets/store/outfit_15.webp',
+  ),
+  RewardItem(
+    'outfit_16',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 16',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    900,
+    asset: 'assets/store/outfit_16.webp',
+  ),
+  RewardItem(
+    'outfit_17',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 17',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    300,
+    asset: 'assets/store/outfit_17.webp',
+  ),
+  RewardItem(
+    'outfit_18',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 18',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    450,
+    asset: 'assets/store/outfit_18.webp',
+  ),
+  RewardItem(
+    'outfit_19',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 19',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    650,
+    asset: 'assets/store/outfit_19.webp',
+  ),
+  RewardItem(
+    'outfit_20',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 20',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    900,
+    asset: 'assets/store/outfit_20.webp',
+  ),
+  RewardItem(
+    'outfit_21',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 21',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    300,
+    asset: 'assets/store/outfit_21.webp',
+  ),
+  RewardItem(
+    'outfit_22',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 22',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    450,
+    asset: 'assets/store/outfit_22.webp',
+  ),
+  RewardItem(
+    'outfit_23',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 23',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    650,
+    asset: 'assets/store/outfit_23.webp',
+  ),
+  RewardItem(
+    'outfit_24',
+    RewardCategory.miaOutfit,
+    'زي المساعدة 24',
+    'يظهر على المساعدة العائمة وفي المحادثة',
+    900,
+    asset: 'assets/store/outfit_24.webp',
+  ),
 ];
 
 RewardItem? rewardItemById(String? id) {
@@ -370,12 +825,12 @@ class RewardTitle {
   final String statKey;
 }
 
-/// The eight preview titles, exact, plus «فاتح الأبواب» from the
+/// The eight preview titles, exact, plus «فاتح أبواب الفجر» from the
 /// Mia Daily Door preview (14 door days, migration 0020).
 const List<RewardTitle> rewardTitles = [
   RewardTitle(
     'title_beginning',
-    'بداية الحكاية',
+    'أول العهد',
     TitleTier.rose,
     'لقب كل من يبدأ معانا',
     1,
@@ -383,7 +838,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_first_complete',
-    'أول عمل كامل',
+    'مُتمّ أول الحكايات',
     TitleTier.silver,
     'أكمل عمل واحد من أوله لآخره',
     1,
@@ -391,7 +846,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_seven_days',
-    'سبعة أيام متتالية',
+    'حارس اللهب الأسبوعي',
     TitleTier.silver,
     'ادخل سبعة أيام ورا بعض',
     7,
@@ -399,7 +854,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_hundred_episodes',
-    'مئة حلقة',
+    'عابر المئة ليلة',
     TitleTier.gold,
     'شاهد 100 حلقة كاملة',
     100,
@@ -407,7 +862,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_five_hundred_chapters',
-    'خمسمئة فصل',
+    'سيد المكتبة الصامتة',
     TitleTier.gold,
     'اقرأ 500 فصل',
     500,
@@ -415,7 +870,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_ten_complete',
-    'عشرة أعمال كاملة',
+    'حامل الأساطير العشر',
     TitleTier.gold,
     'أكمل 10 أعمال',
     10,
@@ -423,7 +878,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_community_voice',
-    'صوت المجتمع',
+    'لسان المجتمع',
     TitleTier.silver,
     'انشر 50 تعليق',
     50,
@@ -431,7 +886,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_door_opener',
-    'فاتح الأبواب',
+    'فاتح أبواب الفجر',
     TitleTier.gold,
     'افتح باب ميا 14 يوم',
     14,
@@ -439,7 +894,7 @@ const List<RewardTitle> rewardTitles = [
   ),
   RewardTitle(
     'title_season_legend',
-    'أسطورة الموسم',
+    'ملك الموسم',
     TitleTier.gold,
     'تصدّر اللوحة الأسبوعية في نهاية الأسبوع — ويقعد عندك للأبد',
     1,
@@ -463,6 +918,7 @@ class RewardCosmetics {
     this.background,
     this.companion,
     this.miaMotion = 'mia_calm',
+    this.miaOutfit,
     this.titleId = 'title_beginning',
   });
   final String? frame;
@@ -470,6 +926,7 @@ class RewardCosmetics {
   final String? background;
   final String? companion;
   final String miaMotion;
+  final String? miaOutfit;
   final String titleId;
 
   factory RewardCosmetics.fromJson(Map<dynamic, dynamic> j) => RewardCosmetics(
@@ -478,6 +935,7 @@ class RewardCosmetics {
     background: j['background'] as String?,
     companion: j['companion'] as String?,
     miaMotion: (j['mia_motion'] as String?) ?? 'mia_calm',
+    miaOutfit: j['mia_outfit'] as String?,
     titleId: (j['title_id'] as String?) ?? 'title_beginning',
   );
 
@@ -757,9 +1215,7 @@ class RewardsRepository {
   Future<void> _load(String? me) async {
     await _loadCompanionOverride(me);
     try {
-      // Local totals the server cannot see (per-episode history):
-      // sync first so titles unlock from real progress.
-      await _syncStats();
+      // In-app only: imported history never feeds reward stats.
       final raw = await supabase.rpc('rewards_state');
       if (supabase.session?.userId != me) return;
       rewardsState.value = RewardsState.fromJson(raw as Map<dynamic, dynamic>);
@@ -812,6 +1268,7 @@ class RewardsRepository {
           background: s.equipped.background,
           companion: companion,
           miaMotion: s.equipped.miaMotion,
+          miaOutfit: s.equipped.miaOutfit,
           titleId: s.equipped.titleId,
         ),
         titlesUnlocked: s.titlesUnlocked,
@@ -821,22 +1278,9 @@ class RewardsRepository {
         lastActiveDay: s.lastActiveDay,
       );
 
-  Future<void> _syncStats() async {
-    try {
-      final episodes = historyStore.totalWatchedEpisodes;
-      final chapters = historyStore.totalReadChapters;
-      final completed = myList.entries
-          .where((e) => e.status == 'completed')
-          .length;
-      await supabase.rpc('rewards_sync_stats', {
-        'p_episodes': episodes,
-        'p_chapters': chapters,
-        'p_completed': completed,
-      });
-    } catch (_) {
-      // State load below surfaces the real failure.
-    }
-  }
+  // Titles/companions count ONLY in-app watching/reading: stats
+  // increment server-side in rewards_earn (deduped per unit).
+  // Imported history is never synced into reward stats.
 
   /// Daily login +15 and streak. Called once per app open; the
   /// server dedupes by day.
@@ -850,7 +1294,7 @@ class RewardsRepository {
       final earned = (raw['earned'] as num?)?.toInt() ?? 0;
       if (earned > 0) {
         final streak = (raw['streak_days'] as num?)?.toInt() ?? 0;
-        _toast('🌅 يوم جديد! سلسلتك $streak أيام ومكافأة دخول +15 بتلة');
+        _toast(' يوم جديد! سلسلتك $streak أيام ومكافأة دخول +15 بتلة');
       }
       _announceTitles(raw);
     } catch (_) {}
@@ -871,18 +1315,18 @@ class RewardsRepository {
       final earned = (raw['earned'] as num?)?.toInt() ?? 0;
       final bonus = (raw['quest_bonus'] as num?)?.toInt() ?? 0;
       if (raw['capped'] == true) {
-        _toast('وصلت سقف اليوم من الحلقات والفصول 🌸 ارجع بكرة، السلسلة أهم');
+        _toast('وصلت سقف اليوم من الحلقات والفصول ارجع بكرة، السلسلة أهم');
       } else if (earned > 0) {
         _toast(switch (kind) {
-          'episode' => 'كملت حلقة 🌸 +$earned بتلات',
-          'chapter' => 'قريت فصل 🌸 +$earned بتلات',
-          'comment' => 'نشرت تعليق 🌸 +$earned بتلات',
-          'complete' => '🎉 كملت عمل كامل! +$earned بتلة',
-          _ => '+$earned بتلات 🌸',
+          'episode' => 'كملت حلقة +$earned بتلات',
+          'chapter' => 'قريت فصل +$earned بتلات',
+          'comment' => 'نشرت تعليق +$earned بتلات',
+          'complete' => ' كملت عمل كامل! +$earned بتلة',
+          _ => '+$earned بتلات ',
         });
       }
       if (bonus > 0) {
-        _toast('🎉 كملت مهام اليوم الثلاثة! مكافأة +$bonus بتلة');
+        _toast(' كملت مهام اليوم الثلاثة! مكافأة +$bonus بتلة');
       }
       _announceTitles(raw);
     } catch (_) {}
@@ -895,7 +1339,7 @@ class RewardsRepository {
       for (final id in fresh) {
         final t = rewardTitleById('$id');
         if (t != null && t.id != 'title_beginning') {
-          _toast('🏅 لقب جديد انفتح: «${t.name}» — اختره من شاشة الألقاب');
+          _toast(' لقب جديد انفتح: «${t.name}» — اختره من شاشة الألقاب');
         }
       }
     }
@@ -916,7 +1360,7 @@ class RewardsRepository {
       }) as Map<dynamic, dynamic>;
       await load(force: true);
       if (raw['ok'] == true) {
-        _toast('اشريت «${item.name}» 🎉 تجهّز توا');
+        _toast('اشريت «${item.name}» تجهّز توا');
         return 0;
       }
       return (raw['missing'] as num?)?.toInt() ?? -1;
@@ -929,7 +1373,7 @@ class RewardsRepository {
     try {
       await supabase.rpc('rewards_equip', {'p_item': item.id});
       await load(force: true);
-      _toast('جهّزت «${item.name}» 🌸');
+      _toast('جهّزت «${item.name}»');
       return true;
     } catch (_) {
       return false;
@@ -954,12 +1398,12 @@ class RewardsRepository {
       if (s != null && s.equipped.companion != null) {
         rewardsState.value = _withEquippedCompanion(s, null);
       }
-      _toast('رجعت ${assistantName.value} 🌸');
+      _toast('رجعت ${assistantName.value}');
       return true;
     }
     final s = rewardsState.value;
     if (s == null || !s.isCompanionEarned(item)) {
-      _toast('الرفيق هذا ما انفتحش بعد — كمّل إنجازه الأول 🌸');
+      _toast('الرفيق هذا ما انفتحش بعد — كمّل إنجازه الأول');
       return false;
     }
     companionOverride.value = item.id;
@@ -972,7 +1416,7 @@ class RewardsRepository {
         // is applied (equip unlocks first, then equips).
       }
     }
-    _toast('رفيقك توا «${item.name}» 🌸');
+    _toast('رفيقك توا «${item.name}»');
     return true;
   }
 
@@ -980,7 +1424,7 @@ class RewardsRepository {
     try {
       await supabase.rpc('rewards_select_title', {'p_title': title.id});
       await load(force: true);
-      _toast('لقبك توا «${title.name}» 🏅 يظهر جنب اسمك وين ما كنت');
+      _toast('لقبك توا «${title.name}» يظهر جنب اسمك وين ما كنت');
       return true;
     } catch (_) {
       return false;

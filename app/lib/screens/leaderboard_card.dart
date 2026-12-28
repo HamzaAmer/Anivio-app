@@ -50,7 +50,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
         if (before != null && data.myRank! < before) {
           rewardsToast.value = null;
           rewardsToast.value =
-              '🏆 طلعت للمركز ${data.myRank} في اللوحة الأسبوعية!';
+             ' طلعت للمركز ${data.myRank} في اللوحة الأسبوعية!';
         }
         _lastWeeklyRank = data.myRank;
       }
@@ -88,7 +88,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
             children: [
               Expanded(
                 child: Text(
-                  'لوحة المتصدرين',
+                 'لوحة المتصدرين',
                   style: rewardText(18, FontWeight.w900, rewardInk),
                 ),
               ),
@@ -130,7 +130,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                         text: 'فرصة جديدة للكل',
                         style: TextStyle(fontWeight: FontWeight.w900),
                       ),
-                      TextSpan(text: '، والأول ياخد لقب «أسطورة الموسم».'),
+                      TextSpan(text: '، والأول ياخد لقب «ملك الموسم».'),
                     ],
                   )
                 : const TextSpan(
@@ -142,7 +142,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                       ),
                       TextSpan(
                         text:
-                            ' في Anivio — هذي لوحة الأساطير، ما تتصفّرش أبداً.',
+                           ' في Anivio — هذي لوحة الأساطير، ما تتصفّرش أبداً.',
                       ),
                     ],
                   ),
@@ -159,7 +159,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
               padding: const EdgeInsets.symmetric(vertical: 26),
               child: Center(
                 child: Text(
-                  'جارٍ التحميل…',
+                 'جارٍ التحميل…',
                   style: rewardText(13, FontWeight.w500, rewardMuted),
                 ),
               ),
@@ -169,7 +169,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
               padding: const EdgeInsets.symmetric(vertical: 20),
               child: Center(
                 child: Text(
-                  'اللوحة فاضية توا — شاهد حلقة أو اقرأ فصل وكن أول اسم فيها 🌸',
+                 'اللوحة فاضية توا — شاهد حلقة أو اقرأ فصل وكن أول اسم فيها ',
                   textAlign: TextAlign.center,
                   style: rewardText(13, FontWeight.w500, rewardMuted, h: 1.6),
                 ),
@@ -237,7 +237,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
           Transform.rotate(
             angle: -8 * math.pi / 180,
             child: const AnivioIcon(
-              'crown',
+             'crown',
               size: 26,
               color: rewardGold,
               filled: true,
@@ -268,7 +268,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                   border: Border.all(color: rewardPanel, width: 2),
                 ),
                 child: Text(
-                  '${r.rank}',
+                 '${r.rank}',
                   style: rewardText(
                     12,
                     FontWeight.w900,
@@ -339,7 +339,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
           ),
           child: Center(
             child: Text(
-              '${r.rank}',
+             '${r.rank}',
               style: rewardText(
                 30,
                 FontWeight.w900,
@@ -370,7 +370,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
           SizedBox(
             width: 26,
             child: Text(
-              '${r.rank}',
+             '${r.rank}',
               textAlign: TextAlign.center,
               style: rewardText(
                 15,
@@ -438,7 +438,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
             children: [
               _CountUp(r.points),
               Text(
-                'نقطة',
+               'نقطة',
                 style: rewardText(10.5, FontWeight.w500, rewardMuted),
               ),
             ],
@@ -473,7 +473,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                 style: rewardText(22, FontWeight.w900, const Color(0xFFFB4D6D)),
               ),
               Text(
-                'ترتيبك',
+               'ترتيبك',
                 style: rewardText(11, FontWeight.w500, rewardMuted),
               ),
             ],
@@ -511,12 +511,12 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
                             ),
                             TextSpan(
                               text:
-                                  ' وتعدّي ${data.aboveName} للمركز ${(rank ?? 2) - 1}',
+                                 ' وتعدّي ${data.aboveName} للمركز ${(rank ?? 2) - 1}',
                             ),
                           ],
                         )
                       : const TextSpan(
-                          text: 'اكسب بتلات من المشاهدة والقراءة واطلع في اللوحة 🌸',
+                          text: 'اكسب بتلات من المشاهدة والقراءة واطلع في اللوحة ',
                         ),
                   style: rewardText(13, FontWeight.w500, rewardInk, h: 1.5),
                 ),
@@ -542,7 +542,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
             children: [
               _CountUp(data.myPoints),
               Text(
-                'نقطتك',
+               'نقطتك',
                 style: rewardText(11, FontWeight.w500, rewardMuted),
               ),
             ],
@@ -560,7 +560,7 @@ class _LeaderboardCardState extends State<LeaderboardCard> {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        'أنت',
+       'أنت',
         style: rewardText(10.5, FontWeight.w700, const Color(0xFFFFFFFF)),
       ),
     );
@@ -624,7 +624,7 @@ class _CountUp extends StatelessWidget {
       duration: const Duration(milliseconds: 750),
       curve: Curves.easeOut,
       builder: (context, v, _) => Text(
-        '${v.round()}',
+       '${v.round()}',
         style: rewardText(16, FontWeight.w900, rewardInk),
       ),
     );

@@ -5,6 +5,8 @@
 /// colours follow the app palette so light mode reads correctly.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show LinearProgressIndicator;
 
@@ -38,7 +40,7 @@ Color titleTierColour(TitleTier tier) => switch (tier) {
   TitleTier.rose => const Color(0xFFFB4D6D),
 };
 
-/// «🏅 بداية الحكاية» badge beside a name.
+/// « أول العهد» badge beside a name.
 class TitleBadge extends StatelessWidget {
   const TitleBadge(this.title, {super.key, this.small = false});
   final RewardTitle title;
@@ -57,10 +59,17 @@ class TitleBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: colour.withValues(alpha: 0.55)),
       ),
-      child: Text(
-        '🏅 ${title.name}',
-        maxLines: 1,
-        style: rewardText(small ? 10.5 : 11.5, FontWeight.w700, colour),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnivioIcon('medal', size: small ? 12 : 13, color: colour),
+          const SizedBox(width: 4),
+          Text(
+            title.name,
+            maxLines: 1,
+            style: rewardText(small ? 10.5 : 11.5, FontWeight.w700, colour),
+          ),
+        ],
       ),
     );
   }
@@ -82,17 +91,41 @@ class FramedAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final item = rewardItemById(frameId);
     final ring = item?.colour;
-    return Container(
+    return SizedBox(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: ring == null ? null : Border.all(color: ring, width: 3),
-        boxShadow: ring == null
-            ? null
-            : [BoxShadow(color: ring.withValues(alpha: 0.45), blurRadius: 10)],
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: ring == null ? null : Border.all(color: ring, width: 3),
+                boxShadow: ring == null
+                    ? null
+                    : [
+                        BoxShadow(
+                          color: ring.withValues(alpha: 0.45),
+                          blurRadius: 10,
+                        ),
+                      ],
+              ),
+              child: ClipOval(child: child),
+            ),
+          ),
+          if (item?.asset != null)
+            Positioned(
+              left: -size * 0.09,
+              right: -size * 0.09,
+              top: -size * 0.09,
+              bottom: -size * 0.09,
+              child: IgnorePointer(
+                child: Image.asset(item!.asset!, fit: BoxFit.contain),
+              ),
+            ),
+        ],
       ),
-      child: ClipOval(child: child),
     );
   }
 }
@@ -132,7 +165,7 @@ class RewardsHomeStrip extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       _chip(
-                        '🌸 ${state.balance} بتلة',
+                        ' ${state.balance} بتلة',
                         hot: true,
                         onTap: onOpenStore,
                       ),
@@ -144,7 +177,7 @@ class RewardsHomeStrip extends StatelessWidget {
                             : AnivioColour.faint,
                       ),
                       if (title != null)
-                        _chip('🏅 ${title.name}', onTap: onOpenTitles),
+                        _chip(' ${title.name}', onTap: onOpenTitles),
                     ],
                   ),
                 ),
@@ -276,7 +309,7 @@ class RewardsQuestsSection extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             state.questBonus
-                ? 'كملت مهام اليوم وخديت مكافأتك 🎉 ارجع بكرة لمهام جديدة.'
+                ? 'كملت مهام اليوم وخديت مكافأتك  ارجع بكرة لمهام جديدة.'
                 : 'أكمل الثلاثة وخود مكافأة إضافية +20 بتلة',
             style: rewardText(12.5, FontWeight.w500, rewardMuted),
           ),
@@ -315,7 +348,7 @@ class RewardsQuestsSection extends StatelessWidget {
             child: done
                 ? const Center(
                     child: Text(
-                      '✓',
+                      '',
                       style: TextStyle(
                         color: Color(0xFFFFFFFF),
                         fontSize: 13,
@@ -336,10 +369,7 @@ class RewardsQuestsSection extends StatelessWidget {
               ).copyWith(decoration: done ? TextDecoration.lineThrough : null),
             ),
           ),
-          Text(
-            '+$reward 🌸',
-            style: rewardText(13, FontWeight.w700, rewardPink),
-          ),
+          Text('+$reward ', style: rewardText(13, FontWeight.w700, rewardPink)),
         ],
       ),
     );
@@ -459,4 +489,51 @@ class RewardsUnavailable extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Drawn sakura (five notched petals) — never the emoji.
+class SakuraIcon extends StatelessWidget {
+  const SakuraIcon({
+    super.key,
+    this.size = 16,
+    this.colour = const Color(0xFFFF8FAB),
+  });
+  final double size;
+  final Color colour;
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: _SakuraIconPainter(colour));
+}
+
+class _SakuraIconPainter extends CustomPainter {
+  _SakuraIconPainter(this.colour);
+  final Color colour;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2;
+    final paint = Paint()..color = colour;
+    for (var i = 0; i < 5; i++) {
+      final a = -math.pi / 2 + i * 2 * math.pi / 5;
+      final tip = c + Offset(math.cos(a), math.sin(a)) * r;
+      final left =
+          c + Offset(math.cos(a - 0.55), math.sin(a - 0.55)) * r * 0.62;
+      final right =
+          c + Offset(math.cos(a + 0.55), math.sin(a + 0.55)) * r * 0.62;
+      final notch = c + Offset(math.cos(a), math.sin(a)) * r * 0.78;
+      canvas.drawPath(
+        Path()
+          ..moveTo(c.dx, c.dy)
+          ..quadraticBezierTo(left.dx, left.dy, tip.dx, tip.dy)
+          ..lineTo(notch.dx, notch.dy)
+          ..lineTo(tip.dx, tip.dy)
+          ..quadraticBezierTo(right.dx, right.dy, c.dx, c.dy),
+        paint,
+      );
+    }
+    canvas.drawCircle(c, r * 0.18, Paint()..color = const Color(0xFFFFD166));
+  }
+
+  @override
+  bool shouldRepaint(_SakuraIconPainter old) => old.colour != colour;
 }

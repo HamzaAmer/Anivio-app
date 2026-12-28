@@ -42,6 +42,7 @@ import '../data/app_state.dart'
         supabase,
         syncRepo;
 import '../data/assistant_name.dart';
+import '../data/rewards.dart' show rewardItemById, rewardsState;
 import '../data/auth_gateway.dart';
 import '../data/history_store.dart' show historyStore;
 import '../data/reading_progress.dart' show readingProgress;
@@ -1288,6 +1289,18 @@ class _ReferenceMiaScreenState extends State<ReferenceMiaScreen> {
   /// the same character in the header, greeting and every message.
   /// While a reply streams she thinks; idle otherwise.
   Widget _miaCore(double size, {bool shadow = false, bool announce = false}) {
+    final outfit = rewardItemById(rewardsState.value?.equipped.miaOutfit);
+    if (outfit?.asset != null) {
+      return Image.asset(
+        outfit!.asset!,
+        width: size,
+        height: size * 1.15,
+        fit: BoxFit.contain,
+        semanticLabel: announce
+            ? '${assistantName.value}، مساعدة Anivio'
+            : null,
+      );
+    }
     return MiaCharacter(
       state: _busy ? MiaCharacterState.thinking : MiaCharacterState.idle,
       size: size,

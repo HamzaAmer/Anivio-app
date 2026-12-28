@@ -66,6 +66,7 @@ class FakeRooms implements RoomsSource {
     required String mediaTitle,
     required int episode,
     bool isPublic = true,
+    Duration duration = const Duration(days: 1),
   }) async {
     _check();
     calls.add('create:$title:$mediaTitle:$episode');
@@ -239,7 +240,9 @@ void main() {
     await t.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('rooms: create sheet wires title/work/episode', (t) async {
+  testWidgets('rooms: community joins only, creation is player-only', (
+    t,
+  ) async {
     final rooms = FakeRooms();
     await _pump(
       t,
@@ -248,26 +251,14 @@ void main() {
         roomsSource: rooms,
       ),
     );
-    await t.ensureVisible(find.text('افتح غرفة'));
-    await t.tap(find.text('افتح غرفة'));
-    await t.pump(const Duration(milliseconds: 200));
-    await t.pump(const Duration(milliseconds: 200));
-    final fields = find.byType(TextField);
-    // composer, code, then sheet title/work/episode
-    await t.enterText(fields.at(2), 'سهرة الجمعة');
-    await t.enterText(fields.at(3), 'Frieren');
-    await t.enterText(fields.at(4), '5');
-    await t.tap(find.text('افتح الغرفة').last);
-    await t.pump(const Duration(milliseconds: 500));
-    expect(rooms.calls, contains('create:سهرة الجمعة:Frieren:5'));
-    expect(find.textContaining('ABC123'), findsWidgets);
+    expect(find.text('افتح غرفة'), findsNothing);
+    expect(find.textContaining('من داخل المشغّل'), findsWidgets);
+    expect(find.text('انضم'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('hero artwork fills the frame, no contained strip', (
-    t,
-  ) async {
+  testWidgets('hero artwork fills the frame, no contained strip', (t) async {
     await _pump(
       t,
       const SizedBox(
@@ -288,8 +279,9 @@ void main() {
     expect(find.byType(ImageFiltered), findsNothing);
   });
 
-  testWidgets('home has type chips but no genre strip (search keeps it)',
-      (t) async {
+  testWidgets('home has type chips but no genre strip (search keeps it)', (
+    t,
+  ) async {
     final browse = FakeBrowseSource();
     await _pump(t, ReferenceHomeScreen(source: browse), height: 900);
     expect(find.text('الكل'), findsWidgets);
@@ -338,9 +330,18 @@ void main() {
       browse.calls.where((c) => c.contains('MANGA') && c.contains(':2:')),
       isNotEmpty,
     );
-    await t.scrollUntilVisible(find.text('المزيد من المانغا'), -600,
-        scrollable: find.descendant(
-            of: _verticalScroll(), matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first);
+    await t.scrollUntilVisible(
+      find.text('المزيد من المانغا'),
+      -600,
+      scrollable: find
+          .descendant(
+            of: _verticalScroll(),
+            matching: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
+          )
+          .first,
+    );
     expect(find.text('المزيد من المانغا'), findsOneWidget);
   });
 
@@ -370,9 +371,18 @@ void main() {
       browse.calls.where((c) => c.contains('MOVIE') && c.contains(':2:')),
       isNotEmpty,
     );
-    await t.scrollUntilVisible(find.text('المزيد من الأفلام'), -600,
-        scrollable: find.descendant(
-            of: _verticalScroll(), matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first);
+    await t.scrollUntilVisible(
+      find.text('المزيد من الأفلام'),
+      -600,
+      scrollable: find
+          .descendant(
+            of: _verticalScroll(),
+            matching: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
+          )
+          .first,
+    );
     expect(find.text('المزيد من الأفلام'), findsOneWidget);
   });
 
@@ -398,9 +408,18 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
     }
     expect(browse.calls.where((c) => c.contains(':2:')), isNotEmpty);
-    await t.scrollUntilVisible(find.text('Result p2-0'), -600,
-        scrollable: find.descendant(
-            of: _verticalScroll(), matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first);
+    await t.scrollUntilVisible(
+      find.text('Result p2-0'),
+      -600,
+      scrollable: find
+          .descendant(
+            of: _verticalScroll(),
+            matching: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
+          )
+          .first,
+    );
     expect(find.text('Result p2-0'), findsWidgets);
   });
 

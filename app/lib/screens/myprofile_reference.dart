@@ -271,13 +271,13 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
     final dayValues = historyStore.episodesPerDay();
     final dayMax = dayValues.fold(0, (a, b) => b > a ? b : a);
     const weekdays = [
-      'الاثنين',
-      'الثلاثاء',
-      'الأربعاء',
-      'الخميس',
-      'الجمعة',
-      'السبت',
-      'الأحد',
+     'الاثنين',
+     'الثلاثاء',
+     'الأربعاء',
+     'الخميس',
+     'الجمعة',
+     'السبت',
+     'الأحد',
     ];
     final week = <(String, int, int, bool)>[
       for (var i = 0; i < dayValues.length; i++)
@@ -296,18 +296,18 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
 
     // Last six months, oldest first: (Arabic month, estimated hours).
     const monthNames = [
-      'يناير',
-      'فبراير',
-      'مارس',
-      'أبريل',
-      'مايو',
-      'يونيو',
-      'يوليو',
-      'أغسطس',
-      'سبتمبر',
-      'أكتوبر',
-      'نوفمبر',
-      'ديسمبر',
+     'يناير',
+     'فبراير',
+     'مارس',
+     'أبريل',
+     'مايو',
+     'يونيو',
+     'يوليو',
+     'أغسطس',
+     'سبتمبر',
+     'أكتوبر',
+     'نوفمبر',
+     'ديسمبر',
     ];
     final monthEpisodes = historyStore.episodesPerMonth();
     final months = <(String, double)>[
@@ -437,15 +437,33 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
           final washMid = anivioLightMode ? 0.08 : 0.22;
           return Container(
             decoration: BoxDecoration(
-              gradient: bg?.gradient == null
+              image: bg?.asset == null
+                  ? null
+                  : DecorationImage(
+                      image: AssetImage(bg!.asset!),
+                      fit: BoxFit.cover,
+                      alignment: Alignment.topCenter,
+                      colorFilter: ColorFilter.mode(
+                        Color(0xFF050505)
+                            .withValues(alpha: anivioLightMode ? 0.55 : 0.25),
+                        BlendMode.darken,
+                      ),
+                    ),
+              gradient: bg == null
                   ? null
                   : LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       stops: const [0, 0.55, 1],
                       colors: [
-                        bg!.gradient!.first.withValues(alpha: washTop),
-                        bg.gradient!.last.withValues(alpha: washMid),
+                        (bg.gradient?.first ?? const Color(0x00000000))
+                            .withValues(
+                              alpha: bg.gradient == null ? 0 : washTop,
+                            ),
+                        (bg.gradient?.last ?? const Color(0xFF050505))
+                            .withValues(
+                              alpha: bg.gradient == null ? 0.92 : washMid,
+                            ),
                         const Color(0x00000000),
                       ],
                     ),
@@ -526,25 +544,25 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               child: Column(
                 children: [
                   row(
-                    '🌸 متجر البتلات',
-                    '${state.balance}',
+                   ' متجر البتلات',
+                   '${state.balance}',
                     () => widget.onOpenStore?.call(null),
                   ),
                   Container(height: 1, color: _line),
                   row(
-                    '🏅 الإنجازات والألقاب',
+                   ' الإنجازات والألقاب',
                     title?.name ?? '',
                     widget.onOpenTitles,
                   ),
                   Container(height: 1, color: _line),
                   row(
-                    '🧸 رفيقي',
+                   ' رفيقي',
                     companion?.name ?? name,
                     widget.onOpenAssistantLook ?? widget.onOpenTitles,
                   ),
                   Container(height: 1, color: _line),
                   row(
-                    '💃 حركة $name',
+                   ' حركة $name',
                     motion?.name ?? 'التمايل الهادي',
                     () => widget.onOpenStore?.call('mia'),
                   ),
@@ -577,12 +595,12 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               const SizedBox(height: 8),
               if (nearest == null)
                 Text(
-                  'فتحت كل الألقاب 🎉 باقي بس «أسطورة الموسم».',
+                 'فتحت كل الألقاب  باقي بس «ملك الموسم».',
                   style: _t(13.5, FontWeight.w500, _muted, h: 1.6),
                 )
               else ...[
                 Text(
-                  '«${nearest.name}» — ${nearest.requirement} (واصل ${state.titleProgress(nearest)} من ${nearest.goal})',
+                 '«${nearest.name}» — ${nearest.requirement} (واصل ${state.titleProgress(nearest)} من ${nearest.goal})',
                   style: _t(13.5, FontWeight.w500, _muted, h: 1.6),
                 ),
                 const SizedBox(height: 10),
@@ -684,7 +702,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'الملف الشخصي',
+                 'الملف الشخصي',
                   style: _t(23, FontWeight.w900, _ink, h: 1.2),
                 ),
                 const SizedBox(height: 1),
@@ -693,9 +711,9 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
             ),
           ),
           iconBtn(
-            'pencil',
+           'pencil',
             widget.onEditProfile ?? widget.onOpenAvatar,
-            'تعديل الملف',
+           'تعديل الملف',
           ),
         ],
       ),
@@ -752,6 +770,22 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                       ),
                     ),
                   ),
+                  ValueListenableBuilder<RewardsState?>(
+                    valueListenable: rewardsState,
+                    builder: (context, state, _) {
+                      final f = rewardItemById(state?.equipped.frame);
+                      if (f?.asset == null) return const SizedBox.shrink();
+                      return Positioned(
+                        left: 13,
+                        right: 13,
+                        top: 13,
+                        bottom: 13,
+                        child: IgnorePointer(
+                          child: Image.asset(f!.asset!, fit: BoxFit.contain),
+                        ),
+                      );
+                    },
+                  ),
                   PositionedDirectional(
                     top: 13,
                     start: 13,
@@ -777,7 +811,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                       ),
                       child: Center(
                         child: AnivioIcon(
-                          'camera',
+                         'camera',
                           size: 20,
                           color: const Color(0xFFFFFFFF),
                         ),
@@ -821,13 +855,13 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                 children: [
                   if (title != null) TitleBadge(title),
                   _heroChip(
-                    '${state.streakDays} أيام',
+                   '${state.streakDays} أيام',
                     icon: 'flame',
                     iconColour: state.streakLit
                         ? const Color(0xFFF97316)
                         : AnivioColour.faint,
                   ),
-                  _heroChip('🌸 ${state.balance}'),
+                  _heroChip(' ${state.balance}'),
                 ],
               ),
             );
@@ -851,14 +885,14 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               ),
               if (_auth.signedIn && _memberSinceYear != null)
                 Text(
-                  '$_memberSinceYear',
+                 '$_memberSinceYear',
                   style: _n(13.5, FontWeight.w500, _muted),
                 ),
               Text(' · ', style: _t(13.5, FontWeight.w500, _muted)),
               ValueListenableBuilder<RewardsState?>(
                 valueListenable: rewardsState,
                 builder: (context, state, _) => AnivioIcon(
-                  'flame',
+                 'flame',
                   size: 15,
                   color: (state?.streakLit ?? streak > 0)
                       ? const Color(0xFFF97316)
@@ -887,7 +921,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  'عمل في مكتبتي، موزّعة حول صورتك',
+                 'عمل في مكتبتي، موزّعة حول صورتك',
                   style: _t(14, FontWeight.w700, _muted),
                 ),
               ),
@@ -929,11 +963,11 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                         ),
                         const SizedBox(height: 1),
                         Text(
-                          '${stats.types.values.elementAt(i).works}',
+                         '${stats.types.values.elementAt(i).works}',
                           style: _n(23, FontWeight.w900, _ink, h: 1.2),
                         ),
                         Text(
-                          '${ring[i].$2.round()}%',
+                         '${ring[i].$2.round()}%',
                           style: _n(11.5, FontWeight.w700, _faint),
                         ),
                       ],
@@ -1121,7 +1155,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'إحصائيات ${_type == 'anime'
+                         'إحصائيات ${_type == 'anime'
                               ? 'الأنمي'
                               : _type == 'manga'
                               ? 'المانغا'
@@ -1141,7 +1175,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: 5),
                     child: Text(
-                      '${t.works} عمل',
+                     '${t.works} عمل',
                       style: _t(13, FontWeight.w900, anivioTone(0xFFFB7185)),
                     ),
                   ),
@@ -1204,7 +1238,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'من مكتبتي',
+                       'من مكتبتي',
                         style: _t(10.5, FontWeight.w700, _muted),
                       ),
                     ],
@@ -1339,7 +1373,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                             builder: (context, v, child) =>
                                 Opacity(opacity: v, child: child),
                             child: Text(
-                              '${t.week[i]}',
+                             '${t.week[i]}',
                               style: _n(10.5, FontWeight.w900, _muted),
                             ),
                           ),
@@ -1416,7 +1450,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'اضغط أي نوع يفتح إحصائياته فوق',
+           'اضغط أي نوع يفتح إحصائياته فوق',
             style: _t(12.5, FontWeight.w500, _muted),
           ),
           const SizedBox(height: 8),
@@ -1458,7 +1492,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                 children: [
                   Text(_typeLabel(m), style: _t(15.5, FontWeight.w900, _ink)),
                   Text(
-                    '${t.works} عمل · $share% من المكتبة',
+                   '${t.works} عمل · $share% من المكتبة',
                     style: _t(12, FontWeight.w700, _muted),
                   ),
                 ],
@@ -1479,7 +1513,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  '${t.units}',
+                 '${t.units}',
                   style: _n(19, FontWeight.w900, _ink, h: 1.1),
                 ),
                 Text(
@@ -1830,7 +1864,7 @@ class _CountUp extends StatelessWidget {
   final String suffix;
   final TextStyle style;
   String _fmt(double v) =>
-      '$prefix${decimals > 0 ? v.toStringAsFixed(decimals) : v.round()}$suffix';
+     '$prefix${decimals > 0 ? v.toStringAsFixed(decimals) : v.round()}$suffix';
   @override
   Widget build(BuildContext context) {
     if (MediaQuery.disableAnimationsOf(context) || value == 0) {

@@ -107,6 +107,7 @@ class _FakeRooms implements RoomsSource {
     required String mediaTitle,
     required int episode,
     bool isPublic = true,
+    Duration duration = const Duration(days: 1),
   }) async => roomList.first;
   @override
   Future<Room> joinByCode(String code) async => roomList.first;

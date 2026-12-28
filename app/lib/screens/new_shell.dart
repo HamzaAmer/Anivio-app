@@ -110,6 +110,7 @@ import '../data/rewards.dart'
         RewardsState,
         companionOverride,
         rewardsState,
+        rewardItemById,
         rewardsToast;
 import '../data/mia_daily.dart' show MiaDailyRepository, miaDailyLocalStatus;
 
@@ -1308,6 +1309,28 @@ class _NewShellState extends State<NewShell> {
                                                 height: 64,
                                                 child: Image.asset(
                                                   asset,
+                                                  height: 64,
+                                                  fit: BoxFit.contain,
+                                                  alignment:
+                                                      Alignment.bottomCenter,
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                          final outfit = rewardItemById(
+                                            state?.equipped.miaOutfit,
+                                          );
+                                          if (outfit?.asset != null) {
+                                            return AnivioPressable(
+                                              key: const ValueKey('ai-fab'),
+                                              onTap: _onFloatingTap,
+                                              semanticLabel:
+                                                  assistantName.value,
+                                              child: SizedBox(
+                                                width: AnivioSizes.miaFloating,
+                                                height: 64,
+                                                child: Image.asset(
+                                                  outfit!.asset!,
                                                   height: 64,
                                                   fit: BoxFit.contain,
                                                   alignment:
