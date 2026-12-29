@@ -235,7 +235,13 @@ class BackendStreamSource implements StreamSource {
     // First-seen order of serving providers, for a stable sort tiebreak.
     final providerOrder = <String, int>{};
     final out = <PlayableStream>[];
-    final seenUrls = <String>{};
+    // url -> index in out. The same stream can arrive twice: first
+    // raw with no Arabic track, then with the Arabic track attached
+    // (Deadverse Reloaded 2026-12-29). Dropping the second copy by
+    // url alone threw the Arabic subtitles away and playback
+    // failed, so a duplicate carrying Arabic replaces a copy
+    // without it.
+    final seenUrls = <String, int>{};
 
     void addAnswer(Map<String, dynamic> j) {
       final serving = _servingSource(j);
@@ -267,8 +273,14 @@ class BackendStreamSource implements StreamSource {
           .whereType<Map<String, dynamic>>();
       for (final s in sources) {
         final url = '${s['url'] ?? ''}';
-        if (url.isEmpty || url == 'null' || !seenUrls.add(url)) continue;
-        out.add(
+        if (url.isEmpty || url == 'null') continue;
+        final seenAt = seenUrls[url];
+        if (seenAt != null &&
+            !(hasArabicTrack &&
+                !out[seenAt].subtitles.any((t) => t.lang == 'ar'))) {
+          continue;
+        }
+        final stream =
           PlayableStream(
             url: url,
             audio: AudioKind.sub,
@@ -289,8 +301,13 @@ class BackendStreamSource implements StreamSource {
             ipBound: s['ip_bound'] == true,
             subtitles: subtitles,
             headers: Map<String, String>.from((s['headers'] as Map?) ?? {}),
-          ),
-        );
+          );
+        if (seenAt != null) {
+          out[seenAt] = stream;
+        } else {
+          seenUrls[url] = out.length;
+          out.add(stream);
+        }
       }
     }
 

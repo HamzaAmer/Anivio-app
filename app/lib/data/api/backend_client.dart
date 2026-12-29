@@ -428,8 +428,20 @@ class BackendClient {
   Future<Map<String, dynamic>> health() async =>
       (await _get(_url('/health'))) as Map<String, dynamic>;
 
-  /// Raw text fetch (subtitle files). Same timeout and error type as [ApiClient.getJson].
-  Future<String> fetchText(String url) => _api.getText(url);
+  /// Raw text fetch (subtitle files).
+  ///
+  /// Backend subtitle routes can generate on first request
+  /// (translated.vtt measured 22-43s cold in the 2026-12-29 audit,
+  /// stt.vtt longer), so they get a generation-length timeout; the
+  /// old bare 12s ApiClient default timed the Arabic track out and
+  /// the player honestly failed an episode the backend was about
+  /// to serve. External subtitle files get the backend timeout.
+  Future<String> fetchText(String url) => _api.getText(
+    url,
+    timeout: url.startsWith(_baseUrl) && url.contains('/subtitles/')
+        ? const Duration(seconds: 150)
+        : _backendTimeout,
+  );
 
   Map<String, String> _authHeaders(String? accessToken) =>
       accessToken == null || accessToken.isEmpty

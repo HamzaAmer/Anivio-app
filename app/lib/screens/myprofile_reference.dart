@@ -390,37 +390,33 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
       textDirection: TextDirection.rtl,
       child: Material(
         color: const Color(0x00000000),
-        child: SingleChildScrollView(
-          controller: _scroll,
-          // Preview .screen: padding 18px 18px 118px.
-          padding: const EdgeInsets.fromLTRB(18, 18, 18, 150),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Approved 2026-12-28: equipped background is a living
-              // scene — full-bleed from the very top behind header,
-              // avatar and name, dissolving into the page colour
-              // with no cut edge, parallaxing slower than the
-              // content; ambient petals/glow ride over it.
-              Stack(
-                clipBehavior: Clip.none,
+        // The scene sits OUTSIDE the scroll view, bleeding to the
+        // physical top edge (above the shell's SafeArea, under the
+        // status bar): inside the scroll content it started below
+        // the notch with a hard cut edge and a black band above it
+        // (Hamza screenshot). Content scrolls over it; parallax
+        // moves it slower than the content.
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            _profileScene(context),
+            SingleChildScrollView(
+              controller: _scroll,
+              // Preview .screen: padding 18px 18px 118px.
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 150),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _profileScene(),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _Rise(delayMs: 50, child: _head()),
-                      _heroWithRewards(stats),
-                    ],
-                  ),
+                  _Rise(delayMs: 50, child: _head()),
+                  _heroWithRewards(stats),
+                  _Rise(delayMs: 950, child: _headlineStats(stats)),
+                  _Rise(delayMs: 1080, child: _typeTabs()),
+                  _detailPanel(stats),
+                  _separated(stats),
                 ],
               ),
-              _Rise(delayMs: 950, child: _headlineStats(stats)),
-              _Rise(delayMs: 1080, child: _typeTabs()),
-              _detailPanel(stats),
-              _separated(stats),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -447,13 +443,16 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
   /// with no hard edge, translated at 0.35x scroll for parallax.
   /// Frame/avatar/name render above it in the hero, so the frame
   /// stays visible over the scene.
-  Widget _profileScene() {
-    // Positioned must be the Stack's direct child.
+  Widget _profileScene(BuildContext context) {
+    // Positioned must be the Stack's direct child. viewPadding
+    // survives the shell SafeArea (padding does not): extending
+    // by it puts the image's top at the physical screen edge.
+    final topInset = MediaQuery.viewPaddingOf(context).top;
     return Positioned(
-      left: -18,
-      right: -18,
-      top: -18,
-      height: 560,
+      left: 0,
+      right: 0,
+      top: -topInset,
+      height: 560 + topInset,
       child: ValueListenableBuilder<RewardsState?>(
         valueListenable: rewardsState,
         builder: (context, state, _) {
@@ -497,7 +496,7 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                 final offset = _scroll.hasClients ? _scroll.offset : 0.0;
                 final reduce = MediaQuery.disableAnimationsOf(context);
                 return Transform.translate(
-                  offset: Offset(0, reduce ? 0 : offset.clamp(0, 560) * 0.35),
+                  offset: Offset(0, reduce ? 0 : -offset.clamp(0, 860) * 0.65),
                   child: child,
                 );
               },
@@ -701,11 +700,16 @@ class _ReferenceMyProfileScreenState extends State<ReferenceMyProfileScreen> {
                     builder: (context, state, _) {
                       final f = rewardItemById(state?.equipped.frame);
                       if (f?.asset == null) return const SizedBox.shrink();
+                      // Frame blooms OUTSIDE the orbit ring: at
+                      // inset 8 its decoration ring sat inside the
+                      // avatar circle and the hole clip ate all but
+                      // the tips — invisible (Hamza). Overflowed,
+                      // the ring band shows around the avatar.
                       return Positioned(
-                        left: 8,
-                        right: 8,
-                        top: 8,
-                        bottom: 8,
+                        left: -14,
+                        right: -14,
+                        top: -14,
+                        bottom: -14,
                         child: FrameOverlay(
                           asset: f!.asset!,
                           avatarDiameter: 132,

@@ -141,9 +141,11 @@ class ApiClient {
   /// as [getJson]. Decoded as UTF-8 explicitly: subtitle hosts serve
   /// `text/vtt` with no charset, and package:http's latin1 fallback
   /// garbles every Arabic line.
-  Future<String> getText(String url) async {
+  Future<String> getText(String url, {Duration? timeout}) async {
     try {
-      final res = await _http.get(Uri.parse(url)).timeout(timeout);
+      final res = await _http
+          .get(Uri.parse(url))
+          .timeout(timeout ?? this.timeout);
       final body = utf8.decode(res.bodyBytes, allowMalformed: true);
       if (res.statusCode != 200) {
         throw _exception(res.statusCode, body);

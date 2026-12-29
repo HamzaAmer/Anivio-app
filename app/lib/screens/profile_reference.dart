@@ -39,33 +39,17 @@ import '../design/anivio_sheet.dart';
 import '../data/rewards.dart'
     show RewardsRepository, rewardsState, rewardTitleById;
 import '../design/hold_confirm.dart';
-import '../glass/native_glass.dart' show GlassCircleButton;
 import 'real_data_widgets.dart';
 import 'rewards_widgets.dart'
     show FramedAvatar, RewardsQuestsSection, TitleBadge;
 
 /// One row of a menu; values are filled from real state where shown.
 class _Row {
-  const _Row(
-    this.label, {
-    this.icon,
-    this.value,
-    this.route,
-    this.subtitle,
-    this.glass = false,
-    this.glassSymbol,
-  });
+  const _Row(this.label, {this.icon, this.value, this.route, this.subtitle});
   final String label;
   final String? subtitle;
   final String? icon;
   final String? value;
-
-  /// Apple-glass circle icon instead of the plain glyph (the
-  /// الإنجازات والألقاب and شكل المساعد الشخصي rows).
-  final bool glass;
-
-  /// SF Symbol for the glass circle; [icon] is the fallback glyph.
-  final String? glassSymbol;
 
   /// The shell route this row opens, for navigation rows.
   final String? route;
@@ -432,16 +416,12 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                       _Row(
                         'متجر البتلات',
                         icon: 'shopping-basket',
-                        glass: true,
-                        glassSymbol: 'basket.fill',
                         value: state == null ? null : '${state.balance}',
                         route: 'store',
                       ),
                       _Row(
                         'الإنجازات والألقاب',
                         icon: 'trophy',
-                        glass: true,
-                        glassSymbol: 'trophy.fill',
                         value: state == null
                             ? null
                             : rewardTitleById(state.equipped.titleId)?.name,
@@ -450,8 +430,6 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                       const _Row(
                         'شكل المساعد الشخصي',
                         icon: 'sparkles',
-                        glass: true,
-                        glassSymbol: 'person.crop.circle',
                         route: 'assistantlook',
                       ),
                     ], index: 4),
@@ -592,30 +570,11 @@ class _ReferenceProfileScreenState extends State<ReferenceProfileScreen> {
                 ),
                 child: Row(
                   children: [
-                    if (rows[i].glass) ...[
-                      GlassCircleButton(
-                        onTap: () => _openRow(rows[i]),
-                        symbol: rows[i].glassSymbol ?? 'trophy.fill',
-                        label: rows[i].label,
-                        size: 38,
-                        fallback: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: _surfaceBorder),
-                          ),
-                          child: Center(
-                            child: AnivioIcon(
-                              rows[i].icon ?? 'trophy',
-                              size: 19,
-                              color: AnivioColour.accent2,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 13),
-                    ] else if (rows[i].icon != null) ...[
+                    // Every row icon is the same plain red glyph
+                    // (Hamza): the store/achievements/assistant
+                    // rows' white glass circles clashed with the
+                    // red rows below them.
+                    if (rows[i].icon != null) ...[
                       AnivioIcon(
                         rows[i].icon!,
                         size: 21,

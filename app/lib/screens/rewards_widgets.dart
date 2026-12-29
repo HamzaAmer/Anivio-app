@@ -128,17 +128,21 @@ class FramedAvatar extends StatelessWidget {
           ),
           if (item?.asset != null)
             Positioned(
-              left: -size * 0.14,
-              right: -size * 0.14,
-              top: -size * 0.14,
-              bottom: -size * 0.14,
-              // The generated frames' centre hole is far smaller
-              // than the avatar, so unclipped artwork covered the
-              // face (Hamza). Cut the avatar circle out of the
-              // frame: decorations ring the edge, face stays clear.
+              left: -size * 0.24,
+              right: -size * 0.24,
+              top: -size * 0.24,
+              bottom: -size * 0.24,
+              // The generated frames' decoration ring sits at
+              // ~0.2-0.43 of the artwork width. At the old 1.28x
+              // box with an avatar-sized hole, the clip ate the
+              // whole ring but its tips — frame invisible outside
+              // the avatar (Hamza). At 1.48x with the hole cut a
+              // little inside the avatar edge, a clear decoration
+              // band blooms around the avatar and the face (centre
+              // of the hole) stays uncovered.
               child: IgnorePointer(
                 child: ClipPath(
-                  clipper: _FrameHoleClipper(size / 2),
+                  clipper: _FrameHoleClipper(size * 0.44),
                   child: Image.asset(item!.asset!, fit: BoxFit.contain),
                 ),
               ),
@@ -182,7 +186,7 @@ class FrameOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IgnorePointer(
     child: ClipPath(
-      clipper: _FrameHoleClipper(avatarDiameter / 2),
+      clipper: _FrameHoleClipper(avatarDiameter * 0.44),
       child: Image.asset(asset, fit: BoxFit.contain),
     ),
   );

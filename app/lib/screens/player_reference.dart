@@ -541,6 +541,25 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
   String? _errorHandledFor;
   bool _autoFallbackBusy = false;
 
+  /// Revert guard for a quality switch that looked successful:
+  /// mpv can report the new stream's failure seconds after open()
+  /// returned and the playlist loaded (dead segment host). While
+  /// this is set, an engine error on the switched-to copy reverts
+  /// to the previously-working quality at the saved position
+  /// instead of the generic fallback — which excludes the previous
+  /// copy as already "tried", exhausts every variant and lands on
+  /// «انقطع الاتصال» at 0:00 (Hamza's iPhone, 2026-12-29). Cleared
+  /// once playback has genuinely progressed past the switch point,
+  /// and on episode change.
+  ({
+    PlayableStream previous,
+    String targetUrl,
+    Duration pos,
+    double rate,
+    bool wasPlaying,
+  })?
+  _switchGuard;
+
   final Map<int, int> _resumeSecs = {};
 
   /// Episodes already marked completed in this player session, so
@@ -1255,9 +1274,20 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       _lastSavedSecond = _b.position.inSeconds;
       _saveResume();
     }
+    // The switched-to quality is genuinely playing past the switch
+    // point: the revert guard has done its job.
+    final guard = _switchGuard;
+    if (guard != null &&
+        _b.error == null &&
+        _b.playing &&
+        _b.position > guard.pos + const Duration(seconds: 10)) {
+      _switchGuard = null;
+    }
     // Engine failure on a fresh variant: silently try the next one.
     // While a watch tap is opening, _playWithSubtitleFallback owns
     // that failover — racing it from here would open two copies.
+    // A failure on a just-switched quality reverts to the previous
+    // working quality first (see _switchGuard).
     if (_b.error != null &&
         !_switching &&
         !_starting &&
@@ -1266,7 +1296,12 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         _variants.isNotEmpty &&
         _errorHandledFor != _openingUrl) {
       _errorHandledFor = _openingUrl;
-      _tryNextVariant();
+      if (guard != null && _openingUrl == guard.targetUrl) {
+        _switchGuard = null;
+        _revertQualitySwitch(guard);
+      } else {
+        _tryNextVariant();
+      }
     }
     // Completion threshold: reaching 90% (credits) marks exactly
     // this episode watched, even if the user exits before the
@@ -1475,6 +1510,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     if (i < 0 || i >= _eps.length || i == _i) return;
     _saveResume();
     _pendingResume = null;
+    _switchGuard = null;
     _watchQueued = false;
     _watchHint = null;
     _endWatchWait();
@@ -1500,84 +1536,184 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     }
   }
 
-  Future<void> _switchQuality(String qualityKey) async {
-    if (_switching) return;
-    PlayableStream? target;
-    // A playable copy of the tier beats an IP-bound one, and a
-    // playable container beats an MKV (the iOS rule).
-    for (final v in _variants) {
-      if (v.qualityKey == qualityKey && !v.ipBound && !v.isMkv) {
-        target = v;
-        break;
+  /// Waits for the real outcome of an open: mpv's open() returns
+  /// before the stream proves itself, and its failure arrives
+  /// asynchronously on the error stream. Success is ready with a
+  /// known duration and the resume seek landed; failure is an
+  /// engine error, or nothing proven within the stall window.
+  Future<bool> _waitOpenOutcome(Duration resumePos) async {
+    bool proven() =>
+        _b.error == null &&
+        _b.ready &&
+        _b.duration > Duration.zero &&
+        (resumePos == Duration.zero ||
+            _b.position >= resumePos - const Duration(seconds: 2));
+    if (_b.error != null) return false;
+    if (proven()) return true;
+    final done = Completer<bool>();
+    void check() {
+      if (done.isCompleted) return;
+      if (_b.error != null) {
+        done.complete(false);
+      } else if (proven()) {
+        done.complete(true);
       }
     }
-    target ??= _variants
-        .where((v) => v.qualityKey == qualityKey && !v.ipBound)
-        .firstOrNull;
-    target ??= _variants.where((v) => v.qualityKey == qualityKey).firstOrNull;
-    if (target == null || target == _current) {
-      setState(() => _quality = qualityKey);
-      return;
-    }
-    final next = target;
-    final previous = _current;
-    final wasPlaying = _b.playing;
-    final rate = _b.rate;
-    final pos = _b.position;
-    setState(() {
-      _switching = true;
-      _quality = next.qualityKey;
-      _provider = next.provider.isEmpty ? null : next.provider;
+
+    _b.addListener(check);
+    final poll = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      check();
     });
-    _triedUrls.add(next.url);
-    _openingUrl = next.url;
+    final timeout = Timer(const Duration(seconds: 25), () {
+      if (!done.isCompleted) done.complete(_b.error == null && proven());
+    });
+    try {
+      return await done.future;
+    } finally {
+      poll.cancel();
+      timeout.cancel();
+      _b.removeListener(check);
+    }
+  }
+
+  /// Opens [v] at [pos] with the user's speed/pause/subtitle state
+  /// restored, and throws unless the stream actually proves itself
+  /// (see [_waitOpenOutcome]).
+  Future<void> _openVariantAt(
+    PlayableStream v, {
+    required Duration pos,
+    required double rate,
+    required bool wasPlaying,
+  }) async {
+    _triedUrls.add(v.url);
+    _openingUrl = v.url;
     _errorHandledFor = null;
     // Seek issued right after open is dropped while the new stream
     // buffers (quality switch restarted from 0). Park the position;
     // _changed seeks once ready+duration are known.
     if (pos > Duration.zero) _pendingResume = pos;
+    await _prepareArabicSubtitle(v);
+    await _b.open(v);
+    if (_b.error != null) throw StateError('stream open failed');
+    await _applySub(v);
+    // A fresh open resets rate/style in the engine: restore the
+    // user's speed and subtitle look, and their pause state.
+    _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
+    if (rate != 1) await _b.setRate(rate);
+    if (wasPlaying) {
+      await _b.play();
+    } else {
+      await _b.pause();
+    }
+    if (!await _waitOpenOutcome(pos)) {
+      throw StateError('stream did not prove itself');
+    }
+  }
+
+  /// A switched-to quality failed (possibly seconds after it looked
+  /// fine): reopen the previously-working quality at the saved
+  /// position. Only if that also fails does the honest error show,
+  /// still carrying the saved position for retry.
+  Future<void> _revertQualitySwitch(
+    ({
+      PlayableStream previous,
+      String targetUrl,
+      Duration pos,
+      double rate,
+      bool wasPlaying,
+    })
+    guard,
+  ) async {
+    if (_switching) return;
+    final previous = guard.previous;
+    if (mounted) {
+      setState(() {
+        _switching = true;
+        _quality = previous.qualityKey;
+        _provider = previous.provider.isEmpty ? null : previous.provider;
+      });
+    }
     try {
-      await _prepareArabicSubtitle(next);
-      await _b.open(next);
-      if (_b.error != null) throw StateError('stream open failed');
-      await _applySub(next);
-      // A fresh open resets rate/style in the engine: restore the
-      // user's speed and subtitle look, and their pause state.
-      _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
-      if (rate != 1) await _b.setRate(rate);
-      if (wasPlaying) {
-        await _b.play();
-      } else {
-        await _b.pause();
-      }
+      await _openVariantAt(
+        previous,
+        pos: guard.pos,
+        rate: guard.rate,
+        wasPlaying: guard.wasPlaying,
+      );
       if (mounted) setState(() => _failed = false);
+      _showToast('تعذّر تبديل الجودة، عُدنا للجودة السابقة');
+    } catch (_) {
+      if (guard.pos > Duration.zero) _pendingResume = guard.pos;
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
+  }
+
+  Future<void> _switchQuality(String qualityKey) async {
+    if (_switching) return;
+    final previous = _current;
+    // Same source's other tier first — it was just serving this
+    // episode — then any playable copy; a playable container beats
+    // an MKV (the iOS rule), and an IP-bound copy is last.
+    final tier = _variants.where((v) => v.qualityKey == qualityKey).toList();
+    int rank(PlayableStream v) =>
+        (previous != null && v.provider == previous.provider ? 0 : 4) +
+        (v.ipBound ? 2 : 0) +
+        (v.isMkv ? 1 : 0);
+    tier.sort((a, b) => rank(a).compareTo(rank(b)));
+    final target = tier.firstOrNull;
+    if (target == null || target == previous) {
+      setState(() => _quality = qualityKey);
+      return;
+    }
+    final next = target;
+    final wasPlaying = _b.playing;
+    final rate = _b.rate;
+    // The parked resume wins over a position an earlier failed open
+    // already reset to zero.
+    final parked = _pendingResume;
+    final pos = (parked != null && parked > _b.position) ? parked : _b.position;
+    _switchGuard = null;
+    setState(() {
+      _switching = true;
+      _quality = next.qualityKey;
+      _provider = next.provider.isEmpty ? null : next.provider;
+    });
+    try {
+      await _openVariantAt(next, pos: pos, rate: rate, wasPlaying: wasPlaying);
+      if (mounted) setState(() => _failed = false);
+      // The stream proved itself, but a dead segment host can still
+      // surface seconds later: keep the revert guard armed until
+      // playback genuinely progresses past the switch point.
+      if (previous != null) {
+        _switchGuard = (
+          previous: previous,
+          targetUrl: next.url,
+          pos: pos,
+          rate: rate,
+          wasPlaying: wasPlaying,
+        );
+      }
     } catch (_) {
       if (previous != null) {
-        if (mounted) {
-          setState(() {
-            _quality = previous.qualityKey;
-            _provider = previous.provider.isEmpty ? null : previous.provider;
-          });
-        }
-        _triedUrls.add(previous.url);
-        _openingUrl = previous.url;
-        _errorHandledFor = null;
-        try {
-          if (pos > Duration.zero) _pendingResume = pos;
-          await _b.open(previous);
-          await _applySub(previous);
-          _b.setSubtitleStyle(size: _subSize, bg: _subBg, pos: _subPos);
-          if (rate != 1) await _b.setRate(rate);
-          if (wasPlaying) {
-            await _b.play();
-          } else {
-            await _b.pause();
-          }
-        } catch (_) {}
+        // _switching is still true here; hand over to the revert
+        // path, which owns the flag from now on.
+        _switching = false;
+        await _revertQualitySwitch((
+          previous: previous,
+          targetUrl: next.url,
+          pos: pos,
+          rate: rate,
+          wasPlaying: wasPlaying,
+        ));
+      } else {
+        if (pos > Duration.zero) _pendingResume = pos;
+        if (mounted) setState(() => _failed = true);
+        _showToast('تعذّر تبديل الجودة');
       }
-      _showToast('تعذّر تبديل الجودة');
     } finally {
-      if (mounted) {
+      if (mounted && _switching) {
         setState(() => _switching = false);
         if (_b.error != null) _changed();
       }
@@ -1602,11 +1738,20 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
           // «انقطع الاتصال».
           final fresh = await _reResolveFresh();
           if (fresh.isNotEmpty) continue;
+          final parked = _pendingResume;
+          if (parked != null && parked > _b.position) {
+            _pendingResume = parked;
+          } else if (_b.position > Duration.zero) {
+            _pendingResume = _b.position;
+          }
           if (mounted) setState(() => _failed = true);
           return false;
         }
         final candidate = next;
-        final pos = _b.position;
+        final parked = _pendingResume;
+        final pos = (parked != null && parked > _b.position)
+            ? parked
+            : _b.position;
         final rate = _b.rate;
         final wasPlaying = _b.playing || _started;
         try {
@@ -4112,7 +4257,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               ),
               const SizedBox(height: 7),
               Text(
-                'تعذّر تحميل الحلقة. موضعك محفوظ عند ${_fmt(_b.position)}',
+                'تعذّر تحميل الحلقة. موضعك محفوظ عند ${_fmt((_pendingResume != null && _pendingResume! > _b.position) ? _pendingResume! : _b.position)}',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontFamily: AnivioType.arabicFace,
