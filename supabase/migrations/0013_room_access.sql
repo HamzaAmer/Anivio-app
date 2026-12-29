@@ -71,6 +71,47 @@ create table if not exists public.room_join_attempts (
 alter table public.room_join_attempts enable row level security;
 revoke all on public.room_join_attempts from public, anon, authenticated;
 
+-- Re-running after 0024/0027 must keep refusing expired rooms
+-- (the plain version inserts a member and trips reject_expired_room).
+do $guard$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'rooms'
+               and column_name = 'expires_at') then
+    execute $fn$
+create or replace function public.join_room_by_code(room_code text)
+returns setof public.rooms
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  caller uuid := auth.uid();
+  target public.rooms;
+  attempt_count integer;
+begin
+  if caller is null then raise exception 'not authenticated' using errcode = '42501'; end if;
+  insert into public.room_join_attempts as rate (user_id, attempts)
+    values (caller, 1)
+    on conflict (user_id) do update set
+      attempts = case when rate.window_start < now() - interval '1 minute'
+        then 1 else rate.attempts + 1 end,
+      window_start = case when rate.window_start < now() - interval '1 minute'
+        then now() else rate.window_start end
+    returning attempts into attempt_count;
+  -- Empty responses preserve the attempt counter for failed guesses.
+  if attempt_count > 20 or room_code is null
+      or room_code !~ '^[A-Za-z0-9]{4,12}$' then return; end if;
+  select * into target from public.rooms
+  where code = upper(room_code) and expires_at > now();
+  if not found then return; end if;
+  insert into public.room_members(room_id, user_id, display_name)
+    values (target.id, caller, '')
+    on conflict (room_id, user_id) do nothing;
+  return next target;
+end;
+$$;
+    $fn$;
+  else
+    execute $fn$
 create or replace function public.join_room_by_code(room_code text)
 returns setof public.rooms
 language plpgsql security definer set search_path = ''
@@ -100,6 +141,9 @@ begin
   return next target;
 end;
 $$;
+    $fn$;
+  end if;
+end $guard$;
 revoke all on function public.join_room_by_code(text) from public, anon;
 grant execute on function public.join_room_by_code(text) to authenticated;
 notify pgrst, 'reload schema';

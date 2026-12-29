@@ -514,11 +514,12 @@ void main() {
       expect(find.text('ميا'), findsOneWidget);
       expect(find.text('Mia'), findsOneWidget);
       expect(find.text('حماية الحرق مفعّلة'), findsWidgets);
-      expect(find.textContaining('أنا ميا'), findsOneWidget);
+      // User-named assistant (default Mia), bidi-isolated inline.
+      expect(find.textContaining('أنا \u2068ميا\u2069'), findsOneWidget);
       expect(find.text('جرّب تسألني'), findsOneWidget);
       expect(find.text('لخّص لي وين وقفت'), findsOneWidget);
       expect(find.text('أكمل المانغا من وين وقف الأنمي'), findsOneWidget);
-      expect(find.text('اسأل ميا عن أنمي أو مانغا أو مانهوا…'), findsOneWidget);
+      expect(find.text('اسأل \u2068ميا\u2069 عن أنمي أو مانغا أو مانهوا…'), findsOneWidget);
       expect(find.byKey(const ValueKey('miaNewConversation')), findsOneWidget);
       expect(find.byKey(const ValueKey('miaMic')), findsOneWidget);
       expect(find.byKey(const ValueKey('miaSend')), findsOneWidget);
@@ -690,11 +691,11 @@ void main() {
       await t.tap(find.byKey(const ValueKey('miaSettings')));
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
-      expect(find.text('إعدادات ميا'), findsOneWidget);
+      expect(find.text('إعدادات \u2068ميا\u2069'), findsOneWidget);
       // Style segment persists and confirms above the open sheet.
       await t.tap(find.text('مختصر'));
       await t.pump();
-      expect(find.text('إعدادات ميا'), findsOneWidget);
+      expect(find.text('إعدادات \u2068ميا\u2069'), findsOneWidget);
       expect(find.textContaining('أسلوب الرد: مختصر'), findsOneWidget);
       var prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(MiaSettings.styleKey), 'short');

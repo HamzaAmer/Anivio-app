@@ -31,6 +31,21 @@ Future<void> _loadFonts() async {
   await loader.load();
 }
 
+
+/// Home's endless tail is lazy slivers: one jump to the estimated
+/// max extent can land short of the real end (the page grew with
+/// the rewards strip), so keep jumping as extents correct until
+/// [finder] is built.
+Future<void> _scrollHomeTo(WidgetTester t, Finder finder) async {
+  for (var i = 0; i < 10 && finder.evaluate().isEmpty; i++) {
+    final pos = t.state<ScrollableState>(find.byType(Scrollable).first).position;
+    pos.jumpTo(pos.maxScrollExtent);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pump();
+  }
+}
+
 /// A sheet like the app's own: grab handle, title, scrollable body.
 class _SheetHarness extends StatefulWidget {
   const _SheetHarness({this.confirmDismiss});
@@ -385,11 +400,11 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.pump();
       expect(airedFeed.items.value.length, 24);
-      expect(find.text('حلقات أقدم'), findsOneWidget);
       // The بتلات strip above the feed makes the page taller, so the
       // appended rows can sit below the cache extent: scroll to them.
-      pos.jumpTo(pos.maxScrollExtent);
-      await t.pump();
+      await _scrollHomeTo(t, find.text('حلقات أقدم'));
+      expect(find.text('حلقات أقدم'), findsOneWidget);
+      await _scrollHomeTo(t, find.text('أمس'));
       expect(find.text('أمس'), findsOneWidget);
       expect(find.text('Older 0'), findsOneWidget);
     });
@@ -436,6 +451,7 @@ void main() {
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       expect(airedFeed.failed.value, isTrue);
+      await _scrollHomeTo(t, find.text('حاول مرة ثانية'));
       expect(find.text('حاول مرة ثانية'), findsOneWidget);
 
       fail = false;

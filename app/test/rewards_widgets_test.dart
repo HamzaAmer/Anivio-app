@@ -41,10 +41,20 @@ void main() {
   testWidgets('store shows preview items and balance', (tester) async {
     await tester.pumpWidget(_host(const ReferenceStoreScreen()));
     await tester.pump();
-    expect(find.text('متجر البتلات 🌸'), findsOneWidget);
-    expect(find.text('🌸 420 بتلة معاك'), findsOneWidget);
+    // No emoji in UI (Hamza): drawn icon + plain title text.
+    expect(find.text('متجر البتلات '), findsOneWidget);
+    expect(find.text(' 420 بتلة معاك'), findsOneWidget);
     expect(find.text('إطار الساكورا'), findsOneWidget);
-    expect(find.text('🌸 200'), findsOneWidget);
+    // Several frames cost 200 now; scope the price to Sakura's row.
+    expect(
+      find.descendant(
+        of: find
+            .ancestor(of: find.text('إطار الساكورا'), matching: find.byType(Row))
+            .first,
+        matching: find.text(' 200'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('إطارات الصورة'), findsOneWidget);
     expect(find.text('حركات المساعدة'), findsOneWidget);
     // Companions are earned by achievements: no store section.
@@ -68,8 +78,8 @@ void main() {
   testWidgets('titles show locked progress and chosen', (tester) async {
     await tester.pumpWidget(_host(const ReferenceTitlesScreen()));
     await tester.pump();
-    expect(find.text('الألقاب 🏅'), findsOneWidget);
-    expect(find.text('مختار ✓'), findsOneWidget);
+    expect(find.text('الألقاب '), findsOneWidget);
+    expect(find.text('مختار '), findsOneWidget);
     expect(find.text('واصل 6 من 7'), findsOneWidget);
   });
 
@@ -78,7 +88,7 @@ void main() {
       _host(RewardsHomeStrip(onOpenStore: () {}, onOpenTitles: () {})),
     );
     await tester.pump();
-    expect(find.text('🌸 420 بتلة'), findsOneWidget);
+    expect(find.text('420 بتلة'), findsOneWidget);
     expect(find.text('سلسلة 6 أيام'), findsOneWidget);
     expect(find.text('مهام اليوم'), findsNothing);
   });

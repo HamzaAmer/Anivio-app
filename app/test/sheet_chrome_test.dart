@@ -103,7 +103,9 @@ Future<void> _pumpShell(WidgetTester t) async {
 }
 
 /// The capsule bar and Mia, as the shell wraps them: pointer-ignoring
-/// and fully faded while a sheet is open, live otherwise.
+/// and slid off by layout while a sheet is open, live otherwise.
+/// Mia has no opacity wrapper — a compositing layer put her under
+/// native Apple glass on iOS (Hamza); she hides by position only.
 void _expectChrome(WidgetTester t, {required bool hidden}) {
   for (final (finder, isBar) in [
     (find.byType(GlassTabBar), true),
@@ -124,12 +126,14 @@ void _expectChrome(WidgetTester t, {required bool hidden}) {
       );
       expect((pos.bottom ?? 0) < 0, hidden);
     } else {
-      final fade = t.widget<AnimatedOpacity>(
-        find
-            .ancestor(of: finder, matching: find.byType(AnimatedOpacity))
-            .first,
+      expect(
+        find.ancestor(of: finder, matching: find.byType(AnimatedOpacity)),
+        findsNothing,
       );
-      expect(fade.opacity, hidden ? 0 : 1);
+      final pos = t.widget<Positioned>(
+        find.ancestor(of: finder, matching: find.byType(Positioned)).first,
+      );
+      expect((pos.bottom ?? 0) < 0, hidden, reason: 'mia bottom=${pos.bottom} left=${pos.left} top=${pos.top}');
     }
   }
 }
@@ -177,6 +181,8 @@ void main() {
     await _tapText(t, 'Wired Season Show');
     await _tapText(t, 'أضف لمكتبتي');
     expect(find.text('حالة العمل في مكتبتك'), findsOneWidget);
+    // Mia slides off by layout (300ms); let it land before asserting.
+    await t.pump(const Duration(milliseconds: 400));
     _expectChrome(t, hidden: true);
 
     // The last option sits where the capsule bar was; the tap must
@@ -184,6 +190,8 @@ void main() {
     await _tapText(t, 'تركته');
     expect(myList.of(42)?.status, 'dropped');
     expect(find.text('حالة العمل في مكتبتك'), findsNothing);
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump();
     _expectChrome(t, hidden: false);
     expect(anivioOpenSheetCount.value, 0);
   });
@@ -210,15 +218,17 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 350));
     expect(find.text('حالة العمل في مكتبتك'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 400));
     _expectChrome(t, hidden: true);
 
     await _tapText(t, 'تركته');
     expect(myList.of(42)?.status, 'dropped');
     expect(find.text('حالة العمل في مكتبتك'), findsNothing);
     // The dialog route's reverse transition must finish before the
-    // gate unmounts and releases the chrome.
-    await t.pump(const Duration(milliseconds: 400));
-    await t.pump();
+    // gate unmounts and releases the chrome, and Mia's 300ms layout
+    // slide back must land.
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pump(const Duration(milliseconds: 500));
     _expectChrome(t, hidden: false);
     expect(anivioOpenSheetCount.value, 0);
   });
