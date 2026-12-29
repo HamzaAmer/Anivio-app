@@ -393,10 +393,10 @@ class HistoryStore extends ChangeNotifier {
 
   /// Every completed episode across all titles (title unlocks).
   int get totalWatchedEpisodes => _watched.entries.fold(
-        0,
-        (sum, e) =>
-            sum + e.value.difference(_unwatched[e.key] ?? const <int>{}).length,
-      );
+    0,
+    (sum, e) =>
+        sum + e.value.difference(_unwatched[e.key] ?? const <int>{}).length,
+  );
 
   /// Every completed chapter across all titles (title unlocks).
   int get totalReadChapters =>
@@ -595,12 +595,15 @@ class HistoryStore extends ChangeNotifier {
     avatarIndex = index;
     // https-only: a cleartext custom avatar is never stored/loaded.
     avatarRevision++;
-    // https URL, or a local cropped file ('file:/path') kept on
-    // this device until its upload to the avatars bucket succeeds.
+    // Own-bucket storage reference, a legacy https URL (filtered
+    // to this project's bucket when displayed), or a local cropped
+    // file ('file:/path') kept until its upload succeeds.
     final trimmed = url?.trim();
     avatarUrl =
         (trimmed == null ||
-            !(trimmed.startsWith('https://') || trimmed.startsWith('file:')))
+            !(trimmed.startsWith('anivio-avatar-storage:') ||
+                trimmed.startsWith('https://') ||
+                trimmed.startsWith('file:')))
         ? null
         : trimmed;
     notifyListeners();

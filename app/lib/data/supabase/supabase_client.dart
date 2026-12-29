@@ -106,6 +106,29 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
 const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
+/// Resolves a stored avatar reference to a loadable URL. Only this
+/// project's own avatars bucket is ever loaded: an arbitrary https
+/// value (a tracking pixel planted in profiles.avatar_url) resolves
+/// to null instead of being fetched by other users' phones.
+String? resolveAvatarReference(String? value, {String baseUrl = supabaseUrl}) {
+  if (value == null || value.isEmpty || baseUrl.isEmpty) return null;
+  final base = baseUrl.replaceAll(RegExp(r'/+$'), '');
+  final token = RegExp(
+    r'^anivio-avatar-storage:([0-9a-fA-F-]{36}/avatar\.png)(\?v=[0-9]+)?$',
+  ).firstMatch(value);
+  if (token != null) {
+    return '$base/storage/v1/object/public/avatars/${token.group(1)}${token.group(2) ?? ''}';
+  }
+  // Legacy full URL from before references were stored relatively:
+  // accepted only on this project's own storage path.
+  if (RegExp(
+    '^${RegExp.escape(base)}/storage/v1/object/public/avatars/[0-9a-fA-F-]{36}/avatar\\.png(\\?v=[0-9]+)?\$',
+  ).hasMatch(value)) {
+    return value;
+  }
+  return null;
+}
+
 class AuthSession {
   AuthSession({
     required this.accessToken,
@@ -423,6 +446,7 @@ class SupabaseClient {
     String password, {
     String? displayName,
   }) async {
+    final challenge = await _startPkce('signup');
     final j = await _send(
       () => _http.post(
         Uri.parse(
@@ -432,6 +456,8 @@ class SupabaseClient {
         body: jsonEncode({
           'email': email,
           'password': password,
+          'code_challenge': challenge,
+          'code_challenge_method': 's256',
           if (displayName != null) 'data': {'display_name': displayName},
         }),
       ),
@@ -441,6 +467,7 @@ class SupabaseClient {
       _verifier = null;
       try {
         await _store.delete(key: _kVerifier);
+        await _store.delete(key: _kPkcePurpose);
       } catch (_) {}
       try {
         await (await SharedPreferences.getInstance()).remove(_kVerifier);
@@ -496,15 +523,25 @@ class SupabaseClient {
 
   /// Re-sends an auth email: [type] 'signup' for the confirmation mail,
   /// 'email_change' while a new address waits for confirmation.
-  Future<void> resend(String email, {String type = 'signup'}) => _send(
-    () => _http.post(
-      Uri.parse(
-        '$url/auth/v1/resend?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+  Future<void> resend(String email, {String type = 'signup'}) async {
+    final challenge = await _startPkce(
+      type == 'email_change' ? 'email_change' : 'signup',
+    );
+    await _send(
+      () => _http.post(
+        Uri.parse(
+          '$url/auth/v1/resend?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+        ),
+        headers: _headers(auth: false),
+        body: jsonEncode({
+          'type': type,
+          'email': email,
+          'code_challenge': challenge,
+          'code_challenge_method': 's256',
+        }),
       ),
-      headers: _headers(auth: false),
-      body: jsonEncode({'type': type, 'email': email}),
-    ),
-  );
+    );
+  }
 
   /// The signed-in user, or null when signed out. Throws on network/server
   /// failure so callers do not mistake "could not check" for "signed out".
@@ -554,13 +591,18 @@ class SupabaseClient {
   /// pending address GoTrue reports, when it reports one.
   Future<String?> updateEmail(String email) async {
     if (!signedIn) throw ApiException('not signed in');
+    final challenge = await _startPkce('email_change');
     final j = await _send(
       () => _http.put(
         Uri.parse(
           '$url/auth/v1/user?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
         ),
         headers: _headers(),
-        body: jsonEncode({'email': email}),
+        body: jsonEncode({
+          'email': email,
+          'code_challenge': challenge,
+          'code_challenge_method': 's256',
+        }),
       ),
     );
     return j is Map ? (j['new_email'] as String? ?? email) : email;
@@ -612,24 +654,43 @@ class SupabaseClient {
   }
 
   String? _verifier;
+  String? _pkcePurpose;
+
+  /// Purpose of the PKCE flow whose code was just exchanged
+  /// ('recovery', 'signup', 'email_change', 'oauth'), so the app can
+  /// route a recovery link to the new-password screen. Null after
+  /// any other sign-in path.
+  String? get lastPkcePurpose => _pkcePurpose;
   static const _kVerifier = 'anivio_pkce_verifier_v1';
+  static const _kPkcePurpose = 'anivio_pkce_purpose_v1';
 
   /// Redirect the browser returns to after Google. Must be in Supabase > Auth > URL Configuration.
   static const oauthRedirect = 'anivio://login-callback';
 
-  /// Starts Google sign-in (PKCE). Returns the URL to open in the browser.
-  Future<Uri> oauthUrl(String provider) async {
+  /// Starts a PKCE flow: stores a fresh verifier on this device and
+  /// returns its challenge. Email links (signup, resend, recovery,
+  /// email change) and Google all use it, so a link minted for
+  /// somebody else's account cannot sign this phone into it — the
+  /// returning code only exchanges with the verifier kept here.
+  Future<String> _startPkce(String purpose) async {
     final rnd = Random.secure();
     _verifier = base64Url
         .encode(List<int>.generate(48, (_) => rnd.nextInt(256)))
         .replaceAll('=', '');
-    // Android may kill the app while the browser is in front; the
-    // verifier must survive that or the returning code cannot be
-    // exchanged and Google sign-in silently lands back on signup.
+    // Android may kill the app while the browser/mail app is in
+    // front; the verifier must survive that or the returning code
+    // cannot be exchanged.
+    _pkcePurpose = purpose;
     await _store.write(key: _kVerifier, value: _verifier);
-    final challenge = base64Url
+    await _store.write(key: _kPkcePurpose, value: purpose);
+    return base64Url
         .encode(sha256.convert(utf8.encode(_verifier!)).bytes)
         .replaceAll('=', '');
+  }
+
+  /// Starts Google sign-in (PKCE). Returns the URL to open in the browser.
+  Future<Uri> oauthUrl(String provider) async {
+    final challenge = await _startPkce('oauth');
     return Uri.parse('$url/auth/v1/authorize').replace(
       queryParameters: {
         'provider': provider,
@@ -651,6 +712,7 @@ class SupabaseClient {
     if (v == null) {
       try {
         v = await _store.read(key: _kVerifier);
+        _pkcePurpose = await _store.read(key: _kPkcePurpose);
       } catch (_) {}
     }
     if (code == null || v == null) return false;
@@ -666,6 +728,7 @@ class SupabaseClient {
       _verifier = null;
       try {
         await _store.delete(key: _kVerifier);
+        await _store.delete(key: _kPkcePurpose);
       } catch (_) {}
       try {
         await (await SharedPreferences.getInstance()).remove(_kVerifier);
@@ -675,72 +738,31 @@ class SupabaseClient {
   }
 
   /// Sends the reset email. The link returns to the app (anivio://login-callback).
-  Future<void> requestPasswordReset(String email) => _send(
-    () => _http.post(
-      Uri.parse(
-        '$url/auth/v1/recover?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+  Future<void> requestPasswordReset(String email) async {
+    final challenge = await _startPkce('recovery');
+    await _send(
+      () => _http.post(
+        Uri.parse(
+          '$url/auth/v1/recover?redirect_to=${Uri.encodeQueryComponent(oauthRedirect)}',
+        ),
+        headers: _headers(auth: false),
+        body: jsonEncode({
+          'email': email,
+          'code_challenge': challenge,
+          'code_challenge_method': 's256',
+        }),
       ),
-      headers: _headers(auth: false),
-      body: jsonEncode({'email': email}),
-    ),
-  );
-
-  /// Handles the recovery link (anivio://login-callback#access_token=...&type=recovery).
-  /// Returns true if it was one; the temporary session then lets the user set a new password.
-  Future<bool> completeRecovery(Uri link) async {
-    if (link.scheme != 'anivio' ||
-        link.host != 'login-callback' ||
-        link.fragment.isEmpty) {
-      return false;
-    }
-    final fragment = Uri.splitQueryString(link.fragment);
-    if (fragment['type'] != 'recovery') return false;
-    return _validateFragmentSession(fragment);
-  }
-
-  /// Validate email-link credentials with Supabase before selecting local data.
-  Future<bool> completeFragmentSession(Uri link) async {
-    if (link.scheme != 'anivio' ||
-        link.host != 'login-callback' ||
-        link.fragment.isEmpty) {
-      return false;
-    }
-    final fragment = Uri.splitQueryString(link.fragment);
-    if (!{'signup', 'email_change', 'magiclink'}.contains(fragment['type'])) {
-      return false;
-    }
-    return _validateFragmentSession(fragment);
-  }
-
-  Future<bool> _validateFragmentSession(Map<String, String> fragment) async {
-    final token = fragment['access_token'];
-    if (!configured || token == null || token.isEmpty) return false;
-    final revision = _sessionRevision;
-    final response = await _http
-        .get(
-          Uri.parse('$url/auth/v1/user'),
-          headers: {'apikey': anonKey, 'Authorization': 'Bearer $token'},
-        )
-        .timeout(const Duration(seconds: 20));
-    if (revision != _sessionRevision || response.statusCode != 200) {
-      return false;
-    }
-    final user = jsonDecode(response.body);
-    if (user is! Map ||
-        user['id'] is! String ||
-        (user['id'] as String).isEmpty) {
-      return false;
-    }
-    session = AuthSession(
-      accessToken: token,
-      refreshToken: fragment['refresh_token'] ?? '',
-      userId: user['id'] as String,
-      email: user['email'] as String?,
-      displayName: (user['user_metadata'] as Map?)?['display_name'] as String?,
     );
-    await _sessionWrites;
-    return true;
   }
+
+  /// Fragment links carry raw session tokens. They are never
+  /// accepted: anyone can mint one for their own account and send
+  /// it to a victim, signing the victim's phone into the attacker's
+  /// account. Email flows return a PKCE code instead (completeOAuth)
+  /// that only exchanges with this device's stored verifier.
+  Future<bool> completeRecovery(Uri link) async => false;
+
+  Future<bool> completeFragmentSession(Uri link) async => false;
 
   Future<void> updatePassword(String newPassword) {
     if (!signedIn) throw ApiException('not signed in');
@@ -901,7 +923,8 @@ class SupabaseClient {
 
   /// Uploads the cropped avatar PNG to the public `avatars` bucket
   /// (migration 0018: owner writes own folder, anyone reads) and
-  /// returns its public https URL for profiles.avatar_url. Throws
+  /// returns its relative storage reference for profiles.avatar_url
+  /// (resolved against this project's host when displayed). Throws
   /// ApiException when the bucket/policies are not applied yet —
   /// the caller keeps the local copy and says so honestly.
   Future<String> uploadAvatarPng(Uint8List bytes) async {
@@ -922,6 +945,6 @@ class SupabaseClient {
       ),
     );
     final v = DateTime.now().millisecondsSinceEpoch;
-    return '$url/storage/v1/object/public/avatars/$path?v=$v';
+    return 'anivio-avatar-storage:$path?v=$v';
   }
 }

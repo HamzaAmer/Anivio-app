@@ -108,7 +108,7 @@ class ReferenceAvatarScreen extends StatefulWidget {
   /// URL resolver; null uses [resolveAvatarUrl].
   final Future<ResolvedAvatarImage> Function(String url)? onResolveUrl;
 
-  /// Cropped-PNG upload returning its public URL; null uploads to
+  /// Cropped-PNG upload returning its storage reference; null uploads to
   /// the Supabase avatars bucket when signed in.
   final Future<String> Function(Uint8List png)? onUploadAvatar;
 
@@ -123,11 +123,7 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
   /// Opens on the saved choice: the stored preset, or the first face
   /// when nothing was ever chosen.
   late int _selected = (historyStore.avatarIndex ?? 0).clamp(0, 23);
-  late final TextEditingController _url = TextEditingController(
-    text: (historyStore.avatarUrl?.startsWith('https://') ?? false)
-        ? historyStore.avatarUrl!
-        : '',
-  );
+  late final TextEditingController _url = TextEditingController();
   String? _name;
   String? _error;
   bool _saving = false;
@@ -471,11 +467,11 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
         await historyStore.setAvatar(index: _selected, url: local);
         if (_auth.signedIn || widget.onUploadAvatar != null) {
           try {
-            final publicUrl = widget.onUploadAvatar != null
+            final storedRef = widget.onUploadAvatar != null
                 ? await widget.onUploadAvatar!(_croppedBytes!)
                 : await supabase.uploadAvatarPng(_croppedBytes!);
-            await historyStore.setAvatar(index: _selected, url: publicUrl);
-            await _syncValue(publicUrl);
+            await historyStore.setAvatar(index: _selected, url: storedRef);
+            await _syncValue(storedRef);
           } catch (_) {
             if (mounted) {
               setState(() {
@@ -486,10 +482,9 @@ class _ReferenceAvatarScreenState extends State<ReferenceAvatarScreen>
             return;
           }
         }
-      } else if (_directUrl != null) {
-        await historyStore.setAvatar(index: _selected, url: _directUrl);
-        await _syncValue(_directUrl!);
       } else if (_pickedBytes != null) {
+        // A pasted link is never synced as an external URL (it would
+        // track viewers); only the cropped upload to our bucket is.
         setState(() {
           _saving = false;
           _error = 'ما قدرناش نقص الصورة — حاول مرة ثانية.';

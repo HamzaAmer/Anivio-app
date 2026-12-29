@@ -5,7 +5,7 @@ class AppProfile {
   const AppProfile(this.id, this.name, this.avatarKey, [this.avatarUrl]);
   final String id, name;
   final String avatarKey; // av01..av24
-  final String? avatarUrl; // optional https image, wins over avatarKey
+  final String? avatarUrl; // own-bucket storage reference, wins over avatarKey
 }
 
 final avatarKeys = [
@@ -58,7 +58,7 @@ class ProfileRepository {
   Future<void> delete(String id) => _sb.delete('app_profiles', 'id=eq.$id');
 
   /// The single profile's avatar (profiles.avatar_url, 0001): a custom
-  /// https URL, or 'anivio-avatar:N' for a preset face. Null when
+  /// own-bucket storage reference, or 'anivio-avatar:N' preset. Null when
   /// signed out or never set. The app has one profile; app_profiles
   /// above is the retired multi-profile table and is not written here.
   Future<String?> avatar() async {

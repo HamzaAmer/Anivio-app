@@ -19,8 +19,7 @@ import 'package:flutter/painting.dart' show Color;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_scope.dart' show AccountScope;
-import 'assistant_name.dart'
-    show assistantNameInline;
+import 'assistant_name.dart' show assistantNameInline;
 import 'app_state.dart' show supabase;
 
 enum RewardCategory {
@@ -1309,10 +1308,23 @@ class RewardsRepository {
   Future<void> earn(String kind, String ref) async {
     if (!available) return;
     try {
-      final raw = await supabase.rpc('rewards_earn', {
+      var raw = await supabase.rpc('rewards_earn', {
         'p_kind': kind,
         'p_ref': ref,
       }) as Map<dynamic, dynamic>;
+      // The server pays only for verified work (a real comment, a
+      // synced progress row at/past the unit, a completed library
+      // row). Progress sync can land a moment after the claim, so
+      // an unverified answer retries twice before giving up — the
+      // server wrote nothing for it, so retrying cannot double-pay.
+      for (final wait in const [2, 5]) {
+        if (raw['unverified'] != true) break;
+        await Future<void>.delayed(Duration(seconds: wait));
+        raw = await supabase.rpc('rewards_earn', {
+          'p_kind': kind,
+          'p_ref': ref,
+        }) as Map<dynamic, dynamic>;
+      }
       final earned = (raw['earned'] as num?)?.toInt() ?? 0;
       final bonus = (raw['quest_bonus'] as num?)?.toInt() ?? 0;
       if (raw['capped'] == true) {

@@ -22,6 +22,7 @@ import 'data/nav_colour.dart';
 import 'data/my_list.dart';
 import 'data/prefs.dart';
 import 'data/streak_reminder.dart';
+import 'data/supabase/supabase_client.dart' show resolveAvatarReference;
 import 'design/anivio_palette.dart' show anivioLightMode;
 import 'glass/app_glass.dart' show LiquidGlassSetting, liquidGlassN;
 import 'glass/native_glass.dart' show NativeScrollGate;
@@ -242,18 +243,15 @@ class _AnivioAppState extends State<AnivioApp> with WidgetsBindingObserver {
     if (_handledAuthLink == key) return;
     _handledAuthLink = key;
     try {
-      if (await supabase.completeRecovery(uri)) {
-        openPage.value = 'newpass';
-        return;
-      }
-      if (await supabase.completeFragmentSession(uri)) {
-        // An email-confirmation (or email-change) link signed the user in.
-        await supabase.refreshSession();
-        await refreshAfterAuth();
-        openPage.value = 'signedin';
-        return;
-      }
+      // Every auth link now returns a PKCE code that only exchanges
+      // with this device's stored verifier; fragment session tokens
+      // are never accepted (a link minted for another account must
+      // not sign this phone into it).
       if (await supabase.completeOAuth(uri)) {
+        if (supabase.lastPkcePurpose == 'recovery') {
+          openPage.value = 'newpass';
+          return;
+        }
         // A deletion the user already confirmed («حذف» + Hold) but
         // whose Google session was too old for delete_account_now:
         // this fresh session completes it now.
@@ -411,7 +409,7 @@ Future<void> _restoreSession() async {
         if (saved.startsWith('anivio-avatar:')) {
           final index = int.tryParse(saved.substring('anivio-avatar:'.length));
           if (index != null) await historyStore.setAvatar(index: index);
-        } else if (saved.startsWith('https://')) {
+        } else if (resolveAvatarReference(saved) != null) {
           await historyStore.setAvatar(
             index: historyStore.avatarIndex,
             url: saved,

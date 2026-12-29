@@ -92,6 +92,10 @@ void main() {
           'anivio://login-callback',
         );
         expect(jsonDecode(seen.body)['data'], {'display_name': 'حمزة'});
+        // PKCE: the confirmation link returns a code that only
+        // exchanges with this device's verifier.
+        expect(jsonDecode(seen.body)['code_challenge'], isNotEmpty);
+        expect(jsonDecode(seen.body)['code_challenge_method'], 's256');
       },
     );
 
@@ -168,7 +172,11 @@ void main() {
         seen.url.queryParameters['redirect_to'],
         'anivio://login-callback',
       );
-      expect(jsonDecode(seen.body), {'type': 'email_change', 'email': 'a@b.c'});
+      final body = jsonDecode(seen.body) as Map;
+      expect(body['type'], 'email_change');
+      expect(body['email'], 'a@b.c');
+      expect(body['code_challenge'], isNotEmpty);
+      expect(body['code_challenge_method'], 's256');
     });
 
     test(
@@ -270,7 +278,7 @@ void main() {
     });
 
     test(
-      'an email-confirmation fragment link signs in; recovery does not',
+      'fragment links never sign in; recovery returns a PKCE code',
       () async {
         final sb = _client(
           MockClient(
@@ -280,24 +288,37 @@ void main() {
         expect(
           await sb.completeFragmentSession(
             Uri.parse(
-              'anivio://login-callback#access_token=A&refresh_token=R&type=signup',
+              'anivio://login-callback#access_token=x&refresh_token=y&type=signup',
             ),
-          ),
-          isTrue,
-        );
-        expect(sb.signedIn, isTrue);
-        final sb2 = _client(
-          MockClient(
-            (_) async => http.Response('{"id":"user-1","email":"a@b.c"}', 200),
-          ),
-        );
-        expect(
-          await sb2.completeFragmentSession(
-            Uri.parse('anivio://login-callback#access_token=A&type=recovery'),
           ),
           isFalse,
         );
-        expect(sb2.signedIn, isFalse);
+        expect(sb.signedIn, isFalse);
+
+        // Recovery request carries a PKCE challenge; the returning
+        // code exchanges with the stored verifier and reports its
+        // purpose so the app opens the new-password screen.
+        final seen = <http.Request>[];
+        final sb2 = _client(
+          MockClient((req) async {
+            seen.add(req);
+            return http.Response(_tok(), 200);
+          }),
+        );
+        await sb2.requestPasswordReset('a@b.c');
+        expect(seen.first.url.path, '/auth/v1/recover');
+        expect(jsonDecode(seen.first.body)['code_challenge'], isNotEmpty);
+        expect(
+          await sb2.completeOAuth(
+            Uri.parse('anivio://login-callback?code=abc'),
+          ),
+          isTrue,
+        );
+        expect(sb2.signedIn, isTrue);
+        expect(sb2.lastPkcePurpose, 'recovery');
+        final exchange = jsonDecode(seen.last.body) as Map;
+        expect(exchange['auth_code'], 'abc');
+        expect(exchange['code_verifier'], isNotEmpty);
       },
     );
 
