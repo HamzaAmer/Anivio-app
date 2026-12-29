@@ -117,11 +117,16 @@ declare
   v_muted_until timestamptz;
   v_banned_at timestamptz;
 begin
-  v_user := case tg_table_name
-    when 'rooms' then new.host_id
-    when 'dm_messages' then new.sender_id
-    else new.user_id
-  end;
+  -- if/elsif, not CASE: CASE resolves every branch's field against
+  -- the firing table and errors where one is missing (0027 fix;
+  -- kept here so re-running this file cannot restore the bug).
+  if tg_table_name = 'rooms' then
+    v_user := new.host_id;
+  elsif tg_table_name = 'dm_messages' then
+    v_user := new.sender_id;
+  else
+    v_user := new.user_id;
+  end if;
   if v_user is null or public.is_admin_user(v_user) then
     return new;
   end if;
@@ -334,10 +339,24 @@ drop policy if exists room_members_read on public.room_members;
 create policy room_members_read on public.room_members
   for select to authenticated
   using (public.is_admin() or public.can_access_room(room_id));
-drop policy if exists room_messages_read on public.room_messages;
-create policy room_messages_read on public.room_messages
-  for select to authenticated
-  using (public.is_admin() or public.can_access_room(room_id));
+-- After 0027 chat is member-only; re-running this file must not
+-- reopen public-room chat to non-members.
+do $guard$
+begin
+  drop policy if exists room_messages_read on public.room_messages;
+  if exists (select 1 from pg_proc p
+             join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public'
+               and p.proname = 'can_use_room_chat') then
+    execute 'create policy room_messages_read on public.room_messages '
+      || 'for select to authenticated '
+      || 'using (public.is_admin() or public.can_use_room_chat(room_id))';
+  else
+    execute 'create policy room_messages_read on public.room_messages '
+      || 'for select to authenticated '
+      || 'using (public.is_admin() or public.can_access_room(room_id))';
+  end if;
+end $guard$;
 drop policy if exists room_messages_delete on public.room_messages;
 create policy room_messages_delete on public.room_messages
   for delete to authenticated

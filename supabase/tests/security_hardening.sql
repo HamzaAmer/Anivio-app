@@ -231,4 +231,68 @@ do $$begin
  end if;
 end$$;
 reset role;
+
+-- 0028: owner can see own avatar object (upsert), others cannot;
+-- like dedupe survives a rename; start_dm limits new chats only.
+reset role;
+update public.profiles set username='sec_member'
+where id='40000000-0000-0000-0000-000000000002';
+update public.profiles set username='sec_outsider'
+where id='40000000-0000-0000-0000-000000000003';
+set local role authenticated;
+select set_config('request.jwt.claim.sub',
+  '40000000-0000-0000-0000-000000000003',true);
+do $$begin
+ if not exists(select 1 from storage.objects
+               where bucket_id='avatars'
+                 and name='40000000-0000-0000-0000-000000000003/avatar.png') then
+   raise exception 'Owner cannot see own avatar object (upsert breaks)';
+ end if;
+end$$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',
+  '40000000-0000-0000-0000-000000000002',true);
+do $$begin
+ if exists(select 1 from storage.objects where bucket_id='avatars') then
+   raise exception 'Avatar objects enumerable by another user';
+ end if;
+ -- Like, rename, unlike, re-like: still one notification.
+ insert into public.post_likes(post_id,user_id)
+ values ('60000000-0000-0000-0000-000000000002',auth.uid())
+ on conflict do nothing;
+ delete from public.post_likes
+ where post_id='60000000-0000-0000-0000-000000000002' and user_id=auth.uid();
+end$$;
+reset role;
+update public.profiles set display_name='Renamed Member'
+where id='40000000-0000-0000-0000-000000000002';
+set local role authenticated;
+select set_config('request.jwt.claim.sub',
+  '40000000-0000-0000-0000-000000000002',true);
+insert into public.post_likes(post_id,user_id)
+values ('60000000-0000-0000-0000-000000000002',auth.uid());
+reset role;
+do $$begin
+ if (select count(*) from public.notifications
+     where kind='like'
+       and post_id='60000000-0000-0000-0000-000000000002'
+       and actor_id='40000000-0000-0000-0000-000000000002') <> 1 then
+   raise exception 'Rename defeated like-notification dedupe';
+ end if;
+end$$;
+-- start_dm: first new chat counts, reopening does not.
+set local role authenticated;
+select set_config('request.jwt.claim.sub',
+  '40000000-0000-0000-0000-000000000002',true);
+select public.start_dm('sec_outsider');
+select public.start_dm('sec_outsider');
+reset role;
+do $$begin
+ if (select count(*) from public.security_rate_events
+     where user_id='40000000-0000-0000-0000-000000000002'
+       and action='start_dm') <> 1 then
+   raise exception 'start_dm counted a reopened conversation';
+ end if;
+end$$;
 rollback;

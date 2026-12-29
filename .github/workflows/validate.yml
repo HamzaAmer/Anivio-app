@@ -37,8 +37,16 @@ jobs:
           done
       - name: Verify account deletion and private room access
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/release_access.sql
-      - name: Verify security hardening (0027)
+      - name: Verify security hardening (0027/0028)
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/security_hardening.sql
+      - name: Re-running old migrations must not reopen holes
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/0013_room_access.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/0015_room_privacy_author_names.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/0018_avatar_storage.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/0022_admin_moderation.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/security_hardening.sql
 
   flutter:
     runs-on: ubuntu-latest

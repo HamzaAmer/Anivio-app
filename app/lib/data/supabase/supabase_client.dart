@@ -646,8 +646,27 @@ class SupabaseClient {
 
   /// Immediately deletes this account through migration 0014.
   /// The server requires a recently created session for all providers.
+  /// The avatar file is removed through the Storage API first —
+  /// that is what deletes the real object; the RPC's metadata
+  /// delete is only a backstop (newer Supabase projects reject
+  /// direct storage.objects deletes). A missing avatar is fine;
+  /// any other failure aborts before the account is gone so the
+  /// file is not orphaned publicly.
   Future<void> deleteAccount() async {
-    if (!signedIn) throw ApiException('not signed in');
+    final userId = session?.userId;
+    if (!signedIn || userId == null || userId.isEmpty) {
+      throw ApiException('not signed in');
+    }
+    try {
+      await _send(
+        () => _http.delete(
+          Uri.parse('$url/storage/v1/object/avatars/$userId/avatar.png'),
+          headers: _headers(),
+        ),
+      );
+    } on ApiException catch (e) {
+      if (e.status != 404) rethrow;
+    }
     await rpc('delete_account_now');
     session = null;
     await _sessionWrites;
