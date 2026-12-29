@@ -1,20 +1,48 @@
 -- Requires 0012. Enforce private room access at the database boundary.
 begin;
 
-create or replace function public.can_access_room(target_room uuid)
-returns boolean
-language sql stable security definer set search_path = ''
-as $$
-  select auth.uid() is not null and exists (
-    select 1 from public.rooms r
-    where r.id = target_room and (
-      r.is_public or r.host_id = auth.uid() or exists (
-        select 1 from public.room_members m
-        where m.room_id = r.id and m.user_id = auth.uid()
-      )
-    )
-  );
-$$;
+-- Re-running this file after 0024 (room expiry) must not drop the
+-- expiry check: pick the definition that matches the live schema.
+do $guard$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'rooms'
+               and column_name = 'expires_at') then
+    execute $fn$
+      create or replace function public.can_access_room(target_room uuid)
+      returns boolean
+      language sql stable security definer set search_path = ''
+      as $body$
+        select auth.uid() is not null and exists (
+          select 1 from public.rooms r
+          where r.id = target_room and r.expires_at > now() and (
+            r.is_public or r.host_id = auth.uid() or exists (
+              select 1 from public.room_members m
+              where m.room_id = r.id and m.user_id = auth.uid()
+            )
+          )
+        );
+      $body$;
+    $fn$;
+  else
+    execute $fn$
+      create or replace function public.can_access_room(target_room uuid)
+      returns boolean
+      language sql stable security definer set search_path = ''
+      as $body$
+        select auth.uid() is not null and exists (
+          select 1 from public.rooms r
+          where r.id = target_room and (
+            r.is_public or r.host_id = auth.uid() or exists (
+              select 1 from public.room_members m
+              where m.room_id = r.id and m.user_id = auth.uid()
+            )
+          )
+        );
+      $body$;
+    $fn$;
+  end if;
+end $guard$;
 revoke all on function public.can_access_room(uuid) from public, anon;
 grant execute on function public.can_access_room(uuid) to authenticated;
 

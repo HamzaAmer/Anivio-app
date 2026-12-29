@@ -17,20 +17,48 @@
 begin;
 
 -- ---------------------------------------------------------------- rooms
-create or replace function public.can_access_room(target_room uuid)
-returns boolean
-language sql stable security definer set search_path = ''
-as $$
-  select auth.uid() is not null and exists (
-    select 1 from public.rooms r
-    where r.id = target_room and (
-      r.is_public or r.host_id = auth.uid() or exists (
-        select 1 from public.room_members m
-        where m.room_id = r.id and m.user_id = auth.uid()
-      )
-    )
-  );
-$$;
+-- Re-running this file after 0024 (room expiry) must not drop the
+-- expiry check: pick the definition that matches the live schema.
+do $guard$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'rooms'
+               and column_name = 'expires_at') then
+    execute $fn$
+      create or replace function public.can_access_room(target_room uuid)
+      returns boolean
+      language sql stable security definer set search_path = ''
+      as $body$
+        select auth.uid() is not null and exists (
+          select 1 from public.rooms r
+          where r.id = target_room and r.expires_at > now() and (
+            r.is_public or r.host_id = auth.uid() or exists (
+              select 1 from public.room_members m
+              where m.room_id = r.id and m.user_id = auth.uid()
+            )
+          )
+        );
+      $body$;
+    $fn$;
+  else
+    execute $fn$
+      create or replace function public.can_access_room(target_room uuid)
+      returns boolean
+      language sql stable security definer set search_path = ''
+      as $body$
+        select auth.uid() is not null and exists (
+          select 1 from public.rooms r
+          where r.id = target_room and (
+            r.is_public or r.host_id = auth.uid() or exists (
+              select 1 from public.room_members m
+              where m.room_id = r.id and m.user_id = auth.uid()
+            )
+          )
+        );
+      $body$;
+    $fn$;
+  end if;
+end $guard$;
 revoke all on function public.can_access_room(uuid) from public, anon;
 grant execute on function public.can_access_room(uuid) to authenticated;
 
@@ -60,13 +88,33 @@ create policy room_members_update on public.room_members for update to authentic
   using (user_id = auth.uid())
   with check (user_id = auth.uid() and public.can_access_room(room_id));
 
-drop policy if exists room_messages_read on public.room_messages;
-create policy room_messages_read on public.room_messages for select to authenticated
-  using (public.can_access_room(room_id));
-
-drop policy if exists room_messages_insert on public.room_messages;
-create policy room_messages_insert on public.room_messages for insert to authenticated
-  with check (auth.uid() = user_id and public.can_access_room(room_id));
+-- After 0027, chat is member-only (can_use_room_chat); re-running
+-- this file must not reopen public-room chat to non-members.
+do $guard$
+begin
+  drop policy if exists room_messages_read on public.room_messages;
+  drop policy if exists room_messages_insert on public.room_messages;
+  if exists (select 1 from pg_proc p
+             join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public'
+               and p.proname = 'can_use_room_chat') then
+    execute 'create policy room_messages_read on public.room_messages '
+      || 'for select to authenticated '
+      || 'using (public.is_admin() or public.can_use_room_chat(room_id))';
+    execute 'create policy room_messages_insert on public.room_messages '
+      || 'for insert to authenticated '
+      || 'with check (auth.uid() = user_id '
+      || 'and public.can_use_room_chat(room_id))';
+  else
+    execute 'create policy room_messages_read on public.room_messages '
+      || 'for select to authenticated '
+      || 'using (public.can_access_room(room_id))';
+    execute 'create policy room_messages_insert on public.room_messages '
+      || 'for insert to authenticated '
+      || 'with check (auth.uid() = user_id '
+      || 'and public.can_access_room(room_id))';
+  end if;
+end $guard$;
 
 revoke all on public.rooms, public.room_members, public.room_messages from anon;
 

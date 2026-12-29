@@ -44,11 +44,14 @@ alter table public.admin_actions enable row level security;
 revoke all on public.admin_users, public.user_moderation,
   public.admin_actions from public, anon, authenticated;
 
--- Seed the owner. If the account does not exist in this database
--- yet, this inserts nothing (verify the row after applying live).
+-- Seed the owner, confirmed accounts only: an unconfirmed
+-- pre-registration with this address must never become admin.
+-- If the account does not exist yet, this inserts nothing
+-- (verify the row after applying live).
 insert into public.admin_users (user_id)
 select id from auth.users
 where lower(email) = 'hamza2183amer@gmail.com'
+  and email_confirmed_at is not null
 on conflict (user_id) do nothing;
 
 create or replace function public.is_admin_user(p_user uuid)
