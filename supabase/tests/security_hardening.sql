@@ -295,4 +295,26 @@ do $$begin
    raise exception 'start_dm counted a reopened conversation';
  end if;
 end$$;
+-- Long Mia ids seeded before 0027 were hashed, stay linked, and
+-- the conversation foreign key was restored.
+do $$begin
+ if not exists(select 1 from public.mia_conversations
+               where id='h:'||md5(repeat('m',200))) then
+   raise exception 'Long Mia conversation id not hashed by 0027';
+ end if;
+ if not exists(select 1 from public.mia_messages
+               where id='h:'||md5(repeat('x',200))
+                 and conversation_id='h:'||md5(repeat('m',200))) then
+   raise exception 'Long Mia message id/conversation link broken by 0027';
+ end if;
+ if not exists(select 1 from pg_constraint con
+               join pg_class rel on rel.oid=con.conrelid
+               where rel.relname='mia_messages' and con.contype='f'
+                 and exists(select 1 from pg_attribute att
+                            where att.attrelid=rel.oid
+                              and att.attname='conversation_id'
+                              and att.attnum=any(con.conkey))) then
+   raise exception 'Mia conversation foreign key not restored by 0027';
+ end if;
+end$$;
 rollback;

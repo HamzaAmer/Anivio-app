@@ -252,6 +252,45 @@ void main() {
       },
     );
 
+    test(
+      'deleteAccount continues when Storage reports the avatar missing '
+      'as HTTP 400 with statusCode 404 in the body',
+      () async {
+        var rpcCalls = 0;
+        var storageStatus = 400;
+        final sb = _client(
+          MockClient((req) async {
+            if (req.url.path.contains('/storage/v1/object/avatars/')) {
+              return storageStatus == 400
+                  ? http.Response(
+                      '{"statusCode":"404","error":"not_found",'
+                      '"message":"Object not found"}',
+                      400,
+                    )
+                  : http.Response('{"message":"boom"}', storageStatus);
+            }
+            if (req.url.path.endsWith('/rpc/delete_account_now')) {
+              rpcCalls++;
+              return http.Response('null', 200);
+            }
+            return http.Response(_tok(), 200);
+          }),
+        );
+        await sb.signIn('a@b.c', 'pw');
+        // No avatar: deletion must still reach the RPC.
+        await sb.deleteAccount();
+        expect(rpcCalls, 1);
+        expect(sb.signedIn, isFalse);
+
+        // A real storage failure still aborts before the RPC.
+        await sb.signIn('a@b.c', 'pw');
+        storageStatus = 500;
+        await expectLater(sb.deleteAccount(), throwsA(isA<ApiException>()));
+        expect(rpcCalls, 1);
+        expect(sb.signedIn, isTrue);
+      },
+    );
+
     test('gateway delete verifies the password before the RPC', () async {
       final paths = <String>[];
       final sb = _client(

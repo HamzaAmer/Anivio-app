@@ -414,7 +414,11 @@ class SupabaseClient {
           // GoTrue uses `error_code`. Keep it: callers must tell a
           // not-yet-applied migration apart from schema drift or an
           // RLS/grant refusal instead of guessing from the message.
-          code = (j['code'] ?? j['error_code'])?.toString();
+          // Storage wraps its real status in the body: deleting a
+          // missing object answers HTTP 400 with
+          // {"statusCode":"404","error":"not_found",...}.
+          code = (j['code'] ?? j['error_code'] ?? j['statusCode'])
+              ?.toString();
         } catch (_) {}
         throw ApiException(msg, status: res.statusCode, code: code);
       }
@@ -665,7 +669,14 @@ class SupabaseClient {
         ),
       );
     } on ApiException catch (e) {
-      if (e.status != 404) rethrow;
+      // Missing avatar: HTTP 404, or Storage's HTTP 400 carrying
+      // statusCode 404 / "Object not found" in the body. Anything
+      // else still aborts so a real file is never orphaned.
+      final missing =
+          e.status == 404 ||
+          e.code == '404' ||
+          e.message.toLowerCase().contains('object not found');
+      if (!missing) rethrow;
     }
     await rpc('delete_account_now');
     session = null;

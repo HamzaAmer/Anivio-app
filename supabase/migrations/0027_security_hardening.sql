@@ -444,12 +444,58 @@ update public.episode_comments set username = left(username, 80);
 -- Oversized ids are hashed, not truncated: truncation could make
 -- two ids collide, hashing keeps conversations and their messages
 -- pointing at each other.
+-- mia_messages.conversation_id references mia_conversations(id)
+-- without ON UPDATE CASCADE, so hashing either side first violates
+-- the FK when a >128-char conversation id exists. Drop the FK,
+-- hash both sides to the same value, then re-add it unchanged.
+do $$
+declare
+  fk_name text;
+begin
+  select con.conname into fk_name
+  from pg_constraint con
+  join pg_class rel on rel.oid = con.conrelid
+  join pg_namespace nsp on nsp.oid = rel.relnamespace
+  where nsp.nspname = 'public'
+    and rel.relname = 'mia_messages'
+    and con.contype = 'f'
+    and exists (
+      select 1 from pg_attribute att
+      where att.attrelid = rel.oid
+        and att.attname = 'conversation_id'
+        and att.attnum = any (con.conkey));
+  if fk_name is not null then
+    execute format(
+      'alter table public.mia_messages drop constraint %I', fk_name);
+  end if;
+end $$;
 update public.mia_messages set conversation_id = 'h:' || md5(conversation_id)
 where char_length(conversation_id) > 128;
 update public.mia_conversations set id = 'h:' || md5(id)
 where char_length(id) > 128;
 update public.mia_messages set id = 'h:' || md5(id)
 where char_length(id) > 128;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint con
+    join pg_class rel on rel.oid = con.conrelid
+    join pg_namespace nsp on nsp.oid = rel.relnamespace
+    where nsp.nspname = 'public'
+      and rel.relname = 'mia_messages'
+      and con.contype = 'f'
+      and exists (
+        select 1 from pg_attribute att
+        where att.attrelid = rel.oid
+          and att.attname = 'conversation_id'
+          and att.attnum = any (con.conkey))
+  ) then
+    alter table public.mia_messages
+      add constraint mia_messages_conversation_id_fkey
+      foreign key (conversation_id)
+      references public.mia_conversations (id) on delete cascade;
+  end if;
+end $$;
 update public.mia_conversations set
   title = left(title, 200),
   context = case when pg_column_size(context) > 32768

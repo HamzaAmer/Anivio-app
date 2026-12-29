@@ -33,6 +33,9 @@ jobs:
           set -euo pipefail
           psql -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
           for migration in supabase/migrations/*.sql; do
+            if [ "$(basename "$migration")" = "0027_security_hardening.sql" ]; then
+              psql -v ON_ERROR_STOP=1 -f supabase/tests/seed_long_mia_ids.sql
+            fi
             psql -v ON_ERROR_STOP=1 -f "$migration"
           done
       - name: Verify account deletion and private room access
