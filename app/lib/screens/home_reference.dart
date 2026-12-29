@@ -184,8 +184,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     airedFeed.items.addListener(_onAiredChanged);
     _scroll.addListener(_onScroll);
     topRatedFeed.items.addListener(_onTopRatedChanged);
-    mangaFeed.items.addListener(_rebuild);
-    manhwaFeed.items.addListener(_rebuild);
+    mangaFeed.items.addListener(_onComicFeedChanged);
+    manhwaFeed.items.addListener(_onComicFeedChanged);
     assistantName.addListener(_rebuild);
     _loadName();
     _loadHint();
@@ -221,8 +221,8 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _becauseTimer?.cancel();
     airedFeed.items.removeListener(_onAiredChanged);
     topRatedFeed.items.removeListener(_onTopRatedChanged);
-    mangaFeed.items.removeListener(_rebuild);
-    manhwaFeed.items.removeListener(_rebuild);
+    mangaFeed.items.removeListener(_onComicFeedChanged);
+    manhwaFeed.items.removeListener(_onComicFeedChanged);
     assistantName.removeListener(_rebuild);
     _scroll.removeListener(_onScroll);
     _heroTimer?.cancel();
@@ -242,7 +242,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// Everything else rebuilds without dropping those caches, so a
   /// scroll-driven or feed-driven rebuild never re-sorts/re-scans.
   void _onCatalogChanged() {
-    _heroPoolCache = null;
+    _heroPoolCache.clear();
     // A catalog (re)load must never leave a feed row empty with
     // nobody asking for it: re-ensure the visible chip's feeds.
     _ensureFeeds();
@@ -250,7 +250,13 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   }
 
   void _onTopRatedChanged() {
-    _heroPoolCache = null;
+    _heroPoolCache.clear();
+    _rebuild();
+  }
+
+  /// Manga/manhwa feeds feed the الكل/مانغا/مانهوا hero pools.
+  void _onComicFeedChanged() {
+    _heroPoolCache.clear();
     _rebuild();
   }
 
@@ -299,7 +305,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     _loadReadPositions();
     _continueCache = null;
     _hasNewCache = null;
-    _heroPoolCache = null;
+    _heroPoolCache.clear();
     _rebuild();
     _loadName();
     unawaited(MiaDailyRepository.instance.load(force: true));
@@ -534,6 +540,30 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     if ((_chip == 0 || _chip == 3) && manhwaFeed.items.value.isEmpty) {
       unawaited(manhwaFeed.more());
     }
+    if (_chip == 4) {
+      // The أفلام hero reads the same browse rows the sections show;
+      // start them here so the hero is a film from the first frame
+      // the data lands, never an anime stand-in.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _chip != 4) return;
+        unawaited(
+          _loadBrowse(
+            'movies',
+            () => _source.browse(
+              sort: 'POPULARITY_DESC',
+              format: 'MOVIE',
+              per: 18,
+            ),
+          ),
+        );
+        unawaited(
+          _loadBrowse(
+            'moviesTop',
+            () => _source.browse(sort: 'SCORE_DESC', format: 'MOVIE', per: 18),
+          ),
+        );
+      });
+    }
   }
 
   bool get _nearBottom {
@@ -655,6 +685,7 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// current content stays on screen while they do.
   Future<void> _refresh() async {
     _browse.clear();
+    _heroPoolCache.clear();
     _browseFailed.clear();
     _tailItems.clear();
     _tailPage.clear();
@@ -694,7 +725,10 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
       // answer must not overwrite it (or resurrect a cleared row
       // into eternal loading).
       if (mounted && _browseGen[key] == gen) {
-        setState(() => _browse[key] = items);
+        setState(() {
+          _browse[key] = items;
+          _heroPoolCache.clear();
+        });
       }
     } catch (_) {
       if (mounted && _browseGen[key] == gen) {
@@ -814,34 +848,71 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
     math.Random().nextInt(1 << 20),
   );
   Timer? _heroTimer;
-  List<({Media media, String badge})>? _heroPoolCache;
+
+  /// One cached pool per chip: the rotating hero follows the chip
+  /// (Hamza): الكل mixes anime + manga + manhwa, أنمي is anime only,
+  /// مانغا manga only, مانهوا manhwa only, أفلام films only.
+  final Map<int, List<({Media media, String badge})>> _heroPoolCache = {};
 
   List<({Media media, String badge})> get _heroPool =>
-      _heroPoolCache ??= _computeHeroPool();
+      _heroPoolCache[_chip] ??= _computeHeroPool(_chip);
 
-  List<({Media media, String badge})> _computeHeroPool() {
+  static bool _isFilm(Media m) => !m.manga && m.format == 'MOVIE';
+  static bool _isAnime(Media m) => !m.manga && m.format != 'MOVIE';
+  static bool _isManga(Media m) => m.medium == 'manga';
+  static bool _isManhwa(Media m) => m.medium == 'manhwa';
+
+  List<({Media media, String badge})> _computeHeroPool(int chip) {
     final seen = <int?>{};
-    final pool = <({Media media, String badge})>[];
-    void addAll(List<Media> items, String badge) {
-      for (final m in items) {
-        if (m.banner == null || !seen.add(m.id)) continue;
-        pool.add((media: m, badge: badge));
-        if (pool.length >= 10) return;
-      }
-    }
+    // The hero fills its frame from the poster (coverExtraLarge /
+    // cover); a banner is only the last fallback. Requiring a banner
+    // emptied the manga/manhwa pools — AniList comics rarely carry
+    // one — so any real artwork qualifies.
+    bool usable(Media m) =>
+        (m.cover.isNotEmpty ||
+            (m.coverExtraLarge?.isNotEmpty ?? false) ||
+            (m.banner?.isNotEmpty ?? false)) &&
+        seen.add(m.id);
+    List<({Media media, String badge})> pick(
+      List<Media> items,
+      String badge,
+      bool Function(Media) kind,
+    ) => [
+      for (final m in items)
+        if (kind(m) && usable(m)) (media: m, badge: badge),
+    ];
 
-    addAll(topRatedFeed.items.value, 'الأعلى تقييمًا');
-    if (pool.length < 10) addAll(trending, 'رائج الآن');
-    if (pool.isEmpty) {
-      final top = topRatedFeed.items.value;
-      final fallback = top.isNotEmpty
-          ? top.first
-          : (trending.isEmpty ? null : trending.first);
-      if (fallback != null) {
-        pool.add((media: fallback, badge: 'الأعلى تقييمًا'));
-      }
-    }
-    return pool;
+    final anime = [
+      ...pick(topRatedFeed.items.value, 'الأعلى تقييمًا', _isAnime),
+      ...pick(trending, 'رائج الآن', _isAnime),
+    ];
+    final manga = [
+      ...pick(mangaFeed.items.value, 'رائج الآن', _isManga),
+      ...pick(_browse['mangaTop'] ?? const [], 'الأعلى تقييمًا', _isManga),
+    ];
+    final manhwa = [
+      ...pick(manhwaFeed.items.value, 'رائج الآن', _isManhwa),
+      ...pick(_browse['manhwaTop'] ?? const [], 'الأعلى تقييمًا', _isManhwa),
+    ];
+    final films = [
+      ...pick(_browse['movies'] ?? const [], 'رائج الآن', _isFilm),
+      ...pick(_browse['moviesTop'] ?? const [], 'الأعلى تقييمًا', _isFilm),
+    ];
+
+    final pool = switch (chip) {
+      1 => anime,
+      2 => manga,
+      3 => manhwa,
+      4 => films,
+      // الكل: round-robin so the rotation genuinely alternates
+      // anime / manga / manhwa instead of exhausting one kind first.
+      _ => [
+        for (var i = 0; i < 10; i++)
+          for (final kind in [anime, manga, manhwa])
+            if (i < kind.length) kind[i],
+      ],
+    };
+    return pool.take(10).toList();
   }
 
   ({Media media, String badge})? get _heroEntry {
@@ -930,6 +1001,21 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
                               duration: const Duration(milliseconds: 1100),
                               switchInCurve: Curves.easeOut,
                               switchOutCurve: Curves.easeIn,
+                              // No fade layer under Apple glass: the
+                              // default FadeTransition wraps the hero's
+                              // native glass buttons in Opacity, and
+                              // that layer composited the poster over
+                              // floating Mia (Hamza, again) — same
+                              // rule as AnivioTabTransition. Native
+                              // glass swaps instantly; drawn glass
+                              // keeps the approved fade.
+                              transitionBuilder: (child, animation) =>
+                                  nativeGlassActive
+                                  ? child
+                                  : FadeTransition(
+                                      opacity: animation,
+                                      child: child,
+                                    ),
                               child: KeyedSubtree(
                                 key: ValueKey(
                                   'hero-${entry.media.id}-${entry.media.name}',
@@ -1965,6 +2051,63 @@ class _ReferenceHomeScreenState extends State<ReferenceHomeScreen> {
   /// .btn.primary inside the hero: accent, white, radius 15, min-height 50.
   /// Plays the hero work (resuming the last episode when there is one).
   Widget _heroPrimary(Media media) {
+    // A manga/manhwa hero reads, never plays (the الكل/مانغا/مانهوا
+    // hero pools carry comics now): resume the saved chapter when
+    // there is one, else chapter 1.
+    if (media.manga) {
+      final pos = media.id == null ? null : _readPos[media.id];
+      final tap = widget.onOpenReader == null
+          ? null
+          : () => widget.onOpenReader!(
+              ReaderArgs(
+                mediaId: media.id,
+                title: media.name,
+                chapter: num.tryParse(pos?.chapterNumber ?? '') ?? 1,
+                chapterId: pos?.chapterId,
+                cover: media.cover,
+              ),
+            );
+      return GlassPillButton(
+        onTap: tap,
+        title: 'اقرأ الآن',
+        symbol: 'book.fill',
+        prominent: true,
+        height: 44,
+        fontSize: 14.5,
+        fallback: AnivioPressable(
+          onTap: tap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: AnivioColour.accent,
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnivioIcon(
+                  'book-open',
+                  size: 18,
+                  color: anivioTone(0xFFFFFFFF),
+                  filled: true,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'اقرأ الآن',
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: AnivioType.s14_5,
+                    fontWeight: FontWeight.w900,
+                    color: anivioTone(0xFFFFFFFF),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final tap = widget.onOpenPlayer == null
         ? null
         : () => widget.onOpenPlayer!(
