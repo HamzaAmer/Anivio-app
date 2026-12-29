@@ -1218,232 +1218,240 @@ class _NewShellState extends State<NewShell> {
           value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
           child: Material(
             color: dark ? AnivioColour.bg : anivioTone(0xFFF7F5F6),
-            child: AppGlassLayer(
-              child: Stack(
-                children: [
-                  // Living ambient is painted per-route by
-                  // AnivioPageRoute over an opaque background, so
-                  // page transitions never ghost (2026-12-23).
-                  Positioned.fill(
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: _onScroll,
-                      child: AnivioKeyboardReveal(
-                        child: Navigator(
-                          key: _navKey,
-                          observers: [_observer],
-                          onGenerateRoute: (settings) => AnivioPageRoute<void>(
-                            settings: const RouteSettings(name: '/'),
-                            builder: _tabs,
+            // Floating Mia is a sibling AFTER AppGlassLayer, never
+            // inside it: inside the glass backdrop layer she
+            // composited under the hero poster/native buttons on
+            // iOS (Hamza, three times). Painted last = topmost.
+            child: Stack(
+              children: [
+                AppGlassLayer(
+                  child: Stack(
+                    children: [
+                      // Living ambient is painted per-route by
+                      // AnivioPageRoute over an opaque background, so
+                      // page transitions never ghost (2026-12-23).
+                      Positioned.fill(
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: _onScroll,
+                          child: AnivioKeyboardReveal(
+                            child: Navigator(
+                              key: _navKey,
+                              observers: [_observer],
+                              onGenerateRoute: (settings) =>
+                                  AnivioPageRoute<void>(
+                                    settings: const RouteSettings(name: '/'),
+                                    builder: _tabs,
+                                  ),
+                            ),
                           ),
                         ),
+                      ),
+                      // Bottom fade: scrolling text must not bleed
+                      // readable under the glass bar (Hamza).
+                      if (showChrome && _chromeVisible && !_sheetOpen)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height: 118,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    (dark
+                                            ? AnivioColour.bg
+                                            : anivioTone(0xFFF7F5F6))
+                                        .withValues(alpha: 0),
+                                    (dark
+                                            ? AnivioColour.bg
+                                            : anivioTone(0xFFF7F5F6))
+                                        .withValues(alpha: 0.92),
+                                  ],
+                                  stops: const [0, 0.72],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (showChrome) ...[
+                        // Mia floats separately above the capsule, clear of the
+                        // bar (14 + 70 + 12 gap) and inset from the end edge so
+                        // she does not cover the content's last rows. Idle by
+                        // default; her tap reaction plays inside the widget.
+                        // Listening/thinking/speaking live inside the AI screen
+                        // and are not reachable from the shell.
+                        // Cold-start entrance (approved opening preview):
+                        // home settles first, the capsule rises at .5s and
+                        // Mia at .68s, last. Without a LaunchGate (tests,
+                        // first run) both are simply there.
+                        // Bar hide/show animates real layout (bottom), never a
+                        // transform/opacity: the native glass platform view
+                        // lags Flutter transforms and returned squashed with
+                        // clipped icons (Hamza video). Layout moves it whole.
+                        // بتلات ساكورا toast: earn/unlock lines show
+                        // outside player/reader (chrome hidden there),
+                        // so earning stays silent while watching.
+                        PositionedDirectional(
+                          start: 18,
+                          end: 18,
+                          bottom: barBottom + 150,
+                          child: _RewardsToast(),
+                        ),
+                        if (!nativeShell)
+                          AnimatedPositionedDirectional(
+                            duration: const Duration(milliseconds: 380),
+                            curve: Curves.easeOutCubic,
+                            start: AnivioCapsule.inlineInset,
+                            end: AnivioCapsule.inlineInset,
+                            bottom:
+                                (_chromeVisible &&
+                                    !_sheetOpen &&
+                                    !_selectionMode)
+                                ? barBottom
+                                : -(70 + barBottom + 24),
+                            child: LaunchEntranceReveal(
+                              delay: const Duration(milliseconds: 500),
+                              dy: 26,
+                              child: IgnorePointer(
+                                ignoring:
+                                    !_chromeVisible ||
+                                    _sheetOpen ||
+                                    _selectionMode,
+                                child: RepaintBoundary(
+                                  child: GlassTabBar(
+                                    index: lens,
+                                    onChanged: _onTab,
+                                    showLabels: widget.barLabels,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                      // First-entry naming sheet, above the chrome
+                      // (its gate slides the chrome away like every
+                      // sheet). Only ever opened on the tabs.
+                      if (_nameSheetOpen) _nameSheet(),
+                    ],
+                  ),
+                ),
+                if (showFloatingAssistant)
+                  ValueListenableBuilder<double>(
+                    valueListenable: anivioMiaLift,
+                    builder: (context, lift, child) => _FloatingMia(
+                      bottom: (nativeShell ? 96 : barBottom + 82) + lift,
+                      hidden: !_chromeVisible || _sheetOpen || _selectionMode,
+                      onDragged: () => _miaDragged = true,
+                      child: child!,
+                    ),
+                    child: LaunchEntranceReveal(
+                      delay: const Duration(milliseconds: 680),
+                      dy: 16,
+                      // No opacity/transform wrapper: a
+                      // compositing layer composites UNDER native
+                      // Apple glass platform views on iOS and she
+                      // vanished behind the hero poster buttons
+                      // (Hamza, twice). AnivioBob's permanent
+                      // Transform was the remaining layer; her
+                      // idle motion is _MiaMotion (layout-only
+                      // under native glass). Hide is layout too.
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          // Earned + selected companion replaces
+                          // floating Mia (Hamza): same spot,
+                          // drag-jump and tap-to-chat, door dot
+                          // kept. No companion (or none earned)
+                          // is Mia exactly as before.
+                          ValueListenableBuilder<RewardsState?>(
+                            valueListenable: rewardsState,
+                            builder: (context, state, _) =>
+                                ValueListenableBuilder<String?>(
+                                  valueListenable: companionOverride,
+                                  builder: (context, _, _) {
+                                    final companion = state?.effectiveCompanion;
+                                    final asset = companion?.asset;
+                                    if (companion != null && asset != null) {
+                                      return AnivioPressable(
+                                        key: const ValueKey('ai-fab'),
+                                        onTap: _onFloatingTap,
+                                        semanticLabel: companion.name,
+                                        child: SizedBox(
+                                          width: AnivioSizes.miaFloating,
+                                          height: 64,
+                                          child: Image.asset(
+                                            asset,
+                                            height: 64,
+                                            fit: BoxFit.contain,
+                                            alignment: Alignment.bottomCenter,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    final outfit = rewardItemById(
+                                      state?.equipped.miaOutfit,
+                                    );
+                                    if (outfit?.asset != null) {
+                                      return AnivioPressable(
+                                        key: const ValueKey('ai-fab'),
+                                        onTap: _onFloatingTap,
+                                        semanticLabel: assistantName.value,
+                                        child: SizedBox(
+                                          width: AnivioSizes.miaFloating,
+                                          height: 64,
+                                          child: Image.asset(
+                                            outfit!.asset!,
+                                            height: 64,
+                                            fit: BoxFit.contain,
+                                            alignment: Alignment.bottomCenter,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    return ValueListenableBuilder<String>(
+                                      valueListenable: assistantName,
+                                      builder: (context, name, _) =>
+                                          MiaAssistantIcon(
+                                            key: const ValueKey('ai-fab'),
+                                            state: MiaState.idle,
+                                            size: AnivioSizes.miaFloating,
+                                            onTap: _onFloatingTap,
+                                            semanticLabel:
+                                                '$name، مساعدة Anivio',
+                                          ),
+                                    );
+                                  },
+                                ),
+                          ),
+                          // Red dot while today's door is
+                          // unopened; tap still opens Mia.
+                          PositionedDirectional(
+                            top: 2,
+                            end: 2,
+                            child: ValueListenableBuilder<String>(
+                              valueListenable: miaDailyLocalStatus,
+                              builder: (context, status, _) =>
+                                  status == 'unopened' && _signedIn
+                                  ? Container(
+                                      key: const ValueKey('miaDoorDot'),
+                                      width: 12,
+                                      height: 12,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFFE11D48),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  // Bottom fade: scrolling text must not bleed
-                  // readable under the glass bar (Hamza).
-                  if (showChrome && _chromeVisible && !_sheetOpen)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      height: 118,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                (dark
-                                        ? AnivioColour.bg
-                                        : anivioTone(0xFFF7F5F6))
-                                    .withValues(alpha: 0),
-                                (dark
-                                        ? AnivioColour.bg
-                                        : anivioTone(0xFFF7F5F6))
-                                    .withValues(alpha: 0.92),
-                              ],
-                              stops: const [0, 0.72],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (showChrome) ...[
-                    // Mia floats separately above the capsule, clear of the
-                    // bar (14 + 70 + 12 gap) and inset from the end edge so
-                    // she does not cover the content's last rows. Idle by
-                    // default; her tap reaction plays inside the widget.
-                    // Listening/thinking/speaking live inside the AI screen
-                    // and are not reachable from the shell.
-                    // Cold-start entrance (approved opening preview):
-                    // home settles first, the capsule rises at .5s and
-                    // Mia at .68s, last. Without a LaunchGate (tests,
-                    // first run) both are simply there.
-                    if (showFloatingAssistant)
-                      ValueListenableBuilder<double>(
-                        valueListenable: anivioMiaLift,
-                        builder: (context, lift, child) => _FloatingMia(
-                          bottom: (nativeShell ? 96 : barBottom + 82) + lift,
-                          hidden:
-                              !_chromeVisible || _sheetOpen || _selectionMode,
-                          onDragged: () => _miaDragged = true,
-                          child: child!,
-                        ),
-                        child: LaunchEntranceReveal(
-                          delay: const Duration(milliseconds: 680),
-                          dy: 16,
-                          // No opacity/transform wrapper: a
-                          // compositing layer composites UNDER native
-                          // Apple glass platform views on iOS and she
-                          // vanished behind the hero poster buttons
-                          // (Hamza, twice). AnivioBob's permanent
-                          // Transform was the remaining layer; her
-                          // idle motion is _MiaMotion (layout-only
-                          // under native glass). Hide is layout too.
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              // Earned + selected companion replaces
-                              // floating Mia (Hamza): same spot,
-                              // drag-jump and tap-to-chat, door dot
-                              // kept. No companion (or none earned)
-                              // is Mia exactly as before.
-                              ValueListenableBuilder<RewardsState?>(
-                                valueListenable: rewardsState,
-                                builder: (context, state, _) =>
-                                    ValueListenableBuilder<String?>(
-                                      valueListenable: companionOverride,
-                                      builder: (context, _, _) {
-                                        final companion =
-                                            state?.effectiveCompanion;
-                                        final asset = companion?.asset;
-                                        if (companion != null &&
-                                            asset != null) {
-                                          return AnivioPressable(
-                                            key: const ValueKey('ai-fab'),
-                                            onTap: _onFloatingTap,
-                                            semanticLabel: companion.name,
-                                            child: SizedBox(
-                                              width: AnivioSizes.miaFloating,
-                                              height: 64,
-                                              child: Image.asset(
-                                                asset,
-                                                height: 64,
-                                                fit: BoxFit.contain,
-                                                alignment:
-                                                    Alignment.bottomCenter,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                        final outfit = rewardItemById(
-                                          state?.equipped.miaOutfit,
-                                        );
-                                        if (outfit?.asset != null) {
-                                          return AnivioPressable(
-                                            key: const ValueKey('ai-fab'),
-                                            onTap: _onFloatingTap,
-                                            semanticLabel: assistantName.value,
-                                            child: SizedBox(
-                                              width: AnivioSizes.miaFloating,
-                                              height: 64,
-                                              child: Image.asset(
-                                                outfit!.asset!,
-                                                height: 64,
-                                                fit: BoxFit.contain,
-                                                alignment:
-                                                    Alignment.bottomCenter,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                        return ValueListenableBuilder<String>(
-                                          valueListenable: assistantName,
-                                          builder: (context, name, _) =>
-                                              MiaAssistantIcon(
-                                                key: const ValueKey('ai-fab'),
-                                                state: MiaState.idle,
-                                                size: AnivioSizes.miaFloating,
-                                                onTap: _onFloatingTap,
-                                                semanticLabel:
-                                                    '$name، مساعدة Anivio',
-                                              ),
-                                        );
-                                      },
-                                    ),
-                              ),
-                              // Red dot while today's door is
-                              // unopened; tap still opens Mia.
-                              PositionedDirectional(
-                                top: 2,
-                                end: 2,
-                                child: ValueListenableBuilder<String>(
-                                  valueListenable: miaDailyLocalStatus,
-                                  builder: (context, status, _) =>
-                                      status == 'unopened' && _signedIn
-                                      ? Container(
-                                          key: const ValueKey('miaDoorDot'),
-                                          width: 12,
-                                          height: 12,
-                                          decoration: const BoxDecoration(
-                                            color: Color(0xFFE11D48),
-                                            shape: BoxShape.circle,
-                                          ),
-                                        )
-                                      : const SizedBox.shrink(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    // Bar hide/show animates real layout (bottom), never a
-                    // transform/opacity: the native glass platform view
-                    // lags Flutter transforms and returned squashed with
-                    // clipped icons (Hamza video). Layout moves it whole.
-                    // بتلات ساكورا toast: earn/unlock lines show
-                    // outside player/reader (chrome hidden there),
-                    // so earning stays silent while watching.
-                    PositionedDirectional(
-                      start: 18,
-                      end: 18,
-                      bottom: barBottom + 150,
-                      child: _RewardsToast(),
-                    ),
-                    if (!nativeShell)
-                      AnimatedPositionedDirectional(
-                        duration: const Duration(milliseconds: 380),
-                        curve: Curves.easeOutCubic,
-                        start: AnivioCapsule.inlineInset,
-                        end: AnivioCapsule.inlineInset,
-                        bottom:
-                            (_chromeVisible && !_sheetOpen && !_selectionMode)
-                            ? barBottom
-                            : -(70 + barBottom + 24),
-                        child: LaunchEntranceReveal(
-                          delay: const Duration(milliseconds: 500),
-                          dy: 26,
-                          child: IgnorePointer(
-                            ignoring:
-                                !_chromeVisible || _sheetOpen || _selectionMode,
-                            child: RepaintBoundary(
-                              child: GlassTabBar(
-                                index: lens,
-                                onChanged: _onTab,
-                                showLabels: widget.barLabels,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                  // First-entry naming sheet, above the chrome
-                  // (its gate slides the chrome away like every
-                  // sheet). Only ever opened on the tabs.
-                  if (_nameSheetOpen) _nameSheet(),
-                ],
-              ),
+              ],
             ),
           ),
         ),

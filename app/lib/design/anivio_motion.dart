@@ -3,8 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
 
 import 'anivio_ambient.dart';
-import '../glass/native_glass.dart'
-    show nativeGlassActive, nativeViewsShow;
+import '../glass/native_glass.dart' show nativeGlassActive, nativeViewsShow;
 import 'anivio_palette.dart' show anivioLightMode;
 
 /// The one page transition: 380ms slide/fade (320ms reverse,
@@ -271,13 +270,19 @@ class _AnivioPressableState extends State<AnivioPressable> {
   Widget build(BuildContext context) {
     // A Listener rather than onTapDown: the scale starts the moment the finger
     // lands, instead of waiting out the tap deadline.
-    Widget child = AnimatedScale(
-      scale: nativeGlassActive ? 1 : (_down ? widget.scale : 1),
-      // Approved preview press: .25s ease both ways.
-      duration: const Duration(milliseconds: 250),
-      curve: anivioEase,
-      child: widget.child,
-    );
+    // Under native Apple glass the press scale is already 1, so
+    // skip AnimatedScale entirely: its Transform layer composites
+    // under native platform views on iOS (floating Mia in her
+    // outfit vanished behind the hero poster, Hamza).
+    Widget child = nativeGlassActive
+        ? widget.child
+        : AnimatedScale(
+            scale: _down ? widget.scale : 1,
+            // Approved preview press: .25s ease both ways.
+            duration: const Duration(milliseconds: 250),
+            curve: anivioEase,
+            child: widget.child,
+          );
     if (widget.expandHitTarget) {
       child = ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 44, minHeight: 44),

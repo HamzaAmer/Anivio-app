@@ -3,6 +3,7 @@ import 'package:anivio/data/models.dart' show Media;
 import 'package:anivio/data/my_list.dart';
 import 'package:anivio/data/rewards.dart' show rewardTitleById;
 import 'package:anivio/screens/mia_daily_reference.dart';
+import 'package:anivio/screens/nav_args.dart' show PlayerArgs, ReaderArgs;
 import 'package:anivio/screens/mia_first_reference.dart'
     show miaFirstGenresReady;
 import 'package:flutter/widgets.dart';
@@ -302,6 +303,43 @@ void main() {
       await _tapVisible(tester, find.text(content.options[1]));
       expect(find.text(content.reactions.first), findsOneWidget);
       expect(find.text(content.reactions[1]), findsNothing);
+    });
+
+    testWidgets('tuesday challenge goes straight to the episode', (
+      tester,
+    ) async {
+      PlayerArgs? played;
+      ReaderArgs? read;
+      await tester.pumpWidget(
+        _host(
+          ReferenceMiaDailyScreen(
+            nowOverride: _day(3), // Tuesday: challenge
+            onOpenPlayer: (a) => played = a,
+            onOpenReader: (a) => read = a,
+          ),
+        ),
+      );
+      await tester.pump();
+      await _tapVisible(tester, find.text('افتح باب اليوم'));
+      final content = buildDoorContent(
+        spec: miaDoorSpecForDate(_day(3)),
+        date: _day(3),
+        entries: myList.entries,
+        lastUnitOf: miaDoorLastUnit,
+      );
+      expect(content.work, isNotNull);
+      // Direct go option exists BEFORE completing (Hamza: never
+      // make him search for the challenge episode himself).
+      final go = find.byKey(const ValueKey('miaDoorGo'));
+      expect(go, findsOneWidget);
+      await _tapVisible(tester, go);
+      if (content.work!.manga) {
+        expect(read?.title, content.work!.title);
+        expect(read?.chapter, content.nextUnit ?? 1);
+      } else {
+        expect(played?.title, content.work!.title);
+        expect(played?.episode, content.nextUnit ?? 1);
+      }
     });
 
     testWidgets('week screen marks today and previews a day', (tester) async {

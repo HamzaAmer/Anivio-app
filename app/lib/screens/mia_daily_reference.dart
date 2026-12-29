@@ -18,7 +18,8 @@ import '../data/mia_daily.dart';
 import '../data/mia_preferences.dart' show MiaSettings;
 import '../data/models.dart' show Media;
 import '../data/my_list.dart' show myList;
-import '../design/anivio_design_system.dart' show AnivioPrimaryButton;
+import '../design/anivio_design_system.dart'
+    show AnivioPrimaryButton, AnivioSecondaryButton;
 import '../design/anivio_icons.dart';
 import '../design/anivio_motion.dart' show AnivioPressable;
 import '../design/anivio_tokens.dart';
@@ -794,11 +795,29 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
                 ),
               ],
             ] else if (!done) ...[
-              const SizedBox(height: 16),
-              AnivioPrimaryButton(
-                label: _busy ? 'لحظة…' : spec.displayCta,
-                onTap: _busy ? null : () => unawaited(_complete()),
-              ),
+              // Direct go option (Hamza): a challenge/watch/chapter
+              // door takes him straight to the episode/chapter —
+              // he never searches for it himself. Complete stays
+              // below for claiming after he does it.
+              if (_proceedLabel(spec, content) != null) ...[
+                const SizedBox(height: 16),
+                AnivioPrimaryButton(
+                  key: const ValueKey('miaDoorGo'),
+                  label: _proceedLabel(spec, content)!,
+                  onTap: () => _proceed(spec, content),
+                ),
+                const SizedBox(height: 10),
+                AnivioSecondaryButton(
+                  label: _busy ? 'لحظة…' : spec.displayCta,
+                  onTap: _busy ? null : () => unawaited(_complete()),
+                ),
+              ] else ...[
+                const SizedBox(height: 16),
+                AnivioPrimaryButton(
+                  label: _busy ? 'لحظة…' : spec.displayCta,
+                  onTap: _busy ? null : () => unawaited(_complete()),
+                ),
+              ],
             ],
           ],
           if (_errorLine != null) ...[
@@ -927,6 +946,10 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
       MiaDoorKind.chapter when content.work != null =>
         'اقرأ الفصل ${content.nextUnit ?? 1}',
       MiaDoorKind.pick when content.media != null => 'جرّب أول حلقة',
+      MiaDoorKind.challenge when content.work != null =>
+        content.work!.manga
+            ? 'اقرأ الفصل ${content.nextUnit ?? 1}'
+            : 'ابدأ الحلقة ${content.nextUnit ?? 1}',
       MiaDoorKind.challenge when content.work == null => 'استكشف الأعمال',
       _ => null,
     };
@@ -965,7 +988,28 @@ class _ReferenceMiaDailyScreenState extends State<ReferenceMiaDailyScreen>
           ),
         );
       case MiaDoorKind.challenge:
-        widget.onExplore?.call();
+        final work = content.work;
+        if (work == null) {
+          widget.onExplore?.call();
+        } else if (work.manga) {
+          widget.onOpenReader?.call(
+            ReaderArgs(
+              mediaId: work.id,
+              title: work.title,
+              chapter: content.nextUnit ?? 1,
+              cover: work.cover,
+            ),
+          );
+        } else {
+          widget.onOpenPlayer?.call(
+            PlayerArgs(
+              mediaId: work.id,
+              title: work.title,
+              episode: content.nextUnit ?? 1,
+              cover: work.cover,
+            ),
+          );
+        }
       default:
         break;
     }
