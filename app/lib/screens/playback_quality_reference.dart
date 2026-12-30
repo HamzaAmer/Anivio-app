@@ -28,6 +28,8 @@ import 'dart:ui' as ui;
 
 import '../design/anivio_design_system.dart' show AnivioAppleSwitch;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart' show Material;
@@ -37,6 +39,12 @@ import '../design/anivio_palette.dart';
 import '../data/prefs.dart' show Prefs;
 import '../data/subtitle_addons/subtitle_addons.dart' show SubtitleAddonEngine;
 import '../glass/glass_segmented.dart' show GlassSegmented;
+import '../player/external_player.dart'
+    show
+        ExternalPlayerChoice,
+        ExternalPlayerChoiceName,
+        externalChoiceForPlatform,
+        externalPlayersFor;
 import 'subtitle_addons_section.dart';
 
 // From the reference CSS.
@@ -135,6 +143,15 @@ class _ReferencePlaybackQualityScreenState
     'subs': Prefs.showSubtitles,
   };
 
+  /// Player choice (approved external-player preview): internal
+  /// Anivio by default; external reveals the player rows for this
+  /// platform only (MX Android-only, Infuse iOS-only).
+  bool _external = Prefs.externalPlayerChosen;
+  ExternalPlayerChoice _externalChoice = externalChoiceForPlatform(
+    ExternalPlayerChoiceName.fromStored(Prefs.externalPlayer),
+    isIOS: defaultTargetPlatform == TargetPlatform.iOS,
+  );
+
   static String _speedLabel(double v) =>
       v == v.truncateToDouble() ? '${v.toInt()}' : '$v';
 
@@ -208,6 +225,43 @@ class _ReferencePlaybackQualityScreenState
               )
             else
               const SizedBox(height: 12),
+          ],
+        ),
+        // Approved preview anivio-external-player-preview: the
+        // «المشغّل» section directly under quality. Internal is the
+        // default; external reveals this platform's player rows.
+        _menu(
+          children: [
+            _head(
+              icon: _Ic.monitorPlay,
+              label: 'المشغّل',
+              val: _val(_external ? 'خارجي' : 'داخلي'),
+            ),
+            _seg(
+              labels: const ['داخلي Anivio', 'خارجي'],
+              selected: _external ? 1 : 0,
+              onPick: (i) => setState(() {
+                _external = i == 1;
+                Prefs.setPlayerMode(_external ? 'external' : 'internal');
+              }),
+            ),
+            _note(
+              _external
+                  ? 'الحلقة تفتح في مشغّل خارجي من اختيارك.'
+                  : 'المشغّل الأساسي داخل التطبيق، بالترجمة والتقدّم والتخطي.',
+            ),
+            if (_external) ...[
+              for (final choice in externalPlayersFor(
+                isIOS: defaultTargetPlatform == TargetPlatform.iOS,
+              ))
+                _playerRow(choice),
+              _note(
+                'المشغّل الخارجي يخفف على الهواتف القديمة والذاكرة '
+                'الضعيفة. الترجمة العربية تنبعت مع الحلقة، ولو المشغّل '
+                'مش مثبّت نقترحوا تثبيته. بعض المشغّلات ما ترجّعش موضع '
+                'التوقف، فالتقدّم ممكن ما يتسجلش بدقة.',
+              ),
+            ],
           ],
         ),
         _menu(
@@ -468,6 +522,106 @@ class _ReferencePlaybackQualityScreenState
                 }
               }),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// One external-player radio row from the approved preview: the
+  /// radio at the start, name over its one-line description, the
+  /// «الأفضل» tag on auto, hairline under every row. No cards.
+  Widget _playerRow(ExternalPlayerChoice choice) {
+    final selected = _externalChoice == choice;
+    final description = switch (choice) {
+      ExternalPlayerChoice.auto => 'يختار أفضل مشغّل متاح على جهازك',
+      ExternalPlayerChoice.vlc => 'خفيف، آيفون وأندرويد',
+      ExternalPlayerChoice.mx => 'أندرويد — خفيف على الهواتف القديمة',
+      ExternalPlayerChoice.infuse => 'آيفون — أقوى دعم للترجمة',
+    };
+    return GestureDetector(
+      key: ValueKey('externalPlayer-${choice.name}'),
+      onTap: () => setState(() {
+        _externalChoice = choice;
+        Prefs.setExternalPlayer(choice.stored);
+      }),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 58),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: _rowRule)),
+        ),
+        child: Row(
+          children: [
+            // Radio: crimson ring, filled centre when selected.
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? _accent : _faint,
+                  width: 2,
+                ),
+              ),
+              child: selected
+                  ? Center(
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _accent,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    choice.label,
+                    style: TextStyle(
+                      fontFamily: choice == ExternalPlayerChoice.auto
+                          ? AnivioType.arabicFace
+                          : AnivioType.latinFace,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      height: 18 / 15,
+                      color: _rowInk,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    style: TextStyle(
+                      fontFamily: AnivioType.arabicFace,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.55,
+                      color: _muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (choice == ExternalPlayerChoice.auto) ...[
+              const SizedBox(width: 13),
+              Text(
+                'الأفضل',
+                style: TextStyle(
+                  fontFamily: AnivioType.arabicFace,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: _accent2,
+                ),
+              ),
+            ],
           ],
         ),
       ),

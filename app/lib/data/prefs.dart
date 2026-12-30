@@ -37,6 +37,19 @@ class Prefs {
   static bool showSubtitles = true;
   static double subtitleSize = 16; // settings sizes: 13 / 16 / 20
 
+  /// Player choice (approved external-player preview, 2026-12-30):
+  /// 'internal' (default, Anivio's own player) or 'external' (hand
+  /// the episode to [externalPlayer]). Read by the player on open.
+  static String playerMode = 'internal'; // internal | external
+
+  /// Which external player: 'auto' | 'vlc' | 'mx' | 'infuse'.
+  /// Platform filtering (MX Android-only, Infuse iOS-only) happens
+  /// where the choice is read, so a stored value from the other
+  /// platform degrades to auto instead of a dead row.
+  static String externalPlayer = 'auto';
+
+  static bool get externalPlayerChosen => playerMode == 'external';
+
   /// AniList ids the user marked with the season screen's reminder bell.
   /// A local mark only (see the class doc): no push is sent for these.
   /// Per-account: the marks are one account's follows, not the
@@ -91,6 +104,13 @@ class Prefs {
       resumePlayback = p.getBool('pref_resume_playback') ?? true;
       showSubtitles = p.getBool('pref_show_subtitles') ?? true;
       subtitleSize = p.getDouble('pref_subtitle_size') ?? 16;
+      playerMode = p.getString('pref_player_mode') == 'external'
+          ? 'external'
+          : 'internal';
+      final ep = p.getString('pref_external_player');
+      externalPlayer = const {'auto', 'vlc', 'mx', 'infuse'}.contains(ep)
+          ? ep!
+          : 'auto';
       seasonReminders = {
         for (final s
             in p.getStringList(_seasonRemindersKey) ?? const <String>[])
@@ -193,6 +213,18 @@ class Prefs {
   static void setSubtitleSize(double v) {
     subtitleSize = v;
     _p?.setDouble('pref_subtitle_size', v);
+  }
+
+  static void setPlayerMode(String v) {
+    playerMode = v == 'external' ? 'external' : 'internal';
+    _p?.setString('pref_player_mode', playerMode);
+  }
+
+  static void setExternalPlayer(String v) {
+    externalPlayer = const {'auto', 'vlc', 'mx', 'infuse'}.contains(v)
+        ? v
+        : 'auto';
+    _p?.setString('pref_external_player', externalPlayer);
   }
 
   /// Re-reads the per-account season reminder marks after an

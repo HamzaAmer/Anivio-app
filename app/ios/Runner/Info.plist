@@ -80,6 +80,12 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>mailto</string>
+		<!-- External-player handoff: canOpenURL for VLC / Infuse so a
+		     missing player shows the honest install prompt instead of
+		     a dead tap. -->
+		<string>vlc</string>
+		<string>vlc-x-callback</string>
+		<string>infuse</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

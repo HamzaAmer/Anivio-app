@@ -250,6 +250,7 @@ class BackendStreamSource implements StreamSource {
               lang: '${s['lang']}',
               label: 'العربية',
               loadSrt: () => _backend.fetchText('${s['url']}'),
+              url: '${s['url']}',
             ),
       ];
       final hasArabicTrack = subtitles.any((t) => t.lang == 'ar');

@@ -55,6 +55,18 @@
                 <data android:scheme="anivio" android:host="login-callback"/>
             </intent-filter>
         </activity>
+        <!-- External-player handoff: shares the Arabic subtitle file
+             (and a downloaded episode) read-only with MX Player / VLC.
+             Paths are scoped in res/xml/file_paths.xml. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <!-- flutter_local_notifications scheduled-notification receivers -->
         <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
         <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
@@ -77,6 +89,12 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- External-player handoff: MX Player (free/pro) and VLC have
+             to be visible to ask whether they are installed and to
+             open an episode in them (Android 11+ package visibility). -->
+        <package android:name="com.mxtech.videoplayer.ad" />
+        <package android:name="com.mxtech.videoplayer.pro" />
+        <package android:name="org.videolan.vlc" />
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
