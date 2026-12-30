@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- External-player handoff: the Arabic .srt written to cache and a
+     downloaded episode in app storage, shared read-only with the
+     chosen player through the FileProvider. Nothing else is exposed. -->
+<paths>
+    <cache-path name="external_subs" path="external_subs/" />
+    <files-path name="downloads" path="." />
+    <external-files-path name="external_downloads" path="." />
+</paths>

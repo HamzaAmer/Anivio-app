@@ -7,9 +7,18 @@ class SubtitleTrack {
     required this.lang,
     required this.label,
     required this.loadSrt,
+    this.url,
   });
   final String lang, label;
   final Future<String> Function() loadSrt;
+
+  /// Fetchable subtitle file URL when the track came from the
+  /// backend answer. The internal player loads content via [loadSrt]
+  /// (headers/timeouts stay ours); an external player can only
+  /// receive a URL it fetches itself, so the handoff needs this.
+  /// Null for addon / speech-to-text / local tracks, whose Arabic
+  /// exists only as in-app content.
+  final String? url;
 }
 
 class PlayableStream {

@@ -96,6 +96,7 @@ import '../design/sakura_loading.dart';
 import '../data/repositories/admin_repository.dart' show moderationErrorAr;
 import 'admin_actions.dart' show AdminShieldButton, showAdminSheet;
 import 'real_data_widgets.dart' show CurrentAvatar;
+import '../player/external_player.dart';
 import '../player/player_backend.dart';
 import '../player/player_chrome_widgets.dart';
 import '../player/stream_source.dart';
@@ -221,6 +222,11 @@ class _WatchCancelledException implements Exception {
 
 enum _Sheet { gear, quality, speed, episodes, together, captions, tracking }
 
+/// How an external-player handoff ended: opened outside, the user
+/// cancelled (or went to install), or they tapped «تشغيل داخلي» and
+/// the caller opens the internal player as usual.
+enum _ExternalOutcome { opened, cancelled, playInternal }
+
 /// Progress-only playback snapshot (position / duration / buffered).
 /// The backend notifies ~5x/s while playing; those ticks update only
 /// this notifier, so the scrub bar and time labels rebuild without
@@ -281,6 +287,7 @@ class ReferencePlayerScreen extends StatefulWidget {
     this.altTitles,
     this.subtitleEngine,
     this.skipIntroSource,
+    this.externalLauncher,
   });
 
   /// The episode being played. Null opens nothing real (no title to
@@ -318,6 +325,10 @@ class ReferencePlayerScreen extends StatefulWidget {
   /// Test seam for AniSkip OP timestamps. Null uses the shared live
   /// source (AniList MAL mapping + AniSkip, see skip_intro.dart).
   final SkipIntroSource? skipIntroSource;
+
+  /// Test seam for the external-player handoff. Null uses the real
+  /// launcher (iOS URL schemes / Android intents).
+  final ExternalPlayerLauncher? externalLauncher;
 
   @override
   State<ReferencePlayerScreen> createState() => _ReferencePlayerScreenState();
@@ -514,6 +525,18 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
   bool _locked = false;
   _Sheet? _sheet;
   bool _subsOn = Prefs.showSubtitles;
+
+  /// The external-player prompt on screen (not installed / subtitle
+  /// cannot be handed over / open failed): honest Arabic, an install
+  /// link when that helps, and the internal player as the fallback —
+  /// never a dead tap. [done] completes true for «تشغيل داخلي».
+  ({
+    String title,
+    String body,
+    ExternalPlayerChoice? install,
+    Completer<bool> done,
+  })?
+  _externalPrompt;
 
   /// Addon Arabic track resolved for the current episode, reused
   /// across variant switches/CC toggles so addons are asked once.
@@ -968,6 +991,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     _quality = start.qualityKey;
     _provider = start.provider.isEmpty ? null : start.provider;
     if (!play) return; // Pre-play choice: resolved, not opened.
+    if (Prefs.externalPlayerChosen) {
+      // Episode switch with an external player chosen: hand off
+      // instead of opening internally; the gate stays up behind it.
+      final outcome = await _tryExternal(start);
+      if (outcome == _ExternalOutcome.opened) _recordOpen();
+      if (outcome != _ExternalOutcome.playInternal) return;
+    }
     _started = true;
     _recordOpen();
     await _playWithSubtitleFallback(start);
@@ -1804,6 +1834,11 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       _chrome = true;
     });
     try {
+      if (Prefs.externalPlayerChosen && _variants.isNotEmpty) {
+        final outcome = await _tryExternal(_current!);
+        if (outcome == _ExternalOutcome.opened) _recordOpen();
+        if (outcome != _ExternalOutcome.playInternal) return;
+      }
       if (_variants.isNotEmpty &&
           _variants.any((v) => !_triedUrls.contains(v.url))) {
         if (await _tryNextVariant()) return;
@@ -1953,6 +1988,297 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
 
   bool get _downloaded => _isLocal || _dlDone != null;
 
+  // ------------------------------------------------------- external player
+
+  ExternalPlayerLauncher get _externalLauncher =>
+      widget.externalLauncher ?? const ExternalPlayerLauncher();
+
+  /// Hands the episode to the chosen external player, resolving the
+  /// stream and Arabic subtitles exactly as the internal player
+  /// would: the preferred variant already carries the default
+  /// quality / data-saver choice, Arabic is mandatory (burned in or
+  /// a track the external player can receive), and addon /
+  /// speech-to-text Arabic is fetched before giving up — the same
+  /// order [_applySub] uses. No provider name ever leaves the app.
+  ///
+  /// Throws [_SubtitleLoadException] when no Arabic exists anywhere
+  /// (the honest failure, same as internal). Otherwise returns
+  /// opened / cancelled / playInternal (the user's fallback tap).
+  Future<_ExternalOutcome> _tryExternal(PlayableStream preferred) async {
+    final launcher = _externalLauncher;
+    final isIOS = launcher.isIOS;
+    final choice = externalChoiceForPlatform(
+      ExternalPlayerChoiceName.fromStored(Prefs.externalPlayer),
+      isIOS: isIOS,
+    );
+    // A downloaded episode is the only variant there is (its file
+    // path is not a stream URL); a resolved episode offers every
+    // real tier to the planner.
+    final isLocalFile =
+        !preferred.url.startsWith('http://') &&
+        !preferred.url.startsWith('https://');
+    final variants = (_variants.isEmpty || isLocalFile)
+        ? [preferred]
+        : _variants;
+    var plan = planExternalHandoff(
+      variants: variants,
+      preferred: preferred,
+      isIOS: isIOS,
+      subsOn: _subsOn,
+    );
+    if (plan.kind != ExternalHandoffKind.open && _subsOn) {
+      // Arabic may exist only as content: a track with no URL, the
+      // user's addons, or speech-to-text — internal order. Android
+      // can receive it as a file; iOS schemes cannot, so there it
+      // only proves Arabic exists and the prompt offers internal.
+      final content = await _arabicSubtitleContent(preferred);
+      if (content != null && content.isNotEmpty) {
+        plan = planExternalHandoff(
+          variants: variants,
+          preferred: preferred,
+          isIOS: isIOS,
+          subsOn: _subsOn,
+          addonSrt: content,
+        );
+      }
+    }
+    if (_watchCancelRequested) throw const _WatchCancelledException();
+    switch (plan.kind) {
+      case ExternalHandoffKind.noArabic:
+        throw const _SubtitleLoadException();
+      case ExternalHandoffKind.subtitleNotShareable:
+        final internal = await _askExternalFallback(
+          title: 'الترجمة ما توصلش للمشغّل الخارجي',
+          body:
+              'ترجمة الحلقة العربية متوفرة داخل Anivio بس، والمشغّل '
+              'الخارجي ما يقدرش يستلمها. شغّلها بالمشغّل الداخلي '
+              'عشان تشوفها بالعربي.',
+        );
+        return internal
+            ? _ExternalOutcome.playInternal
+            : _ExternalOutcome.cancelled;
+      case ExternalHandoffKind.open:
+        break;
+    }
+    final resumeSecs = Prefs.resumePlayback
+        ? _resumeSecs[_currentEpisode]
+        : null;
+    final result = await launcher.open(
+      choice,
+      handoff: plan,
+      title: '$_title — الحلقة $_currentEpisode',
+      // The saved position travels where the player accepts it
+      // (Android); nothing is marked watched or progressed here —
+      // external players do not report a stop position back.
+      positionMs: resumeSecs != null && resumeSecs > 5
+          ? resumeSecs * 1000
+          : null,
+    );
+    switch (result) {
+      case ExternalOpenResult.opened:
+        _showToast('فتحنا الحلقة في المشغّل الخارجي');
+        return _ExternalOutcome.opened;
+      case ExternalOpenResult.notInstalled:
+        final install = choice == ExternalPlayerChoice.auto
+            ? ExternalPlayerChoice.vlc
+            : choice;
+        final internal = await _askExternalFallback(
+          title: 'المشغّل مش مثبّت',
+          body: choice == ExternalPlayerChoice.auto
+              ? 'ما لقينا مشغّل خارجي مثبّت على جهازك. ثبّت '
+                    '${install.label} ونفتحوا الحلقة فيه، ولا شغّلها '
+                    'بالمشغّل الداخلي توا.'
+              : 'اخترت ${choice.label}، وهو مش مثبّت على جهازك. '
+                    'ثبّته ونفتحوا الحلقة فيه، ولا شغّلها بالمشغّل '
+                    'الداخلي توا.',
+          install: install,
+        );
+        return internal
+            ? _ExternalOutcome.playInternal
+            : _ExternalOutcome.cancelled;
+      case ExternalOpenResult.failed:
+        final internal = await _askExternalFallback(
+          title: 'ما قدرناش نفتحوا المشغّل الخارجي',
+          body:
+              'صارت مشكلة واحنا نفتحوا المشغّل الخارجي. '
+              'جرّب المشغّل الداخلي توا.',
+        );
+        return internal
+            ? _ExternalOutcome.playInternal
+            : _ExternalOutcome.cancelled;
+    }
+  }
+
+  /// Arabic subtitle content for the external handoff, in the
+  /// internal player's order: the preferred variant's own Arabic
+  /// track, the user's addons, then speech-to-text of the episode
+  /// audio. Null when no Arabic exists anywhere.
+  Future<String?> _arabicSubtitleContent(PlayableStream preferred) async {
+    for (final t in preferred.subtitles) {
+      if (t.lang == 'ar') {
+        try {
+          final srt = await t.loadSrt().timeout(const Duration(seconds: 30));
+          if (srt.isNotEmpty) return srt;
+        } catch (_) {}
+      }
+    }
+    final addon = await _addonArabicTrack();
+    if (addon != null) {
+      try {
+        final srt = await addon.loadSrt().timeout(const Duration(seconds: 30));
+        if (srt.isNotEmpty) return srt;
+      } catch (_) {}
+    }
+    final audioUrl =
+        preferred.externalAudioUrl ?? (preferred.isM3u8 ? null : preferred.url);
+    if (audioUrl != null &&
+        !audioUrl.startsWith('/') &&
+        backendClient.isConfigured) {
+      try {
+        return await backendClient.transcribeArabicSrt(
+          audioUrl: audioUrl,
+          anilistId: (_mediaId != null && _mediaId! > 0) ? _mediaId : null,
+        );
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Shows the external-player prompt and waits for the user's tap:
+  /// true = «تشغيل داخلي», false = cancel / went to install.
+  Future<bool> _askExternalFallback({
+    required String title,
+    required String body,
+    ExternalPlayerChoice? install,
+  }) {
+    if (!mounted) return Future.value(false);
+    final done = Completer<bool>();
+    setState(() {
+      _externalPrompt = (
+        title: title,
+        body: body,
+        install: install,
+        done: done,
+      );
+    });
+    return done.future;
+  }
+
+  void _answerExternalPrompt(bool internal) {
+    final prompt = _externalPrompt;
+    if (prompt == null) return;
+    setState(() => _externalPrompt = null);
+    if (!prompt.done.isCompleted) prompt.done.complete(internal);
+  }
+
+  /// The prompt itself: dim backdrop, one panel, hairline-free
+  /// buttons — install (when it helps), internal fallback, cancel.
+  Widget _externalPromptView() {
+    final prompt = _externalPrompt!;
+    Widget button(
+      String label, {
+      required VoidCallback onTap,
+      bool primary = false,
+      Key? key,
+    }) {
+      return GestureDetector(
+        key: key,
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+          decoration: BoxDecoration(
+            color: primary ? AnivioColour.accent : const Color(0x00000000),
+            borderRadius: BorderRadius.circular(999),
+            border: primary ? null : Border.all(color: const Color(0x33FFFFFF)),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: AnivioType.arabicFace,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              color: const Color(0xFFFFFFFF),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: ColoredBox(
+        color: const Color(0xB3000000),
+        child: Center(
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 28),
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+            constraints: const BoxConstraints(maxWidth: 420),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141418),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0x1FFFFFFF)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  prompt.title,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    height: 1.4,
+                    color: const Color(0xFFF5F3F4),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  prompt.body,
+                  style: TextStyle(
+                    fontFamily: AnivioType.arabicFace,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.7,
+                    color: const Color(0xFFA7A3AB),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                if (prompt.install != null) ...[
+                  button(
+                    'تثبيت ${prompt.install!.label}',
+                    key: const ValueKey('externalInstall'),
+                    primary: true,
+                    onTap: () {
+                      final install = prompt.install!;
+                      _answerExternalPrompt(false);
+                      unawaited(_externalLauncher.openStore(install));
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                button(
+                  'تشغيل داخلي',
+                  key: const ValueKey('externalInternal'),
+                  primary: prompt.install == null,
+                  onTap: () => _answerExternalPrompt(true),
+                ),
+                const SizedBox(height: 10),
+                button(
+                  'إلغاء',
+                  key: const ValueKey('externalCancel'),
+                  onTap: () => _answerExternalPrompt(false),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// «مشاهدة» / «مشاهدة الآن»: a completed download plays from disk;
   /// otherwise the resolved Arabic variant opens (headers forwarded by
   /// the backend, tiers only, no provider names).
@@ -1981,6 +2307,23 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     });
     try {
       final done = _dlDone;
+      if (Prefs.externalPlayerChosen) {
+        // External player chosen in التشغيل والجودة: resolve exactly
+        // as internal would, then hand off. Opened/cancelled leaves
+        // the gate up (nothing plays inside); only the user's own
+        // «تشغيل داخلي» fallback opens the internal player.
+        final preferred = (!_isLocal && done?.filePath != null)
+            ? _localStream(done)
+            : _current!;
+        final outcome = await _tryExternal(preferred);
+        if (_watchCancelRequested) {
+          throw const _WatchCancelledException();
+        }
+        if (outcome != _ExternalOutcome.playInternal) {
+          if (outcome == _ExternalOutcome.opened) _recordOpen();
+          return;
+        }
+      }
       if (!_isLocal && done?.filePath != null) {
         await _play(_localStream(done));
       } else {
@@ -2422,6 +2765,8 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
                 child: _sheetView(),
               ),
             if (_locked) _lockOverlay(),
+            if (_externalPrompt != null)
+              Positioned.fill(child: _externalPromptView()),
             if (_toast != null)
               Positioned(
                 left: 20,
