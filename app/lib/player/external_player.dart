@@ -13,6 +13,9 @@
 // Progress: external players do not report a stop position back, so
 // nothing here fakes progress — the saved resume position is passed
 // where the player accepts it (Android) and otherwise simply kept.
+import 'dart:convert' show utf8;
+import 'dart:io' show HttpClient;
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
@@ -74,6 +77,15 @@ enum ExternalHandoffKind {
   /// offered the internal player instead.
   subtitleNotShareable,
 
+  /// The stream itself is gated behind request headers / an
+  /// IP-bound token / split audio that this platform's external
+  /// players cannot receive (Infuse/VLC URL schemes carry no
+  /// headers; a bare open is the 403 Hamza hit on One Piece ep.1,
+  /// whose file needs Referer+Cookie). Never hand it over raw:
+  /// offer the internal player instead. Android MX Player is the
+  /// one exception — its intent accepts a headers extra.
+  streamNotShareable,
+
   /// No Arabic subtitles anywhere for this episode — the same honest
   /// failure the internal player shows, never an English/raw open.
   noArabic,
@@ -85,6 +97,7 @@ class ExternalHandoff {
     this.stream,
     this.subtitleUrl,
     this.subtitleSrt,
+    this.headers = const {},
   });
 
   final ExternalHandoffKind kind;
@@ -99,6 +112,12 @@ class ExternalHandoff {
   /// receive a local file (Android). Null when [subtitleUrl] is set
   /// or the subtitles are burned in.
   final String? subtitleSrt;
+
+  /// Source request headers the stream needs. Only ever non-empty
+  /// when the receiving player can actually send them (Android MX
+  /// Player's headers intent extra); gated streams for every other
+  /// player plan as [ExternalHandoffKind.streamNotShareable].
+  final Map<String, String> headers;
 }
 
 /// Picks the variant and Arabic track for an external open.
@@ -123,6 +142,7 @@ ExternalHandoff planExternalHandoff({
   required bool isIOS,
   bool subsOn = true,
   String? addonSrt,
+  ExternalPlayerChoice choice = ExternalPlayerChoice.auto,
 }) {
   if (variants.isEmpty) {
     return const ExternalHandoff(kind: ExternalHandoffKind.noArabic);
@@ -151,42 +171,63 @@ ExternalHandoff planExternalHandoff({
       arabicUrl(v) != null ||
       (!isIOS && addonSrt != null && addonSrt.isNotEmpty);
 
+  // A stream an external player cannot actually fetch: IP-bound to
+  // the backend, bounded-range-only, split video/audio, or gated
+  // behind headers the chosen player cannot send. MX Player (and
+  // auto on Android, which then must land on MX) accepts headers;
+  // Infuse/VLC schemes do not — handing those the bare URL is a
+  // guaranteed 403 in the other app.
+  final mxCapable =
+      !isIOS &&
+      (choice == ExternalPlayerChoice.mx ||
+          choice == ExternalPlayerChoice.auto);
+  bool gated(PlayableStream v) =>
+      v.ipBound ||
+      v.boundedRange ||
+      v.externalAudioUrl != null ||
+      (v.headers.isNotEmpty && !mxCapable);
+
   ExternalHandoff openWith(PlayableStream v) => ExternalHandoff(
     kind: ExternalHandoffKind.open,
     stream: v,
+    headers: mxCapable ? v.headers : const {},
     subtitleUrl: subsOn && !v.hardsub ? arabicUrl(v) : null,
     subtitleSrt: subsOn && !v.hardsub && arabicUrl(v) == null && !isIOS
         ? addonSrt
         : null,
   );
 
-  // The chosen tier first: a shareable, header-free copy of it, then
-  // any shareable copy of it (headers may still work — some CDNs
-  // only check them loosely — and the tier is the user's choice).
+  // The chosen tier first: a shareable, ungated copy of it, then a
+  // shareable copy whose headers MX can carry. A gated copy for a
+  // header-blind player is never opened — that was the 403.
   final tier = ordered.where((v) => v.qualityKey == preferred.qualityKey);
   for (final v in tier) {
-    if (shareable(v) && v.headers.isEmpty) return openWith(v);
+    if (shareable(v) && !gated(v) && v.headers.isEmpty) return openWith(v);
   }
   for (final v in tier) {
-    if (shareable(v)) return openWith(v);
+    if (shareable(v) && !gated(v)) return openWith(v);
   }
   // No copy of the chosen tier can open externally with Arabic:
   // another real tier that can beats a raw open or a dead tap.
   for (final v in ordered) {
-    if (shareable(v) && v.headers.isEmpty) return openWith(v);
+    if (shareable(v) && !gated(v) && v.headers.isEmpty) return openWith(v);
   }
   for (final v in ordered) {
-    if (shareable(v)) return openWith(v);
+    if (shareable(v) && !gated(v)) return openWith(v);
   }
-  // Nothing shareable. Arabic exists somewhere (a track with no URL,
-  // addon/STT content on iOS) → offer internal; no Arabic at all →
-  // the honest unavailable failure.
+  // Nothing openable. Arabic on a gated stream → the stream cannot
+  // leave the app; Arabic only as in-app content → the subtitle
+  // cannot; no Arabic at all → the honest unavailable failure.
   final arabicExists =
       ordered.any(hasArabic) || (addonSrt != null && addonSrt.isNotEmpty);
+  if (!arabicExists) {
+    return const ExternalHandoff(kind: ExternalHandoffKind.noArabic);
+  }
+  final gatedArabic = ordered.any((v) => shareable(v) && gated(v));
   return ExternalHandoff(
-    kind: arabicExists
-        ? ExternalHandoffKind.subtitleNotShareable
-        : ExternalHandoffKind.noArabic,
+    kind: gatedArabic
+        ? ExternalHandoffKind.streamNotShareable
+        : ExternalHandoffKind.subtitleNotShareable,
   );
 }
 
@@ -241,6 +282,7 @@ class AndroidExternalIntent {
     this.subtitleUrl,
     this.subtitleSrt,
     this.positionMs,
+    this.headers = const {},
   });
 
   final String? package;
@@ -251,6 +293,10 @@ class AndroidExternalIntent {
   final String? subtitleSrt;
   final int? positionMs;
 
+  /// Source headers for MX Player's flat name/value `headers`
+  /// intent extra. Empty for header-free streams.
+  final Map<String, String> headers;
+
   Map<String, Object?> toChannelArgs() => {
     'package': package,
     'url': url,
@@ -259,6 +305,9 @@ class AndroidExternalIntent {
     'subtitleUrl': subtitleUrl,
     'subtitleSrt': subtitleSrt,
     'positionMs': positionMs,
+    'headers': [
+      for (final e in headers.entries) ...[e.key, e.value],
+    ],
   };
 }
 
@@ -291,6 +340,7 @@ AndroidExternalIntent? androidExternalIntent(
   String? subtitleUrl,
   String? subtitleSrt,
   int? positionMs,
+  Map<String, String> headers = const {},
   required Set<String> installedPackages,
 }) {
   String? pkg;
@@ -302,6 +352,8 @@ AndroidExternalIntent? androidExternalIntent(
       );
       if (pkg.isEmpty) return null;
     case ExternalPlayerChoice.vlc:
+      // VLC's intent carries no headers: a gated stream would 403.
+      if (headers.isNotEmpty) return null;
       if (!installedPackages.contains(vlcAndroidPackage)) return null;
       pkg = vlcAndroidPackage;
     case ExternalPlayerChoice.auto:
@@ -312,6 +364,9 @@ AndroidExternalIntent? androidExternalIntent(
       if (pkg.isEmpty && installedPackages.contains(vlcAndroidPackage)) {
         pkg = vlcAndroidPackage;
       }
+      // A gated stream may only land on MX (the headers extra);
+      // the chooser/VLC would open it bare and 403.
+      if (pkg.isEmpty && headers.isNotEmpty) return null;
       if (pkg.isEmpty) pkg = null; // system chooser
     case ExternalPlayerChoice.infuse:
       return null; // iOS only; never offered on Android.
@@ -324,7 +379,98 @@ AndroidExternalIntent? androidExternalIntent(
     subtitleUrl: subtitleUrl,
     subtitleSrt: subtitleSrt,
     positionMs: positionMs,
+    headers: headers,
   );
+}
+
+/// What a bare, header-free fetch of the stream proved — exactly
+/// what an external player would get opening the URL itself.
+enum ExternalProbe { playable, gated, unknown }
+
+/// Pure verdict for one probe response. An explicit refusal or an
+/// HTML challenge page means gated; a media answer means playable.
+ExternalProbe externalProbeVerdict(int status, String? contentType) {
+  final type = (contentType ?? '').toLowerCase();
+  if (status >= 400) return ExternalProbe.gated;
+  if (type.contains('text/html')) return ExternalProbe.gated;
+  if (status == 200 || status == 206) return ExternalProbe.playable;
+  return ExternalProbe.unknown;
+}
+
+/// Fetches [stream] the way the external player would: no source
+/// headers, no cookies. Some CDNs gate streams whose payload carries
+/// no headers at all (the internal player survives those through
+/// its loopback proxy adding Referer/User-Agent), so planning on
+/// `headers.isEmpty` alone still handed over 403s. HLS probes the
+/// playlist and its first segment/variant; a file probes one small
+/// range. Network failure/timeout is [ExternalProbe.unknown] — the
+/// handoff proceeds rather than blocking on a slow connection; only
+/// an explicit refusal stops it.
+Future<ExternalProbe> probeExternalStream(PlayableStream stream) async {
+  if (!stream.url.startsWith('http') || stream.headers.isNotEmpty) {
+    return ExternalProbe.playable;
+  }
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  try {
+    Future<({int status, String? type, List<int> body})> fetch(
+      String url, {
+      bool range = false,
+      bool readBody = false,
+    }) async {
+      final req = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 8));
+      if (range) req.headers.set('Range', 'bytes=0-1023');
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      final body = <int>[];
+      if (readBody && res.statusCode < 400) {
+        await for (final chunk in res.timeout(const Duration(seconds: 8))) {
+          body.addAll(chunk);
+          if (body.length > 512 * 1024) break;
+        }
+      } else {
+        await res.drain<void>().timeout(const Duration(seconds: 8));
+      }
+      return (
+        status: res.statusCode,
+        type: res.headers.contentType?.mimeType,
+        body: body,
+      );
+    }
+
+    if (!stream.isM3u8) {
+      final r = await fetch(stream.url, range: true);
+      return externalProbeVerdict(r.status, r.type);
+    }
+    var playlistUrl = stream.masterUrl ?? stream.url;
+    for (var depth = 0; depth < 3; depth++) {
+      final r = await fetch(playlistUrl, readBody: true);
+      final verdict = externalProbeVerdict(r.status, r.type);
+      if (verdict != ExternalProbe.playable) return verdict;
+      final text = utf8.decode(r.body, allowMalformed: true);
+      if (!text.trimLeft().startsWith('#EXTM3U')) return ExternalProbe.gated;
+      final next = text
+          .split('\n')
+          .map((l) => l.trim())
+          .firstWhere(
+            (l) => l.isNotEmpty && !l.startsWith('#'),
+            orElse: () => '',
+          );
+      if (next.isEmpty) return ExternalProbe.unknown;
+      final resolved = Uri.parse(playlistUrl).resolve(next).toString();
+      if (resolved.toLowerCase().contains('.m3u8')) {
+        playlistUrl = resolved;
+        continue;
+      }
+      final seg = await fetch(resolved, range: true);
+      return externalProbeVerdict(seg.status, seg.type);
+    }
+    return ExternalProbe.unknown;
+  } catch (_) {
+    return ExternalProbe.unknown;
+  } finally {
+    client.close(force: true);
+  }
 }
 
 /// Result of trying to open the external player.
@@ -410,6 +556,7 @@ class ExternalPlayerLauncher {
       subtitleUrl: handoff.subtitleUrl,
       subtitleSrt: handoff.subtitleSrt,
       positionMs: positionMs,
+      headers: handoff.headers,
       installedPackages: installed,
     );
     if (intent == null) return ExternalOpenResult.notInstalled;

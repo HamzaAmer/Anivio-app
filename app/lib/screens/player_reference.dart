@@ -1854,11 +1854,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     final variants = (_variants.isEmpty || isLocalFile)
         ? [preferred]
         : _variants;
+    var candidates = variants;
     var plan = planExternalHandoff(
-      variants: variants,
+      variants: candidates,
       preferred: preferred,
       isIOS: isIOS,
       subsOn: _subsOn,
+      choice: choice,
     );
     if (plan.kind != ExternalHandoffKind.open && _subsOn) {
       // Arabic may exist only as content: a track with no URL, the
@@ -1868,13 +1870,41 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       final content = await _arabicSubtitleContent(preferred);
       if (content != null && content.isNotEmpty) {
         plan = planExternalHandoff(
-          variants: variants,
+          variants: candidates,
           preferred: preferred,
           isIOS: isIOS,
           subsOn: _subsOn,
           addonSrt: content,
+          choice: choice,
         );
       }
+    }
+    // Bare-fetch probe: a header-free payload can still be gated
+    // by the CDN (the internal player survives via its loopback
+    // proxy; Infuse/VLC opening the raw URL got a 403). A variant
+    // the probe proves gated is dropped and the next real tier
+    // gets its chance; only an explicit refusal blocks the open.
+    while (plan.kind == ExternalHandoffKind.open && plan.stream != null) {
+      final verdict = await probeExternalStream(plan.stream!);
+      if (_watchCancelRequested) throw const _WatchCancelledException();
+      if (verdict != ExternalProbe.gated) break;
+      candidates = [
+        for (final v in candidates)
+          if (v.url != plan.stream!.url) v,
+      ];
+      if (candidates.isEmpty) {
+        plan = const ExternalHandoff(
+          kind: ExternalHandoffKind.streamNotShareable,
+        );
+        break;
+      }
+      plan = planExternalHandoff(
+        variants: candidates,
+        preferred: candidates.first,
+        isIOS: isIOS,
+        subsOn: _subsOn,
+        choice: choice,
+      );
     }
     if (_watchCancelRequested) throw const _WatchCancelledException();
     switch (plan.kind) {
@@ -1887,6 +1917,17 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
               'ترجمة الحلقة العربية متوفرة داخل Anivio بس، والمشغّل '
               'الخارجي ما يقدرش يستلمها. شغّلها بالمشغّل الداخلي '
               'عشان تشوفها بالعربي.',
+        );
+        return internal
+            ? _ExternalOutcome.playInternal
+            : _ExternalOutcome.cancelled;
+      case ExternalHandoffKind.streamNotShareable:
+        final internal = await _askExternalFallback(
+          title: 'رابط الحلقة ما يفتحش برا التطبيق',
+          body:
+              'رابط الحلقة هذا يحتاج جلسة Anivio عشان يشتغل، '
+              'والمشغّل الخارجي ما يقدرش يستلمها، فحيطلع لك خطأ. '
+              'شغّلها بالمشغّل الداخلي توا.',
         );
         return internal
             ? _ExternalOutcome.playInternal

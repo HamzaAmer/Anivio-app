@@ -21,6 +21,7 @@ PlayableStream stream({
   bool rawVideo = false,
   bool isM3u8 = false,
   Map<String, String> headers = const {},
+  bool ipBound = false,
   List<SubtitleTrack> subtitles = const [],
 }) => PlayableStream(
   url: url,
@@ -30,6 +31,7 @@ PlayableStream stream({
   rawVideo: rawVideo,
   isM3u8: isM3u8,
   headers: headers,
+  ipBound: ipBound,
   subtitles: subtitles,
 );
 
@@ -319,6 +321,71 @@ void main() {
         isIOS: false,
       );
       expect(plan.kind, ExternalHandoffKind.noArabic);
+    });
+
+    test('header-gated hardsub never opens bare on iOS (the 403)', () {
+      // One Piece ep.1 shape: burned Arabic, file needs
+      // Referer+Cookie; Infuse/VLC schemes cannot send them.
+      final v = stream(
+        hardsub: true,
+        headers: const {'Referer': 'https://example.com/', 'Cookie': 's=1'},
+      );
+      final plan = planExternalHandoff(
+        variants: [v],
+        preferred: v,
+        isIOS: true,
+        choice: ExternalPlayerChoice.infuse,
+      );
+      expect(plan.kind, ExternalHandoffKind.streamNotShareable);
+      expect(plan.stream, isNull);
+    });
+
+    test('header-gated stream opens on Android MX with its headers', () {
+      final v = stream(
+        hardsub: true,
+        headers: const {'Referer': 'https://example.com/', 'Cookie': 's=1'},
+      );
+      for (final choice in [
+        ExternalPlayerChoice.mx,
+        ExternalPlayerChoice.auto,
+      ]) {
+        final plan = planExternalHandoff(
+          variants: [v],
+          preferred: v,
+          isIOS: false,
+          choice: choice,
+        );
+        expect(plan.kind, ExternalHandoffKind.open);
+        expect(plan.headers['Cookie'], 's=1');
+      }
+      final vlc = planExternalHandoff(
+        variants: [v],
+        preferred: v,
+        isIOS: false,
+        choice: ExternalPlayerChoice.vlc,
+      );
+      expect(vlc.kind, ExternalHandoffKind.streamNotShareable);
+    });
+
+    test('ip-bound variant is never handed over', () {
+      final v = stream(hardsub: true, ipBound: true);
+      final plan = planExternalHandoff(
+        variants: [v],
+        preferred: v,
+        isIOS: false,
+        choice: ExternalPlayerChoice.mx,
+      );
+      expect(plan.kind, ExternalHandoffKind.streamNotShareable);
+    });
+
+    test('probe verdict: refusal/html gated, media playable', () {
+      expect(externalProbeVerdict(403, 'text/html'), ExternalProbe.gated);
+      expect(externalProbeVerdict(200, 'text/html'), ExternalProbe.gated);
+      expect(externalProbeVerdict(206, 'video/mp4'), ExternalProbe.playable);
+      expect(
+        externalProbeVerdict(200, 'application/vnd.apple.mpegurl'),
+        ExternalProbe.playable,
+      );
     });
 
     test('subtitles off by the user mirrors the internal exception', () {
