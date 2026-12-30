@@ -141,6 +141,10 @@ class MainActivity : FlutterActivity() {
         val subtitleUrl = args["subtitleUrl"] as? String
         val subtitleSrt = args["subtitleSrt"] as? String
         val positionMs = (args["positionMs"] as? Number)?.toLong()
+        // Flat name/value pairs for MX Player's `headers` extra:
+        // gated file links (Referer/Cookie) 403 without them.
+        val headers = (args["headers"] as? List<*>)
+            ?.filterIsInstance<String>()?.toTypedArray()
 
         val data: Uri = if (url.startsWith("http://") || url.startsWith("https://")) {
             Uri.parse(url)
@@ -176,6 +180,10 @@ class MainActivity : FlutterActivity() {
             )
             if (pkg != null) setPackage(pkg)
             if (title != null) putExtra("title", title)
+            if (!headers.isNullOrEmpty() &&
+                (pkg == null || pkg.startsWith("com.mxtech"))) {
+                putExtra("headers", headers)
+            }
             if (positionMs != null && positionMs > 0) {
                 // MX Player reads an Int, VLC a Long; each ignores
                 // the other's type, so send the one this player
