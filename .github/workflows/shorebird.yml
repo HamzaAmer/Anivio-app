@@ -1,0 +1,180 @@
+name: Shorebird release and patch
+# Manual only. A Shorebird release is the base build users install; patches
+# then update its Dart code over the air. Nothing here runs on push, so a
+# normal build can never accidentally become (or patch) a Shorebird release.
+# Setup and rules: docs/shorebird.md
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'release = new base build, patch = Dart update to an existing release'
+        type: choice
+        options: [release, patch]
+        default: release
+      platform:
+        description: 'Platform'
+        type: choice
+        options: [ios, android, both]
+        default: ios
+      release_version:
+        description: 'Patch only: release version to patch, e.g. 0.2.0+21'
+        type: string
+        default: ''
+      track:
+        description: 'Patch only: staging first, promote to stable after device test'
+        type: choice
+        options: [staging, stable]
+        default: staging
+permissions:
+  contents: read
+jobs:
+  ios:
+    if: inputs.platform != 'android'
+    # Same runner image and Xcode selection as build.yml: a patch must be
+    # built with the same toolchain as the release it patches.
+    runs-on: macos-15
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shorebird account must be linked first
+        run: |
+          if [ ! -f app/shorebird.yaml ]; then
+            echo "::error::app/shorebird.yaml is missing. Create the free Shorebird account, run 'shorebird login' and 'shorebird init' in app/, and commit shorebird.yaml. See docs/shorebird.md."
+            exit 1
+          fi
+          if [ -z "$SHOREBIRD_TOKEN" ]; then
+            echo "::error::SHOREBIRD_TOKEN secret is missing. Add a Shorebird service-account API key as the SHOREBIRD_TOKEN repository secret. See docs/shorebird.md."
+            exit 1
+          fi
+          if [ "${{ inputs.action }}" = patch ] && [ -z "${{ inputs.release_version }}" ]; then
+            echo "::error::Patch needs release_version, e.g. 0.2.0+21."
+            exit 1
+          fi
+      - name: Select Xcode 26 (native Liquid Glass needs the iOS 26 SDK)
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+          xcodebuild -version | grep -E '^Xcode 26\.'
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+      - name: Read application version
+        run: |
+          version="$(sed -n 's/^version: //p' app/pubspec.yaml)"
+          echo "ANIVIO_APP_VERSION=${version%+*}" >> "$GITHUB_ENV"
+          echo "ANIVIO_BUILD_NUMBER=${version##*+}" >> "$GITHUB_ENV"
+      - run: python3 tool/decode_assets.py
+      - name: Validate required auth configuration
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: python3 tool/check_supabase_config.py
+      # The dart-defines must be identical for release and patch, exactly as
+      # in build.yml, or Shorebird refuses / the patch mismatches the base.
+      - name: Shorebird iOS ${{ inputs.action }}
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
+          WITCHER_FIREBASE_API_KEY: ${{ secrets.WITCHER_FIREBASE_API_KEY }}
+        working-directory: app
+        run: |
+          defines="--dart-define=ANIVIO_APP_VERSION=$ANIVIO_APP_VERSION --dart-define=ANIVIO_BUILD_NUMBER=$ANIVIO_BUILD_NUMBER --dart-define=SUPABASE_URL=$SUPABASE_URL --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY --dart-define=SLAYER_CLIENT_SECRET=$SLAYER_CLIENT_SECRET --dart-define=WITCHER_FIREBASE_API_KEY=$WITCHER_FIREBASE_API_KEY"
+          if [ "${{ inputs.action }}" = release ]; then
+            # Unsigned like build.yml: Hamza's signer signs the IPA later.
+            # Shorebird records this exact build as the patchable base.
+            shorebird release ios --no-codesign --flutter-version=3.50.2 $defines
+          else
+            shorebird patch ios --no-codesign --release-version="${{ inputs.release_version }}" --track="${{ inputs.track }}" $defines
+          fi
+      - name: Package IPA from the Shorebird archive
+        if: inputs.action == 'release'
+        working-directory: app
+        run: |
+          app_path="$(find build/ios/archive -maxdepth 4 -name 'Runner.app' -path '*Products/Applications*' | head -1)"
+          if [ -z "$app_path" ]; then
+            echo "::error::Runner.app not found under build/ios/archive"
+            find build/ios/archive -maxdepth 4 | head -40
+            exit 1
+          fi
+          rm -rf Payload && mkdir Payload
+          cp -R "$app_path" Payload/
+          zip -qry Anivio.ipa Payload
+          unzip -l Anivio.ipa | head
+      - uses: actions/upload-artifact@v4
+        if: inputs.action == 'release'
+        with: {name: Anivio-ipa-shorebird, path: app/Anivio.ipa}
+  android:
+    if: inputs.platform != 'ios'
+    runs-on: ubuntu-latest
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shorebird account must be linked first
+        run: |
+          if [ ! -f app/shorebird.yaml ]; then
+            echo "::error::app/shorebird.yaml is missing. Create the free Shorebird account, run 'shorebird login' and 'shorebird init' in app/, and commit shorebird.yaml. See docs/shorebird.md."
+            exit 1
+          fi
+          if [ -z "$SHOREBIRD_TOKEN" ]; then
+            echo "::error::SHOREBIRD_TOKEN secret is missing. Add a Shorebird service-account API key as the SHOREBIRD_TOKEN repository secret. See docs/shorebird.md."
+            exit 1
+          fi
+          if [ "${{ inputs.action }}" = patch ] && [ -z "${{ inputs.release_version }}" ]; then
+            echo "::error::Patch needs release_version, e.g. 0.2.0+21."
+            exit 1
+          fi
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+      - name: Read application version
+        run: |
+          version="$(sed -n 's/^version: //p' app/pubspec.yaml)"
+          echo "ANIVIO_APP_VERSION=${version%+*}" >> "$GITHUB_ENV"
+          echo "ANIVIO_BUILD_NUMBER=${version##*+}" >> "$GITHUB_ENV"
+      - run: python3 tool/decode_assets.py
+      - run: chmod +x app/android/gradlew
+      - name: Validate required auth configuration
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: python3 tool/check_supabase_config.py
+      - name: Decode Android signing keystore
+        env:
+          ANIVIO_KEYSTORE_B64: ${{ secrets.ANIVIO_KEYSTORE_B64 }}
+          ANIVIO_KEYSTORE_PASSWORD: ${{ secrets.ANIVIO_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANIVIO_KEYSTORE_B64" ] || [ -z "$ANIVIO_KEYSTORE_PASSWORD" ]; then
+            echo "::error::ANIVIO_KEYSTORE_B64 and ANIVIO_KEYSTORE_PASSWORD secrets are required for Android signing."
+            exit 1
+          fi
+          printf '%s' "$ANIVIO_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/anivio.keystore"
+          if [ ! -s "$RUNNER_TEMP/anivio.keystore" ]; then
+            echo "::error::Decoded Android signing keystore is empty."
+            exit 1
+          fi
+          echo "ANIVIO_KEYSTORE_PATH=$RUNNER_TEMP/anivio.keystore" >> "$GITHUB_ENV"
+          echo "ANIVIO_KEYSTORE_PASSWORD=$ANIVIO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANIVIO_KEY_PASSWORD=$ANIVIO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANIVIO_KEY_ALIAS=anivio" >> "$GITHUB_ENV"
+      - name: Shorebird Android ${{ inputs.action }}
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SLAYER_CLIENT_SECRET: ${{ secrets.SLAYER_CLIENT_SECRET }}
+          WITCHER_FIREBASE_API_KEY: ${{ secrets.WITCHER_FIREBASE_API_KEY }}
+        working-directory: app
+        run: |
+          defines="--dart-define=ANIVIO_APP_VERSION=$ANIVIO_APP_VERSION --dart-define=ANIVIO_BUILD_NUMBER=$ANIVIO_BUILD_NUMBER --dart-define=SUPABASE_URL=$SUPABASE_URL --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY --dart-define=SLAYER_CLIENT_SECRET=$SLAYER_CLIENT_SECRET --dart-define=WITCHER_FIREBASE_API_KEY=$WITCHER_FIREBASE_API_KEY"
+          if [ "${{ inputs.action }}" = release ]; then
+            shorebird release android --artifact apk --flutter-version=3.50.2 $defines
+          else
+            shorebird patch android --release-version="${{ inputs.release_version }}" --track="${{ inputs.track }}" $defines
+          fi
+      - uses: actions/upload-artifact@v4
+        if: inputs.action == 'release'
+        with: {name: Anivio-apk-shorebird, path: app/build/app/outputs/flutter-apk/app-release.apk}
