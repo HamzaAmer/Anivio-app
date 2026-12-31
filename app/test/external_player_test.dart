@@ -22,6 +22,7 @@ PlayableStream stream({
   bool isM3u8 = false,
   Map<String, String> headers = const {},
   bool ipBound = false,
+  String? proxyUrl,
   List<SubtitleTrack> subtitles = const [],
 }) => PlayableStream(
   url: url,
@@ -32,6 +33,7 @@ PlayableStream stream({
   isM3u8: isM3u8,
   headers: headers,
   ipBound: ipBound,
+  proxyUrl: proxyUrl,
   subtitles: subtitles,
 );
 
@@ -376,6 +378,124 @@ void main() {
         choice: ExternalPlayerChoice.mx,
       );
       expect(plan.kind, ExternalHandoffKind.streamNotShareable);
+    });
+
+    test('gated stream with proxy opens through the other server', () {
+      // One Piece ep.1 shape + signed Altare proxy_url: Infuse
+      // opens the proxy, never the bare gated file, no headers.
+      final v = stream(
+        hardsub: true,
+        headers: const {'Referer': 'https://example.com/', 'Cookie': 's=1'},
+        proxyUrl: 'https://peer.example/proxy/stream?t=signed',
+      );
+      for (final choice in [
+        ExternalPlayerChoice.infuse,
+        ExternalPlayerChoice.vlc,
+        ExternalPlayerChoice.auto,
+      ]) {
+        final plan = planExternalHandoff(
+          variants: [v],
+          preferred: v,
+          isIOS: true,
+          choice: choice,
+        );
+        expect(plan.kind, ExternalHandoffKind.open);
+        expect(plan.viaProxy, isTrue);
+        expect(plan.openUrl, 'https://peer.example/proxy/stream?t=signed');
+        expect(plan.headers, isEmpty);
+      }
+    });
+
+    test('direct ungated copy beats the proxy in the same tier', () {
+      final gated = stream(
+        url: 'https://cdn.example/gated.mp4',
+        hardsub: true,
+        headers: const {'Cookie': 's=1'},
+        proxyUrl: 'https://peer.example/proxy/stream?t=signed',
+      );
+      final free = stream(
+        url: 'https://cdn.example/free.mp4',
+        hardsub: true,
+      );
+      final plan = planExternalHandoff(
+        variants: [gated, free],
+        preferred: gated,
+        isIOS: true,
+      );
+      expect(plan.kind, ExternalHandoffKind.open);
+      expect(plan.viaProxy, isFalse);
+      expect(plan.openUrl, 'https://cdn.example/free.mp4');
+    });
+
+    test('explicit MX keeps direct headers; auto prefers the proxy', () {
+      final v = stream(
+        hardsub: true,
+        headers: const {'Cookie': 's=1'},
+        proxyUrl: 'https://peer.example/proxy/stream?t=signed',
+      );
+      final mx = planExternalHandoff(
+        variants: [v],
+        preferred: v,
+        isIOS: false,
+        choice: ExternalPlayerChoice.mx,
+      );
+      expect(mx.viaProxy, isFalse);
+      expect(mx.headers['Cookie'], 's=1');
+      // Auto may land on VLC/chooser, which cannot send headers:
+      // the proxy is the honest open there.
+      final auto = planExternalHandoff(
+        variants: [v],
+        preferred: v,
+        isIOS: false,
+        choice: ExternalPlayerChoice.auto,
+      );
+      expect(auto.viaProxy, isTrue);
+      expect(auto.headers, isEmpty);
+    });
+
+    test('ip-bound with proxy opens through the other server', () {
+      final v = stream(
+        hardsub: true,
+        ipBound: true,
+        proxyUrl: 'https://peer.example/proxy/stream?t=signed',
+      );
+      final plan = planExternalHandoff(
+        variants: [v],
+        preferred: v,
+        isIOS: true,
+      );
+      expect(plan.kind, ExternalHandoffKind.open);
+      expect(plan.viaProxy, isTrue);
+    });
+
+    test('proxy does not rescue split-audio or subtitle-less raw', () {
+      final split = PlayableStream(
+        url: 'https://cdn.example/v.mp4',
+        audio: AudioKind.sub,
+        quality: '720p',
+        hardsub: true,
+        headers: const {'Cookie': 's=1'},
+        externalAudioUrl: 'https://cdn.example/a.m4a',
+        proxyUrl: 'https://peer.example/proxy/stream?t=signed',
+      );
+      expect(
+        planExternalHandoff(
+          variants: [split],
+          preferred: split,
+          isIOS: true,
+        ).kind,
+        ExternalHandoffKind.streamNotShareable,
+      );
+      final raw = stream(
+        rawVideo: true,
+        headers: const {'Cookie': 's=1'},
+        proxyUrl: 'https://peer.example/proxy/stream?t=signed',
+      );
+      expect(
+        planExternalHandoff(variants: [raw], preferred: raw, isIOS: true)
+            .kind,
+        ExternalHandoffKind.noArabic,
+      );
     });
 
     test('probe verdict: refusal/html gated, media playable', () {

@@ -2028,6 +2028,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       subsOn: _subsOn,
       choice: choice,
     );
+    String? addonSrt;
     if (plan.kind != ExternalHandoffKind.open && _subsOn) {
       // Arabic may exist only as content: a track with no URL, the
       // user's addons, or speech-to-text — internal order. Android
@@ -2035,12 +2036,13 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
       // only proves Arabic exists and the prompt offers internal.
       final content = await _arabicSubtitleContent(preferred);
       if (content != null && content.isNotEmpty) {
+        addonSrt = content;
         plan = planExternalHandoff(
           variants: candidates,
           preferred: preferred,
           isIOS: isIOS,
           subsOn: _subsOn,
-          addonSrt: content,
+          addonSrt: addonSrt,
           choice: choice,
         );
       }
@@ -2050,8 +2052,17 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
     // proxy; Infuse/VLC opening the raw URL got a 403). A variant
     // the probe proves gated is dropped and the next real tier
     // gets its chance; only an explicit refusal blocks the open.
+    // A proxied open (through the other server, Altare) is probed
+    // strictly end-to-end — playlist plus first segment, or a
+    // file range — so a peer that is down or not updated yet
+    // falls back to the internal prompt here, never to an error
+    // inside Infuse/VLC.
     while (plan.kind == ExternalHandoffKind.open && plan.stream != null) {
-      final verdict = await probeExternalStream(plan.stream!);
+      final verdict = await probeExternalStream(
+        plan.stream!,
+        openUrl: plan.viaProxy ? plan.openUrl : null,
+        strict: plan.viaProxy,
+      );
       if (_watchCancelRequested) throw const _WatchCancelledException();
       if (verdict != ExternalProbe.gated) break;
       candidates = [
@@ -2069,6 +2080,7 @@ class _ReferencePlayerScreenState extends State<ReferencePlayerScreen>
         preferred: candidates.first,
         isIOS: isIOS,
         subsOn: _subsOn,
+        addonSrt: addonSrt,
         choice: choice,
       );
     }
