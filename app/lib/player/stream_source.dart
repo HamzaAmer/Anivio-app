@@ -39,6 +39,7 @@ class PlayableStream {
     this.boundedRange = false,
     this.contentLength,
     this.externalAudioContentLength,
+    this.proxyUrl,
   });
   final String url; // HLS (.m3u8) or MP4
   final AudioKind audio;
@@ -104,6 +105,16 @@ class PlayableStream {
   /// past EOF is also a 403 on googlevideo.
   final int? contentLength;
   final int? externalAudioContentLength;
+
+  /// Signed proxy URL on the other backend copy (Altare) for a
+  /// gated source: the peer fetches [url] with its source
+  /// [headers] and streams it through, so an external player
+  /// that cannot send headers (Infuse/VLC schemes) can open it
+  /// instead of 403ing on the bare URL (Hamza 2027-01-01:
+  /// «خليها تمر من الخادم الاخر»). Null for ungated sources —
+  /// direct is cheaper — and when the backend could not mint
+  /// one. Internal playback never uses it.
+  final String? proxyUrl;
 
   /// True for a single adaptive HLS playlist: one URL, no fixed resolution.
   /// Such a stream is labelled "auto (adaptive)" and never split into

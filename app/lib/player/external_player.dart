@@ -10,6 +10,13 @@
 // player already honours. Provider/source names never reach the
 // external player or the UI; only the episode title does.
 //
+// A gated stream (headers / IP-bound) that carries a signed
+// proxyUrl opens through the other backend copy (Altare), which
+// fetches it with its source headers and streams it through —
+// Hamza 2027-01-01: «خليها تمر من الخادم الاخر». Direct ungated
+// always wins (no server bandwidth); the proxy is probed before
+// handoff and a proven-dead proxy falls back honestly.
+//
 // Progress: external players do not report a stop position back, so
 // nothing here fakes progress — the saved resume position is passed
 // where the player accepts it (Android) and otherwise simply kept.
@@ -81,9 +88,11 @@ enum ExternalHandoffKind {
   /// IP-bound token / split audio that this platform's external
   /// players cannot receive (Infuse/VLC URL schemes carry no
   /// headers; a bare open is the 403 Hamza hit on One Piece ep.1,
-  /// whose file needs Referer+Cookie). Never hand it over raw:
-  /// offer the internal player instead. Android MX Player is the
-  /// one exception — its intent accepts a headers extra.
+  /// whose file needs Referer+Cookie), and it carries no signed
+  /// proxy URL through the other server either. Never hand it
+  /// over raw: offer the internal player instead. Android MX
+  /// Player is the one direct exception — its intent accepts a
+  /// headers extra.
   streamNotShareable,
 
   /// No Arabic subtitles anywhere for this episode — the same honest
@@ -98,7 +107,18 @@ class ExternalHandoff {
     this.subtitleUrl,
     this.subtitleSrt,
     this.headers = const {},
+    this.viaProxy = false,
   });
+
+  /// The URL the external player actually opens: the signed
+  /// proxy URL through the other server for a gated stream,
+  /// otherwise the stream's own URL.
+  String? get openUrl =>
+      viaProxy ? stream?.proxyUrl : stream?.url;
+
+  /// True when [openUrl] passes through the other backend copy
+  /// (Altare) because the source itself is gated.
+  final bool viaProxy;
 
   final ExternalHandoffKind kind;
 
@@ -187,34 +207,58 @@ ExternalHandoff planExternalHandoff({
       v.externalAudioUrl != null ||
       (v.headers.isNotEmpty && !mxCapable);
 
-  ExternalHandoff openWith(PlayableStream v) => ExternalHandoff(
-    kind: ExternalHandoffKind.open,
-    stream: v,
-    headers: mxCapable ? v.headers : const {},
-    subtitleUrl: subsOn && !v.hardsub ? arabicUrl(v) : null,
-    subtitleSrt: subsOn && !v.hardsub && arabicUrl(v) == null && !isIOS
-        ? addonSrt
-        : null,
-  );
+  /// A gated copy the other server can carry: signed proxy URL
+  /// present, and nothing the proxy cannot fix (split audio /
+  /// bounded-range trailer files stay internal-only).
+  bool proxyable(PlayableStream v) =>
+      (v.proxyUrl?.isNotEmpty ?? false) &&
+      !v.boundedRange &&
+      v.externalAudioUrl == null &&
+      (v.headers.isNotEmpty || v.ipBound);
 
-  // The chosen tier first: a shareable, ungated copy of it, then a
-  // shareable copy whose headers MX can carry. A gated copy for a
-  // header-blind player is never opened — that was the 403.
+  ExternalHandoff openWith(PlayableStream v, {bool viaProxy = false}) =>
+      ExternalHandoff(
+        kind: ExternalHandoffKind.open,
+        stream: v,
+        viaProxy: viaProxy,
+        headers: !viaProxy && mxCapable ? v.headers : const {},
+        subtitleUrl: subsOn && !v.hardsub ? arabicUrl(v) : null,
+        subtitleSrt: subsOn && !v.hardsub && arabicUrl(v) == null && !isIOS
+            ? addonSrt
+            : null,
+      );
+
+  // Order inside one tier, cheapest honest open first:
+  // 1. direct header-free (no server bandwidth),
+  // 2. explicit MX Player with its headers extra (also direct),
+  // 3. through the other server's signed proxy (any player),
+  // 4. auto-on-Android MX headers (must land on MX; the proxy
+  //    above already covers VLC/chooser, so this is last).
+  // A gated copy with none of these is never opened bare — that
+  // was the 403.
+  ExternalHandoff? pick(Iterable<PlayableStream> pool) {
+    for (final v in pool) {
+      if (shareable(v) && !gated(v) && v.headers.isEmpty) return openWith(v);
+    }
+    if (choice == ExternalPlayerChoice.mx && mxCapable) {
+      for (final v in pool) {
+        if (shareable(v) && !gated(v)) return openWith(v);
+      }
+    }
+    for (final v in pool) {
+      if (shareable(v) && proxyable(v)) return openWith(v, viaProxy: true);
+    }
+    for (final v in pool) {
+      if (shareable(v) && !gated(v)) return openWith(v);
+    }
+    return null;
+  }
+
+  // The chosen tier first; only when no copy of it can open
+  // externally with Arabic does another real tier get its chance.
   final tier = ordered.where((v) => v.qualityKey == preferred.qualityKey);
-  for (final v in tier) {
-    if (shareable(v) && !gated(v) && v.headers.isEmpty) return openWith(v);
-  }
-  for (final v in tier) {
-    if (shareable(v) && !gated(v)) return openWith(v);
-  }
-  // No copy of the chosen tier can open externally with Arabic:
-  // another real tier that can beats a raw open or a dead tap.
-  for (final v in ordered) {
-    if (shareable(v) && !gated(v) && v.headers.isEmpty) return openWith(v);
-  }
-  for (final v in ordered) {
-    if (shareable(v) && !gated(v)) return openWith(v);
-  }
+  final chosen = pick(tier) ?? pick(ordered);
+  if (chosen != null) return chosen;
   // Nothing openable. Arabic on a gated stream → the stream cannot
   // leave the app; Arabic only as in-app content → the subtitle
   // cannot; no Arabic at all → the honest unavailable failure.
@@ -335,6 +379,7 @@ String externalMimeType(String url, {required bool isM3u8}) {
 AndroidExternalIntent? androidExternalIntent(
   ExternalPlayerChoice choice, {
   required String streamUrl,
+  String? mimeUrl,
   required bool isM3u8,
   required String title,
   String? subtitleUrl,
@@ -374,7 +419,7 @@ AndroidExternalIntent? androidExternalIntent(
   return AndroidExternalIntent(
     package: pkg,
     url: streamUrl,
-    mimeType: externalMimeType(streamUrl, isM3u8: isM3u8),
+    mimeType: externalMimeType(mimeUrl ?? streamUrl, isM3u8: isM3u8),
     title: title,
     subtitleUrl: subtitleUrl,
     subtitleSrt: subtitleSrt,
@@ -405,9 +450,17 @@ ExternalProbe externalProbeVerdict(int status, String? contentType) {
 /// playlist and its first segment/variant; a file probes one small
 /// range. Network failure/timeout is [ExternalProbe.unknown] — the
 /// handoff proceeds rather than blocking on a slow connection; only
-/// an explicit refusal stops it.
-Future<ExternalProbe> probeExternalStream(PlayableStream stream) async {
-  if (!stream.url.startsWith('http') || stream.headers.isNotEmpty) {
+/// an explicit refusal stops it. With [strict] (a proxy [openUrl]
+/// through the other server) a network failure is gated instead:
+/// the proxy must prove it can carry the episode before handoff.
+Future<ExternalProbe> probeExternalStream(
+  PlayableStream stream, {
+  String? openUrl,
+  bool strict = false,
+}) async {
+  final url = openUrl ?? stream.url;
+  if (!url.startsWith('http') ||
+      (openUrl == null && stream.headers.isNotEmpty)) {
     return ExternalProbe.playable;
   }
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
@@ -439,10 +492,13 @@ Future<ExternalProbe> probeExternalStream(PlayableStream stream) async {
     }
 
     if (!stream.isM3u8) {
-      final r = await fetch(stream.url, range: true);
+      final r = await fetch(url, range: true);
       return externalProbeVerdict(r.status, r.type);
     }
-    var playlistUrl = stream.masterUrl ?? stream.url;
+    // A proxied playlist is already the right playlist (children
+    // rewritten through the proxy); the master shortcut only
+    // applies to a direct open.
+    var playlistUrl = openUrl ?? stream.masterUrl ?? stream.url;
     for (var depth = 0; depth < 3; depth++) {
       final r = await fetch(playlistUrl, readBody: true);
       final verdict = externalProbeVerdict(r.status, r.type);
@@ -467,7 +523,11 @@ Future<ExternalProbe> probeExternalStream(PlayableStream stream) async {
     }
     return ExternalProbe.unknown;
   } catch (_) {
-    return ExternalProbe.unknown;
+    // Strict (proxy) probe: a connection failure means the other
+    // server cannot carry this episode right now (down, or not
+    // updated yet) — prove it here and fall back honestly
+    // instead of opening a dead URL in the other app.
+    return strict ? ExternalProbe.gated : ExternalProbe.unknown;
   } finally {
     client.close(force: true);
   }
@@ -518,7 +578,7 @@ class ExternalPlayerLauncher {
     for (final player in order) {
       final url = iosExternalUrl(
         player,
-        streamUrl: stream.url,
+        streamUrl: handoff.openUrl ?? stream.url,
         subtitleUrl: handoff.subtitleUrl,
       );
       if (await canLaunchUrl(url)) {
@@ -550,7 +610,10 @@ class ExternalPlayerLauncher {
     }
     final intent = androidExternalIntent(
       choice,
-      streamUrl: stream.url,
+      streamUrl: handoff.openUrl ?? stream.url,
+      // Mime from the real container: a proxy URL has no file
+      // extension to sniff (MKV must not be labelled MP4).
+      mimeUrl: stream.url,
       isM3u8: stream.isM3u8,
       title: title,
       subtitleUrl: handoff.subtitleUrl,

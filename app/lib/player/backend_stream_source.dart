@@ -288,6 +288,9 @@ class BackendStreamSource implements StreamSource {
                 : null,
             rawVideo: rawEpisode && s['raw_video'] == true,
             ipBound: s['ip_bound'] == true,
+            proxyUrl: (s['proxy_url'] as String?)?.isNotEmpty == true
+                ? s['proxy_url'] as String
+                : null,
             subtitles: subtitles,
             headers: Map<String, String>.from((s['headers'] as Map?) ?? {}),
           ),
