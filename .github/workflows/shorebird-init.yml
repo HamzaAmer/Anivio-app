@@ -57,6 +57,23 @@ jobs:
         # "Permission denied" otherwise (run 53125395069).
         run: |
           chmod +x android/gradlew
+          # settings.gradle.kts reads flutter.sdk from
+          # android/local.properties, which only `flutter pub get`
+          # normally generates; shorebird init starts the Gradle
+          # daemon before that and dies without the file
+          # (run 53125715890). Point it at Shorebird's own Flutter.
+          flutter_bin="$(find "$HOME/.shorebird" -maxdepth 7 -type f -name flutter -path '*/bin/flutter' 2>/dev/null | head -1)"
+          if [ -z "$flutter_bin" ]; then
+            echo "::error::Shorebird Flutter not found under ~/.shorebird"
+            find "$HOME/.shorebird" -maxdepth 4 | head -30
+            exit 1
+          fi
+          flutter_sdk="$(dirname "$(dirname "$flutter_bin")")"
+          printf 'flutter.sdk=%s\n' "$flutter_sdk" > android/local.properties
+          if [ -n "$ANDROID_HOME" ]; then
+            printf 'sdk.dir=%s\n' "$ANDROID_HOME" >> android/local.properties
+          fi
+          cat android/local.properties
           shorebird init --org-id 67883 --display-name Anivio --json
       - name: Pin the Flutter version used by build.yml
         working-directory: app
