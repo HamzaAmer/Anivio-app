@@ -46,7 +46,12 @@ jobs:
           cache: true
       - name: Register Anivio in the Shorebird organization
         working-directory: app
-        run: shorebird init --org-id 67883 --display-name Anivio --json
+        # gradlew is not executable in the repo (build.yml chmods it
+        # too); shorebird init shells out to it and dies with
+        # "Permission denied" otherwise (run 53125395069).
+        run: |
+          chmod +x android/gradlew
+          shorebird init --org-id 67883 --display-name Anivio --json
       - name: Pin the Flutter version used by build.yml
         working-directory: app
         run: |

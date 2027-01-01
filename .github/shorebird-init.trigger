@@ -3,3 +3,4 @@ Pushing this file runs .github/workflows/shorebird-init.yml on
 test/combined-2026-12-28 because workflow_dispatch is unavailable
 for workflows that are not on the default branch yet.
 Delete this file once app/shorebird.yaml exists.
+Retry 2027-01-01: gradlew chmod fix.
