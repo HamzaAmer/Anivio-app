@@ -67,13 +67,22 @@ jobs:
           # and run init again in the same job.
           shorebird init --org-id 67883 --display-name Anivio --json || true
           if [ ! -f shorebird.yaml ]; then
-            flutter_bin="$(find "$HOME" -maxdepth 8 -type f -name flutter -path '*/bin/flutter' 2>/dev/null | head -1)"
-            if [ -z "$flutter_bin" ]; then
-              echo "::error::Shorebird Flutter not found under \$HOME after first init pass"
-              ls -la "$HOME" | head -30
+            # A shim at ~/.config/shorebird/bin/flutter also matches;
+            # only accept an SDK that really contains the Gradle
+            # plugin build settings.gradle.kts includes.
+            flutter_sdk=""
+            for flutter_bin in $(find "$HOME" -maxdepth 9 -type f -name flutter -path '*/bin/flutter' 2>/dev/null); do
+              candidate="$(dirname "$(dirname "$flutter_bin")")"
+              if [ -d "$candidate/packages/flutter_tools/gradle" ]; then
+                flutter_sdk="$candidate"
+                break
+              fi
+            done
+            if [ -z "$flutter_sdk" ]; then
+              echo "::error::Shorebird Flutter SDK not found under \$HOME after first init pass"
+              find "$HOME" -maxdepth 9 -type f -name flutter -path '*/bin/flutter' 2>/dev/null
               exit 1
             fi
-            flutter_sdk="$(dirname "$(dirname "$flutter_bin")")"
             printf 'flutter.sdk=%s\n' "$flutter_sdk" > android/local.properties
             if [ -n "$ANDROID_HOME" ]; then
               printf 'sdk.dir=%s\n' "$ANDROID_HOME" >> android/local.properties

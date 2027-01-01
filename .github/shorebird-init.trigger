@@ -7,3 +7,4 @@ Retry 2027-01-01: gradlew chmod fix.
 Retry 2027-01-01: decode_assets before init.
 Retry 2027-01-01: local.properties for gradle daemon.
 Retry 2027-01-01: two-pass init for local.properties.
+Retry 2027-01-01: real Flutter SDK filter.
