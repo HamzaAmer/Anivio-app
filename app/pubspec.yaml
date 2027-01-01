@@ -96,7 +96,6 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
-    # Design tokens: single source of values (see lib/design/anivio_design_system.dart).
     - assets/design_tokens.json
     - assets/hero/
     - assets/icons/
@@ -114,6 +113,7 @@ flutter:
     - assets/companions/
     - assets/store/
     - assets/sync/
+    - shorebird.yaml
     # Thmanyah Sans is embedded as base64 in lib/theme/thmanyah_font_data.dart
     # (UTF-8-only push route cannot carry binary font assets).
 
