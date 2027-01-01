@@ -44,6 +44,12 @@ jobs:
       - uses: shorebirdtech/setup-shorebird@v1
         with:
           cache: true
+      # Binary assets (incl. gradle-wrapper.jar) are base64 in the
+      # repo; without decoding, shorebird init dies in gradlew with
+      # ClassNotFoundException GradleWrapperMain (run 53125546122).
+      # Same step build.yml and shorebird.yml run first. Decoded
+      # files are never committed back (add list below is explicit).
+      - run: python3 tool/decode_assets.py
       - name: Register Anivio in the Shorebird organization
         working-directory: app
         # gradlew is not executable in the repo (build.yml chmods it
