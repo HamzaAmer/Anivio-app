@@ -30,10 +30,10 @@ void main() {
   });
 
   test('version defaults match the published baseline, not stale', () {
-    // pubspec.yaml: 0.2.0+21. A build without
+    // pubspec.yaml: 0.2.1+22. A build without
     // --dart-define must claim that, never the old 0.1.18+13.
-    expect(anivioAppVersion, '0.2.0');
-    expect(anivioBuildNumber, '21');
+    expect(anivioAppVersion, '0.2.1');
+    expect(anivioBuildNumber, '22');
   });
 
   test('SearchDedupe keys only the new page and drops twins', () {
