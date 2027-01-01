@@ -1,13 +1,23 @@
 name: Shorebird link (one time)
 
 # One-time link: registers Anivio in Hamza's Shorebird organization and
-# commits app/shorebird.yaml back to this branch. Manual only; never runs
-# on push. Requires the SHOREBIRD_TOKEN repository secret to hold a key
-# that may create apps (Owner/Admin personal key, or an App Manager
-# service-account key). After linking, replace that secret with a
-# Developer service-account key for release/patch. See docs/shorebird.md.
+# commits app/shorebird.yaml back to this branch. Requires the
+# SHOREBIRD_TOKEN repository secret to hold a key that may create apps
+# (Owner/Admin personal key, or an App Manager service-account key).
+# After linking, replace that secret with a Developer service-account
+# key for release/patch. See docs/shorebird.md.
+#
+# Why the push trigger: GitHub only registers workflow_dispatch
+# workflows that exist on the default branch (main), and this file
+# lives on the test branch until Hamza approves merging. Dispatching
+# it by branch therefore 404s. Pushing the trigger file below runs
+# the same job from this branch instead; the commit this workflow
+# pushes back touches app/ only, so it cannot retrigger itself.
 on:
   workflow_dispatch:
+  push:
+    branches: [test/combined-2026-12-28]
+    paths: ['.github/shorebird-init.trigger']
 
 permissions:
   contents: write
