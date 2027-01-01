@@ -1,0 +1,52 @@
+name: Shorebird link (one time)
+
+# One-time link: registers Anivio in Hamza's Shorebird organization and
+# commits app/shorebird.yaml back to this branch. Manual only; never runs
+# on push. Requires the SHOREBIRD_TOKEN repository secret to hold a key
+# that may create apps (Owner/Admin personal key, or an App Manager
+# service-account key). After linking, replace that secret with a
+# Developer service-account key for release/patch. See docs/shorebird.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  init:
+    runs-on: ubuntu-latest
+    env:
+      SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Shorebird token must exist first
+        run: |
+          if [ -z "$SHOREBIRD_TOKEN" ]; then
+            echo "::error::SHOREBIRD_TOKEN secret is missing. Create a Shorebird API key in the console and add it as the SHOREBIRD_TOKEN repository secret. See docs/shorebird.md."
+            exit 1
+          fi
+          if [ -f app/shorebird.yaml ]; then
+            echo "::error::app/shorebird.yaml already exists; Anivio is already linked. Refusing to register a second app."
+            exit 1
+          fi
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+      - name: Register Anivio in the Shorebird organization
+        working-directory: app
+        run: shorebird init --org-id 67883 --display-name Anivio --json
+      - name: Pin the Flutter version used by build.yml
+        working-directory: app
+        run: |
+          grep -q '^flutter_version:' shorebird.yaml || printf 'flutter_version: 3.50.2\n' >> shorebird.yaml
+          cat shorebird.yaml
+      - name: Commit the link back to this branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/shorebird.yaml app/pubspec.yaml app/android/app/src/main/AndroidManifest.xml
+          git diff --cached --stat
+          git commit -m "ci(shorebird): link Anivio app (shorebird init)"
+          git push origin "HEAD:${{ github.ref_name }}"

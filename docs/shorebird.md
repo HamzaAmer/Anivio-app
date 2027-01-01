@@ -14,22 +14,30 @@ Shorebird يحدّث كود Dart (الواجهات والمنطق) على هوا
 أصول Flutter المعلنة في pubspec (صور/JSON) تقدر تمشي في باتش لأننا على
 Flutter 3.50.2.
 
-## الربط مرة واحدة (يحتاج حساب حمزة)
+## الربط مرة واحدة
 
-ما فيش حساب Shorebird مربوط بعد، وبلا حساب ما فيش `app_id` حقيقي نكتبه —
-اختراعه يكسر كل شيء. الخطوات:
+الحساب والمنظمة جاهزان (2027-01-01): منظمة **Anivio** على الخطة المجانية
+Hobby، رقمها `67883`، وحمزة مالكها. قاعد تسجيل التطبيق نفسه والحصول على
+`app_id` حقيقي — اختراعه يكسر كل شيء، فما ينكتبش يدوياً.
 
-1. إنشاء حساب مجاني على https://console.shorebird.dev (دخول Google أو
-   Microsoft، بلا كلمة سر) وإنشاء منظمة.
-2. تثبيت CLI وتسجيل الدخول وربط التطبيق:
-   `curl -fsSL https://shorebird.dev/install.sh | bash` ثم
-   `shorebird login` ثم داخل `app/`: ‏`shorebird init`.
-   هذا يكتب `app/shorebird.yaml` فيه `app_id` (مش سرّي، يندفع للمستودع).
-   أضف فيه `flutter_version: 3.50.2` باش البناء يطابق build.yml.
-3. في كونسول Shorebird: Settings ← Service accounts ← إنشاء حساب خدمة
-   بدور Developer ← Create key. المفتاح ينعرض مرة واحدة.
-4. في GitHub: Settings ← Secrets and variables ← Actions ← سر جديد اسمه
-   `SHOREBIRD_TOKEN` بقيمة المفتاح. القيمة ما تنكتبش في الشات ولا الملفات.
+الربط يندار من GitHub Actions بلا CLI محلي، بـworkflow يدوي
+`.github/workflows/shorebird-init.yml`:
+
+1. في كونسول Shorebird إنشاء مفتاح API يقدر ينشئ تطبيقات: مفتاح شخصي
+   للمالك (Account ← API keys)، أو حساب خدمة بدور App Manager إن توفر
+   في الخطة. المفتاح ينعرض مرة واحدة.
+2. في GitHub: Settings ← Secrets and variables ← Actions ← سر اسمه
+   `SHOREBIRD_TOKEN` بقيمة المفتاح، تنحط مباشرة في GitHub. القيمة ما
+   تنكتبش في الشات ولا الملفات ولا سجلات البناء.
+3. تشغيل workflow ‏`Shorebird link (one time)` يدوياً على فرع
+   `test/combined-2026-12-28`. هو يشغّل
+   `shorebird init --org-id 67883 --display-name Anivio` داخل `app/`،
+   يضيف `flutter_version: 3.50.2`، ويدفع `app/shorebird.yaml` (فيه
+   `app_id`، مش سرّي) وأي تعديل على pubspec/AndroidManifest لنفس الفرع.
+   يرفض يشتغل لو `shorebird.yaml` موجود أصلاً حتى ما يسجلش تطبيقاً ثانياً.
+4. بعد نجاح الربط: استبدال سر `SHOREBIRD_TOKEN` بمفتاح حساب خدمة بدور
+   Developer (Settings ← Service accounts في المنظمة) — هذا يكفي
+   للإصدار والباتش — وحذف/إلغاء مفتاح الربط الأوسع صلاحية.
 
 ## الاستعمال (يدوي فقط، بلا دفع تلقائي)
 
