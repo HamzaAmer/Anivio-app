@@ -584,12 +584,15 @@ class HistoryStore extends ChangeNotifier {
     avatarIndex = index;
     // https-only: a cleartext custom avatar is never stored/loaded.
     avatarRevision++;
-    // https URL, or a local cropped file ('file:/path') kept on
-    // this device until its upload to the avatars bucket succeeds.
+    // Own-bucket storage reference, a legacy https URL (filtered
+    // to this project's bucket when displayed), or a local cropped
+    // file ('file:/path') kept until its upload succeeds.
     final trimmed = url?.trim();
     avatarUrl =
         (trimmed == null ||
-            !(trimmed.startsWith('https://') || trimmed.startsWith('file:')))
+            !(trimmed.startsWith('anivio-avatar-storage:') ||
+                trimmed.startsWith('https://') ||
+                trimmed.startsWith('file:')))
         ? null
         : trimmed;
     notifyListeners();

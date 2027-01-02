@@ -125,7 +125,7 @@ Future<void> _tapText(WidgetTester t, String text, {bool last = false}) =>
 
 /// 64x64 solid PNG, for the avatar URL -> crop -> upload flow.
 final Uint8List _avatarPng = base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAZElEQVR4nO3PQQ3AIADAQEAISvAfZE0Ej8uSnoJ23n3Gny0d8KoBrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0B7QPq5gGiBg7MuAAAAABJRU5ErkJggg==',
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAZElEQVR4nO3PQQ3AIADAQEAISvAfZE0Ej8uSnoJ23n3Gny0d8KoBrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0B7QPq5gGiBg7MuAAAAABJRU5ErkJggg==',
 );
 
 
@@ -953,17 +953,30 @@ void main() {
   testWidgets('avatar picker validates, persists and syncs', (t) async {
     // A pasted link is resolved first (a Pinterest page link
     // becomes its direct image URL, never saved as the page
-    // link — Hamza, 2026-12-27), then the direct URL persists
-    // and syncs. Resolver injected; no network. The preview ->
-    // crop -> upload path is covered in avatar_url_gallery_test.
+    // link — Hamza, 2026-12-27), cropped, and uploaded to our
+    // bucket: only the bucket storage token persists and syncs,
+    // never the external URL (it would track viewers).
+    // Resolver/uploader injected; no network.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => '/tmp',
+        );
+    const bucketRef =
+        'anivio-avatar-storage:123e4567-e89b-12d3-a456-426614174000/avatar.png?v=1';
     String? synced;
     int? saved;
+    Uint8List? uploaded;
     await _pump(
       t,
       ReferenceAvatarScreen(
         auth: _signedIn(),
         onResolveUrl: (url) async =>
             ResolvedAvatarImage(bytes: _avatarPng, directUrl: url),
+        onUploadAvatar: (png) async {
+          uploaded = png;
+          return bucketRef;
+        },
         onSyncAvatar: (value) async => synced = value,
         onSave: (index) => saved = index,
       ),
@@ -977,15 +990,45 @@ void main() {
     expect(saved, isNull);
 
     await t.enterText(find.byType(TextField), 'https://example.com/avatar.jpg');
-    await _tapText(t, 'حفظ الصورة');
-    expect(synced, 'https://example.com/avatar.jpg');
+    // Preview first so auto-framing lands before save captures it.
+    await t.ensureVisible(find.text('معاينة الرابط'));
+    await t.runAsync(() async {
+      await t.tap(find.text('معاينة الرابط'));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    });
+    await t.pump();
+    // Resolve -> auto-frame -> crop capture -> upload runs on real
+    // async (image decode/encode), like avatar_url_gallery_test.
+    await t.ensureVisible(find.text('حفظ الصورة'));
+    await t.runAsync(() async {
+      await t.tap(find.text('حفظ الصورة'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    // Interleave frames (crop capture) with real async (decode/IO).
+    for (var i = 0; i < 20 && uploaded == null; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+    }
+    await t.pump();
+    expect(uploaded, isNotNull);
+    expect(synced, bucketRef);
+    expect(synced, isNot(contains('example.com')));
     expect(saved, isNotNull);
-    expect(historyStore.avatarUrl, 'https://example.com/avatar.jpg');
+    expect(historyStore.avatarUrl, bucketRef);
   });
 
   testWidgets('avatar sync failure keeps local choice; preset syncs', (
     t,
   ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => '/tmp',
+        );
+    const bucketRef =
+        'anivio-avatar-storage:123e4567-e89b-12d3-a456-426614174001/avatar.png?v=1';
     int? saved;
     await _pump(
       t,
@@ -993,16 +1036,40 @@ void main() {
         auth: _signedIn(),
         onResolveUrl: (url) async =>
             ResolvedAvatarImage(bytes: _avatarPng, directUrl: url),
+        onUploadAvatar: (png) async => bucketRef,
         onSyncAvatar: (_) async => throw StateError('down'),
         onSave: (index) => saved = index,
       ),
       height: 2400,
     );
     await t.enterText(find.byType(TextField), 'https://example.com/second.jpg');
-    await _tapText(t, 'حفظ الصورة');
+    // Preview first so auto-framing lands before save captures it.
+    await t.ensureVisible(find.text('معاينة الرابط'));
+    await t.runAsync(() async {
+      await t.tap(find.text('معاينة الرابط'));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    });
+    await t.pump();
+    await t.ensureVisible(find.text('حفظ الصورة'));
+    await t.runAsync(() async {
+      await t.tap(find.text('حفظ الصورة'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    for (
+      var i = 0;
+      i < 20 && _says('اتحفظت الصورة على جهازك').evaluate().isEmpty;
+      i++
+    ) {
+      await t.pump(const Duration(milliseconds: 100));
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+    }
+    await t.pump();
     expect(_says('اتحفظت الصورة على جهازك'), findsOneWidget);
     expect(saved, isNull);
-    expect(historyStore.avatarUrl, 'https://example.com/second.jpg');
+    // Local choice kept (bucket token), external URL never stored.
+    expect(historyStore.avatarUrl, bucketRef);
 
     await historyStore.setAvatar(index: 4);
     String? synced;

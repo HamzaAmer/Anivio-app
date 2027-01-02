@@ -106,6 +106,29 @@ AuthErrorKind classifyAuthError(Object e, {required bool configured}) {
 const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
+/// Resolves a stored avatar reference to a loadable URL. Only this
+/// project's own avatars bucket is ever loaded: an arbitrary https
+/// value (a tracking pixel planted in profiles.avatar_url) resolves
+/// to null instead of being fetched by other users' phones.
+String? resolveAvatarReference(String? value, {String baseUrl = supabaseUrl}) {
+  if (value == null || value.isEmpty || baseUrl.isEmpty) return null;
+  final base = baseUrl.replaceAll(RegExp(r'/+$'), '');
+  final token = RegExp(
+    r'^anivio-avatar-storage:([0-9a-fA-F-]{36}/avatar\.png)(\?v=[0-9]+)?$',
+  ).firstMatch(value);
+  if (token != null) {
+    return '$base/storage/v1/object/public/avatars/${token.group(1)}${token.group(2) ?? ''}';
+  }
+  // Legacy full URL from before references were stored relatively:
+  // accepted only on this project's own storage path.
+  if (RegExp(
+    '^${RegExp.escape(base)}/storage/v1/object/public/avatars/[0-9a-fA-F-]{36}/avatar\\.png(\\?v=[0-9]+)?\$',
+  ).hasMatch(value)) {
+    return value;
+  }
+  return null;
+}
+
 class AuthSession {
   AuthSession({
     required this.accessToken,
@@ -391,7 +414,10 @@ class SupabaseClient {
           // GoTrue uses `error_code`. Keep it: callers must tell a
           // not-yet-applied migration apart from schema drift or an
           // RLS/grant refusal instead of guessing from the message.
-          code = (j['code'] ?? j['error_code'])?.toString();
+          // Storage wraps its real status in the body: deleting a
+          // missing object answers HTTP 400 with
+          // {"statusCode":"404","error":"not_found",...}.
+          code = (j['code'] ?? j['error_code'] ?? j['statusCode'])?.toString();
         } catch (_) {}
         throw ApiException(msg, status: res.statusCode, code: code);
       }
@@ -594,8 +620,34 @@ class SupabaseClient {
 
   /// Immediately deletes this account through migration 0014.
   /// The server requires a recently created session for all providers.
+  /// The avatar file is removed through the Storage API first —
+  /// that is what deletes the real object; the RPC's metadata
+  /// delete is only a backstop (newer Supabase projects reject
+  /// direct storage.objects deletes). A missing avatar is fine;
+  /// any other failure aborts before the account is gone so the
+  /// file is not orphaned publicly.
   Future<void> deleteAccount() async {
-    if (!signedIn) throw ApiException('not signed in');
+    final userId = session?.userId;
+    if (!signedIn || userId == null || userId.isEmpty) {
+      throw ApiException('not signed in');
+    }
+    try {
+      await _send(
+        () => _http.delete(
+          Uri.parse('$url/storage/v1/object/avatars/$userId/avatar.png'),
+          headers: _headers(),
+        ),
+      );
+    } on ApiException catch (e) {
+      // Missing avatar: HTTP 404, or Storage's HTTP 400 carrying
+      // statusCode 404 / "Object not found" in the body. Anything
+      // else still aborts so a real file is never orphaned.
+      final missing =
+          e.status == 404 ||
+          e.code == '404' ||
+          e.message.toLowerCase().contains('object not found');
+      if (!missing) rethrow;
+    }
     await rpc('delete_account_now');
     session = null;
     await _sessionWrites;
@@ -891,7 +943,8 @@ class SupabaseClient {
 
   /// Uploads the cropped avatar PNG to the public `avatars` bucket
   /// (migration 0018: owner writes own folder, anyone reads) and
-  /// returns its public https URL for profiles.avatar_url. Throws
+  /// returns its relative storage reference for profiles.avatar_url
+  /// (resolved against this project's host when displayed). Throws
   /// ApiException when the bucket/policies are not applied yet —
   /// the caller keeps the local copy and says so honestly.
   Future<String> uploadAvatarPng(Uint8List bytes) async {
@@ -912,6 +965,6 @@ class SupabaseClient {
       ),
     );
     final v = DateTime.now().millisecondsSinceEpoch;
-    return '$url/storage/v1/object/public/avatars/$path?v=$v';
+    return 'anivio-avatar-storage:$path?v=$v';
   }
 }
