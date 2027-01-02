@@ -29,4 +29,39 @@ void main() {
     expect(client.session?.userId, 'alice');
     expect(client.session?.refreshToken, 'refresh');
   });
+
+  test('avatar references resolve only to this project bucket', () {
+    const base = 'https://proj.supabase.co';
+    expect(
+      resolveAvatarReference(
+        'anivio-avatar-storage:123e4567-e89b-12d3-a456-426614174000/avatar.png?v=7',
+        baseUrl: base,
+      ),
+      '$base/storage/v1/object/public/avatars/'
+      '123e4567-e89b-12d3-a456-426614174000/avatar.png?v=7',
+    );
+    // Legacy own-bucket https value still displays.
+    expect(
+      resolveAvatarReference(
+        '$base/storage/v1/object/public/avatars/'
+        '123e4567-e89b-12d3-a456-426614174000/avatar.png?v=7',
+        baseUrl: base,
+      ),
+      '$base/storage/v1/object/public/avatars/'
+      '123e4567-e89b-12d3-a456-426614174000/avatar.png?v=7',
+    );
+    expect(
+      resolveAvatarReference('https://tracker.example/p.png', baseUrl: base),
+      isNull,
+    );
+    expect(
+      resolveAvatarReference(
+        'https://other.supabase.co/storage/v1/object/public/avatars/'
+        '123e4567-e89b-12d3-a456-426614174000/avatar.png',
+        baseUrl: base,
+      ),
+      isNull,
+    );
+    expect(resolveAvatarReference('anivio-avatar:3', baseUrl: base), isNull);
+  });
 }

@@ -120,7 +120,7 @@ void main() {
           onPickGallery: () async => _png,
           onUploadAvatar: (png) async {
             uploaded = png;
-            return 'https://cdn.example.com/avatars/me.png?v=1';
+            return 'anivio-avatar-storage:123e4567-e89b-12d3-a456-426614174000/avatar.png?v=1';
           },
           onSyncAvatar: (v) async => synced = v,
         ),
@@ -144,10 +144,10 @@ void main() {
     });
     await t.pump();
     expect(uploaded, isNotNull);
-    expect(synced, 'https://cdn.example.com/avatars/me.png?v=1');
+    expect(synced, 'anivio-avatar-storage:123e4567-e89b-12d3-a456-426614174000/avatar.png?v=1');
     expect(
       historyStore.avatarUrl,
-      'https://cdn.example.com/avatars/me.png?v=1',
+      'anivio-avatar-storage:123e4567-e89b-12d3-a456-426614174000/avatar.png?v=1',
     );
   });
 

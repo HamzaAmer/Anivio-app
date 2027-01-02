@@ -19,6 +19,7 @@ import '../data/api/api_client.dart' show ApiException;
 import '../data/models.dart';
 import '../data/history_store.dart' show historyStore;
 import '../data/my_list.dart';
+import '../data/supabase/supabase_client.dart' show resolveAvatarReference;
 import '../design/anivio_icons.dart';
 import '../design/anivio_palette.dart';
 import '../design/anivio_motion.dart';
@@ -277,11 +278,12 @@ class AvatarImage extends StatelessWidget {
         errorBuilder: (_, _, _) => _preset(),
       );
     }
-    // Custom avatar URLs are https-only (a legacy http value
-    // falls back to the preset instead of loading cleartext).
-    if (url != null && url!.startsWith('https://')) {
+    // Only this project's own avatars bucket is ever loaded: a
+    // stored external URL would let its owner track every viewer.
+    final resolved = resolveAvatarReference(url);
+    if (resolved != null) {
       return CachedNetworkImage(
-        imageUrl: url!,
+        imageUrl: resolved,
         cacheKey: '$url#avatar$revision',
         fit: BoxFit.cover,
         memCacheWidth: 192,

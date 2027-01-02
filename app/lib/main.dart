@@ -22,6 +22,7 @@ import 'data/nav_colour.dart';
 import 'data/my_list.dart';
 import 'data/prefs.dart';
 import 'data/streak_reminder.dart';
+import 'data/supabase/supabase_client.dart' show resolveAvatarReference;
 import 'design/anivio_palette.dart' show anivioLightMode;
 import 'glass/app_glass.dart' show LiquidGlassSetting, liquidGlassN;
 import 'glass/native_glass.dart' show NativeScrollGate;
@@ -411,7 +412,7 @@ Future<void> _restoreSession() async {
         if (saved.startsWith('anivio-avatar:')) {
           final index = int.tryParse(saved.substring('anivio-avatar:'.length));
           if (index != null) await historyStore.setAvatar(index: index);
-        } else if (saved.startsWith('https://')) {
+        } else if (resolveAvatarReference(saved) != null) {
           await historyStore.setAvatar(
             index: historyStore.avatarIndex,
             url: saved,
